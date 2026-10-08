@@ -20,6 +20,7 @@ package org.apache.ignite.internal.thread.context;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeature;
 import org.jetbrains.annotations.Nullable;
 
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.OP_FEATURES_PROPAGATION_FEATURE;
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.MAX_ATTRS_CNT;
 
 /**
@@ -32,7 +33,10 @@ import static org.apache.ignite.internal.thread.context.OperationContextSnapshot
  */
 public enum DistributedAttributeKey {
     /** Key reserved for the distributed Security Context attribute. */
-    SECURITY(0);
+    SECURITY(0),
+
+    /** Key reserved for the distributed attribute that carries the operation initiator's features. */
+    RU_FEATURES(1, OP_FEATURES_PROPAGATION_FEATURE);
 
     /** Keys of all distributed attributes, by id. */
     private static final DistributedAttributeKey[] KEYS_BY_ID = indexKeys();
