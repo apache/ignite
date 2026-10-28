@@ -135,4 +135,10 @@ public class CoreFeatureRegistry {
 
     /** Feature that introduces statuses of the snapshot check operations. */
     public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
+
+    /**
+     * Feature that makes only the node holding a partition write its state after loss detection or after the node owns
+     * a partition that no node has. The other nodes take the state from that node's partition map.
+     */
+    public static final IgniteFeature PART_STATE_FROM_OWNER_FEATURE = new IgniteCoreFeature(12);
 }
