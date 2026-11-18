@@ -20,7 +20,7 @@ Docker is used to emulate a distributed multi-node cluster environment where eac
 
 ### 1. Prerequisites
 * **Docker** installed and running on your host system. A rootless daemon works too: the runner detects it and runs the `ducker` user as container root, which the daemon maps to you. Network fault tests then need the `iptables` and `sch_netem` kernel modules already loaded on the host, since a rootless container cannot load them.
-* **Python >= 3.8** installed on your host system (required only for local environment scripts and development).
+* **Python 3.12** installed on your host system (required only for local environment scripts and development).
 
 ### 2. Prepare the Environment & Code
 Execute these preparation steps from the root directory of your project:
@@ -45,7 +45,7 @@ cd modules/ducktests/tests
 Run the following commands from your host system's shell inside `${IGNITE_HOME}/modules/ducktests/tests`:
 ```bash
 # Create and activate an isolated development virtual environment
-python3 -m venv ~/.virtualenvs/ignite-ducktests-dev
+python3.12 -m venv ~/.virtualenvs/ignite-ducktests-dev
 source ~/.virtualenvs/ignite-ducktests-dev/bin/activate
 
 # Install core framework testing requirements and editable dependencies
@@ -123,20 +123,12 @@ pytest
 flake8
 ```
 
-### 3. Testing Across Multiple Python Versions (Optional)
-To locally simulate validation matrices across distinct target runtimes (e.g., Python 3.8, 3.9) using `tox`:
-1. Install [pyenv](https://github.com/pyenv/pyenv#installation) onto your machine.
-2. Download target runtimes and initialize your runtime shell profile context:
-   ```bash
-   pyenv install 3.8
-   pyenv install 3.9
-   pyenv shell 3.8 3.9
-   ```
-3. Run the validation suite:
-   ```bash
-   tox
-   tox -r -e codestyle,py3
-   ```
+### 3. Running the CI Checks with tox (Optional)
+CI runs the same checks through `tox`, each in a fresh virtual environment on Python 3.12. To repeat them locally:
+```bash
+pip install tox
+tox
+```
 
 ---
 
