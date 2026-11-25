@@ -33,7 +33,7 @@ import org.apache.ignite.Ignition;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.managers.deployment.LocalDeploymentRegistry;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentStore;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.services.Service;
 import org.apache.ignite.services.ServiceDescriptor;
@@ -44,7 +44,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 /**
- * Tests services hot redeployment via {@link LocalDeploymentRegistry}.
+ * Tests services hot redeployment via {@link org.apache.ignite.internal.managers.deployment.GridDeploymentLocalStore}.
  *
  * <b>NOTE:</b> to run test via Maven Surefire Plugin, the property "forkCount' should be set great than '0' or profile
  * 'surefire-fork-count-1' enabled.
@@ -81,10 +81,9 @@ public class ServiceHotRedeploymentViaDeploymentSpiTest extends GridCommonAbstra
         try {
             IgniteEx ignite = startGrid(0);
 
-            LocalDeploymentRegistry depSpi =
-                GridTestUtils.<LocalDeploymentRegistry>getFieldValue(ignite.context().deploy(), "locStore", "spi");
+            Object depSpi = GridTestUtils.getFieldValue(ignite.context().deploy(), "locStore");
 
-            depSpi.register(clsLdr, cls);
+            GridTestUtils.invoke(depSpi, "register", clsLdr, cls);
 
             ignite.services().deployClusterSingleton(SERVICE_NAME, srvc);
 
@@ -97,9 +96,9 @@ public class ServiceHotRedeploymentViaDeploymentSpiTest extends GridCommonAbstra
 
             IgniteEx ignite1 = startGrid(1);
 
-            depSpi = GridTestUtils.<LocalDeploymentRegistry>getFieldValue(ignite1.context().deploy(), "locStore", "spi");
+            depSpi = GridTestUtils.getFieldValue(ignite1.context().deploy(), "locStore");
 
-            depSpi.register(clsLdr, cls);
+            GridTestUtils.invoke(depSpi, "register", clsLdr, cls);
 
             srvcCls = serviceClass(ignite1, SERVICE_NAME);
 
@@ -147,10 +146,9 @@ public class ServiceHotRedeploymentViaDeploymentSpiTest extends GridCommonAbstra
         try {
             IgniteEx ignite = startGrid(0);
 
-            final LocalDeploymentRegistry depSpi =
-                GridTestUtils.<LocalDeploymentRegistry>getFieldValue(ignite.context().deploy(), "locStore", "spi");
+            final Object depSpi = GridTestUtils.getFieldValue(ignite.context().deploy(), "locStore");
 
-            depSpi.register(clsLdr, srvc.getClass());
+            GridTestUtils.invoke(depSpi, "register", clsLdr, srvc.getClass());
 
             ignite.services().deployClusterSingleton(SERVICE_NAME, srvc);
 
@@ -161,12 +159,12 @@ public class ServiceHotRedeploymentViaDeploymentSpiTest extends GridCommonAbstra
             assertEquals(1, srvcFunc.applyAsInt(ignite));
 
             ignite.services().cancel(SERVICE_NAME);
-            depSpi.unregister(srvc.getClass().getName());
+            ((GridDeploymentStore)depSpi).explicitUndeploy(null, srvc.getClass().getName());
 
             clsLdr.close();
 
             clsLdr = prepareClassLoader(2);
-            depSpi.register(clsLdr, srvc.getClass());
+            GridTestUtils.invoke(depSpi, "register", clsLdr, srvc.getClass());
 
             ignite.services().deployClusterSingleton(SERVICE_NAME, srvc);
 

@@ -19,12 +19,9 @@ package org.apache.ignite.internal.managers.deployment;
 
 import java.io.Serializable;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentMap;
 import org.apache.ignite.compute.ComputeJob;
 import org.apache.ignite.compute.ComputeJobResult;
@@ -33,35 +30,24 @@ import org.apache.ignite.compute.ComputeTaskName;
 import org.apache.ignite.compute.ComputeTaskSplitAdapter;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.spi.IgniteSpiException;
+import org.apache.ignite.testframework.GridTestUtils;
+import org.apache.ignite.testframework.junits.GridTestKernalContext;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.jsr166.ConcurrentLinkedHashMap;
 import org.junit.Test;
 
 /**
- * Local deployment registry test.
+ * Local deployment store test.
  */
-public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
+public class GridDeploymentLocalStoreSelfTest extends GridCommonAbstractTest {
     /** */
-    private LocalDeploymentRegistry spi;
-
-    /** */
-    private static Map<ClassLoader, Set<Class<? extends ComputeTask<?, ?>>>> tasks =
-        Collections.synchronizedMap(new HashMap<ClassLoader, Set<Class<? extends ComputeTask<?, ?>>>>());
+    private GridDeploymentLocalStore store;
 
     /** {@inheritDoc} */
     @Override protected void beforeTest() throws Exception {
-        tasks.clear();
+        GridTestKernalContext ctx = newContext();
 
-        spi = new LocalDeploymentRegistry(log);
-
-        spi.setListener((ldr) -> tasks.remove(ldr));
-    }
-
-    /** {@inheritDoc} */
-    @Override protected void afterTest() throws Exception {
-        spi.setListener(null);
-
-        spi.stop();
+        store = new GridDeploymentLocalStore(ctx, new GridDeploymentCommunication(ctx, log));
     }
 
     /**
@@ -69,20 +55,7 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
      * @throws Exception If failed.
      */
     private void deploy(Class<? extends ComputeTask<?, ?>> taskCls) throws Exception {
-        spi.register(taskCls.getClassLoader(), taskCls);
-
-        Set<Class<? extends ComputeTask<?, ?>>> clss = new HashSet<>(1);
-
-        clss.add(taskCls);
-
-        tasks.put(LocalDeploymentRegistry.class.getClassLoader(), clss);
-    }
-
-    /**
-     * @param taskCls Task class.
-     */
-    private void checkUndeployed(Class<? extends ComputeTask<?, ?>> taskCls) {
-        assert !tasks.containsKey(taskCls.getClassLoader());
+        GridTestUtils.invoke(store, "register", taskCls.getClassLoader(), taskCls);
     }
 
     /**
@@ -97,7 +70,7 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
 
         deploy(task);
 
-        checkResourceRegisteredInSpi(task.getClassLoader(), taskName, spi, true);
+        checkResourceRegisteredInSpi(task.getClassLoader(), taskName, store, true);
 
         Map<String, String> rcsMap = new HashMap<>(2);
         rcsMap.put(taskName, task.getName());
@@ -105,8 +78,8 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
 
         // Note we use task name instead of class name.
         DeploymentResource t1 = U.invoke(
-            spi.getClass(),
-            spi,
+            store.getClass(),
+            store,
             "findResource0",
             rcsMap,
             taskName,
@@ -119,12 +92,10 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
 
         assertEquals(t1.getName(), taskName);
 
-        spi.unregister(taskName);
+        store.explicitUndeploy(null, taskName);
 
-        checkUndeployed(task);
-
-        checkResourceRegisteredInSpi(task.getClassLoader(), taskName, spi, false);
-        checkResourceRegisteredInSpi(task.getClassLoader(), task.getName(), spi, false);
+        checkResourceRegisteredInSpi(task.getClassLoader(), taskName, store, false);
+        checkResourceRegisteredInSpi(task.getClassLoader(), task.getName(), store, false);
     }
 
     /**
@@ -150,13 +121,9 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
             // No-op.
         }
 
-        spi.unregister("GridDeploymentTestTask");
+        store.explicitUndeploy(null, "GridDeploymentTestTask");
 
-        checkUndeployed(t1);
-
-        checkResourceRegisteredInSpi(t1.getClassLoader(), "GridDeploymentTestTask", spi, false);
-
-        tasks.clear();
+        checkResourceRegisteredInSpi(t1.getClassLoader(), "GridDeploymentTestTask", store, false);
 
         deploy(t1);
 
@@ -169,12 +136,10 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
             // No-op.
         }
 
-        spi.unregister(t1.getName());
+        store.explicitUndeploy(null, t1.getName());
 
-        checkUndeployed(t1);
-
-        checkResourceRegisteredInSpi(t1.getClassLoader(), taskName, spi, false);
-        checkResourceRegisteredInSpi(t1.getClassLoader(), t1.getName(), spi, false);
+        checkResourceRegisteredInSpi(t1.getClassLoader(), taskName, store, false);
+        checkResourceRegisteredInSpi(t1.getClassLoader(), t1.getName(), store, false);
     }
 
     /**
@@ -182,11 +147,11 @@ public class LocalDeploymentRegistrySelfTest extends GridCommonAbstractTest {
      *
      * @param tstClsLdr Class loader.
      * @param taskName Name of resource.
-     * @param spi Deployment SPI.
+     * @param store Deployment store.
      * @param registered True id the resource registered, false otherwise.
      */
-    private void checkResourceRegisteredInSpi(ClassLoader tstClsLdr, String taskName, LocalDeploymentRegistry spi, boolean registered) {
-        ConcurrentLinkedHashMap<ClassLoader, ConcurrentMap<String, String>> ldrRsrcs = U.field(spi, "ldrRsrcs");
+    private void checkResourceRegisteredInSpi(ClassLoader tstClsLdr, String taskName, GridDeploymentLocalStore store, boolean registered) {
+        ConcurrentLinkedHashMap<ClassLoader, ConcurrentMap<String, String>> ldrRsrcs = U.field(store, "ldrRsrcs");
 
         ConcurrentMap<String, String> rcsAliasMap = ldrRsrcs.get(tstClsLdr);
 

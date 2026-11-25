@@ -20,7 +20,7 @@ package org.apache.ignite.testsuites;
 import org.apache.ignite.internal.classpath.ClassPathCreationFailoverTest;
 import org.apache.ignite.internal.classpath.ClassPathMaliciuosRequestsTest;
 import org.apache.ignite.internal.classpath.ClassPathSelfTest;
-import org.apache.ignite.internal.managers.deployment.LocalDeploymentRegistrySelfTest;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentLocalStoreSelfTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -29,7 +29,7 @@ import org.junit.runners.Suite;
  */
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
-    LocalDeploymentRegistrySelfTest.class,
+    GridDeploymentLocalStoreSelfTest.class,
     ClassPathSelfTest.class,
     ClassPathMaliciuosRequestsTest.class,
     ClassPathCreationFailoverTest.class

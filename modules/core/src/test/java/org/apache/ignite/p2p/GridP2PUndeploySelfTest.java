@@ -27,7 +27,6 @@ import org.apache.ignite.compute.ComputeTask;
 import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.managers.deployment.LocalDeploymentRegistry;
 import org.apache.ignite.internal.processors.resource.GridSpringResourceContext;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.GridTestClassLoader;
@@ -52,7 +51,7 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
     private static final String TEST_TASK_NAME = "org.apache.ignite.tests.p2p.P2PTestTaskExternalPath1";
 
     /** */
-    private Map<String, LocalDeploymentRegistry> spis = new HashMap<>();
+    private Map<String, Object> spis = new HashMap<>();
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName, IgniteTestResources rsrcs) throws Exception {
@@ -67,7 +66,7 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
     ) throws Exception {
         IgniteEx node = (IgniteEx)super.startGrid(igniteInstanceName, cfg, ctx);
 
-        spis.put(igniteInstanceName, GridTestUtils.getFieldValue(node.context().deploy(), "locStore", "spi"));
+        spis.put(igniteInstanceName, GridTestUtils.getFieldValue(node.context().deploy(), "locStore"));
 
         return node;
     }
@@ -97,11 +96,11 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
 
             ignite2.compute().execute(task1.getName(), 2);
 
-            LocalDeploymentRegistry spi1 = spis.get(ignite1.name());
-            LocalDeploymentRegistry spi2 = spis.get(ignite2.name());
+            Object spi1 = spis.get(ignite1.name());
+            Object spi2 = spis.get(ignite2.name());
 
-            assert spi1.findResource(task1.getName()) != null;
-            assert spi2.findResource(task1.getName()) != null;
+            assert resourceRegistered(spi1, task1.getName());
+            assert resourceRegistered(spi2, task1.getName());
 
             checkResourceRegisteredInSpi(tstClsLdr, task1, spi1, true);
             checkResourceRegisteredInSpi(tstClsLdr, task1, spi2, true);
@@ -114,8 +113,8 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
             // Wait for undeploy.
             Thread.sleep(1000);
 
-            assert spi1.findResource(task1.getName()) == null;
-            assert spi2.findResource(task1.getName()) == null;
+            assert !resourceRegistered(spi1, task1.getName());
+            assert !resourceRegistered(spi2, task1.getName());
 
             checkResourceRegisteredInSpi(tstClsLdr, task1, spi1, false);
             checkResourceRegisteredInSpi(tstClsLdr, task1, spi2, false);
@@ -130,6 +129,17 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
     }
 
     /**
+     * @param spi Deployment store.
+     * @param rsrcName Resource name.
+     * @return {@code True} if any registered class loader has the given resource.
+     */
+    private boolean resourceRegistered(Object spi, String rsrcName) {
+        ConcurrentLinkedHashMap<ClassLoader, ConcurrentMap<String, String>> ldrRsrcs = U.field(spi, "ldrRsrcs");
+
+        return ldrRsrcs.values().stream().anyMatch(rsrcs -> rsrcs.containsKey(rsrcName));
+    }
+
+    /**
      * Checks the resource is registered in SPI.
      *
      * @param tstClsLdr Class loader.
@@ -138,7 +148,7 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
      * @param registered True id the resource registered, false otherwise.
      */
     private void checkResourceRegisteredInSpi(ClassLoader tstClsLdr, Class<? extends ComputeTask<?, ?>> task,
-        LocalDeploymentRegistry spi, boolean registered) {
+        Object spi, boolean registered) {
         ConcurrentLinkedHashMap<ClassLoader, ConcurrentMap<String, String>> ldrRsrcs = U.field(spi, "ldrRsrcs");
 
         ConcurrentMap<String, String> rcsAliasMap = ldrRsrcs.get(tstClsLdr);
@@ -174,8 +184,8 @@ public class GridP2PUndeploySelfTest extends GridCommonAbstractTest {
 
             ignite1.compute().execute(task1.getName(), ignite2.cluster().localNode().id());
 
-            LocalDeploymentRegistry spi1 = spis.get(ignite1.name());
-            LocalDeploymentRegistry spi2 = spis.get(ignite2.name());
+            Object spi1 = spis.get(ignite1.name());
+            Object spi2 = spis.get(ignite2.name());
 
             checkResourceRegisteredInSpi(ldr, task1, spi1, true);
 
