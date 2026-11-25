@@ -20,7 +20,6 @@ package org.apache.ignite.internal;
 import java.util.Collection;
 import org.apache.ignite.GridTestTask;
 import org.apache.ignite.Ignite;
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.compute.ComputeTaskName;
 import org.apache.ignite.configuration.IgniteConfiguration;
@@ -89,11 +88,9 @@ public class GridSpiExceptionSelfTest extends GridCommonAbstractTest {
                 assert false : "Exception should be thrown";
             }
             catch (IgniteException e) {
-                assertTrue(e.getCause() instanceof IgniteCheckedException);
+                Throwable err = e.getCause();
 
-                Throwable err = e.getCause().getCause();
-
-                assert err instanceof IgniteSpiException : "Wrong cause exception type. " + e;
+                assert err instanceof IgniteDeploymentCheckedException : "Wrong cause exception type. " + e;
 
                 assert err.getMessage().startsWith(DEP_MSG) : "Wrong exception message." + e.getMessage();
             }

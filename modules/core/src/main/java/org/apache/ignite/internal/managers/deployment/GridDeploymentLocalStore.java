@@ -44,7 +44,6 @@ import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteUuid;
-import org.apache.ignite.spi.IgniteSpiException;
 import org.jetbrains.annotations.Nullable;
 import org.jsr166.ConcurrentLinkedHashMap;
 
@@ -226,7 +225,7 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             return null;
         }
-        catch (IgniteSpiException e) {
+        catch (IgniteCheckedException e) {
             U.error(log, "Failed to deploy local class with meta: " + meta, e);
 
             return null;
@@ -399,14 +398,10 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             return dep;
         }
-        catch (IgniteSpiException e) {
+        catch (IgniteCheckedException e) {
             recordDeployFailed(cls, clsLdr, true);
 
-            // Avoid double wrapping.
-            if (e.getCause() instanceof IgniteCheckedException)
-                throw (IgniteCheckedException)e.getCause();
-
-            throw new IgniteDeploymentCheckedException("Failed to deploy class: " + cls.getName(), e);
+            throw e;
         }
     }
 
@@ -677,9 +672,9 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
      *      Currently the only alias in the system is {@link org.apache.ignite.compute.ComputeTaskName} for
      *      task classes; in future, there may be others.
      * @return {@code True} if resource was registered.
-     * @throws org.apache.ignite.spi.IgniteSpiException If registration failed.
+     * @throws IgniteCheckedException If registration failed.
      */
-    private boolean register(ClassLoader ldr, Class<?> rsrc) throws IgniteSpiException {
+    private boolean register(ClassLoader ldr, Class<?> rsrc) throws IgniteCheckedException {
         assert ldr != null;
         assert rsrc != null;
 
@@ -723,12 +718,12 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
      * @param ldrRsrcs Class loader resources.
      * @param cls Registered classes collection.
      * @return Map of new resources added for registered class loader.
-     * @throws org.apache.ignite.spi.IgniteSpiException If resource already registered. Exception thrown
+     * @throws IgniteCheckedException If resource already registered. Exception thrown
      * if registered resources conflicts with rule when all task classes must be
      * annotated with different task names.
      */
     @Nullable private Map<String, String> addResource(ClassLoader ldr, ConcurrentMap<String, String> ldrRsrcs,
-        Class<?> cls) throws IgniteSpiException {
+        Class<?> cls) throws IgniteCheckedException {
         assert ldr != null;
         assert ldrRsrcs != null;
         assert cls != null;
@@ -763,7 +758,7 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             if (oldCls != null) {
                 if (!oldCls.equals(entry.getValue())) {
-                    throw new IgniteSpiException("Failed to register resources with given task name " +
+                    throw new IgniteDeploymentCheckedException("Failed to register resources with given task name " +
                         "(found another class with same task name in the same class loader) " +
                         "[taskName=" + entry.getKey() + ", existingCls=" + oldCls +
                         ", newCls=" + entry.getValue() + ", ldr=" + ldr + ']');

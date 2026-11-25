@@ -28,8 +28,8 @@ import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.compute.ComputeTask;
 import org.apache.ignite.compute.ComputeTaskName;
 import org.apache.ignite.compute.ComputeTaskSplitAdapter;
+import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.spi.IgniteSpiException;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.GridTestKernalContext;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
@@ -117,7 +117,7 @@ public class GridDeploymentLocalStoreSelfTest extends GridCommonAbstractTest {
 
             assert false : "Exception must be thrown for registering with the same name.";
         }
-        catch (IgniteSpiException ignored) {
+        catch (IgniteDeploymentCheckedException ignored) {
             // No-op.
         }
 
@@ -132,7 +132,7 @@ public class GridDeploymentLocalStoreSelfTest extends GridCommonAbstractTest {
 
             assert false : "Exception must be thrown for registering with the same name.";
         }
-        catch (IgniteSpiException ignored) {
+        catch (IgniteDeploymentCheckedException ignored) {
             // No-op.
         }
 

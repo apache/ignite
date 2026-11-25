@@ -585,16 +585,6 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
     }
 
     /**
-     * Adds participants to all SHARED deployments.
-     *
-     * @param allParticipants All participants.
-     * @param addedParticipants Added participants.
-     */
-    public void addCacheParticipants(Map<UUID, IgniteUuid> allParticipants, Map<UUID, IgniteUuid> addedParticipants) {
-        verStore.addParticipants(allParticipants, addedParticipants);
-    }
-
-    /**
      * @param mode Mode to check.
      * @return {@code True} if shared mode.
      */
