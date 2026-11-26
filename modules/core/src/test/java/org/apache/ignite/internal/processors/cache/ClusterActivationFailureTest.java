@@ -19,15 +19,20 @@ package org.apache.ignite.internal.processors.cache;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.function.Predicate;
 import org.apache.ignite.Ignite;
+import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.apache.ignite.configuration.DataRegionConfiguration;
+import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.processors.cluster.IgniteChangeGlobalStateSupport;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.plugin.AbstractTestPluginProvider;
+import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -43,6 +48,9 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
     private static final int TEST_NODES_CNT = 3;
 
     /** */
+    private static final String ACTIVATION_FAILURE = "expected activation exception";
+
+    /** */
     private final TestPluginProvider plugin = new TestPluginProvider();
 
     /** */
@@ -50,12 +58,18 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
     public int activationInitiatorIdx;
 
     /** */
-    @Parameterized.Parameters(name = "activationInitiatorIdx={0}")
+    @Parameterized.Parameter(1)
+    public boolean pds;
+
+    /** */
+    @Parameterized.Parameters(name = "activationInitiatorIdx={0}, pds={1}")
     public static Iterable<Object[]> data() {
         Collection<Object[]> data = new ArrayList<>();
 
-        for (int activationInitiatorIdx = 0; activationInitiatorIdx < TEST_NODES_CNT; activationInitiatorIdx++)
-            data.add(new Object[] {activationInitiatorIdx});
+        for (int activationInitiatorIdx = 0; activationInitiatorIdx < TEST_NODES_CNT; activationInitiatorIdx++) {
+            data.add(new Object[] {activationInitiatorIdx, false});
+            data.add(new Object[] {activationInitiatorIdx, true});
+        }
 
         return data;
     }
@@ -81,6 +95,9 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
         return super.getConfiguration(igniteInstanceName)
             .setClusterStateOnStart(INACTIVE)
             .setCacheConfiguration(new CacheConfiguration<>(DEFAULT_CACHE_NAME))
+            .setDataStorageConfiguration(new DataStorageConfiguration()
+                .setDefaultDataRegionConfiguration(new DataRegionConfiguration()
+                    .setPersistenceEnabled(pds)))
             .setPluginProviders(plugin);
     }
 
@@ -89,7 +106,7 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
     public void testErrorOnActivation() throws Exception {
         startGrids(TEST_NODES_CNT);
 
-        plugin.markActivationBroken(true);
+        plugin.failActivationWhen(ctx -> true);
 
         try {
             grid(activationInitiatorIdx).cluster().state(ACTIVE);
@@ -97,14 +114,14 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
             fail();
         }
         catch (IgniteException e) {
-            X.hasCause(e, "expected activation exception", IgniteCheckedException.class);
+            assertTrue(X.hasCause(e, ACTIVATION_FAILURE, IgniteCheckedException.class));
         }
 
         Ignite cli = startClientGrid(TEST_NODES_CNT);
 
         assertEquals(INACTIVE, cli.cluster().state());
 
-        plugin.markActivationBroken(false);
+        plugin.failActivationWhen(ctx -> false);
 
         grid(activationInitiatorIdx).cluster().state(ACTIVE);
         assertEquals(ACTIVE, cli.cluster().state());
@@ -112,20 +129,73 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
         cli.cache(DEFAULT_CACHE_NAME).put(0, 0);
         assertEquals(0, cli.cache(DEFAULT_CACHE_NAME).get(0));
 
+        if (pds)
+            forceCheckpoint(grid(activationInitiatorIdx));
+
         cli.cluster().state(INACTIVE);
         assertEquals(INACTIVE, grid(activationInitiatorIdx).cluster().state());
         cli.cluster().state(ACTIVE);
         assertEquals(ACTIVE, grid(activationInitiatorIdx).cluster().state());
     }
 
+    /** Retrying activation after a failure must restore the cache and its persistent data. */
+    @Test
+    public void testErrorOnActivationAfterDeactivation() throws Exception {
+        startGrids(TEST_NODES_CNT);
+
+        Ignite initiator = grid(activationInitiatorIdx);
+
+        initiator.cluster().state(ACTIVE);
+        awaitPartitionMapExchange();
+        initiator.cache(DEFAULT_CACHE_NAME).put(0, 1);
+
+        initiator.cluster().state(INACTIVE);
+        awaitPartitionMapExchange();
+
+        // Exercise a failure on the coordinator, the initiator and a different server.
+        String failingNode = grid(activationInitiatorIdx == TEST_NODES_CNT - 1 ? 0 : 1).name();
+
+        plugin.failActivationWhen(ctx -> failingNode.equals(ctx.igniteInstanceName()));
+
+        Throwable err = GridTestUtils.assertThrows(log, () -> {
+            initiator.cluster().state(ACTIVE);
+
+            return null;
+        }, IgniteException.class, "Failed to activate cluster");
+
+        assertTrue(X.hasCause(err, ACTIVATION_FAILURE, IgniteCheckedException.class));
+
+        awaitPartitionMapExchange();
+
+        for (int i = 0; i < TEST_NODES_CNT; i++)
+            assertEquals(INACTIVE, grid(i).cluster().state());
+
+        plugin.failActivationWhen(ctx -> false);
+
+        initiator.cluster().state(ACTIVE);
+        awaitPartitionMapExchange();
+
+        assertEquals(TEST_NODES_CNT, initiator.cluster().forServers().nodes().size());
+
+        IgniteCache<Integer, Integer> cache = initiator.cache(DEFAULT_CACHE_NAME);
+
+        assertNotNull(cache);
+
+        if (pds)
+            assertEquals(Integer.valueOf(1), cache.get(0));
+
+        cache.put(0, 2);
+        assertEquals(Integer.valueOf(2), cache.get(0));
+    }
+
     /** */
     private static final class TestPluginProvider extends AbstractTestPluginProvider implements IgniteChangeGlobalStateSupport {
         /** */
-        private volatile boolean isActivationBroken;
+        private volatile Predicate<GridKernalContext> failActivation = ctx -> false;
 
         /** */
-        public void markActivationBroken(boolean isActivationBroken) {
-            this.isActivationBroken = isActivationBroken;
+        public void failActivationWhen(Predicate<GridKernalContext> failActivation) {
+            this.failActivation = failActivation;
         }
 
         /** {@inheritDoc} */
@@ -134,9 +204,9 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
         }
 
         /** {@inheritDoc} */
-        @Override public void onActivate(GridKernalContext ignored) throws IgniteCheckedException {
-            if (isActivationBroken)
-                throw new IgniteCheckedException("expected activation exception");
+        @Override public void onActivate(GridKernalContext ctx) throws IgniteCheckedException {
+            if (failActivation.test(ctx))
+                throw new IgniteCheckedException(ACTIVATION_FAILURE);
         }
 
         /** {@inheritDoc} */

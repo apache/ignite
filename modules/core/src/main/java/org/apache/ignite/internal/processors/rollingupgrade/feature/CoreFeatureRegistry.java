@@ -152,4 +152,7 @@ public class CoreFeatureRegistry {
      * </ul>
      */
     public static final IgniteFeature RU_AWARE_DISTRIBUTED_OP_CTX_FEATURE = new IgniteCoreFeature(13);
+
+    /** Feature that lets servers report activation errors safely. */
+    public static final IgniteFeature ACTIVATION_ERROR_REPORTING_FEATURE = new IgniteCoreFeature(14);
 }
