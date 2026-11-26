@@ -5236,7 +5236,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 }
 
                 for (GridDhtPartitionsFullMessage msg : msgs)
-                    cctx.exchange().processFullPartitionUpdate(node, msg);
+                    cctx.exchange().processOnExchangeWorker(node, msg);
             });
 
             return true;

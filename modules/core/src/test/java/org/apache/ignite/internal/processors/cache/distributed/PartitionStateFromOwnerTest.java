@@ -18,10 +18,14 @@
 package org.apache.ignite.internal.processors.cache.distributed;
 
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.events.CacheEvent;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.ListeningTestLogger;
@@ -34,6 +38,10 @@ import org.junit.Test;
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
 import static org.apache.ignite.cache.PartitionLossPolicy.IGNORE;
 import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
+import static org.apache.ignite.events.EventType.EVT_CACHE_REBALANCE_PART_DATA_LOST;
+import static org.apache.ignite.events.EventType.EVT_CACHE_STARTED;
+import static org.apache.ignite.testframework.GridTestUtils.runAsync;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
 import static org.apache.ignite.transactions.TransactionIsolation.REPEATABLE_READ;
 
@@ -55,19 +63,21 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     /** Partition loss policy of the cache. */
     private PartitionLossPolicy plc;
 
-    /** Matches when the server outside the node filter has deferred at least two full maps during an exchange. */
-    private final LogListener deferLsnr =
-        LogListener.matches("Delay process full message without exchange id").atLeast(2).build();
+    /** Index of the node outside the cache's node filter in the current test. */
+    private int noDataIdx = NO_DATA;
+
+    /** Log of the node outside the cache's node filter. */
+    private final ListeningTestLogger noDataLog = new ListeningTestLogger(log);
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
-        boolean data = !igniteInstanceName.equals(getTestIgniteInstanceName(NO_DATA));
+        boolean data = !igniteInstanceName.equals(getTestIgniteInstanceName(noDataIdx));
 
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName)
             .setUserAttributes(Collections.singletonMap(DATA_ATTR, data));
 
         if (!data)
-            return cfg.setGridLogger(new ListeningTestLogger(log, deferLsnr));
+            return cfg.setGridLogger(noDataLog);
 
         // A node with the cache in its configuration starts it on join, even outside the node filter.
         return cfg.setCacheConfiguration(new CacheConfiguration<Integer, Integer>(CACHE)
@@ -131,11 +141,11 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
             stopAllGrids();
         }
 
-        fail("The server outside the node filter deferred fewer than two maps in every run");
+        fail("The server outside the node filter didn't defer maps of both versions in any run");
     }
 
     /**
-     * @return Whether the server outside the node filter deferred at least two maps during the merged exchange.
+     * @return Whether the server outside the node filter deferred maps of both versions during the merged exchange.
      * @throws Exception If failed.
      */
     private boolean checkMergedExchange() throws Exception {
@@ -145,7 +155,12 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
 
         awaitPartitionMapExchange(true, true, null);
 
-        deferLsnr.reset();
+        long topVer = crd.cluster().topologyVersion();
+
+        noDataLog.clearListeners();
+
+        LogListener initDeferred = deferredMap(new AffinityTopologyVersion(topVer + 1));
+        LogListener resDeferred = deferredMap(new AffinityTopologyVersion(topVer + 2));
 
         Integer key = primaryKey(crd.cache(CACHE));
 
@@ -169,13 +184,78 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         assertTrue("The departures didn't merge into one exchange",
             exchFut.initialVersion().before(exchFut.topologyVersion()));
 
-        boolean deferred = deferLsnr.check();
+        boolean deferred = initDeferred.check() && resDeferred.check();
 
         noData.cache(CACHE);
 
         awaitPartitionMapsMatchLocalStates(CACHE);
 
         return deferred;
+    }
+
+    /**
+     * A server outside the node filter starts the cache while a server leaves. The coordinator resends the other owner's
+     * map while the start is still running.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLostPartitionOwnedWhileCacheStarts() throws Exception {
+        plc = IGNORE;
+
+        startGrids(3);
+        IgniteEx noData = startGrid(NO_DATA);
+
+        awaitPartitionMapExchange(true, true, null);
+
+        startCacheWhileServerLeaves(noData, 2);
+
+        awaitPartitionMapsMatchLocalStates(CACHE);
+    }
+
+    /**
+     * The coordinator, outside the node filter, starts the cache while a server leaves, and the new owner reports its
+     * LOST partitions while the start is still running. Under IGNORE the owner records no data loss event to slow it.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLostPartitionMarkedLostWhileCoordinatorStartsCache() throws Exception {
+        plc = READ_WRITE_SAFE;
+        noDataIdx = 0;
+
+        IgniteEx crd = startGrids(3);
+        startClientGrid(3);
+
+        awaitPartitionMapExchange(true, true, null);
+
+        // The owner records the data loss before it reports the new states.
+        AtomicBoolean slowed = new AtomicBoolean();
+
+        grid(1).events().enableLocal(EVT_CACHE_REBALANCE_PART_DATA_LOST);
+        grid(1).events().localListen(evt -> {
+            if (slowed.compareAndSet(false, true))
+                doSleep(1_000);
+
+            return true;
+        }, EVT_CACHE_REBALANCE_PART_DATA_LOST);
+
+        startCacheWhileServerLeaves(crd, 2);
+
+        awaitPartitionMapsMatchLocalStates(CACHE);
+    }
+
+    /**
+     * @param topVer Version of a full map.
+     * @return Listener that matches when the server outside the node filter defers a full map of this version.
+     */
+    private LogListener deferredMap(AffinityTopologyVersion topVer) {
+        LogListener lsnr = LogListener.matches(msg -> msg.contains("Delay process full message without exchange id")
+            && msg.contains("topVer=" + topVer + ']')).build();
+
+        noDataLog.registerListener(lsnr);
+
+        return lsnr;
     }
 
     /**
@@ -197,5 +277,35 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         stopGrid(srvs - 1);
 
         awaitPartitionMapsMatchLocalStates(CACHE);
+    }
+
+    /**
+     * Stops a server and starts the cache on a node outside the node filter once that node sees the departure, so the
+     * start runs right after the exchange. The start takes 3 s after the cache group appears.
+     *
+     * @param node Node outside the node filter.
+     * @param leaving Index of the server to stop.
+     * @throws Exception If failed.
+     */
+    private void startCacheWhileServerLeaves(IgniteEx node, int leaving) throws Exception {
+        node.events().enableLocal(EVT_CACHE_STARTED);
+        node.events().localListen(evt -> {
+            if (CACHE.equals(((CacheEvent)evt).cacheName()))
+                doSleep(3_000);
+
+            return true;
+        }, EVT_CACHE_STARTED);
+
+        long leftVer = node.cluster().topologyVersion() + 1;
+
+        IgniteInternalFuture<?> start = runAsync(() -> {
+            assertTrue(waitForCondition(() -> node.cluster().topologyVersion() >= leftVer, getTestTimeout()));
+
+            node.cache(CACHE);
+        });
+
+        stopGrid(leaving);
+
+        start.get(getTestTimeout());
     }
 }
