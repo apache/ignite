@@ -1821,7 +1821,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
     /**
      * @param node Sender cluster node.
      * @param msg Message.
-     * @param handOff Whether a message for a group the exchange worker is starting goes to the worker.
+     * @param handOff Whether a message for a group whose topology the exchange worker is changing goes to the worker.
      */
     private void processSinglePartitionUpdate(
         final ClusterNode node,
@@ -1839,7 +1839,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                 boolean updated = false;
 
-                boolean starting = false;
+                boolean changing = false;
 
                 for (Map.Entry<Integer, GridDhtPartitionMap> entry : msg.partitions().entrySet()) {
                     Integer grpId = entry.getKey();
@@ -1847,7 +1847,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                     CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 
                     if (grp != null && !grp.topology().initialized()) {
-                        starting = true;
+                        changing = true;
 
                         continue;
                     }
@@ -1859,10 +1859,12 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                         cctx.affinity().checkRebalanceState(top, grpId);
                     }
+                    else
+                        changing = true;
 
-                    // A local start of the cache registers the group before it copies the client topology.
-                    if (grp == null && cctx.cache().cacheGroup(grpId) != null)
-                        starting = true;
+                    // A local start or close of the cache may have copied the topology before this update.
+                    if (cctx.cache().cacheGroup(grpId) != grp)
+                        changing = true;
                 }
 
                 if (updated) {
@@ -1872,7 +1874,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                     scheduleResendPartitions();
                 }
 
-                if (starting && handOff)
+                if (changing && handOff)
                     processOnExchangeWorker(node, msg);
             }
             else {

@@ -19,6 +19,7 @@ package org.apache.ignite.internal.processors.cache.distributed;
 
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
@@ -194,8 +195,8 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A server outside the node filter starts the cache while a server leaves. The coordinator resends the other owner's
-     * map while the start is still running.
+     * Node 4, outside the node filter, starts the cache while node 2 leaves. The coordinator resends the map of node 1,
+     * a new owner, while the start is still running.
      *
      * @throws Exception If failed.
      */
@@ -214,8 +215,9 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     }
 
     /**
-     * The coordinator, outside the node filter, starts the cache while a server leaves, and the new owner reports its
-     * LOST partitions while the start is still running. Under IGNORE the owner records no data loss event to slow it.
+     * Node 0, the coordinator outside the node filter, starts the cache while node 2 leaves, and node 1, the new owner,
+     * reports its LOST partitions while the start is still running. Under IGNORE node 1 records no data loss event to
+     * slow it.
      *
      * @throws Exception If failed.
      */
@@ -229,7 +231,7 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
 
         awaitPartitionMapExchange(true, true, null);
 
-        // The owner records the data loss before it reports the new states.
+        // Node 1 records the data loss before it reports the new states.
         AtomicBoolean slowed = new AtomicBoolean();
 
         grid(1).events().enableLocal(EVT_CACHE_REBALANCE_PART_DATA_LOST);
@@ -275,6 +277,39 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         awaitPartitionMapExchange(true, true, null);
 
         stopGrid(srvs - 1);
+
+        awaitPartitionMapsMatchLocalStates(CACHE);
+    }
+
+    /**
+     * Node 0, the coordinator outside the node filter, closes the cache right after node 2 leaves, before it resends the
+     * state that node 1, the new owner, reports.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLostPartitionOwnedWhileCoordinatorClosesCache() throws Exception {
+        plc = IGNORE;
+        noDataIdx = 0;
+
+        IgniteEx crd = startGrids(3);
+        startClientGrid(3);
+
+        IgniteCache<Integer, Integer> cache = crd.cache(CACHE);
+
+        awaitPartitionMapExchange(true, true, null);
+
+        long leftVer = crd.cluster().topologyVersion() + 1;
+
+        IgniteInternalFuture<?> close = runAsync(() -> {
+            assertTrue(waitForCondition(() -> crd.cluster().topologyVersion() >= leftVer, getTestTimeout()));
+
+            cache.close();
+        });
+
+        stopGrid(2);
+
+        close.get(getTestTimeout());
 
         awaitPartitionMapsMatchLocalStates(CACHE);
     }

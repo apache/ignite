@@ -633,13 +633,24 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
     /**
      * @param msg Change request.
      * @param topVer Current topology version.
+     * @param discoCache Discovery data cache.
      * @return Closed caches IDs.
      */
     private Set<Integer> processCacheCloseRequests(
         ClientCacheChangeDummyDiscoveryMessage msg,
-        AffinityTopologyVersion topVer
+        AffinityTopologyVersion topVer,
+        DiscoCache discoCache
     ) {
         Set<String> cachesToClose = msg.cachesToClose();
+
+        Map<Integer, GridDhtPartitionTopology> tops = new HashMap<>();
+
+        for (String cacheName : cachesToClose) {
+            GridCacheContext<?, ?> cacheCtx = cctx.cacheContext(CU.cacheId(cacheName));
+
+            if (cacheCtx != null)
+                tops.put(cacheCtx.groupId(), cacheCtx.topology());
+        }
 
         Set<Integer> closed = cctx.cache().closeCaches(cachesToClose, true);
 
@@ -664,6 +675,16 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                 }
                 catch (IgniteCheckedException e) {
                     U.error(log, "Failed to initialize cache: " + e, e);
+                }
+
+                // The node keeps the group's partition map, as before it started the cache.
+                GridDhtPartitionTopology top = tops.get(grpId);
+
+                GridDhtPartitionFullMap partMap = top == null ? null : top.partitionMap(true);
+
+                if (partMap != null) {
+                    cctx.exchange().clientTopology(grpId, discoCache).update(null, partMap, top.fullUpdateCounters(),
+                        Collections.emptySet(), null, null, null, top.lostPartitions());
                 }
             }
         }
@@ -698,7 +719,7 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
         // Check and close caches via dummy message.
         if (msg.cachesToClose() != null)
-            closedCaches = processCacheCloseRequests(msg, topVer);
+            closedCaches = processCacheCloseRequests(msg, topVer, discoCache);
 
         // Shedule change message.
         if (startedCaches != null || closedCaches != null)
