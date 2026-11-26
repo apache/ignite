@@ -391,6 +391,61 @@ public class DataStorageConfiguration implements Serializable {
     }
 
     /**
+     * Creates a shallow copy of a data storage configuration.
+     *
+     * @param cfg Configuration to copy.
+     */
+    public DataStorageConfiguration(DataStorageConfiguration cfg) {
+        pageSize = cfg.pageSize;
+        concLvl = cfg.concLvl;
+        sysDataRegConf = cfg.sysDataRegConf;
+        dfltDataRegConf = cfg.dfltDataRegConf;
+        dataRegions = cfg.dataRegions;
+        storagePath = cfg.storagePath;
+        extraStoragePaths = cfg.extraStoragePaths;
+        extraSnapshotPaths = cfg.extraSnapshotPaths;
+        checkpointFreq = cfg.checkpointFreq;
+        lockWaitTime = cfg.lockWaitTime;
+        checkpointThreads = cfg.checkpointThreads;
+        checkpointWriteOrder = cfg.checkpointWriteOrder;
+        walHistSize = cfg.walHistSize;
+        maxWalArchiveSize = cfg.maxWalArchiveSize;
+        walSegments = cfg.walSegments;
+        walSegmentSize = cfg.walSegmentSize;
+        walPath = cfg.walPath;
+        walArchivePath = cfg.walArchivePath;
+        cdcWalPath = cfg.cdcWalPath;
+        cdcWalDirMaxSize = cfg.cdcWalDirMaxSize;
+        metricsEnabled = cfg.metricsEnabled;
+        walMode = cfg.walMode;
+        walTlbSize = cfg.walTlbSize;
+        walBuffSize = cfg.walBuffSize;
+        walFlushFreq = cfg.walFlushFreq;
+        walFsyncDelay = cfg.walFsyncDelay;
+        walRecordIterBuffSize = cfg.walRecordIterBuffSize;
+        alwaysWriteFullPages = cfg.alwaysWriteFullPages;
+        fileIOFactory = cfg.fileIOFactory;
+        metricsSubIntervalCnt = cfg.metricsSubIntervalCnt;
+        metricsRateTimeInterval = cfg.metricsRateTimeInterval;
+        walAutoArchiveAfterInactivity = cfg.walAutoArchiveAfterInactivity;
+        walForceArchiveTimeout = cfg.walForceArchiveTimeout;
+        writeThrottlingEnabled = cfg.writeThrottlingEnabled;
+        walCompactionEnabled = cfg.walCompactionEnabled;
+        walCompactionLevel = cfg.walCompactionLevel;
+        checkpointReadLockTimeout = cfg.checkpointReadLockTimeout;
+        walPageCompression = cfg.walPageCompression;
+        walPageCompressionLevel = cfg.walPageCompressionLevel;
+        dfltWarmUpCfg = cfg.dfltWarmUpCfg;
+        encCfg = cfg.encCfg;
+        defragmentationThreadPoolSize = cfg.defragmentationThreadPoolSize;
+        minWalArchiveSize = cfg.minWalArchiveSize;
+        memoryAllocator = cfg.memoryAllocator;
+        writeRecoveryDataOnCheckpoint = cfg.writeRecoveryDataOnCheckpoint;
+        cpRecoveryDataCompression = cfg.cpRecoveryDataCompression;
+        cpRecoveryDataCompressionLevel = cfg.cpRecoveryDataCompressionLevel;
+    }
+
+    /**
      * Initial size of a data region reserved for system cache.
      *
      * @return Size in bytes.

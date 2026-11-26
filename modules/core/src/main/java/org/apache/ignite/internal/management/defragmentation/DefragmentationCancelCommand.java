@@ -18,6 +18,7 @@
 package org.apache.ignite.internal.management.defragmentation;
 
 import java.util.function.Consumer;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.management.api.ComputeCommand;
 import org.apache.ignite.internal.management.defragmentation.DefragmentationCommand.DefragmentationCancelCommandArg;
 import org.apache.ignite.internal.management.defragmentation.DefragmentationCommand.DefragmentationStatusCommandArg;
@@ -27,7 +28,7 @@ public class DefragmentationCancelCommand
     implements ComputeCommand<DefragmentationStatusCommandArg, DefragmentationTaskResult> {
     /** {@inheritDoc} */
     @Override public String description() {
-        return "Cancel scheduled or active PDS defragmentation on underlying node";
+        return "Cancel running or scheduled defragmentation";
     }
 
     /** {@inheritDoc} */
@@ -46,6 +47,9 @@ public class DefragmentationCancelCommand
         DefragmentationTaskResult res,
         Consumer<String> printer
     ) {
+        if (!res.isSuccess())
+            throw new IgniteException("Failed to cancel defragmentation on one or more nodes.\n" + res.getMessage());
+
         printer.accept(res.getMessage());
     }
 }

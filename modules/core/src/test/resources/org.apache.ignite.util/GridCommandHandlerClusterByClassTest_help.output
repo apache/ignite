@@ -400,10 +400,13 @@ If the file name isn't specified the output file name is: '<typeId>.bin':
   Schedule PDS defragmentation:
     control.(sh|bat) --defragmentation schedule --nodes consistentId0,consistentId1 [--caches cache1,cache2,cache3]
 
-  Prints status of running defragmentation operation:
+  Start defragmentation in an inactive cluster:
+    control.(sh|bat) --defragmentation start [--caches cache1,cache2,cache3]
+
+  Show defragmentation status:
     control.(sh|bat) --defragmentation status
 
-  Cancel scheduled or active PDS defragmentation on underlying node:
+  Cancel running or scheduled defragmentation:
     control.(sh|bat) --defragmentation cancel
 
   Start collecting performance statistics in the cluster:

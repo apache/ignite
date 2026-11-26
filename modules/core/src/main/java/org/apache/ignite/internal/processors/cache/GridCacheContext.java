@@ -416,7 +416,8 @@ public class GridCacheContext<K, V> implements Externalizable {
 
         statisticsEnabled(statisticsEnabled);
 
-        assert kernalContext().recoveryMode() == recoveryMode;
+        assert kernalContext().recoveryMode() == recoveryMode ||
+            (recoveryMode && kernalContext().defragmentation().inProgress());
 
         if (!recoveryMode) {
             locMacs = localNode().attribute(ATTR_MACS);

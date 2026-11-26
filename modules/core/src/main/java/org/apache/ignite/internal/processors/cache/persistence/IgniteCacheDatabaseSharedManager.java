@@ -1018,13 +1018,14 @@ public class IgniteCacheDatabaseSharedManager extends GridCacheSharedManagerAdap
      *
      * @param reason Reason for checkpoint wakeup if it would be required.
      * @param lsnr Listeners which should be called in checkpoint thread after current checkpoint finished.
+     * @return Whether a checkpoint completed successfully.
      * @throws IgniteCheckedException If failed.
      */
-    public <R> void waitForCheckpoint(
+    public <R> boolean waitForCheckpoint(
         String reason,
         IgniteInClosure<? super IgniteInternalFuture<R>> lsnr
     ) throws IgniteCheckedException {
-        // No-op
+        return false;
     }
 
     /**
@@ -1317,6 +1318,13 @@ public class IgniteCacheDatabaseSharedManager extends GridCacheSharedManagerAdap
      */
     public boolean supportsMemoryReuse(DataRegionConfiguration plcCfg) {
         return reuseMemory && plcCfg.getSwapPath() == null;
+    }
+
+    /** Release retained memory before changing region sizes. */
+    protected void releaseReusableMemory() {
+        memProviderMap.values().forEach(provider -> provider.shutdown(true));
+
+        memProviderMap.clear();
     }
 
     /**

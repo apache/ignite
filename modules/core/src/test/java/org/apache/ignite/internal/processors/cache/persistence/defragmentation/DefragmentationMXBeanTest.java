@@ -201,6 +201,11 @@ public class DefragmentationMXBeanTest extends GridCommonAbstractTest {
 
         fut.get();
 
+        IgniteDefragmentation.DefragmentationStatus status = grid(0).context().defragmentation().status();
+
+        assertTrue(status.isCancelled());
+        assertTrue(status.toString().startsWith("Defragmentation was cancelled."));
+
         assertTrue(mxBean.cancel());
     }
 

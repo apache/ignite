@@ -20,11 +20,14 @@ package org.apache.ignite.internal.processors.cache.persistence.defragmentation;
 import java.util.Arrays;
 import java.util.Collection;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.pagemem.store.PageStore;
 import org.apache.ignite.internal.pagemem.store.PageStoreCollection;
+import org.apache.ignite.internal.processors.cache.persistence.StorageException;
 import org.apache.ignite.internal.util.collection.IntMap;
 import org.apache.ignite.internal.util.collection.IntRWHashMap;
 import org.apache.ignite.internal.util.typedef.internal.S;
+import org.apache.ignite.internal.util.typedef.internal.U;
 
 /** */
 class PageStoreMap implements PageStoreCollection {
@@ -48,20 +51,66 @@ class PageStoreMap implements PageStoreCollection {
         pageStoresMap.put(partId, pageStore);
     }
 
-    /** */
+    /** Remove from map and stop page store. */
     public void removePageStore(
         int grpId,
         int partId
     ) {
         IntMap<PageStore> pageStoresMap = grpPageStoresMap.get(grpId);
 
-        if (pageStoresMap != null)
+        PageStore store = pageStoresMap == null ? null : pageStoresMap.get(partId);
+
+        if (store == null)
+            return;
+
+        try {
+            store.stop(false);
+
             pageStoresMap.remove(partId);
+        }
+        catch (StorageException e) {
+            // After a failed force(), FilePageStore.close() skips force() and closes the file.
+            U.closeWithSuppressingException(store, e);
+
+            throw new IgniteException(e);
+        }
     }
 
-    /** */
+    /** Remove from map and stop all registered page stores for given group. */
     public void clear(int grpId) {
-        grpPageStoresMap.remove(grpId);
+        clearGroups(grpId);
+    }
+
+    /** Remove from map and stop all registered page stores. */
+    public void clear() {
+        clearGroups(grpPageStoresMap.keys());
+    }
+
+    /** Try to close all stores even if one fails. */
+    private void clearGroups(int... grpIds) {
+        RuntimeException err = null;
+
+        for (int grpId : grpIds) {
+            IntMap<PageStore> pageStoresMap = grpPageStoresMap.get(grpId);
+
+            if (pageStoresMap == null)
+                continue;
+
+            for (int partId : pageStoresMap.keys()) {
+                try {
+                    removePageStore(grpId, partId);
+                }
+                catch (RuntimeException e) {
+                    err = U.addSuppressed(err, e);
+                }
+            }
+
+            if (pageStoresMap.isEmpty())
+                grpPageStoresMap.remove(grpId);
+        }
+
+        if (err != null)
+            throw err;
     }
 
     /** {@inheritDoc} */

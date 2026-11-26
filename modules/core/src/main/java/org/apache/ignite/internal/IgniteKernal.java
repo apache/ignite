@@ -123,6 +123,7 @@ import org.apache.ignite.internal.processors.cache.GridCacheProcessor;
 import org.apache.ignite.internal.processors.cache.IgniteCacheProxy;
 import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.processors.cache.binary.CacheObjectBinaryProcessorImpl;
+import org.apache.ignite.internal.processors.cache.persistence.defragmentation.IgniteDefragmentationImpl;
 import org.apache.ignite.internal.processors.cache.persistence.filename.PdsConsistentIdProcessor;
 import org.apache.ignite.internal.processors.cacheobject.IgniteCacheObjectProcessor;
 import org.apache.ignite.internal.processors.closure.GridClosureProcessor;
@@ -1064,6 +1065,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
                 startProcessor(createComponent(IGridClusterStateProcessor.class, ctx));
                 startProcessor(new PerformanceStatisticsProcessor(ctx));
                 startProcessor(new GridCacheProcessor(ctx));
+                startProcessor(new IgniteDefragmentationImpl(ctx));
 
                 if (cfg.isAuthenticationEnabled()) {
                     IgniteSecurityProcessor sec = (IgniteSecurityProcessor)ctx.security();
