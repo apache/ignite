@@ -1789,8 +1789,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
     }
 
     /**
-     * Hands a partition map sent outside an exchange to the exchange worker. The worker also runs exchanges and starts
-     * caches without an exchange, so the map is applied before or after such a change of the groups' topologies.
+     * Hands a partition map sent outside an exchange to the exchange worker. The worker also runs exchanges, and starts
+     * and closes caches without an exchange, so the map is applied before or after such a change of the groups'
+     * topologies.
      *
      * @param node Sender.
      * @param msg Full or single partition map without an exchange id.
@@ -1859,11 +1860,10 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                         cctx.affinity().checkRebalanceState(top, grpId);
                     }
-                    else
-                        changing = true;
 
-                    // A local start or close of the cache may have copied the topology before this update.
-                    if (cctx.cache().cacheGroup(grpId) != grp)
+                    // A local start or close of the cache replaces the group's topology: none may be found yet, or
+                    // the old one may be copied before this update.
+                    if (top == null || cctx.cache().cacheGroup(grpId) != grp)
                         changing = true;
                 }
 

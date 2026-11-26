@@ -643,15 +643,6 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
     ) {
         Set<String> cachesToClose = msg.cachesToClose();
 
-        Map<Integer, GridDhtPartitionTopology> tops = new HashMap<>();
-
-        for (String cacheName : cachesToClose) {
-            GridCacheContext<?, ?> cacheCtx = cctx.cacheContext(CU.cacheId(cacheName));
-
-            if (cacheCtx != null)
-                tops.put(cacheCtx.groupId(), cacheCtx.topology());
-        }
-
         Set<Integer> closed = cctx.cache().closeCaches(cachesToClose, true);
 
         for (CacheGroupHolder hld : grpHolders.values()) {
@@ -662,6 +653,8 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                 CacheGroupHolder grpHolder = grpHolders.remove(grpId);
 
                 assert grpHolder != null && !grpHolder.nonAffNode() : grpHolder;
+
+                GridDhtPartitionTopology top = grpHolder.topology(discoCache);
 
                 try {
                     grpHolder = CacheGroupNoAffOrFilteredHolder.create(
@@ -677,14 +670,15 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                     U.error(log, "Failed to initialize cache: " + e, e);
                 }
 
-                // The node keeps the group's partition map, as before it started the cache.
-                GridDhtPartitionTopology top = tops.get(grpId);
-
-                GridDhtPartitionFullMap partMap = top == null ? null : top.partitionMap(true);
+                // The node keeps the stopped group's partition map, as before it started the cache.
+                GridDhtPartitionFullMap partMap = top.partitionMap(true);
 
                 if (partMap != null) {
-                    cctx.exchange().clientTopology(grpId, discoCache).update(null, partMap, top.fullUpdateCounters(),
-                        Collections.emptySet(), null, null, null, top.lostPartitions());
+                    cctx.exchange().clientTopology(grpId, discoCache).update(top.readyTopologyVersion(), partMap,
+                        top.fullUpdateCounters(), Collections.emptySet(), null, null, null, top.lostPartitions());
+
+                    // A resend built while the group had no topology left the group out.
+                    cctx.exchange().scheduleResendPartitions();
                 }
             }
         }

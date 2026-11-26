@@ -18,6 +18,8 @@
 package org.apache.ignite.internal.processors.cache.distributed;
 
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.PartitionLossPolicy;
@@ -248,6 +250,68 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     }
 
     /**
+     * Node 0, the coordinator outside the node filter, gets the report of node 1, the new owner, after node 2 leaves, and
+     * closes the cache before it resends the report to the other nodes.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLostPartitionOwnedWhileCoordinatorClosesCache() throws Exception {
+        plc = IGNORE;
+        noDataIdx = 0;
+
+        IgniteEx crd = startGrids(3);
+        startClientGrid(3);
+
+        IgniteCache<Integer, Integer> cache = crd.cache(CACHE);
+
+        awaitPartitionMapExchange(true, true, null);
+
+        stopGrid(2);
+
+        // The coordinator resends a report 1.5 s after it applies it.
+        assertTrue(waitForCondition(() -> partitionMapMismatches(crd, CACHE).isEmpty(), getTestTimeout()));
+
+        cache.close();
+
+        awaitPartitionMapsMatchLocalStates(CACHE);
+    }
+
+    /**
+     * Node 4, outside the node filter, closes the cache after node 2 leaves and opens it again before the next exchange.
+     * It must see the states and the lost partitions it saw before.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLostPartitionKeptWhenCacheReopens() throws Exception {
+        plc = READ_WRITE_SAFE;
+
+        startGrids(3);
+        IgniteEx noData = startGrid(NO_DATA);
+
+        IgniteCache<Integer, Integer> cache = noData.cache(CACHE);
+
+        awaitPartitionMapExchange(true, true, null);
+
+        stopGrid(2);
+
+        awaitPartitionMapsMatchLocalStates(CACHE);
+
+        Set<Integer> lost = new HashSet<>(grid(1).cache(CACHE).lostPartitions());
+
+        assertFalse(lost.isEmpty());
+
+        cache.close();
+
+        cache = noData.cache(CACHE);
+
+        awaitPartitionMapsMatchLocalStates(CACHE);
+
+        assertEquals(lost, new HashSet<>(cache.lostPartitions()));
+    }
+
+    /**
      * @param topVer Version of a full map.
      * @return Listener that matches when the server outside the node filter defers a full map of this version.
      */
@@ -277,39 +341,6 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         awaitPartitionMapExchange(true, true, null);
 
         stopGrid(srvs - 1);
-
-        awaitPartitionMapsMatchLocalStates(CACHE);
-    }
-
-    /**
-     * Node 0, the coordinator outside the node filter, closes the cache right after node 2 leaves, before it resends the
-     * state that node 1, the new owner, reports.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testLostPartitionOwnedWhileCoordinatorClosesCache() throws Exception {
-        plc = IGNORE;
-        noDataIdx = 0;
-
-        IgniteEx crd = startGrids(3);
-        startClientGrid(3);
-
-        IgniteCache<Integer, Integer> cache = crd.cache(CACHE);
-
-        awaitPartitionMapExchange(true, true, null);
-
-        long leftVer = crd.cluster().topologyVersion() + 1;
-
-        IgniteInternalFuture<?> close = runAsync(() -> {
-            assertTrue(waitForCondition(() -> crd.cluster().topologyVersion() >= leftVer, getTestTimeout()));
-
-            cache.close();
-        });
-
-        stopGrid(2);
-
-        close.get(getTestTimeout());
 
         awaitPartitionMapsMatchLocalStates(CACHE);
     }
