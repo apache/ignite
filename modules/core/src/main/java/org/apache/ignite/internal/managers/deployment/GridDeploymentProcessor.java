@@ -221,6 +221,15 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
 
     /**
      * @param cls Class to deploy.
+     * @throws IgniteCheckedException If deployment failed.
+     * @return Grid deployment.
+     */
+    @Nullable public GridDeployment deploy(Class<?> cls) throws IgniteCheckedException {
+        return deploy(cls, U.detectClassLoader(cls));
+    }
+
+    /**
+     * @param cls Class to deploy.
      * @param clsLdr Class loader.
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
