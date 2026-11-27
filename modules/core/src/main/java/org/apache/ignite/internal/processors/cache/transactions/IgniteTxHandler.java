@@ -519,8 +519,8 @@ public class IgniteTxHandler {
                             req.version(),
                             req.version(),
                             null,
-                            null,
-                            top.lastTopologyChangeVersion(),
+                            topFut.error() == null ? null : CU.topologyUnavailableError(topFut, req.topologyVersion()),
+                            topFut.error() == null ? top.lastTopologyChangeVersion() : null,
                             req.onePhaseCommit(),
                             req.deployInfo() != null);
 
