@@ -144,10 +144,11 @@ public class QueryStartRequest extends AbstractMessage implements DeferredUnmars
     }
 
     /**
+     * @param received Whether the request was received over the network.
      * @return Fragment description.
      */
-    public FragmentDescription fragmentDescription() {
-        return fragmentDesc.received();
+    public FragmentDescription fragmentDescription(boolean received) {
+        return received ? fragmentDesc.received() : fragmentDesc;
     }
 
     /**

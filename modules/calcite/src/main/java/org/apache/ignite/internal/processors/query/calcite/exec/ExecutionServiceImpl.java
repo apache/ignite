@@ -1401,7 +1401,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 locNodeId,
                 nodeId,
                 msg.topologyVersion(),
-                msg.fragmentDescription(),
+                msg.fragmentDescription(!nodeId.equals(locNodeId)),
                 handler,
                 qry.createMemoryTracker(memoryTracker, cfg.getQueryMemoryQuota()),
                 createIoTracker(nodeId, msg.originatingQueryId()),
