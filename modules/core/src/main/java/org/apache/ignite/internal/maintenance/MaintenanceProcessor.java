@@ -19,9 +19,12 @@ package org.apache.ignite.internal.maintenance;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -202,6 +205,8 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
 
             activeTasks.clear();
 
+            tasksStates.clear();
+
             fileStorage.clear();
         }
     }
@@ -286,7 +291,7 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
         if (isMaintenanceMode()) {
             deleted = activeTasks.remove(maintenanceTaskName) != null;
 
-            if (deleted)
+            if (deleted && tasksStates.containsKey(maintenanceTaskName))
                 tasksStates.get(maintenanceTaskName).unregistered();
         }
         else
@@ -363,27 +368,18 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
 
     /** @return List of the current states of {@link MaintenanceTask maintenance tasks} pending logging. */
     public List<MaintenanceTaskState> tasksStates() {
-        return new ArrayList<>(tasksStates.values());
+        return tasksStates.values().stream()
+            .sorted(Comparator.comparing(s -> s.task().name())).collect(Collectors.toList());
     }
 
     /** */
-    private <T> MaintenanceAction<T> trackedAction(
-            String taskName,
-            MaintenanceAction<T> action
-    ) {
+    private <T> MaintenanceAction<T> trackedAction(String taskName, MaintenanceAction<T> action) {
         if (!tasksStates.containsKey(taskName))
             return action;
 
         MaintenanceTaskState state = tasksStates.get(taskName);
 
-        MaintenanceTaskState.ActionLifecycle lifecycle = state.getActionLifecycle(action.name());
-
-        if (action instanceof AsyncActionStateCallback) {
-            ((AsyncActionStateCallback)action).setStateCallbacks(
-                () -> lifecycle.state(State.COMPLETED),
-                () -> lifecycle.state(State.CANCELLED),
-                error -> lifecycle.state(State.FAILED));
-        }
+        MaintenanceTaskState.ActionLifecycle lifecycle = new MaintenanceTaskState.ActionLifecycle(action.name());
 
         return new MaintenanceAction<>() {
             @Override public String name() {
@@ -395,30 +391,39 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
             }
 
             @Override public T execute() {
-                state.addActionLifecycle(lifecycle);
-
-                lifecycle.state(State.ACTIVE);
-
                 try {
+                    state.addActionLifecycle(lifecycle);
+
+                    lifecycle.state(State.ACTIVE);
+
                     T res = action.execute();
 
-                    if (!(action instanceof AsyncActionStateCallback)) {
-                        if (res != null && res.getClass() == Boolean.class) {
-                            lifecycle.state((Boolean)res ? State.COMPLETED : State.FAILED);
-                        }
-                        else {
+                    if (res instanceof CompletableFuture<?>) {
+                        ((CompletionStage<?>)res).whenComplete((result, error) -> {
+                            if (error != null)
+                                lifecycle.state(State.FAILED);
+                            else if (Boolean.FALSE.equals(result))
+                                lifecycle.state(State.CANCELLED);
+                            else
+                                lifecycle.state(State.COMPLETED);
+                        });
+                    }
+                    else {
+                        if (res instanceof Boolean)
+                            lifecycle.state((Boolean)res
+                                ? State.COMPLETED : action.name().toLowerCase().contains("stop")
+                                    ? State.SKIPPED : State.FAILED);
+                        else
                             lifecycle.state(State.COMPLETED);
-                        }
                     }
 
                     return res;
                 }
-                catch (Exception e) {
+                catch (Throwable e) {
                     lifecycle.state(State.FAILED);
 
                     throw e;
                 }
-            }
-        };
+            } };
     }
 }

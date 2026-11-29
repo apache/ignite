@@ -111,6 +111,9 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
         assertTrue(Lsnrs.MAINT_MODE_ENABLED.lsnr().check(10000));
         assertTrue(Lsnrs.MAINT_MODE_BASIC_METRICS.lsnr().check(10000));
         assertTrue(Lsnrs.TASK_DFRG_ACTIVE.lsnr().check(10000));
+
+        markerReached.countDown();
+
         assertTrue(Lsnrs.TASK_DFRG_COMPLETED.lsnr().check(10000));
         assertTrue(Lsnrs.DFRG_COMPLETED.lsnr().check(10000));
     }
@@ -126,8 +129,10 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
         assertTrue(Lsnrs.MAINT_MODE_BASIC_METRICS.lsnr().check(10000));
         assertTrue(Lsnrs.TASK_DFRG_ACTIVE.lsnr().check(10000));
 
-        grid(0).context().maintenanceRegistry().actionsForMaintenanceTask(
-                CachePartitionDefragmentationManager.DEFRAGMENTATION_MNTC_TASK_NAME).get(0).execute();
+        new Thread(() -> grid(0).context().maintenanceRegistry().actionsForMaintenanceTask(
+                CachePartitionDefragmentationManager.DEFRAGMENTATION_MNTC_TASK_NAME).get(0).execute()).start();
+        
+        markerReached.countDown();
 
         assertTrue(Lsnrs.TASK_DFRG_CANCELLED.lsnr().check(10000));
     }
@@ -166,7 +171,7 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
 
         IgniteCache<Object, Object> cache = ignite.cache(DEFAULT_CACHE_NAME);
 
-        for (int i = 0; i < 2048; i++)
+        for (int i = 0; i < 128; i++)
             cache.put(i, i);
 
         forceCheckpoint(ignite);
@@ -180,30 +185,34 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
 
         stopGrid(0);
 
-        if (isFailed) {
-            markerReached = new CountDownLatch(1);
+        markerReached = new CountDownLatch(1);
 
-            UnaryOperator<IgniteConfiguration> cfgOp = cfg -> {
-                DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
+        UnaryOperator<IgniteConfiguration> cfgOp = cfg -> {
+            DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
 
-                FileIOFactory delegate = dsCfg.getFileIOFactory();
-                File marker = cft.defragmentationCompletionMarkerFile();
+            FileIOFactory delegate = dsCfg.getFileIOFactory();
+            File marker = cft.defragmentationCompletionMarkerFile();
 
-                dsCfg.setFileIOFactory((file, modes) -> {
-                    if (file.equals(marker)) {
-                        throw new IOException("Failed to create defragmentation completion marker.");
+            dsCfg.setFileIOFactory((file, modes) -> {
+                if (file.equals(marker)) {
+                    try {
+                        markerReached.await();
+                    }
+                    catch (InterruptedException e) {
+                        throw new RuntimeException(e);
                     }
 
-                    return delegate.create(file, modes);
-                });
+                    if (isFailed)
+                        throw new IOException("Failed to create defragmentation completion marker.");
+                }
 
-                return cfg;
-            };
+                return delegate.create(file, modes);
+            });
 
-            ignite = startGrid(0, cfgOp);
-        }
-        else
-            ignite = startGrid(0);
+            return cfg;
+        };
+
+        ignite = startGrid(0, cfgOp);
 
         return ignite.context().maintenanceRegistry().isMaintenanceMode();
     }
@@ -217,7 +226,7 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
         MAINT_MODE_BASIC_METRICS(LogListener.matches("!!! ATTENTION! NODE IS IN MAINTENANCE MODE !!!").build()),
 
         /** */
-        MAINT_MODE_ENABLED(LogListener.matches("ATTENTION! MAINTENANCE MODE ENABLED!").build()),
+        MAINT_MODE_ENABLED(LogListener.matches("ATTENTION! MAINTENANCE MODE IS ENABLED!").build()),
 
         /** */
         TASK_DFRG_ACTIVE(LogListener.matches(

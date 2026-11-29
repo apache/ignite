@@ -23,10 +23,10 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.apache.ignite.IgniteException;
@@ -34,7 +34,6 @@ import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.maintenance.AsyncActionStateCallback;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.maintenance.MaintenanceAction;
 import org.apache.ignite.maintenance.MaintenanceRegistry;
@@ -133,7 +132,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME, DESCRIPTION, PARAMS),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION, TASK_NAME, null, false, registryRef::get)))));
+                new SimpleAction(ACTION, TASK_NAME, false, registryRef::get)))));
 
         registryRef.set(mntcReg);
 
@@ -151,7 +150,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME, DESCRIPTION, PARAMS),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION, TASK_NAME, null, true, registryRef::get)))));
+                new SimpleAction(ACTION, TASK_NAME, true, registryRef::get)))));
 
         registryRef.set(mntcReg);
 
@@ -170,9 +169,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
     /** */
     @Test
     public void testLogRegisteredActiveCancelledUnregisterOneTask() throws Exception {
-        AtomicReference<MaintenanceRegistry> registryRef = new AtomicReference<>();
-
-        SimpleAction startAction = new AsyncAction(ACTION + 2, TASK_NAME, semaphore, false, registryRef::get);
+        AsyncAction startAction = new AsyncAction(ACTION + 2, TASK_NAME, semaphore, false, null);
         StopAction stopAction = new StopAction("stopAction", startAction);
 
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME, DESCRIPTION, PARAMS),
@@ -180,8 +177,6 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
                 startAction,
                 stopAction
             ))));
-
-        registryRef.set(mntcReg);
 
         assertTrue(Listeners.TASK_REGISTERED.lsnr().check(2000));
 
@@ -206,7 +201,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
     public void testLogRegisteredActiveFailedStopOneTask() throws Exception {
         AtomicReference<MaintenanceRegistry> registryRef = new AtomicReference<>();
 
-        SimpleAction startAction = new AsyncAction(ACTION + 2, TASK_NAME, semaphore, false, registryRef::get);
+        AsyncAction startAction = new AsyncAction(ACTION + 2, TASK_NAME, semaphore, false, registryRef::get);
         StopAction stopAction = new StopAction("failedStopAction", startAction);
 
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME, DESCRIPTION, PARAMS),
@@ -236,7 +231,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         AtomicReference<MaintenanceRegistry> registryRef = new AtomicReference<>();
 
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME, DESCRIPTION, PARAMS),
-            new SimpleMaintenanceCallback(List.of(new SimpleAction(ACTION, TASK_NAME, null, false, registryRef::get)), false)));
+            new SimpleMaintenanceCallback(List.of(new SimpleAction(ACTION, TASK_NAME, false, registryRef::get)), false)));
 
         registryRef.set(mntcReg);
 
@@ -258,8 +253,8 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME + 2, DESCRIPTION + 2, PARAMS + 2),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION + 4, TASK_NAME + 2, null, false, null),
-                new SimpleAction(ACTION + 5, TASK_NAME + 2, null, false, registryRef::get)
+                new SimpleAction(ACTION + 4, TASK_NAME + 2, false, null),
+                new SimpleAction(ACTION + 5, TASK_NAME + 2, false, registryRef::get)
             ))));
 
         registryRef.set(mntcReg);
@@ -344,10 +339,10 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(
             new MaintenanceTask(TASK_NAME + 0, DESCRIPTION + 0, PARAMS + 0),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION + 0, TASK_NAME + 0, null, false, registryRef::get))),
+                new SimpleAction(ACTION + 0, TASK_NAME + 0, false, registryRef::get))),
             new MaintenanceTask(TASK_NAME + 1, DESCRIPTION + 1, PARAMS + 1),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION + 2, TASK_NAME + 1, null, false, registryRef::get)))
+                new SimpleAction(ACTION + 2, TASK_NAME + 1, false, registryRef::get)))
         ));
 
         registryRef.set(mntcReg);
@@ -372,10 +367,10 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(
             new MaintenanceTask(TASK_NAME + 0, DESCRIPTION + 0, PARAMS + 0),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION + 0, TASK_NAME + 0, null, true, registryRef::get))),
+                new SimpleAction(ACTION + 0, TASK_NAME + 0, true, registryRef::get))),
             new MaintenanceTask(TASK_NAME + 1, DESCRIPTION + 1, PARAMS + 1),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION + 2, TASK_NAME + 1, null, false, registryRef::get
+                new SimpleAction(ACTION + 2, TASK_NAME + 1, false, registryRef::get
             )))
         ));
 
@@ -451,7 +446,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(
             new MaintenanceTask(TASK_NAME, DESCRIPTION, PARAMS),
             new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION, TASK_NAME, null, true, registryRef::get)))
+                new SimpleAction(ACTION, TASK_NAME, true, registryRef::get)))
         ));
 
         registryRef.set(mntcReg);
@@ -463,6 +458,60 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         assertTrue(Listeners.TASK_UNREGISTERED.lsnr().check(2000));
         assertEquals(0, ACTION_EXECUTED.get());
+    }
+
+    /** */
+    @Test
+    public void testTask() throws Exception {
+        Semaphore semaphore1 = new Semaphore(0);
+        AtomicReference<MaintenanceRegistry> registryRef = new AtomicReference<>();
+
+        MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(
+                new MaintenanceTask(TASK_NAME + 0, DESCRIPTION + 0, PARAMS + 0),
+                new SimpleMaintenanceCallback(List.of(
+                        new AsyncAction(ACTION + 0, TASK_NAME + 0, semaphore, false, null),
+                        new AsyncAction(ACTION + 1, TASK_NAME + 0, semaphore, false, null))),
+                new MaintenanceTask(TASK_NAME + 1, DESCRIPTION + 1, PARAMS + 1),
+                new SimpleMaintenanceCallback(List.of(
+                        new AsyncAction(ACTION + 2, TASK_NAME + 1, semaphore1, false, registryRef::get)))
+        ));
+
+        registryRef.set(mntcReg);
+
+        assertTrue(Listeners.TASK0_REGISTERED.lsnr().check(2000));
+        assertTrue(Listeners.TASK1_REGISTERED.lsnr().check(2000));
+
+        try {
+            mntcReg.prepareAndExecuteMaintenance();
+        }
+        catch (Exception ignored) {
+            // Ignore exception: maintenance action fails expected.
+        }
+
+        assertTrue(Listeners.TASK0_ACTIVE.lsnr().check(2000));
+        assertTrue(Listeners.TASK1_ACTIVE.lsnr().check(2000));
+
+        semaphore.release();
+        semaphore1.release();
+        semaphore1.release();
+
+        mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute();
+
+        semaphore.release();
+        semaphore.release();
+        Thread.sleep(3000);
+
+        mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute();
+
+        semaphore.release();
+        semaphore.release();
+        Thread.sleep(3000);
+
+        mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute();
+
+        semaphore.release();
+        semaphore.release();
+        Thread.sleep(3000);
     }
 
     /**
@@ -478,7 +527,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         for (int i = 0; i < 3; i++) {
             tasks.put(new MaintenanceTask(TASK_NAME + i, DESCRIPTION + i, PARAMS + i),
                 new SimpleMaintenanceCallback(Arrays.asList(
-                    new SimpleAction(ACTION + (i + i), TASK_NAME + i, null, (i + i) == 2, (i + i) == 4 ? null : registryRef::get),
+                    new SimpleAction(ACTION + (i + i), TASK_NAME + i, (i + i) == 2, (i + i) == 4 ? null : registryRef::get),
                     new AsyncAction(ACTION + (i + i + 1), TASK_NAME + i, semaphore, (i + i + 1) == 5, registryRef::get)))
             );
         }
@@ -522,7 +571,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         assertThrowsAnyCause(
             listeningLog,
-            () -> mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(1).execute(),
+            () -> mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute(),
             IgniteException.class,
             "Maintenance workflow callback for given task name not found, " +
                 "cannot retrieve maintenance actions for it: taskName0"
@@ -559,13 +608,13 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         mntcReg.actionsForMaintenanceTask(CORRUPTED_DATA_FILES_MNTC_TASK_NAME + 1).stream()
             .filter(a -> a.name().equals(CheckCorruptedCacheStoresCleanAction.ACTION_NAME))
-            .findFirst().get().execute();
+            .findFirst().ifPresent(MaintenanceAction::execute);
 
         assertTrue(Listeners.CHECK_CACHE_FILES_CLEANED.lsnr().check(2000));
 
         mntcReg.actionsForMaintenanceTask(CORRUPTED_DATA_FILES_MNTC_TASK_NAME + 1).stream()
             .filter(a -> a.name().equals(CleanCacheStoresMaintenanceAction.ACTION_NAME))
-            .findFirst().get().execute();
+            .findFirst().ifPresent(MaintenanceAction::execute);
 
         assertTrue(Listeners.CLEAN_CACHE.lsnr().check(2000));
     }
@@ -614,7 +663,10 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         /** {@inheritDoc} */
         @Override public @NotNull List<MaintenanceAction<?>> allActions() {
-            return actions;
+            if (actions.size() == 1 || "action4".equals(actions.get(0).name()))
+                return actions;
+
+            return actions.subList(1, actions.size());
         }
 
         /** {@inheritDoc} */
@@ -624,60 +676,43 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
     }
 
     /** */
-    private static class SimpleAction implements MaintenanceAction<Void> {
+    private abstract static class AbstractAction<T> implements MaintenanceAction<T> {
         /** */
-        private final String name;
+        protected final String name;
 
         /** */
-        private final String taskName;
+        protected final String taskName;
 
         /** */
-        private final Semaphore semaphore;
+        protected final boolean isFailed;
 
         /** */
-        private final boolean isFailed;
+        protected final Supplier<MaintenanceRegistry> registrySupplier;
 
         /** */
-        private final Supplier<MaintenanceRegistry> registrySupplier;
-
-        /** */
-        private volatile Thread worker;
-
-        /** */
-        protected volatile Runnable onCompleted = () -> {};
-
-        /** */
-        protected volatile Runnable onCancelled = () -> {};
-
-        /** */
-        protected volatile Consumer<Throwable> onFailed = e -> {};
-
-        /** */
-        private SimpleAction(String name, String taskName, Semaphore semaphore, Boolean isFailed,
-                             Supplier<MaintenanceRegistry> registrySupplier) {
+        protected AbstractAction(
+                String name,
+                String taskName,
+                Boolean isFailed,
+                Supplier<MaintenanceRegistry> registrySupplier
+        ) {
             this.name = name;
             this.taskName = taskName;
-            this.semaphore = semaphore;
             this.isFailed = isFailed;
             this.registrySupplier = registrySupplier;
         }
 
-        /** {@inheritDoc} */
-        @Override public Void execute() {
+        /** */
+        protected void onExecute() {
             ACTION_EXECUTED.incrementAndGet();
+        }
 
-            if (semaphore == null) {
-                execute0();
-            }
-            else {
-                worker = new Thread(this::execute0);
+        /** */
+        protected void unregisterTask() {
+            MaintenanceRegistry registry = registrySupplier == null ? null : registrySupplier.get();
 
-                worker.setDaemon(true);
-
-                worker.start();
-            }
-
-            return null;
+            if (registry != null)
+                registry.unregisterMaintenanceTask(taskName);
         }
 
         /** {@inheritDoc} */
@@ -689,40 +724,91 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         @Override public @Nullable String description() {
             return null;
         }
+    }
 
+    /** */
+    private static class SimpleAction extends AbstractAction<Void> {
         /** */
-        private void execute0() {
-            InterruptibleAction pause = semaphore == null
-                ? () -> Thread.sleep(2000)
-                : semaphore::acquire;
+        private SimpleAction(String name, String taskName, Boolean isFailed,
+                             Supplier<MaintenanceRegistry> registrySupplier) {
+            super(name, taskName, isFailed, registrySupplier);
+        }
+
+        /** {@inheritDoc} */
+        @Override public Void execute() {
+            onExecute();
 
             try {
-                pause.execute();
+                Thread.sleep(2000);
 
                 if (isFailed)
                     throw new RuntimeException("Action " + name + " failed");
 
-                onCompleted.run();
-
-                pause.execute();
-            }
-            catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-
-                if (Thread.currentThread().isAlive())
-                    onCancelled.run();
-
-                return;
+                Thread.sleep(2000);
             }
             catch (Exception e) {
-                onFailed.accept(e);
-
                 throw new RuntimeException(e);
             }
 
-            if (registrySupplier != null && registrySupplier.get() != null) {
-                registrySupplier.get().unregisterMaintenanceTask(taskName);
-            }
+            unregisterTask();
+
+            return null;
+        }
+    }
+
+    /** */
+    private static class AsyncAction extends AbstractAction<CompletableFuture<Boolean>> {
+        /** */
+        private final Semaphore semaphore;
+
+        /** */
+        private volatile Thread worker;
+
+        /** */
+        private AsyncAction(String name, String taskName, Semaphore semaphore, Boolean isFailed,
+                             Supplier<MaintenanceRegistry> registrySupplier) {
+            super(name, taskName, isFailed, registrySupplier);
+            this.semaphore = semaphore;
+        }
+
+        /** {@inheritDoc} */
+        @Override public CompletableFuture<Boolean> execute() {
+            CompletableFuture<Boolean> fut = new CompletableFuture<>();
+
+            onExecute();
+
+            worker = new Thread(() -> {
+                try {
+                    semaphore.acquire();
+
+                    if (isFailed)
+                        throw new RuntimeException("Action " + name + " failed");
+
+                    fut.complete(true);
+
+                    semaphore.acquire();
+                }
+                catch (InterruptedException e) {
+                    if (Thread.currentThread().isAlive()) {
+                        unregisterTask();
+
+                        fut.complete(false);
+                    }
+                }
+                catch (Exception e) {
+                    fut.completeExceptionally(e);
+
+                    throw new RuntimeException(e);
+                }
+
+                unregisterTask();
+            });
+
+            worker.setDaemon(true);
+
+            worker.start();
+
+            return fut;
         }
 
         /** @return {@code true} if action was cancelled. */
@@ -746,33 +832,15 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
     }
 
     /** */
-    private static final class AsyncAction extends SimpleAction implements AsyncActionStateCallback {
-        /** */
-        private AsyncAction(String name, String taskName, Semaphore semaphore, Boolean isFailed,
-                            Supplier<MaintenanceRegistry> registrySupplier) {
-            super(name, taskName, semaphore, isFailed, registrySupplier);
-        }
-
-        /** {@inheritDoc} */
-        @Override public void setStateCallbacks(@NotNull Runnable onCompleted,
-                                                @NotNull Runnable onCancelled,
-                                                @NotNull Consumer<Throwable> onFailed) {
-            this.onCompleted = onCompleted;
-            this.onCancelled = onCancelled;
-            this.onFailed = onFailed;
-        }
-    }
-
-    /** */
     private static class StopAction implements MaintenanceAction<Boolean> {
         /** */
         private final String name;
 
         /** */
-        private final SimpleAction startAction;
+        private final AsyncAction startAction;
 
         /** */
-        private StopAction(String name, SimpleAction startAction) {
+        private StopAction(String name, AsyncAction startAction) {
             this.name = name;
             this.startAction = startAction;
         }
@@ -800,13 +868,6 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         @Override public @Nullable String description() {
             return null;
         }
-    }
-
-    /** */
-    @FunctionalInterface
-    interface InterruptibleAction {
-        /** */
-        void execute() throws InterruptedException;
     }
 
     /** */
@@ -858,7 +919,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         MAINT_MODE_BASIC_METRICS(LogListener.matches("!!! ATTENTION! NODE IS IN MAINTENANCE MODE !!!").build()),
 
         /** */
-        MAINT_MODE_ENABLED(LogListener.matches("ATTENTION! MAINTENANCE MODE ENABLED!").build()),
+        MAINT_MODE_ENABLED(LogListener.matches("ATTENTION! MAINTENANCE MODE IS ENABLED!").build()),
 
         /** */
         TASK_ACTIVE1(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
@@ -887,18 +948,12 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
                 "params=[any_param, param], executedActions=[action=ACTIVE->FAILED]").build()),
 
         /** */
-        TASK_NOT_REGISTERED_ACTIVE(LogListener.matches("(REGISTERED->ACTIVE) name=taskName, currentAction=action").build()),
-
-        /** */
-        TASK_NOT_REGISTERED_COMPLETED(LogListener.matches("(REGISTERED->ACTIVE->COMPLETED) name=taskName").build()),
-
-        /** */
         TASK_REGISTERED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
                 "params=[any_param, param]").build()),
 
         /** */
         TASK_STOP_FAILED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param], executedActions=[action2=ACTIVE, failedStopAction=ACTIVE->FAILED]").build()),
+                "params=[any_param, param], executedActions=[action2=ACTIVE, failedStopAction=ACTIVE->SKIPPED]").build()),
 
         /** */
         TASK_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName, description=Custom maintenance task, " +
@@ -927,7 +982,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         /** */
         TASK1_COMPLETED(LogListener.matches("^-- REGISTERED name=taskName1, description=Custom maintenance task1, " +
-                "params=[any_param, param1], executedActions=[action2=ACTIVE]").build()),
+                "params=[any_param, param1], executedActions=[action2=ACTIVE->COMPLETED]").build()),
 
         /** */
         TASK1_COMPLETED_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName1, " +

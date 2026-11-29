@@ -746,22 +746,7 @@ public class IgniteLogInfoProviderImpl implements IgniteLogInfoProvider {
                 .a("!!! ATTENTION! NODE IS IN MAINTENANCE MODE !!!").nl()
                 .a(statesList.size() == 1 ? "    MaintenanceTask " : "    MaintenanceTasks");
 
-            for (MaintenanceTaskState state : statesList) {
-                SB sb = new SB();
-
-                sb.a("    ^-- ")
-                    .a(state.isRegistered() ? "REGISTERED" : "UNREGISTERED")
-                    .a(" name=").a(state.task().name())
-                    .a(", description=").a(state.task().description())
-                    .a(", params=[").a(state.task().parameters()).a("]")
-                    .a(state.executedActionsLifecycles().isEmpty() ? "" : ", executedActions=[")
-                    .a(String.join(", ", state.executedActionsLifecycles().stream()
-                        .map(lifecycle -> lifecycle.actionName() + "=" + String.join("->", lifecycle.states().stream()
-                            .map(Enum::name).toList())).toList()))
-                    .a(state.executedActionsLifecycles().isEmpty() ? "" : "]");
-
-                msg.nl().a(sb);
-            }
+            statesList.forEach(s -> msg.nl().a(s.toString()));
         }
 
         msg.nl()

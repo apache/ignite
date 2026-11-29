@@ -17,14 +17,13 @@
 
 package org.apache.ignite.internal.processors.cache.persistence.defragmentation.maintenance;
 
-import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.failure.FailureContext;
 import org.apache.ignite.failure.FailureType;
-import org.apache.ignite.internal.maintenance.AsyncActionStateCallback;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.CachePartitionDefragmentationManager;
 import org.apache.ignite.internal.processors.failure.FailureProcessor;
 import org.apache.ignite.maintenance.MaintenanceAction;
@@ -35,7 +34,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Action which allows to start the defragmentation process.
  */
-class ExecuteDefragmentationAction implements MaintenanceAction<Boolean>, AsyncActionStateCallback {
+class ExecuteDefragmentationAction implements MaintenanceAction<CompletableFuture<Boolean>> {
     /** Logger. */
     private final IgniteLogger log;
 
@@ -47,15 +46,6 @@ class ExecuteDefragmentationAction implements MaintenanceAction<Boolean>, AsyncA
 
     /** */
     private final String igniteInstanceName;
-
-    /** */
-    private Runnable onCompleted = () -> {};
-
-    /** */
-    private Runnable onCancelled = () -> {};
-
-    /** */
-    private Consumer<Throwable> onFailed = e -> {};
 
     /**
      * @param igniteInstanceName Ignite instance name.
@@ -76,31 +66,30 @@ class ExecuteDefragmentationAction implements MaintenanceAction<Boolean>, AsyncA
     }
 
     /** {@inheritDoc} */
-    @Override public Boolean execute() {
+    @Override public CompletableFuture<Boolean> execute() {
+        CompletableFuture<Boolean> fut = new CompletableFuture<>();
+
         try {
             defrgMgr.beforeDefragmentation();
         }
         catch (IgniteCheckedException | IgniteException e) {
             log.error("Checkpoint before defragmentation failed", e);
 
-            onFailed(e);
+            fut.completeExceptionally(e);
 
-            return false;
+            return fut;
         }
 
         Thread defrgThread = new IgniteThread(igniteInstanceName, "defragmentation-thread", () -> {
             try {
                 defrgMgr.executeDefragmentation();
 
-                if (defrgMgr.isCanceled())
-                    onCancelled();
-                else
-                    onCompleted();
+                fut.complete(!defrgMgr.isCanceled());
             }
             catch (Throwable e) {
                 log.error("Defragmentation failed", e);
 
-                onFailed(e);
+                fut.completeExceptionally(e);
 
                 // TODO Check other options.
                 failureProc.process(new FailureContext(FailureType.CRITICAL_ERROR, e));
@@ -111,7 +100,7 @@ class ExecuteDefragmentationAction implements MaintenanceAction<Boolean>, AsyncA
 
         defrgThread.start();
 
-        return true;
+        return fut;
     }
 
     /** {@inheritDoc} */
@@ -122,29 +111,5 @@ class ExecuteDefragmentationAction implements MaintenanceAction<Boolean>, AsyncA
     /** {@inheritDoc} */
     @Override public @Nullable String description() {
         return "Starting the process of defragmentation.";
-    }
-
-    /** {@inheritDoc} */
-    @Override public void setStateCallbacks(@NotNull Runnable onCompleted,
-                                            @NotNull Runnable onCancelled,
-                                            @NotNull Consumer<Throwable> onFailed) {
-        this.onCompleted = onCompleted;
-        this.onCancelled = onCancelled;
-        this.onFailed = onFailed;
-    }
-
-    /** */
-    private void onCompleted() {
-        onCompleted.run();
-    }
-
-    /** */
-    private void onCancelled() {
-        onCancelled.run();
-    }
-
-    /** */
-    private void onFailed(Throwable e) {
-        onFailed.accept(e);
     }
 }
