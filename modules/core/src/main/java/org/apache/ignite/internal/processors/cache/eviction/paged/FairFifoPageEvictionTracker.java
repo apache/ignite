@@ -15,7 +15,7 @@
 * limitations under the License.
 */
 
-package org.apache.ignite.internal.processors.cache.persistence.evict;
+package org.apache.ignite.internal.processors.cache.eviction.paged;
 
 import java.util.LinkedList;
 import org.apache.ignite.IgniteCheckedException;
@@ -24,6 +24,7 @@ import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.internal.pagemem.PageIdUtils;
 import org.apache.ignite.internal.pagemem.impl.PageMemoryNoStoreImpl;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
+import org.apache.ignite.internal.processors.cache.persistence.DataRegionMetricsImpl;
 
 /**
  * On-heap FIFO page eviction tracker. Only for test purposes.
@@ -35,18 +36,21 @@ public class FairFifoPageEvictionTracker extends PageAbstractEvictionTracker {
     /**
      * @param pageMem Page memory.
      * @param plcCfg Data region configuration.
+     * @param memMetrics Data region metrics.
      * @param sharedCtx Shared context.
      */
     public FairFifoPageEvictionTracker(
         PageMemoryNoStoreImpl pageMem,
         DataRegionConfiguration plcCfg,
-        GridCacheSharedContext sharedCtx) {
-        super(pageMem, plcCfg, sharedCtx);
+        DataRegionMetricsImpl memMetrics,
+        GridCacheSharedContext sharedCtx
+    ) {
+        super(pageMem, plcCfg, memMetrics, sharedCtx);
     }
 
     /** {@inheritDoc} */
     @Override public void start() throws IgniteException {
-        // No-op.
+        super.start();
     }
 
     /** {@inheritDoc} */
@@ -65,8 +69,8 @@ public class FairFifoPageEvictionTracker extends PageAbstractEvictionTracker {
     }
 
     /** {@inheritDoc} */
-    @Override public synchronized void evictDataPage() throws IgniteCheckedException {
-        evictDataPage(pageUsageList.pollFirst());
+    @Override public synchronized boolean evictDataPage() throws IgniteCheckedException {
+        return evictDataPage(pageUsageList.pollFirst());
     }
 
     /** {@inheritDoc} */
