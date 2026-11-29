@@ -135,20 +135,26 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void marshal(Object obj) throws BinaryObjectException {
-        marshal(obj, true);
+        marshal(obj, null, true);
+    }
+
+    /** {@inheritDoc} */
+    @Override public void marshal(Object obj, @Nullable BinaryClassDescriptor desc) throws BinaryObjectException {
+        marshal(obj, desc, true);
     }
 
     /**
      * @param obj Object.
+     * @param desc Class descriptor, or {@code null} to resolve it.
      * @param enableReplace Object replacing enabled flag.
      * @throws org.apache.ignite.binary.BinaryObjectException In case of error.
      */
-    private void marshal(Object obj, boolean enableReplace) throws BinaryObjectException {
+    private void marshal(Object obj, @Nullable BinaryClassDescriptor desc, boolean enableReplace) throws BinaryObjectException {
         String newName = ctx.igniteInstanceName();
         String oldName = CommonUtils.setCurrentIgniteName(newName);
 
         try {
-            marshal0(obj, enableReplace);
+            marshal0(obj, desc, enableReplace);
         }
         finally {
             CommonUtils.restoreOldIgniteName(oldName, newName);
@@ -157,15 +163,17 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /**
      * @param obj Object.
+     * @param desc Class descriptor, or {@code null} to resolve it.
      * @param enableReplace Object replacing enabled flag.
      * @throws org.apache.ignite.binary.BinaryObjectException In case of error.
      */
-    private void marshal0(Object obj, boolean enableReplace) throws BinaryObjectException {
+    private void marshal0(Object obj, @Nullable BinaryClassDescriptor desc, boolean enableReplace) throws BinaryObjectException {
         assert obj != null;
 
         Class<?> cls = obj.getClass();
 
-        BinaryClassDescriptor desc = ctx.descriptorForClass(cls);
+        if (desc == null)
+            desc = ctx.descriptorForClass(cls);
 
         if (!desc.registered()) {
             if (failIfUnregistered)
@@ -210,7 +218,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
                 return;
             }
 
-            marshal(replacedObj, false);
+            marshal(replacedObj, null, false);
 
             return;
         }
@@ -447,10 +455,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeByteFieldPrimitive(byte val) {
-        out.unsafeEnsure(1 + 1);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.BYTE);
-        out.unsafeWriteByte(val);
+        BinaryDirectWriter.writeByte(val, out);
     }
 
     /**
@@ -486,10 +491,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeShortFieldPrimitive(short val) {
-        out.unsafeEnsure(1 + 2);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.SHORT);
-        out.unsafeWriteShort(val);
+        BinaryDirectWriter.writeShort(val, out);
     }
 
     /**
@@ -504,10 +506,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeIntFieldPrimitive(int val) {
-        out.unsafeEnsure(1 + 4);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.INT);
-        out.unsafeWriteInt(val);
+        BinaryDirectWriter.writeInt(val, out);
     }
 
     /**
@@ -522,10 +521,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeLongFieldPrimitive(long val) {
-        out.unsafeEnsure(1 + 8);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.LONG);
-        out.unsafeWriteLong(val);
+        BinaryDirectWriter.writeLong(val, out);
     }
 
     /**
@@ -540,10 +536,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeFloatFieldPrimitive(float val) {
-        out.unsafeEnsure(1 + 4);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.FLOAT);
-        out.unsafeWriteFloat(val);
+        BinaryDirectWriter.writeFloat(val, out);
     }
 
     /**
@@ -558,10 +551,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeDoubleFieldPrimitive(double val) {
-        out.unsafeEnsure(1 + 8);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.DOUBLE);
-        out.unsafeWriteDouble(val);
+        BinaryDirectWriter.writeDouble(val, out);
     }
 
     /**
@@ -576,10 +566,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeCharFieldPrimitive(char val) {
-        out.unsafeEnsure(1 + 2);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.CHAR);
-        out.unsafeWriteChar(val);
+        BinaryDirectWriter.writeChar(val, out);
     }
 
     /**
@@ -594,10 +581,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** @param val Value. */
     private void writeBooleanFieldPrimitive(boolean val) {
-        out.unsafeEnsure(1 + 1);
-
-        out.unsafeWriteByte(GridBinaryMarshaller.BOOLEAN);
-        out.unsafeWriteBoolean(val);
+        BinaryDirectWriter.writeBoolean(val, out);
     }
 
     /**
@@ -759,12 +743,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeString(@Nullable String val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else if (ZERO_COPY && !BinaryUtils.USE_STR_SERIALIZATION_VER_2)
-            StringWriter.write(val, out);
-        else
-            StringWriter.writeStringLegacy(val, out);
+        BinaryDirectWriter.writeString(val, out);
     }
 
     /** {@inheritDoc} */
@@ -775,14 +754,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeUuid(@Nullable UUID val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 8 + 8);
-            out.unsafeWriteByte(GridBinaryMarshaller.UUID);
-            out.unsafeWriteLong(val.getMostSignificantBits());
-            out.unsafeWriteLong(val.getLeastSignificantBits());
-        }
+        BinaryDirectWriter.writeUuid(val, out);
     }
 
     /** {@inheritDoc} */
@@ -845,61 +817,53 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeObject(@Nullable Object obj) throws BinaryObjectException {
-        if (obj == null)
+        if (obj == null) {
             out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            // Store state.
-            int typeId0 = this.typeId;
-            int start0 = this.start;
-            int rawOffPos0 = this.rawOffPos;
-            int schemaId0 = this.schemaId;
-            int fieldCnt0 = this.fieldCnt;
-            BinaryInternalMapper mapper0 = this.mapper;
 
-            // Handles not cleared, because, in this mode they shared down to hierarchy.
-            clearState(false);
-
-            // Maybe recursive `writeObject` invocation which will change state.
-            marshal(obj);
-
-            // Restore state.
-            this.typeId = typeId0;
-            this.start = start0;
-            this.rawOffPos = rawOffPos0;
-            this.schemaId = schemaId0;
-            this.fieldCnt = fieldCnt0;
-            this.mapper = mapper0;
+            return;
         }
+
+        BinaryClassDescriptor desc = ctx.cachedDescriptor(obj.getClass());
+
+        if (BinaryUtils.canUseDirectCodec(desc)) {
+            BinaryDirectWriter.write(obj, (byte)desc.mode.typeId(), out);
+
+            return;
+        }
+
+        // Store state.
+        int typeId0 = this.typeId;
+        int start0 = this.start;
+        int rawOffPos0 = this.rawOffPos;
+        int schemaId0 = this.schemaId;
+        int fieldCnt0 = this.fieldCnt;
+        BinaryInternalMapper mapper0 = this.mapper;
+
+        clearState();
+
+        // Maybe recursive `writeObject` invocation which will change state.
+        marshal(obj, desc);
+
+        // Restore state.
+        this.typeId = typeId0;
+        this.start = start0;
+        this.rawOffPos = rawOffPos0;
+        this.schemaId = schemaId0;
+        this.fieldCnt = fieldCnt0;
+        this.mapper = mapper0;
     }
 
     /** {@inheritDoc} */
     @Override public void writeObjectDetached(@Nullable Object obj) throws BinaryObjectException {
-        if (obj == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            // Store state.
-            int typeId0 = this.typeId;
-            int start0 = this.start;
-            int rawOffPos0 = this.rawOffPos;
-            int schemaId0 = this.schemaId;
-            int fieldCnt0 = this.fieldCnt;
-            BinaryInternalMapper mapper0 = this.mapper;
-            BinaryWriterHandles handles0 = this.handles;
+        BinaryWriterHandles outerHandles = handles;
 
-            // Handles cleared, because, in this mode they are NOT shared down to hierarchy.
-            clearState(true);
+        handles = null;
 
-            // Maybe recursive `writeObject` invocation which will change state.
-            marshal(obj);
-
-            // Restore state.
-            this.typeId = typeId0;
-            this.start = start0;
-            this.rawOffPos = rawOffPos0;
-            this.schemaId = schemaId0;
-            this.fieldCnt = fieldCnt0;
-            this.mapper = mapper0;
-            this.handles = handles0;
+        try {
+            writeObject(obj);
+        }
+        finally {
+            handles = outerHandles;
         }
     }
 
@@ -911,15 +875,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeByteArray(@Nullable byte[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.BYTE_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeByteArray(val);
-        }
+        BinaryDirectWriter.writeByteArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -930,15 +886,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeShortArray(@Nullable short[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.SHORT_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeShortArray(val);
-        }
+        BinaryDirectWriter.writeShortArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -949,15 +897,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeIntArray(@Nullable int[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.INT_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeIntArray(val);
-        }
+        BinaryDirectWriter.writeIntArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -968,15 +908,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeLongArray(@Nullable long[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.LONG_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeLongArray(val);
-        }
+        BinaryDirectWriter.writeLongArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -987,15 +919,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeFloatArray(@Nullable float[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.FLOAT_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeFloatArray(val);
-        }
+        BinaryDirectWriter.writeFloatArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -1007,15 +931,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeDoubleArray(@Nullable double[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.DOUBLE_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeDoubleArray(val);
-        }
+        BinaryDirectWriter.writeDoubleArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -1026,15 +942,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeCharArray(@Nullable char[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.CHAR_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeCharArray(val);
-        }
+        BinaryDirectWriter.writeCharArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -1046,15 +954,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeBooleanArray(@Nullable boolean[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.BOOLEAN_ARR);
-            out.unsafeWriteInt(val.length);
-
-            out.writeBooleanArray(val);
-        }
+        BinaryDirectWriter.writeBooleanArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -1073,8 +973,8 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
             out.unsafeWriteByte(GridBinaryMarshaller.DECIMAL_ARR);
             out.unsafeWriteInt(val.length);
 
-            for (BigDecimal str : val)
-                writeDecimal(str);
+            for (BigDecimal decimal : val)
+                writeDecimal(decimal);
         }
     }
 
@@ -1087,16 +987,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeStringArray(@Nullable String[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.STRING_ARR);
-            out.unsafeWriteInt(val.length);
-
-            for (String str : val)
-                writeString(str);
-        }
+        BinaryDirectWriter.writeStringArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -1107,16 +998,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
     /** {@inheritDoc} */
     @Override public void writeUuidArray(@Nullable UUID[] val) throws BinaryObjectException {
-        if (val == null)
-            out.writeByte(GridBinaryMarshaller.NULL);
-        else {
-            out.unsafeEnsure(1 + 4);
-            out.unsafeWriteByte(GridBinaryMarshaller.UUID_ARR);
-            out.unsafeWriteInt(val.length);
-
-            for (UUID uuid : val)
-                writeUuid(uuid);
-        }
+        BinaryDirectWriter.writeUuidArray(val, out);
     }
 
     /** {@inheritDoc} */
@@ -1599,16 +1481,13 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
     }
 
     /** Clears writer state. */
-    private void clearState(boolean clearHandler) {
+    private void clearState() {
         this.typeId = GridBinaryMarshaller.UNREGISTERED_TYPE_ID;
         this.start = out.position();
         this.rawOffPos = 0;
         this.schemaId = BinaryUtils.schemaInitialId();
         this.fieldCnt = 0;
         this.mapper = null;
-
-        if (clearHandler)
-            this.handles = null;
     }
 
     /**
@@ -2005,66 +1884,8 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
             throw new IllegalArgumentException("Can't write object with type: " + val.getClass());
 
         switch (flag) {
-            case GridBinaryMarshaller.BYTE:
-                writeByte(flag);
-                writeByte((Byte)val);
-
-                break;
-
-            case GridBinaryMarshaller.SHORT:
-                writeByte(flag);
-                writeShort((Short)val);
-
-                break;
-
-            case GridBinaryMarshaller.INT:
-                writeByte(flag);
-                writeInt((Integer)val);
-
-                break;
-
-            case GridBinaryMarshaller.LONG:
-                writeByte(flag);
-                writeLong((Long)val);
-
-                break;
-
-            case GridBinaryMarshaller.FLOAT:
-                writeByte(flag);
-                writeFloat((Float)val);
-
-                break;
-
-            case GridBinaryMarshaller.DOUBLE:
-                writeByte(flag);
-                writeDouble((Double)val);
-
-                break;
-
-            case GridBinaryMarshaller.CHAR:
-                writeByte(flag);
-                writeChar((Character)val);
-
-                break;
-
-            case GridBinaryMarshaller.BOOLEAN:
-                writeByte(flag);
-                writeBoolean((Boolean)val);
-
-                break;
-
             case GridBinaryMarshaller.DECIMAL:
                 writeDecimal((BigDecimal)val);
-
-                break;
-
-            case GridBinaryMarshaller.STRING:
-                writeString((String)val);
-
-                break;
-
-            case GridBinaryMarshaller.UUID:
-                writeUuid((UUID)val);
 
                 break;
 
@@ -2083,58 +1904,8 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
 
                 break;
 
-            case GridBinaryMarshaller.BYTE_ARR:
-                writeByteArray((byte[])val);
-
-                break;
-
-            case GridBinaryMarshaller.SHORT_ARR:
-                writeShortArray((short[])val);
-
-                break;
-
-            case GridBinaryMarshaller.INT_ARR:
-                writeIntArray((int[])val);
-
-                break;
-
-            case GridBinaryMarshaller.LONG_ARR:
-                writeLongArray((long[])val);
-
-                break;
-
-            case GridBinaryMarshaller.FLOAT_ARR:
-                writeFloatArray((float[])val);
-
-                break;
-
-            case GridBinaryMarshaller.DOUBLE_ARR:
-                writeDoubleArray((double[])val);
-
-                break;
-
-            case GridBinaryMarshaller.CHAR_ARR:
-                writeCharArray((char[])val);
-
-                break;
-
-            case GridBinaryMarshaller.BOOLEAN_ARR:
-                writeBooleanArray((boolean[])val);
-
-                break;
-
             case GridBinaryMarshaller.DECIMAL_ARR:
                 writeDecimalArray((BigDecimal[])val);
-
-                break;
-
-            case GridBinaryMarshaller.STRING_ARR:
-                writeStringArray((String[])val);
-
-                break;
-
-            case GridBinaryMarshaller.UUID_ARR:
-                writeUuidArray((UUID[])val);
 
                 break;
 
@@ -2154,7 +1925,7 @@ public class BinaryWriterExImpl implements BinaryWriterEx {
                 break;
 
             default:
-                throw new IllegalArgumentException("Can't write object with type: " + val.getClass());
+                BinaryDirectWriter.write(val, flag, out);
         }
     }
 
