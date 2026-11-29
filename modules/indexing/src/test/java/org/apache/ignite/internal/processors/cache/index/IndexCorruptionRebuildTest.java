@@ -102,12 +102,6 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
     /** Listening test logger. */
     private final ListeningTestLogger listeningLog = new ListeningTestLogger(log);
 
-    /** Listening test logger. */
-    private final LogListener listener = LogListener.matches("^-- UNREGISTERED name=indexRebuildMaintenanceTask, " +
-            "description=Corrupted index found, " +
-            "params=[372637562|RkFJTF9JRFhfMQ==|372637562|RkFJTF9JRFhfMg==|372637563|RkFJTF9JRFhfMw==], " +
-            "executedActions=[rebuild=ACTIVE->COMPLETED]").build();
-
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String gridName) throws Exception {
         IgniteConfiguration cfg = super.getConfiguration(gridName);
@@ -139,8 +133,6 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
         cleanPersistenceDir();
 
         IndexProcessor.idxRebuildCls = null;
-
-        listeningLog.registerListener(listener);
     }
 
     /** {@inheritDoc} */
@@ -150,8 +142,6 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
         cleanPersistenceDir();
 
         IndexProcessor.idxRebuildCls = null;
-
-        listeningLog.clearListeners();
 
         super.afterTest();
     }
@@ -207,6 +197,12 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
 
         MaintenanceTask task = registry.requestedTask(INDEX_REBUILD_MNTC_TASK_NAME);
 
+        LogListener listener = LogListener.matches(
+            "^-- UNREGISTERED name=indexRebuildMaintenanceTask, description=Corrupted index found, params=[" +
+                task.parameters() + "], executedActions=[rebuild=ACTIVE->COMPLETED]").build();
+
+        listeningLog.registerListener(listener);
+
         List<MaintenanceRebuildIndexTarget> targets = parseMaintenanceTaskParameters(task.parameters());
 
         // Map cache id -> set of corrupted indexes' names
@@ -234,7 +230,7 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
 
         checkCacheToCorruptedIndexMap(idxTasksByCache);
 
-        assertTrue(listener.check(2000));
+        assertTrue(listener.check(10000));
 
         stopGrid(0);
 

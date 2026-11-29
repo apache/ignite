@@ -27,26 +27,29 @@ import org.apache.ignite.maintenance.MaintenanceTask;
 public class MaintenanceTaskState {
     /** */
     public enum State {
-        /** Active {@link MaintenanceTask Maintenance task}. */
+        /** Active {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action}. */
         ACTIVE,
 
-        /** {@link MaintenanceTask Maintenance task} cancelled. */
+        /** {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action} cancelled. */
         CANCELLED,
 
-        /** Completed {@link MaintenanceTask Maintenance task}. */
+        /** Completed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action}. */
         COMPLETED,
 
-        /** Failed {@link MaintenanceTask Maintenance task}. */
+        /** Failed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action}. */
         FAILED,
+
+        /** Skipped {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task stopping action}. */
+        SKIPPED,
     }
 
-    /** */
+    /** Maintenance task. */
     private final MaintenanceTask task;
 
-    /** */
-    private boolean isRegistered = true;
+    /** Whether the task is registered in the active maintenance tasks. */
+    private volatile boolean isRegistered = true;
 
-    /** */
+    /** Lifecycles of executed maintenance task actions. */
     private final List<ActionLifecycle> executedActions = new CopyOnWriteArrayList<>();
 
     /** @param task {@link MaintenanceTask Maintenance task}. */
@@ -82,25 +85,54 @@ public class MaintenanceTaskState {
         executedActions.add(lifecycle);
     }
 
-    /**
-     * Add cuttent action lifecycle if exists.
-     * @param actionName Action name.
-     */
-    public ActionLifecycle getActionLifecycle(String actionName) {
-        for (ActionLifecycle lifecycle : executedActions) {
-            if (lifecycle.actionName().equals(actionName))
-                return lifecycle;
+    /** */
+    @Override public String toString() {
+        List<ActionLifecycle> lifecycles = executedActionsLifecycles();
+
+        StringBuilder sb = new StringBuilder()
+            .append("    ^-- ")
+            .append(isRegistered() ? "REGISTERED" : "UNREGISTERED")
+            .append(" name=").append(task().name())
+            .append(", description=").append(task().description())
+            .append(", params=[").append(task().parameters()).append("]");
+
+        if (!lifecycles.isEmpty()) {
+            sb.append(", executedActions=[");
+
+            boolean firstAction = true;
+
+            for (ActionLifecycle lifecycle : lifecycles) {
+                if (!firstAction)
+                    sb.append(", ");
+
+                firstAction = false;
+
+                sb.append(lifecycle.actionName()).append("=");
+
+                boolean firstState = true;
+
+                for (var state : lifecycle.states()) {
+                    if (!firstState)
+                        sb.append("->");
+
+                    firstState = false;
+
+                    sb.append(state.name());
+                }
+            }
+
+            sb.append("]");
         }
 
-        return new ActionLifecycle(actionName);
+        return sb.toString();
     }
 
     /** */
     public static final class ActionLifecycle {
-        /** */
+        /** Name of the maintenance task action. */
         private final String actionName;
 
-        /** */
+        /** States recorded during the action execution. */
         private final List<State> states = new CopyOnWriteArrayList<>();
 
         /** */
