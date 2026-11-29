@@ -143,14 +143,14 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
                     (snm.type() == END_SNAPSHOT.ordinal() || snm.type() == CHECK_SNAPSHOT_METAS.ordinal()));
         }
 
-        int chkNodeIdx = 1;
+        int checkNodeIdx = 1;
 
-        IgniteInternalFuture<SnapshotPartitionsVerifyResult> chkFut = snp(chkNodeIdx).checkSnapshot("testSnapshotToCheck", null);
+        IgniteInternalFuture<SnapshotPartitionsVerifyResult> checkFut = snp(checkNodeIdx).checkSnapshot("testSnapshotToCheck", null);
         IgniteFuture<Void> createFut = snp(0).createSnapshot(SNP_NAME);
 
         try {
             assertTrue(waitForCondition(
-                () -> snp(chkNodeIdx).isSnapshotCreating() && snp(chkNodeIdx).isSnapshotChecking("testSnapshotToCheck"), 10_000L));
+                () -> snp(checkNodeIdx).isSnapshotCreating() && snp(checkNodeIdx).isSnapshotChecking("testSnapshotToCheck"), 10_000L));
 
             Collection<UUID> nodes = Collections.singleton(nodeId(0));
 
@@ -168,7 +168,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
         }
 
         createFut.get(10_000L);
-        chkFut.get(10_000L);
+        checkFut.get(10_000L);
     }
 
     /** */
@@ -189,9 +189,9 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
             assertTrue(ru(grid(i)).isVersionUpgradeEnabled());
 
             upgradeNodeVersion(i, "2.18.0", MASTER_VER_REF);
-        }
 
-        validateSnapshotCheckStatus(false);
+            validateSnapshotCheckStatus(false);
+        }
 
         ru(grid(1)).finalizeClusterVersion();
 
@@ -206,12 +206,13 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
     /** */
     private void validateSnapshotCheckStatus(boolean supports) throws Exception {
-        int blockNodeIdx = 1;
+        UUID coordinatorId = grid(0).context().discovery().discoCache().oldestAliveServerNode().id();
+        int blockNodeIdx = nodeId(0).equals(coordinatorId) ? 1 : 0;
 
         spi(grid(blockNodeIdx)).blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm &&
             snm.type() == CHECK_SNAPSHOT_METAS.ordinal());
 
-        IgniteInternalFuture<SnapshotPartitionsVerifyResult> chkFut = snp(1).checkSnapshot(SNP_NAME, null);
+        IgniteInternalFuture<SnapshotPartitionsVerifyResult> checkFut = snp(1).checkSnapshot(SNP_NAME, null);
 
         assertTrue(waitForCondition(() -> spi(grid(blockNodeIdx)).hasBlockedMessages(), getTestTimeout()));
 
@@ -223,12 +224,12 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
                     F.first(cll) instanceof SnapshotStatusTask.SnapshotOperationStatus);
             }
             else
-                assertTrue(rawRes == null);
+                assertNull(rawRes);
         }
 
         spi(grid(blockNodeIdx)).stopBlock();
 
-        chkFut.get(10_000L);
+        checkFut.get(10_000L);
     }
 
     /** */

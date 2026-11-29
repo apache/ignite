@@ -716,7 +716,9 @@ Register name: `snapshot-restore`
 
 == Snapshot Check
 
-The register exists only while a snapshot check operation is running and is removed when it completes. `incrementIndex`, `totalWalSegments` and `processedWalSegments` are registered for incremental snapshots; the remaining metrics except `startTime` are registered for full snapshots.
+The register exists only while a snapshot check operation is running and is removed when it completes. `incrementIndex`,
+`totalWalSegments` and `processedWalSegments` are registered for incremental snapshots; the remaining metrics except
+`startTime` and `requestId` are registered for full snapshots.
 
 Register name: `snapshot-check.{snapshot_name}`
 

@@ -150,6 +150,7 @@ import org.apache.ignite.testframework.junits.WithSystemProperty;
 import org.apache.ignite.transactions.Transaction;
 import org.apache.ignite.transactions.TransactionRollbackException;
 import org.apache.ignite.transactions.TransactionTimeoutException;
+import org.apache.maven.surefire.shared.utils.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Assume;
 import org.junit.Test;
@@ -185,6 +186,7 @@ import static org.apache.ignite.internal.processors.cache.verify.IdleVerifyUtili
 import static org.apache.ignite.internal.processors.diagnostic.DiagnosticProcessor.DEFAULT_TARGET_FOLDER;
 import static org.apache.ignite.internal.processors.job.GridJobProcessor.JOBS_VIEW;
 import static org.apache.ignite.internal.processors.task.GridTaskProcessor.TASKS_VIEW;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_METAS;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_PARTS;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.RESTORE_CACHE_GROUP_SNAPSHOT_PREPARE;
@@ -2765,7 +2767,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         assertEquals(EXIT_CODE_OK, ret);
         assertContains(log, testOut.toString(), "Encryption key identifiers for cache: " + DEFAULT_CACHE_NAME);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "0 (active)"));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "0 (active)"));
 
         ret = execute("--encryption", CHANGE_CACHE_GROUP_KEY, DEFAULT_CACHE_NAME);
 
@@ -2777,12 +2779,12 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         assertEquals(testOut.toString(), EXIT_CODE_OK, ret);
         assertContains(log, testOut.toString(), "Encryption key identifiers for cache: " + DEFAULT_CACHE_NAME);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "1 (active)"));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "1 (active)"));
 
         GridTestUtils.waitForCondition(() -> {
             execute("--encryption", REENCRYPTION_STATUS, DEFAULT_CACHE_NAME);
 
-            return srvNodes == countSubstrs(testOut.toString(),
+            return srvNodes == StringUtils.countMatches(testOut.toString(),
                 "re-encryption will be completed after the next checkpoint");
         }, getTestTimeout());
 
@@ -2792,7 +2794,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         GridTestUtils.waitForCondition(() -> {
             execute("--encryption", REENCRYPTION_STATUS, DEFAULT_CACHE_NAME);
 
-            return srvNodes == countSubstrs(testOut.toString(), "re-encryption completed or not required");
+            return srvNodes == StringUtils.countMatches(testOut.toString(), "re-encryption completed or not required");
         }, getTestTimeout());
     }
 
@@ -2810,26 +2812,26 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         int ret = execute("--encryption", REENCRYPTION_RATE);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "re-encryption rate is not limited."));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "re-encryption rate is not limited."));
 
         double newRate = 0.01;
 
         ret = execute("--encryption", REENCRYPTION_RATE, Double.toString(newRate));
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             String.format("re-encryption rate has been limited to %.2f MB/s.", newRate)));
 
         ret = execute("--encryption", REENCRYPTION_RATE);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             String.format("re-encryption rate is limited to %.2f MB/s.", newRate)));
 
         ret = execute("--encryption", REENCRYPTION_RATE, "0");
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "re-encryption rate is not limited."));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "re-encryption rate is not limited."));
     }
 
     /** @throws Exception If failed. */
@@ -2878,27 +2880,27 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         int ret = execute("--encryption", REENCRYPTION_SUSPEND, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has been suspended."));
         assertFalse(isReencryptionStarted(DEFAULT_CACHE_NAME));
 
         ret = execute("--encryption", REENCRYPTION_SUSPEND, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has already been suspended."));
 
         ret = execute("--encryption", REENCRYPTION_RESUME, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has been resumed."));
         assertTrue(isReencryptionStarted(DEFAULT_CACHE_NAME));
 
         ret = execute("--encryption", REENCRYPTION_RESUME, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has already been resumed."));
     }
 
@@ -3697,7 +3699,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         TestRecordingCommunicationSpi cm = ((TestRecordingCommunicationSpi)grid(1).configuration().getCommunicationSpi());
 
         cm.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> sm
-            && (sm.type() == CHECK_SNAPSHOT_PARTS.ordinal()));
+            && (sm.type() == CHECK_SNAPSHOT_METAS.ordinal()));
 
         IgniteFutureImpl<Void> restoreFut = snpMgr.restoreSnapshot("test_snapshot", null, null, 0, true);
 
@@ -3713,6 +3715,8 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         assertContains(log, out, "Check snapshot operation is in progress");
         assertContains(log, out, "Snapshot name: test_snapshot");
+        assertContains(log, out, "Estimated operation progress:");
+        assertContains(log, out, "unknown");
 
         assertFalse("Snapshot future has finished", restoreFut.isDone());
 
@@ -3805,33 +3809,16 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         String out = testOut.toString();
 
-        if (log.isInfoEnabled())
-            log.info("Test out:" + U.nl() + out);
-
-        String checkSnpErr = "Check snapshot operation is in progress";
-
-        int errSum = Arrays.stream(out.split(U.nl()))
-            .mapToInt(l -> (l.length() - l.replace(checkSnpErr, "").length()) / checkSnpErr.length())
-            .sum();
-
-        assertEquals(twoSnapshots ? 2 : 1, errSum);
-
-        assertTrue(out.contains("Snapshot name: testSnapshot0"));
+        assertEquals(out, twoSnapshots ? 2 : 1, StringUtils.countMatches(out, "Check snapshot operation is in progress"));
+        assertContains(log, out, "Snapshot name: testSnapshot0");
+        assertContains(log, out, "Estimated operation progress:");
 
         if (incremental)
-            assertTrue(out.contains("Increment index: 1"));
+            assertEquals(out, twoSnapshots ? 2 : 1, StringUtils.countMatches(out, "Increment index: 1"));
 
         if (twoSnapshots) {
-            assertTrue(out.contains("Snapshot name: testSnapshot1"));
-
-            if (incremental) {
-                // Number of 'Increment index: 1' entries.
-                var sum = Arrays.stream(out.split(U.nl()))
-                    .mapToInt(l -> (l.length() - l.replace("Increment index: 1", "").length()) / "Increment index: 1".length())
-                    .sum();
-
-                assertEquals(2, sum);
-            }
+            assertContains(log, out, "Snapshot name: testSnapshot1");
+            assertTrue(out, out.indexOf("Snapshot name: testSnapshot0") < out.indexOf("Snapshot name: testSnapshot1"));
         }
 
         cm.stopBlock();
@@ -3903,18 +3890,14 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         assertTrue(out.contains("Create snapshot operation is in progress"));
         assertTrue(out.contains("Snapshot name: testSnapshot2"));
 
-        String checkSnpLogErr = "Check snapshot operation is in progress";
+        assertEquals(out, twoChecks ? 2 : 1,
+            StringUtils.countMatches(out, "Check snapshot operation is in progress"));
+        assertContains(log, out, "Snapshot name: testSnapshot0");
 
-        int entrySum = Arrays.stream(out.split(U.nl()))
-                    .mapToInt(l -> (l.length() - l.replace(checkSnpLogErr, "").length()) / checkSnpLogErr.length())
-                    .sum();
-
-        assertEquals(twoChecks ? 2 : 1, entrySum);
-
-        assertTrue(out.contains("Snapshot name: testSnapshot0"));
-
-        if (twoChecks)
-            assertTrue(out.contains("Snapshot name: testSnapshot1"));
+        if (twoChecks) {
+            assertContains(log, out, "Snapshot name: testSnapshot1");
+            assertTrue(out, out.indexOf("Snapshot name: testSnapshot0") < out.indexOf("Snapshot name: testSnapshot1"));
+        }
 
         cm.stopBlock();
 
@@ -4219,20 +4202,6 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         hnd.execute(args);
 
         return hnd.getLastOperationResult();
-    }
-
-    /**
-     * @param str String.
-     * @param substr Substring to find in the specified string.
-     * @return The number of substrings found in the specified string.
-     */
-    private int countSubstrs(String str, String substr) {
-        int cnt = 0;
-
-        for (int off = 0; (off = str.indexOf(substr, off)) != -1; off++)
-            ++cnt;
-
-        return cnt;
     }
 
     /** Test IO factory that slows down file creation. */
