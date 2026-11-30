@@ -142,6 +142,9 @@ public class ColocationGroup extends AbstractMessage {
      * {@link GridDhtPartitionState#OWNING} state, calculated for distributed tables, involved in query execution.
      */
     public List<List<UUID>> assignments() {
+        if (assignments == null && marshalledAssignments != null)
+            afterReceive();
+
         if (assignments != null)
             return assignments;
 
@@ -342,6 +345,9 @@ public class ColocationGroup extends AbstractMessage {
      * @return Partitions to scan on the given node.
      */
     public int[] partitions(UUID nodeId) {
+        if (assignments == null && marshalledAssignments != null)
+            afterReceive();
+
         // All primary partitions: the scan reserves them as a group.
         if (F.isEmpty(assignments) || primaryAssignment)
             return null;
@@ -403,7 +409,7 @@ public class ColocationGroup extends AbstractMessage {
     }
 
     /** Properly unwraps the assigments after receiving from another node. */
-    public void afterReceive() {
+    private void afterReceive() {
         /** {@link #assignments} are set in constructors or are updated when {@link #marshalledAssignments} is {@code null}. */
         if (marshalledAssignments == null || assignments != null)
             return;

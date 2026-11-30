@@ -42,7 +42,6 @@ import org.apache.ignite.internal.managers.communication.GridIoMessage;
 import org.apache.ignite.internal.processors.query.calcite.QueryChecker;
 import org.apache.ignite.internal.processors.query.calcite.message.QueryStartRequest;
 import org.apache.ignite.internal.processors.query.calcite.metadata.ColocationGroup;
-import org.apache.ignite.internal.processors.query.calcite.metadata.FragmentDescription;
 import org.apache.ignite.internal.processors.query.calcite.metadata.FragmentMapping;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
@@ -91,11 +90,9 @@ public class PartitionPruneTest extends AbstractBasicIntegrationTest {
 
                         QueryStartRequest startReq = (QueryStartRequest)msg0.message();
 
-                        FragmentDescription fragmentDesc = startReq.fragmentDescription(true);
+                        assertNotNull(startReq.fragmentDescription());
 
-                        assertNotNull(fragmentDesc);
-
-                        FragmentMapping mapping = fragmentDesc.mapping();
+                        FragmentMapping mapping = startReq.fragmentDescription().mapping();
 
                         assertNotNull(mapping);
 

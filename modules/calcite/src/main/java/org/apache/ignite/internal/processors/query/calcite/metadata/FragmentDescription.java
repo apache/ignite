@@ -26,10 +26,9 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Query fragment description. <br>
- * Has to be prepared to send to another node and restored after receiving from another node.
+ * Has to be prepared to send to another node.
  *
  * @see #preparedToSend()
- * @see #received()
  */
 public class FragmentDescription extends AbstractMessage {
     /** */
@@ -47,9 +46,6 @@ public class FragmentDescription extends AbstractMessage {
     /** */
     @Order(3)
     @Nullable ColocationGroup target;
-
-    /** Transient flag of {@link #received()}-once-invoked. */
-    boolean received;
 
     /** */
     public FragmentDescription() {
@@ -73,20 +69,6 @@ public class FragmentDescription extends AbstractMessage {
             target.prepareToSend();
 
         mapping.colocationGrps.forEach(ColocationGroup::prepareToSend);
-
-        return this;
-    }
-
-    /** Properly unwraps fragment description after receiving from another node. */
-    public FragmentDescription received() {
-        if (!received) {
-            if (target != null)
-                target.afterReceive();
-
-            mapping.colocationGrps.forEach(ColocationGroup::afterReceive);
-
-            received = true;
-        }
 
         return this;
     }
