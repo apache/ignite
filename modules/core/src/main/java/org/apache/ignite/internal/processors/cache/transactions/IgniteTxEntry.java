@@ -31,7 +31,6 @@ import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheEntryPredicate;
 import org.apache.ignite.internal.processors.cache.CacheInvalidStateException;
-import org.apache.ignite.internal.processors.cache.CacheInvokeEntry;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryEx;
@@ -901,7 +900,6 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
      * @param cacheVal Value.
      * @return New value.
      */
-    @SuppressWarnings("unchecked")
     public CacheObject applyEntryProcessors(CacheObject cacheVal) {
         GridCacheVersion ver;
 
@@ -914,33 +912,14 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
             ver = null;
         }
 
-        Object val = null;
-        Object keyVal = null;
+        IgniteThread.onEntryProcessorEntered(true);
 
-        for (T2<EntryProcessor<Object, Object, Object>, Object[]> t : entryProcessors()) {
-            IgniteThread.onEntryProcessorEntered(true);
-
-            try {
-                CacheInvokeEntry<Object, Object> invokeEntry = new CacheInvokeEntry(key, keyVal, cacheVal, val,
-                    ver, keepBinary(), cached());
-
-                EntryProcessor proc = t.get1();
-
-                proc.process(invokeEntry, t.get2());
-
-                val = invokeEntry.getValue();
-
-                keyVal = invokeEntry.key();
-            }
-            catch (Exception ignore) {
-                // No-op.
-            }
-            finally {
-                IgniteThread.onEntryProcessorLeft();
-            }
+        try {
+            return TxEntryProcessorChain.execute(this, cacheVal, ver).value();
         }
-
-        return ctx.toCacheObject(val);
+        finally {
+            IgniteThread.onEntryProcessorLeft();
+        }
     }
 
     /**
