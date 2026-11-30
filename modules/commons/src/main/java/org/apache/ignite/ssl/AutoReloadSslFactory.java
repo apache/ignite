@@ -15,17 +15,20 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.ssl.jetty;
+package org.apache.ignite.ssl;
 
-import org.apache.ignite.ssl.AbstractSslContextFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Automatic reload settings of a Jetty SSL context factory that serves HTTPS for the HTTP REST endpoint. Ignite reads them
- * from the factory of the HTTPS connector. A factory that does not implement this interface keeps automatic reload enabled
- * with the lead time {@link AbstractSslContextFactory#DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}. The reload command reloads
- * the factory either way.
+ * Automatic reload settings of an SSL context factory. Ignite reads them from the factories of its transports:
+ * {@link AbstractSslContextFactory} implements this interface, and a Jetty factory of the HTTP REST endpoint can implement
+ * it to change its settings. A Jetty factory that does not implement it keeps automatic reload enabled with the lead time
+ * {@link #DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}. The reload command reloads a factory either way.
  */
-public interface AutoReloadJettySslFactory {
+public interface AutoReloadSslFactory {
+    /** Default lead time for automatic certificate reload: 7 days. */
+    public static final long DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS = TimeUnit.DAYS.toMillis(7);
+
     /** @return Whether Ignite reloads the factory before its certificates expire. Changes require a node restart. */
     public boolean isAutoReloadEnabled();
 

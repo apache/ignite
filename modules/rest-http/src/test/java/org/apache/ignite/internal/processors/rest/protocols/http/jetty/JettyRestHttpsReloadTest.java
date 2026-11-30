@@ -40,8 +40,8 @@ import org.apache.ignite.internal.management.api.CommandInvoker;
 import org.apache.ignite.internal.management.api.NoArg;
 import org.apache.ignite.internal.management.ssl.SslReloadCommand;
 import org.apache.ignite.internal.processors.ssl.ReloadableSslFactory;
+import org.apache.ignite.ssl.AutoReloadSslFactory;
 import org.apache.ignite.ssl.TestCertificateAuthority;
-import org.apache.ignite.ssl.jetty.AutoReloadJettySslFactory;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.eclipse.jetty.util.resource.Resource;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
@@ -54,7 +54,6 @@ import static java.util.concurrent.TimeUnit.HOURS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_REST_JETTY_PORT;
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_REST_TCP_PORT;
-import static org.apache.ignite.ssl.AbstractSslContextFactory.DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;
 import static org.apache.ignite.ssl.TestCertificateAuthority.PASSWORD;
 import static org.apache.ignite.ssl.TestCertificateAuthority.save;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
@@ -284,7 +283,7 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Given: a custom Jetty factory that implements {@link AutoReloadJettySslFactory} sets a lead time of an hour, and
+     * Given: a custom Jetty factory that implements {@link AutoReloadSslFactory} sets a lead time of an hour, and
      *     has loaded a certificate valid for 30 days.
      * When: Ignite reads the automatic reload time of the factory.
      * Then: automatic reload becomes due an hour before the certificate expires.
@@ -560,7 +559,7 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
     }
 
     /** Custom Jetty factory of {@link SourceSslContextFactory} with automatic reload settings that the Jetty XML file can set. */
-    public static class ConfigurableSourceSslContextFactory extends SourceSslContextFactory implements AutoReloadJettySslFactory {
+    public static class ConfigurableSourceSslContextFactory extends SourceSslContextFactory implements AutoReloadSslFactory {
         /** */
         private boolean autoReloadEnabled = true;
 

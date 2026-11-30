@@ -24,18 +24,15 @@ import javax.cache.configuration.Factory;
 import javax.net.ssl.SSLContext;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.processors.ssl.ReloadableSslFactory;
-import org.apache.ignite.ssl.AbstractSslContextFactory;
-import org.apache.ignite.ssl.jetty.AutoReloadJettySslFactory;
+import org.apache.ignite.ssl.AutoReloadSslFactory;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.jetbrains.annotations.Nullable;
-
-import static org.apache.ignite.ssl.AbstractSslContextFactory.DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;
 
 /**
  * Adapter through which the SSL factory registry reloads the TLS factory of the Jetty HTTPS connector. A failed reload
  * leaves the previous keys and trust settings in use.
- * Automatic reload follows the settings of the Jetty factory if it implements {@link AutoReloadJettySslFactory}. Otherwise
- * automatic reload is enabled with the lead time {@link AbstractSslContextFactory#DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}.
+ * Automatic reload follows the settings of the Jetty factory if it implements {@link AutoReloadSslFactory}. Otherwise
+ * automatic reload is enabled with the lead time {@link #DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}.
  * <p>
  * Jetty's factory guards its TLS state with an internal lock: it loads the state under this lock, and new connections
  * take the state under it too. Before loading a replacement, Jetty clears the state. So that new connections never see
@@ -92,7 +89,7 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
 
     /** {@inheritDoc} */
     @Override public boolean isAutoReloadEnabled() {
-        if (factory instanceof AutoReloadJettySslFactory autoReloadFactory)
+        if (factory instanceof AutoReloadSslFactory autoReloadFactory)
             return autoReloadFactory.isAutoReloadEnabled();
 
         return true;
@@ -109,16 +106,16 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
             KeyStore store = state.keyStore();
             long expiry = store == null ? 0 : ReloadableSslFactory.keyChainsExpiry(store);
 
-            return expiry == 0 ? 0 : expiry - autoReloadBeforeExpiryMs();
+            return expiry == 0 ? 0 : expiry - getAutoReloadBeforeExpiryMs();
         }
         catch (GeneralSecurityException e) {
             throw new IgniteException("Failed to read the certificates of the HTTPS connector", e);
         }
     }
 
-    /** @return How long before the certificates expire automatic reload becomes due, in milliseconds. */
-    private long autoReloadBeforeExpiryMs() {
-        if (factory instanceof AutoReloadJettySslFactory autoReloadFactory)
+    /** {@inheritDoc} */
+    @Override public long getAutoReloadBeforeExpiryMs() {
+        if (factory instanceof AutoReloadSslFactory autoReloadFactory)
             return autoReloadFactory.getAutoReloadBeforeExpiryMs();
 
         return DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;

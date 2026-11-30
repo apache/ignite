@@ -21,7 +21,6 @@ import java.security.GeneralSecurityException;
 import java.security.KeyManagementException;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -45,9 +44,6 @@ public abstract class AbstractSslContextFactory implements ReloadableSslFactory 
 
     /** Default SSL protocol. */
     public static final String DFLT_SSL_PROTOCOL = "TLS";
-
-    /** Default lead time for automatic certificate reload: 7 days. */
-    public static final long DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS = TimeUnit.DAYS.toMillis(7);
 
     /** SSL protocol. */
     protected String proto = DFLT_SSL_PROTOCOL;
@@ -86,16 +82,14 @@ public abstract class AbstractSslContextFactory implements ReloadableSslFactory 
         autoReloadEnabled = enabled;
     }
 
-    /**
-     * @return How long before the certificates expire automatic reload becomes due, in milliseconds.
-     *     Defaults to {@link #DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}.
-     */
-    public long getAutoReloadBeforeExpiryMs() {
+    /** {@inheritDoc} */
+    @Override public long getAutoReloadBeforeExpiryMs() {
         return autoReloadBeforeExpiryMs;
     }
 
     /**
      * @param millis How long before the certificates expire automatic reload becomes due, in milliseconds. Must be positive.
+     *     It is {@link #DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS} by default.
      */
     public void setAutoReloadBeforeExpiryMs(long millis) {
         A.ensure(millis > 0, "millis > 0");

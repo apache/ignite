@@ -112,16 +112,16 @@ Both the standard Jetty factory and custom subclasses of `SslContextFactory.Serv
 After you replace the stores, run the link:tools/control-script#reloading-tls-certificates[`--ssl reload` command].
 The node also reloads the stores automatically before its certificates expire, as described in link:security/ssl-tls#automatic-certificate-reload[Automatic Certificate Reload].
 By default, automatic reload of the Jetty factory is enabled and becomes due 7 days before the earliest certificate expiry in its private key chains.
-To change these settings for a factory, configure it with your own subclass of `SslContextFactory.Server` that implements `org.apache.ignite.ssl.jetty.AutoReloadJettySslFactory` from the `ignite-rest-http` module.
+To change these settings for a factory, configure it with your own subclass of `SslContextFactory.Server` that implements `org.apache.ignite.ssl.AutoReloadSslFactory`, the interface that Ignite SSL context factories implement too.
 The interface has getters for two properties: `autoReloadEnabled` and `autoReloadBeforeExpiryMs`, the lead time in milliseconds, which must be positive.
 Add setters for them, so that the Jetty XML file can set them:
 
 [source,java]
 ----
-public class MySslContextFactory extends SslContextFactory.Server implements AutoReloadJettySslFactory {
+public class MySslContextFactory extends SslContextFactory.Server implements AutoReloadSslFactory {
     private boolean autoReloadEnabled = true;
 
-    private long autoReloadBeforeExpiryMs = AbstractSslContextFactory.DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;
+    private long autoReloadBeforeExpiryMs = DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;
 
     @Override public boolean isAutoReloadEnabled() {
         return autoReloadEnabled;

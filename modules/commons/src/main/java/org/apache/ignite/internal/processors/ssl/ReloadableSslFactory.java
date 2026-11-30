@@ -25,9 +25,10 @@ import java.util.Enumeration;
 import javax.cache.configuration.Factory;
 import javax.net.ssl.SSLContext;
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.ssl.AutoReloadSslFactory;
 
 /** SSL context factory that the SSL factory registry can reload on request and before its certificates expire. */
-public interface ReloadableSslFactory extends Factory<SSLContext> {
+public interface ReloadableSslFactory extends Factory<SSLContext>, AutoReloadSslFactory {
     /**
      * Loads the keys and trust settings again for new connections. If loading fails, new connections keep the previous ones.
      *
@@ -37,7 +38,7 @@ public interface ReloadableSslFactory extends Factory<SSLContext> {
 
     /**
      * The automatic reload time is the earliest expiry among the certificate chains of the private keys that new connections
-     * use, minus the lead time of the factory. A chain expires when any certificate in it expires.
+     * use, minus {@link #getAutoReloadBeforeExpiryMs()}. A chain expires when any certificate in it expires.
      * Keys without an X.509 certificate chain are ignored, as TLS cannot use them. A factory that has lost the keys
      * of new connections, for example after a failed reload outside the registry, gives a time that has already come,
      * so that the next check reloads it.
@@ -47,9 +48,6 @@ public interface ReloadableSslFactory extends Factory<SSLContext> {
      * @throws IgniteException If the factory cannot give the certificates that new connections use.
      */
     public long autoReloadTime();
-
-    /** @return Whether the registry reloads the factory before its certificates expire. Manual reload works either way. */
-    public boolean isAutoReloadEnabled();
 
     /**
      * @param store Loaded key store.
