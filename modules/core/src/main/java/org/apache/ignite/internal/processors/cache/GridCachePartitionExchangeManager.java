@@ -3233,10 +3233,13 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                         }
 
                         if (rebalanceRequired(exchFut)) {
-                            final AffinityTopologyVersion exchInitVer = exchFut.initialVersion();
+                            final AffinityTopologyVersion exchInitVer = exchFut != null ? exchFut.initialVersion() : null;
 
                             NavigableSet<CacheGroupContext> assignsSet = cctx.cache().cacheGroups().stream()
                                 .filter(grp -> {
+                                    if (exchInitVer == null)
+                                        return true;
+
                                     AffinityTopologyVersion grpStartTopVer =
                                         cctx.cache().cacheGroupDescriptor(grp.groupId()).startTopologyVersion();
 

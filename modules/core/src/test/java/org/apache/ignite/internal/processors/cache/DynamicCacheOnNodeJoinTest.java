@@ -48,7 +48,7 @@ import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.internal.TestRecordingCommunicationSpi.blockSingleExhangeMessage;
 
 /** */
-public class IGN3576DynamicCacheOnNodeJoinTest extends GridCommonAbstractTest {
+public class DynamicCacheOnNodeJoinTest extends GridCommonAbstractTest {
     /** */
     private static final String CACHE_NAME = "cacheIgn3576";
 
@@ -94,7 +94,7 @@ public class IGN3576DynamicCacheOnNodeJoinTest extends GridCommonAbstractTest {
         cfg.setFailureHandler(new AbstractFailureHandler() {
             /** {@inheritDoc} */
             @Override protected boolean handle(Ignite ignite, FailureContext failureCtx) {
-                IGN3576DynamicCacheOnNodeJoinTest.this.failureCtx.compareAndSet(null, failureCtx);
+                DynamicCacheOnNodeJoinTest.this.failureCtx.compareAndSet(null, failureCtx);
 
                 return false;
             }
@@ -116,15 +116,32 @@ public class IGN3576DynamicCacheOnNodeJoinTest extends GridCommonAbstractTest {
     }
 
     /** {@inheritDoc} */
-    @Override protected void afterTestsStopped() throws Exception {
+    @Override protected void afterTest() throws Exception {
         stopAllGrids();
 
-        super.afterTestsStopped();
+        super.afterTest();
     }
 
     /** {@inheritDoc} */
     @Override protected long getTestTimeout() {
         return 60_000;
+    }
+
+    /** */
+    @Test
+    public void testForceRebalance() throws Exception {
+        IgniteEx ignite = startGrid(1);
+
+        ignite.cluster().state(ACTIVE);
+
+        IgniteCache<Object, Object> cache = ignite.getOrCreateCache(
+            cacheConfiguration(STABLE_CACHE_NAME, STABLE_GROUP_NAME));
+
+        awaitPartitionMapExchange();
+
+        cache.rebalance().get(30_000);
+
+        assertNull("Unexpected critical failure during forced rebalance.", failureCtx.get());
     }
 
     /** */
