@@ -39,7 +39,7 @@ public interface ReloadableSslFactory extends Factory<SSLContext>, AutoReloadSsl
     /**
      * The automatic reload time is the earliest expiry among the certificate chains of the private keys that new connections
      * use, minus {@link #getAutoReloadBeforeExpiryMs()}. A chain expires when any certificate in it expires.
-     * Keys without an X.509 certificate chain are ignored, as TLS cannot use them. A factory that has lost the keys
+     * The calculation skips keys without an X.509 certificate chain. A factory that has lost the keys
      * of new connections, for example after a failed reload outside the registry, gives a time that has already come,
      * so that the next check reloads it.
      *
@@ -73,7 +73,7 @@ public interface ReloadableSslFactory extends Factory<SSLContext>, AutoReloadSsl
     /**
      * @param chain Certificate chain of a key entry, or {@code null} if the entry has none.
      * @return Earliest expiry in the chain, or {@link Long#MAX_VALUE} if there is no chain or it holds a certificate other
-     *     than X.509, as TLS ignores such keys.
+     *     than X.509, so that the calculation skips the key.
      */
     private static long chainExpiry(Certificate[] chain) {
         long expiry = Long.MAX_VALUE;

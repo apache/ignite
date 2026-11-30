@@ -62,9 +62,13 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
 
     /**
      * @param factory TLS factory of the HTTPS connector before startup, when its getters return the state set in {@code jetty.xml}.
+     * @throws IllegalStateException If the factory has already started, so its getters return the loaded state.
      */
     JettySslFactoryAdapter(SslContextFactory factory) {
-        assert !factory.isStarted();
+        if (factory.isStarted()) {
+            throw new IllegalStateException("The SSL context factory of the HTTPS connector has started before Ignite " +
+                "read its settings. Remove the start() call from the Jetty XML file: Jetty starts the factory with the server.");
+        }
 
         this.factory = factory;
 

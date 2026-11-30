@@ -307,6 +307,30 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
     }
 
     /**
+     * Given: the Jetty XML file starts the TLS factory itself, so the factory returns its loaded state instead of
+     *     the settings from the file.
+     * When: Ignite wraps the factory for reload.
+     * Then: it fails with {@link IllegalStateException} that asks to remove the start() call, instead of keeping the loaded
+     *     state as the settings of later reloads.
+     */
+    @Test
+    public void testFactoryStartedBeforeIgniteIsRejected() throws Exception {
+        SslContextFactory.Server jettyFactory = new SslContextFactory.Server();
+
+        jettyFactory.setKeyStore(fresh());
+        jettyFactory.setKeyStorePassword(new String(PASSWORD));
+        jettyFactory.start();
+
+        try {
+            assertThrows(log, () -> new JettySslFactoryAdapter(jettyFactory), IllegalStateException.class,
+                "Remove the start() call from the Jetty XML file");
+        }
+        finally {
+            jettyFactory.stop();
+        }
+    }
+
+    /**
      * Given: a custom Jetty factory has loaded its keys, and its source then throws an error instead of an exception.
      * When: Ignite reloads the factory.
      * Then: the reload fails with {@link IgniteException}, and the factory keeps its working context, as
