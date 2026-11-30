@@ -97,7 +97,7 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
         MetricRegistryImpl metrics = ctx.metric().registry("ssl");
 
         metrics.register("ConsecutiveAutoReloadFailures", this::consecutiveAutoReloadFailures,
-            "Number of consecutive automatic reload failures.");
+            "Number of consecutive failed automatic reload checks.");
         metrics.register("ManualReloadAttempts", manualReloadAttempts::get, "Number of manual reload attempts.");
         metrics.register("AutoReloadAttempts", autoReloadAttempts::get,
             "Number of automatic reload attempts.");
@@ -113,7 +113,7 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
         }
     }
 
-    /** @return Sum of consecutive automatic reload failures across factories. */
+    /** @return Sum of consecutive failed automatic reload checks across factories. */
     private long consecutiveAutoReloadFailures() {
         long sum = 0;
 

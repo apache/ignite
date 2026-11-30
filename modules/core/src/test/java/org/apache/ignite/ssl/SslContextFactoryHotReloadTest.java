@@ -123,6 +123,26 @@ public class SslContextFactoryHotReloadTest {
     }
 
     /**
+     * Given: a subclass returns a lead time of 14 days from {@link SslContextFactory#getAutoReloadBeforeExpiryMs()}
+     *     instead of the 15 hours set through the setter.
+     * When: the factory loads a certificate that expires in 10 days.
+     * Then: the certificate is already due for automatic reload, 14 days before its expiry.
+     */
+    @Test
+    public void testAutoReloadTimeUsesOverriddenLeadTime() throws Exception {
+        InMemorySslContextFactory factory = new InMemorySslContextFactory(authority.keyStore("node", at(-1), at(DAYS.toHours(10)))) {
+            /** {@inheritDoc} */
+            @Override public long getAutoReloadBeforeExpiryMs() {
+                return DAYS.toMillis(14);
+            }
+        };
+
+        factory.create();
+
+        assertEquals(at(-DAYS.toHours(4)), factory.autoReloadTime());
+    }
+
+    /**
      * Given: a factory with the default lead time.
      * When: the application sets a zero or negative lead time.
      * Then: the setter rejects it and keeps the default.

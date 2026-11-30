@@ -440,7 +440,7 @@ Register name: `ssl`
 [cols="2,1,3",opts="header"]
 |===
 |Name | Type | Description
-|ConsecutiveAutoReloadFailures | long | Number of consecutive automatic reload failures.
+|ConsecutiveAutoReloadFailures | long | Number of consecutive failed automatic reload checks.
 |ManualReloadAttempts | long | Number of manual reload attempts.
 |AutoReloadAttempts | long | Number of automatic reload attempts.
 |===

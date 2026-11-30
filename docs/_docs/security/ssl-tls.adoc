@@ -232,6 +232,7 @@ Before replacing key stores, prepare peers' trust stores as described in <<Upgra
 Once every affected peer trusts the replacement certificates, put the replacement key stores in the configured source.
 Put only certificates whose validity period has already started.
 Ignite installs the replacements without checking their dates, and peers may reject certificates that are not yet valid.
+A Jetty factory with `validateCerts` set to `true` checks the dates itself: it rejects such certificates, and the HTTP REST endpoint keeps the previous ones.
 Keep the configured paths, store types and passwords unchanged.
 Ignite loads the replacements when automatic reload is due; no reload command is needed for this step.
 
@@ -255,6 +256,7 @@ This can happen when the certificates have not changed, only the trust store cha
 The loaded context remains in use until a later reload replaces it.
 
 After a manual reload, Ignite schedules the next check from the loaded certificates.
+If they are already due for automatic reload, Ignite schedules the next check for one hour later instead of loading them again right away.
 If Ignite cannot read their expiry dates, the new certificates stay in use and the command continues.
 Ignite logs the error and schedules another check for one hour later.
 
@@ -271,7 +273,9 @@ The node log shows the affected transports.
 At `INFO` level it shows when the loaded certificates are due for automatic reload, when an attempt starts and when it succeeds.
 At `WARN` level it shows why an attempt failed and when the node retries automatically.
 At `DEBUG` level it also shows the start of each check.
-The `ssl.ConsecutiveAutoReloadFailures` metric sums consecutive failed automatic attempts across the node's factories.
+The `ssl.ConsecutiveAutoReloadFailures` metric sums consecutive failed automatic reload checks across the node's factories.
+A check fails if it cannot read the expiry dates of the loaded certificates, cannot load the replacements, or loads certificates that are still due.
+The `ssl.AutoReloadAttempts` metric counts only the checks that start loading, so it does not grow when a check cannot read the dates.
 Each factory's count resets after a successful manual reload or when a check finds that the loaded certificates are no longer due for automatic reload.
 
 To recover without waiting for the next retry:

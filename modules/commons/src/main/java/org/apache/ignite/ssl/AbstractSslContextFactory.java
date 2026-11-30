@@ -101,7 +101,7 @@ public abstract class AbstractSslContextFactory implements ReloadableSslFactory 
     @Override public long autoReloadTime() {
         long expiry = earliestExpiry;
 
-        return expiry == 0 ? 0 : expiry - autoReloadBeforeExpiryMs;
+        return expiry == 0 ? 0 : expiry - getAutoReloadBeforeExpiryMs();
     }
 
     /**
