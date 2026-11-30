@@ -32,6 +32,7 @@ import org.apache.ignite.compatibility.persistence.MigratingToWalV2SerializerWit
 import org.apache.ignite.compatibility.persistence.MoveBinaryMetadataCompatibility;
 import org.apache.ignite.compatibility.persistence.PersistenceBasicCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.SnapshotCompatibilityTest;
+import org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest;
 import org.apache.ignite.compatibility.spi.discovery.TcpDiscoveryDifferentClusterVersionsTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtilsTest;
 import org.junit.runner.RunWith;
@@ -57,6 +58,7 @@ import org.junit.runners.Suite;
     CompoundIndexCompatibilityTest.class,
     SnapshotCompatibilityTest.class,
     CheckpointMapSnapshotCompatibilityTest.class,
+    WalRecordSerializationCompatibilityTest.class,
     CdcEventSerializationCompatibilityTest.class,
     TcpDiscoveryDifferentClusterVersionsTest.class
 })
