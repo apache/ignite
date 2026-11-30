@@ -30,7 +30,6 @@ const { title, render } = require('./render.js');
 
 /** Files of the check. A PR that changes nothing else changes only how the check describes declarations. */
 const CHECK_FILES = ['.github/public-behavior/', '.github/workflows/public-behavior-changes'];
-const SUMMARY_LINES = 2000;
 
 /**
  * @param steps Outcomes of the workflow steps, in their order. Steps are skipped when the PR changes no sources or after an
@@ -87,7 +86,7 @@ async function report({ core, context, steps, workspace = '.' }) {
 
     const links = { headRepoUrl: pr.head.repo.html_url, headSha: pr.head.sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref };
 
-    await core.summary.addRaw(render(res, links, SUMMARY_LINES)).write();
+    await core.summary.addRaw(render(res, links)).write();
 
     if (FAILED.includes(res.outcome))
         core.setFailed(`${title(res)}. See the job summary.`);

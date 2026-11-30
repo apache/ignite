@@ -28,39 +28,38 @@ test('PR data cannot escape code formatting', () => {
         findings: [{ ...CONTRACT, key: 'x ``` @someone [link](https://evil)', after: '````' }],
         badLinks: [{ path: 'rfcs/`@someone`.md', reason: 'name' }],
     };
-    const md = render(res, {}, 100);
+    const md = render(res, {});
 
     assert.ok(md.includes('`rfcs/@someone.md`'), md);
     assert.ok(md.includes('`````diff\n+ x ``` @someone [link](https://evil): ```` (A.java:1)\n`````'), md);
 });
 
+test('a changed declaration shows its old and new values and, once, its location in the PR', () => {
+    const changed = { ...CONTRACT, before: 'Boolean, default true', after: 'Boolean, default false' };
+    const md = render({ outcome: 'rfc-missing', findings: [changed], rfcs: [], invalidNames: [], badLinks: [] }, {});
+
+    assert.ok(md.includes('- system property IGNITE_NEW: Boolean, default true\n+ system property IGNITE_NEW: Boolean, default false (A.java:1)'),
+        md);
+});
+
 test('a linked RFC is shown on the target repository and branch', () => {
     const rfcs = [{ path: 'rfcs/IGNITE-7-y.md', source: 'link' }];
     const res = { outcome: 'rfc-found', findings: [CONTRACT], rfcs, invalidNames: [], badLinks: [] };
-    const md = render(res, { baseRepoUrl: 'https://github.com/owner/stand', baseRef: 'release/docs' }, 10);
+    const md = render(res, { baseRepoUrl: 'https://github.com/owner/stand', baseRef: 'release/docs' });
 
     assert.ok(md.includes('(https://github.com/owner/stand/blob/release/docs/rfcs/IGNITE-7-y.md)'), md);
 });
 
-test('long reports are cut to stay within the size limit of GitHub', () => {
-    const findings = Array.from({ length: 30 }, (_, i) => ({ ...CONTRACT, key: 'k' + i, after: 'x'.repeat(i === 0 ? 1000 : 1) }));
-    const md = render({ outcome: 'rfc-missing', findings, rfcs: [], invalidNames: [], badLinks: [] }, {}, 10);
-
-    assert.strictEqual(md.split('\n').find(l => l.startsWith('+ k0')).length, 500);
-    assert.ok(md.includes('+ k9: x') && !md.includes('+ k10: x'), md);
-    assert.ok(md.includes('20 more changes are not shown here.'), md);
-});
-
 test('a failed description says who fixes it: the PR for its merge, the target branch for itself', () => {
-    const merge = render({ outcome: 'error', step: 'merge' }, {}, 10);
-    const base = render({ outcome: 'error', step: 'base' }, {}, 10);
+    const merge = render({ outcome: 'error', step: 'merge' }, {});
+    const base = render({ outcome: 'error', step: 'base' }, {});
 
     assert.ok(merge.includes('If the PR does not compile, fix it.') && merge.includes('`.github/public-behavior/describe`'), merge);
     assert.ok(base.includes('the check needs a fix on the target branch'), base);
 });
 
 test('a removed deprecated declaration is marked, and the review warning explains it', () => {
-    const md = render({ outcome: 'review', findings: [DEPRECATED], rfcs: [], invalidNames: [], badLinks: [] }, {}, 10);
+    const md = render({ outcome: 'review', findings: [DEPRECATED], rfcs: [], invalidNames: [], badLinks: [] }, {});
 
     assert.ok(md.includes('- system property IGNITE_EVICTION_PERMITS: Integer, deprecated [deprecated] (A.java:1)'), md);
     assert.ok(md.includes('when each declaration was deprecated'), md);

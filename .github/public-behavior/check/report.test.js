@@ -22,9 +22,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const check = require('./report.js');
 const { property, BASE, APACHE } = require('./test-fixtures.js');
+
+/** Workspaces of the tests, removed after them. */
+const workspaces = [];
+
+after(() => workspaces.forEach(ws => fs.rmSync(ws, { recursive: true, force: true })));
 
 /** Runs git in a directory. */
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe' });
@@ -49,6 +54,8 @@ function write(dir, files) {
 function workspace({ files = {}, removed = [], onTarget = {}, merge = null } = {}) {
     const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'pbc-ws-'));
     const dir = path.join(ws, 'merge');
+
+    workspaces.push(ws);
 
     fs.mkdirSync(path.join(dir, 'rfcs'), { recursive: true });
     git(dir, 'init', '-q');

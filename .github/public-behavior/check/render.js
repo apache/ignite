@@ -25,7 +25,6 @@ const { RFC_FORMAT, RFC_EXAMPLE } = require('./rfc.js');
 const PROCESS_URL = 'https://github.com/apache/ignite/tree/master/rfcs';
 const CONTRACT_URL = 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-29219-public-api-and-compatibility.md';
 const CHANGING_URL = 'https://github.com/apache/ignite/blob/master/.github/public-behavior/README.md#changing-the-check';
-const LINE_CHARS = 500;
 
 /** @return Inline code that cannot break out of its backticks. */
 function code(s) {
@@ -40,50 +39,26 @@ function diffBlock(text) {
     return fence + 'diff\n' + text + '\n' + fence;
 }
 
-/** @return Diff line, cut to a length that keeps the report within the size limit of GitHub. */
+/** @return Diff line of a finding. The last line of a finding shows its location. */
 function diffLine(sign, f, val, last) {
     const note = f.kind === 'deprecated-removal' ? ' [deprecated]' : '';
-    const line = sign + ' ' + f.key + (val ? ': ' + val : '') + (last ? note + (f.location ? ' (' + f.location + ')' : '') : '');
 
-    return line.length > LINE_CHARS ? line.slice(0, LINE_CHARS - 3) + '...' : line;
+    return sign + ' ' + f.key + (val ? ': ' + val : '') + (last ? note + (f.location ? ' (' + f.location + ')' : '') : '');
 }
 
-/** @return Detected changes grouped by area, at most `limit` lines. */
-function renderFindings(findings, limit) {
-    const out = [];
-    let lines = 0;
-    let shown = 0;
+/** @return Detected changes as a diff. */
+function renderFindings(findings) {
+    const diff = [];
 
-    for (const area of [...new Set(findings.map(f => f.area))]) {
-        const items = findings.filter(f => f.area === area);
-        const diff = [];
+    for (const f of findings) {
+        if (f.before !== null)
+            diff.push(diffLine('-', f, f.before, f.after === null));
 
-        for (const f of items) {
-            const cost = f.before !== null && f.after !== null ? 2 : 1;
-
-            if (lines + cost > limit)
-                break;
-
-            if (f.before !== null)
-                diff.push(diffLine('-', f, f.before, f.after === null));
-
-            if (f.after !== null)
-                diff.push(diffLine('+', f, f.after, true));
-
-            lines += cost;
-            shown++;
-        }
-
-        if (diff.length === 0)
-            break;
-
-        out.push(`**${area.replace(/[^A-Za-z ]/g, '')}** (${items.length})`, '', diffBlock(diff.join('\n')), '');
+        if (f.after !== null)
+            diff.push(diffLine('+', f, f.after, true));
     }
 
-    if (shown < findings.length)
-        out.push(`${findings.length - shown} more changes are not shown here.`);
-
-    return out.join('\n');
+    return diffBlock(diff.join('\n'));
 }
 
 /** @return Link to an RFC file. */
@@ -122,10 +97,9 @@ function failure(step) {
 /**
  * @param res Outcome.
  * @param links Head repository URL, head SHA, base repository URL and base ref.
- * @param limit Maximum number of change lines.
  * @return Markdown report.
  */
-function render(res, links, limit) {
+function render(res, links) {
     const out = [`### Public behavior changes: ${title(res)}`, ''];
 
     if (res.outcome === 'clean') {
@@ -177,7 +151,7 @@ function render(res, links, limit) {
         }
     }
 
-    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '', renderFindings(res.findings, limit));
+    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '', renderFindings(res.findings));
 
     return out.join('\n').trimEnd();
 }

@@ -49,7 +49,7 @@ public class SystemProperties implements Collector {
 
                 out.add("Configuration", "system property " + f.get(null), prop.type().getSimpleName()
                     + (dflt.isEmpty() ? "" : ", default " + dflt) + (deprecated ? ", deprecated" : ""),
-                    deprecated ? Declarations.DEPRECATED : "", tree.where(f.getDeclaringClass(), f.getName()));
+                    deprecated ? Declarations.DEPRECATED : "", tree.where(f));
             }
         }
     }
