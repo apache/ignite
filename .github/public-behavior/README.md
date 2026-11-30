@@ -76,9 +76,9 @@ check fails, the version of the PR describes it, and Checks show a warning.
 Each line is one declaration, with five columns separated by tabs:
 
 1. **Area**: the heading in the report, such as `Configuration`.
-2. **Key**: identifies the declaration within its area. The same key in both descriptions is the same declaration.
-3. **Value**: what users rely on. The check reports a declaration whose value changed. Values of declarations with the same
-   key are joined with ` | `, such as two constants that name the same system property.
+2. **Key**: identifies the declaration within its area. A description has one declaration with each key, and the same key in
+   both descriptions is the same declaration.
+3. **Value**: what users rely on. The check reports a declaration whose value changed.
 4. **Flags**: `deprecated`, or empty. A removed declaration with this flag on the target branch is left to the reviewer. A
    collector sets the flag only for a mark that users see, and the value shows that mark too: marking a declaration
    deprecated is a change.
@@ -87,8 +87,8 @@ Each line is one declaration, with five columns separated by tabs:
 
 Only the key and the value are compared. They keep every character, so two declarations that differ in a space stay
 different. A backslash, a tab, a line feed, a carriage return, another control character and a space at either end are
-written as `\\`, `\t`, `\n`, `\r`, `\uXXXX` and `\s`, and `|` in a value as `\|`. The report shows them this way. A
-collector that knows that some whitespace does not matter normalizes it itself.
+written as `\\`, `\t`, `\n`, `\r`, `\uXXXX` and `\s`. The report shows them this way. A collector that knows that some
+whitespace does not matter normalizes it itself.
 
 New columns go at the end: the check reads a description with fewer columns as if the missing ones were empty.
 
@@ -101,10 +101,10 @@ the check reviews that change.
   in `describe/src/`. Each collector names the Ignite classes and files it reads at its start. Update the collector in the same
   PR. The target branch is still described by its own version, so a PR that changes nothing public shows no changes.
 - **An RFC changes what the check compares.** Add or change a collector and the section
-  [What the check compares](#what-the-check-compares). A collector that reads files outside `modules`, `bin`, `parent` and the
-  root `pom.xml` adds them to the path filter of the check workflow: otherwise a PR that changes only those files skips the
-  builds and passes. Declarations that the check starts to compare are reported as added, and the ones it stops comparing as
-  removed. The reviewer checks them against the RFC.
+  [What the check compares](#what-the-check-compares). A collector that reads files outside the path filter of the check
+  workflow adds them to the filter: otherwise a PR that changes only those files skips the builds and passes. Declarations
+  that the check starts to compare are reported as added, and the ones it stops comparing as removed. The reviewer checks
+  them against the RFC.
 - **A PR changes only the check.** If the PR changes nothing outside `.github/public-behavior/` and the workflow of the
   check, the check passes with a review warning and lists what the new version describes differently. If the new version
   describes the code as the old one did, the check passes. Keep such changes apart from changes of Ignite code, so that the

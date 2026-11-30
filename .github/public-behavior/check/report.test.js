@@ -156,6 +156,18 @@ test('report: a link counts only to the target repository and only if its file i
     assert.ok(found.summary.includes('(https://github.com/owner/stand/blob/master/rfcs/IGNITE-7-y.md)'), found.summary);
 });
 
+test('report: a link whose name the file system rejects is a missing RFC and does not stop the check', async () => {
+    const tooLong = 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-' + 'x'.repeat(300) + '.md';
+    const onTarget = { 'rfcs/IGNITE-2-contract.md': 'rfc' };
+    const clean = await report(workspace({ onTarget, files: { 'modules/core/A.java': 'v2' }, merge: BASE }), { body: tooLong });
+    const inPr = await report(workspace({ onTarget, files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }),
+        { body: tooLong });
+    const needed = await report(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { body: tooLong });
+
+    assert.deepStrictEqual([clean.title, inPr.title, needed.title], ['No public behavior changes', 'Review the RFC', 'RFC needed']);
+    assert.ok(needed.summary.includes('is not on the target branch.'), needed.summary);
+});
+
 test('report: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {
     const merge = BASE.replace(/\n.*IGNITE_EVICTION_PERMITS.*/, '');
     const out = await report(workspace({ files: { 'modules/core/IgniteSystemProperties.java': 'v2' }, merge }));

@@ -56,8 +56,10 @@ test('only links to the target repository count', () => {
     assert.deepStrictEqual(rfcLinks(body, 'owner/stand.repo', () => true), { linked: ['rfcs/IGNITE-9-w.md'], badLinks: [] });
 });
 
-test('a branch name may contain slashes', () => {
-    const body = 'https://github.com/apache/ignite/blob/release/docs/rfcs/IGNITE-7-y.md';
+test('a branch name may contain slashes and rfcs', () => {
+    const body = 'https://github.com/apache/ignite/blob/release/docs/rfcs/IGNITE-7-y.md ' +
+        'https://github.com/apache/ignite/blob/feature/rfcs/update/rfcs/IGNITE-8-z.md';
 
-    assert.deepStrictEqual(rfcLinks(body, 'apache/ignite', () => true), { linked: ['rfcs/IGNITE-7-y.md'], badLinks: [] });
+    assert.deepStrictEqual(rfcLinks(body, 'apache/ignite', () => true),
+        { linked: ['rfcs/IGNITE-7-y.md', 'rfcs/IGNITE-8-z.md'], badLinks: [] });
 });

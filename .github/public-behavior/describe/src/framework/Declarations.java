@@ -19,9 +19,7 @@ package framework;
 
 import java.io.PrintStream;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 
 /**
  * Public declarations of a tree, printed in the format that README.md describes: one declaration per line with its area, key,
@@ -32,51 +30,41 @@ public class Declarations {
     /** Flag of a deprecated declaration. */
     public static final String DEPRECATED = "deprecated";
 
-    /** Declarations by area and key. */
-    private final Map<String, Declaration> decls = new TreeMap<>();
+    /** Printed lines of the declarations by area and key. */
+    private final Map<String, String> decls = new TreeMap<>();
 
     /**
-     * Adds a declaration. Declarations with the same key, such as a system property that two constants declare, are merged:
-     * their values are listed together, so a change to any of them is a change of the merged declaration.
+     * Adds a declaration. A key names one declaration of its area: when users see one of several declarations with the same
+     * key, the collector adds that one.
      *
      * @param flags Flags separated by commas, or an empty string.
      * @param location Where the declaration is.
+     * @throws IllegalStateException If the area already has a declaration with the key.
      */
     public void add(String area, String key, String val, String flags, String location) {
-        String k = escape(key, false);
-        Declaration d = decls.computeIfAbsent(area + '\t' + k, x -> new Declaration(area, k));
+        String k = escape(key);
 
-        d.values.add(escape(val, true));
-        d.locations.add(escape(location, false));
-
-        for (String flag : flags.split(",")) {
-            if (!flag.isEmpty())
-                d.flags.add(flag);
-        }
+        if (decls.putIfAbsent(area + '\t' + k, String.join("\t", area, k, escape(val), flags, escape(location))) != null)
+            throw new IllegalStateException("Two declarations of " + area + " have the key " + k);
     }
 
-    /** Prints the declarations. A merged declaration shows the first of its locations in sort order. */
+    /** Prints the declarations. */
     public void print(PrintStream out) {
-        for (Declaration d : decls.values()) {
-            out.println(String.join("\t", d.area, d.key, String.join(" | ", d.values), String.join(",", d.flags),
-                d.locations.first()));
-        }
+        decls.values().forEach(out::println);
     }
 
     /**
-     * @param value Whether the text is a value. Values of the same key are joined with {@code " | "}, so {@code |} in a value is
-     *      escaped too.
      * @return Text on one line from which the original can be restored. A backslash, a control character and a space at either
      *      end are escaped, so the report shows them.
      */
-    private static String escape(String s, boolean value) {
+    private static String escape(String s) {
         StringBuilder res = new StringBuilder();
 
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
 
-            if (c == '\\' || value && c == '|')
-                res.append('\\').append(c);
+            if (c == '\\')
+                res.append("\\\\");
             else if (c == '\t')
                 res.append("\\t");
             else if (c == '\n')
@@ -92,29 +80,5 @@ public class Declarations {
         }
 
         return res.toString();
-    }
-
-    /** Declaration as it is printed. */
-    private static class Declaration {
-        /** */
-        final String area;
-
-        /** */
-        final String key;
-
-        /** */
-        final Set<String> values = new TreeSet<>();
-
-        /** */
-        final Set<String> flags = new TreeSet<>();
-
-        /** */
-        final TreeSet<String> locations = new TreeSet<>();
-
-        /** */
-        Declaration(String area, String key) {
-            this.area = area;
-            this.key = key;
-        }
     }
 }

@@ -19,13 +19,18 @@ package collectors;
 
 import java.lang.reflect.Field;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import org.apache.ignite.SystemProperty;
 import org.apache.ignite.startup.cmdline.CommandLineStartup;
 import framework.BuiltTree;
 import framework.Collector;
 import framework.Declarations;
 
-/** Describes the system properties that {@code ignite.sh -systemProps} prints, without their descriptions. */
+/**
+ * Describes the system properties that {@code ignite.sh -systemProps} prints, without their descriptions. When several
+ * constants name the same property, the command prints the last one, and so does the collector.
+ */
 public class SystemProperties implements Collector {
     /** Field of {@link CommandLineStartup} that lists the classes declaring the system properties. */
     private static final String PROPS_CLS = "PROPS_CLS";
@@ -37,20 +42,24 @@ public class SystemProperties implements Collector {
 
         propsCls.setAccessible(true);
 
+        Map<String, Field> props = new HashMap<>();
+
         for (Class<?> cls : (Collection<Class<?>>)propsCls.get(null)) {
             for (Field f : cls.getFields()) {
-                SystemProperty prop = f.getAnnotation(SystemProperty.class);
-
-                if (prop == null)
-                    continue;
-
-                boolean deprecated = f.isAnnotationPresent(Deprecated.class);
-                String dflt = prop.type() == Boolean.class && prop.defaults().isEmpty() ? "false" : prop.defaults();
-
-                out.add("Configuration", "system property " + f.get(null), prop.type().getSimpleName()
-                    + (dflt.isEmpty() ? "" : ", default " + dflt) + (deprecated ? ", deprecated" : ""),
-                    deprecated ? Declarations.DEPRECATED : "", tree.where(f));
+                if (f.isAnnotationPresent(SystemProperty.class))
+                    props.put((String)f.get(null), f);
             }
+        }
+
+        for (Map.Entry<String, Field> e : props.entrySet()) {
+            Field f = e.getValue();
+            SystemProperty prop = f.getAnnotation(SystemProperty.class);
+            boolean deprecated = f.isAnnotationPresent(Deprecated.class);
+            String dflt = prop.type() == Boolean.class && prop.defaults().isEmpty() ? "false" : prop.defaults();
+
+            out.add("Configuration", "system property " + e.getKey(), prop.type().getSimpleName()
+                + (dflt.isEmpty() ? "" : ", default " + dflt) + (deprecated ? ", deprecated" : ""),
+                deprecated ? Declarations.DEPRECATED : "", tree.where(f));
         }
     }
 }

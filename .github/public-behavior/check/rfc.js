@@ -22,7 +22,7 @@
 const RFC_NAME = /^rfcs\/IGNITE-\d+-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const RFC_FORMAT = 'rfcs/IGNITE-<ticket>-<short-title>.md';
 const RFC_EXAMPLE = 'rfcs/IGNITE-12345-cache-timeout.md';
-const RFC_PATH = /^.+?\/(rfcs\/.+)$/;
+const RFC_PATH = /^.+\/(rfcs\/.+)$/;
 const TEMPLATE = 'rfcs/TEMPLATE.md';
 
 /** RFCs of a PR that needs none. */
@@ -41,7 +41,8 @@ function rfcFiles(names) {
 
 /**
  * Finds direct links to RFC files in the PR description. A link counts if its whole path is an RFC file on the target branch.
- * The branch, tag or commit in the link does not matter: the report links the file on the target branch.
+ * The path starts at the last {@code rfcs/} of the link, because a branch name may contain slashes and {@code rfcs} too. The
+ * branch, tag or commit in the link does not matter: the report links the file on the target branch.
  *
  * @param body PR description.
  * @param repo Target repository, such as {@code apache/ignite}.

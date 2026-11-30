@@ -51,7 +51,7 @@ jobs:
           git worktree add ../base HEAD^1
           # The files that the builds and the collectors read, and the files of the check. A collector that reads another path
           # adds it here.
-          if git diff --quiet HEAD^1 HEAD -- modules pom.xml parent bin .github/public-behavior \
+          if git diff --quiet HEAD^1 HEAD -- modules pom.xml parent parent-internal mvnw .mvn bin .github/public-behavior \
               .github/workflows/public-behavior-changes.yml; then
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
@@ -106,4 +106,3 @@ jobs:
             const { PREPARE, TESTS, JAVA, BASE, MERGE } = process.env;
             const steps = { checkout: PREPARE, tests: TESTS, java: JAVA, base: BASE, merge: MERGE };
             await report({ core, context, steps });
-

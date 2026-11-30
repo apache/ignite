@@ -24,7 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { compare } = require('./compare.js');
-const { rfcFiles, rfcLinks } = require('./rfc.js');
+const { NO_RFC, rfcFiles, rfcLinks } = require('./rfc.js');
 const { FAILED, decide } = require('./outcome.js');
 const { title, render } = require('./render.js');
 
@@ -47,14 +47,29 @@ function changesOnlyCheck(git) {
     return files.length > 0 && files.every(f => CHECK_FILES.some(prefix => f.startsWith(prefix)));
 }
 
-/** @return RFC files of the PR and RFC links in its description. */
-function findRfc({ pr, git, workspace }) {
-    const onTarget = f => fs.statSync(path.join(workspace, 'base', f), { throwIfNoEntry: false })?.isFile() === true;
+/**
+ * Looks for an RFC only when the PR changes the public contract: first among the files of the PR, then among the links in
+ * its description. A link to a path that the file system rejects, such as a too long name, is a link to a missing file.
+ */
+function findRfc(findings, { pr, git, workspace }) {
+    if (!findings.some(f => f.kind === 'contract'))
+        return NO_RFC;
 
-    return {
-        ...rfcFiles(git('merge', 'diff', '--no-renames', '--name-only', '--diff-filter=d', '-z', 'HEAD^1', 'HEAD', '--', 'rfcs/')),
-        ...rfcLinks(pr.body, pr.base.repo.full_name, onTarget),
+    const rfcs = rfcFiles(git('merge', 'diff', '--no-renames', '--name-only', '--diff-filter=d', '-z', 'HEAD^1', 'HEAD', '--', 'rfcs/'));
+
+    if (rfcs.files.length > 0)
+        return rfcs;
+
+    const onTarget = f => {
+        try {
+            return fs.statSync(path.join(workspace, 'base', f)).isFile();
+        }
+        catch (e) {
+            return false;
+        }
     };
+
+    return { ...rfcs, ...rfcLinks(pr.body, pr.base.repo.full_name, onTarget) };
 }
 
 /**
@@ -75,7 +90,7 @@ async function report({ core, context, steps, workspace = '.' }) {
             const findings = compare(read('base.txt'), read('merge.txt'));
             const checkOnly = findings.length > 0 && changesOnlyCheck(git);
 
-            res = decide(findings, findRfc({ pr, git, workspace }), checkOnly);
+            res = decide(findings, checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace }), checkOnly);
         }
     }
     catch (e) {
