@@ -212,6 +212,8 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
          * @throws IgniteException If the reload fails or leaves certificates that are still due.
          */
         private long reloadIfDue() {
+            assert reloadable != null;
+
             long autoReloadTime = reloadable.autoReloadTime();
 
             logAutoReloadTime(autoReloadTime);
@@ -276,6 +278,8 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
 
         /** */
         private synchronized void reload() {
+            assert reloadable != null;
+
             manualReloadAttempts.incrementAndGet();
 
             reloadable.init();
