@@ -34,8 +34,8 @@ import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.affinity.GridAffinityAssignmentCache;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
-import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.X;
+import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
@@ -207,6 +207,7 @@ public class DynamicCacheOnNodeJoinTest extends GridCommonAbstractTest {
                 ExchangeDiscoveryEvents.class, GridAffinityAssignmentCache.class, AffinityTopologyVersion.class);
 
             calculateMtd.setAccessible(true);
+
             calculateMtd.invoke(affMgr, cacheExchFut.context().events(), aff, cacheStartTopVer);
 
             assertNotNull("The previous affinity assignment was not initialized.", aff.idealAssignmentRaw());
