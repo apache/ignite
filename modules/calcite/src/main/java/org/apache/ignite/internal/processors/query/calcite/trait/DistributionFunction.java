@@ -253,9 +253,9 @@ public abstract class DistributionFunction {
         /** {@inheritDoc} */
         @Override public <Row> Destination<Row> destination(ExecutionContext<Row> ctx, AffinityService affSrvc,
             ColocationGroup m, ImmutableIntList k) {
-            assert m != null && !F.isEmpty(m.assignments()) && !k.isEmpty();
+            assert m != null && !F.isEmpty(m.allAssignments()) && !k.isEmpty();
 
-            List<List<UUID>> assignments = m.assignments();
+            List<List<UUID>> assignments = m.allAssignments();
 
             if (U.assertionsEnabled()) {
                 for (List<UUID> assignment : assignments)
@@ -304,9 +304,9 @@ public abstract class DistributionFunction {
         /** {@inheritDoc} */
         @Override public <Row> Destination<Row> destination(ExecutionContext<Row> ctx, AffinityService affSrvc,
             ColocationGroup m, ImmutableIntList k) {
-            assert m != null && !F.isEmpty(m.assignments()) && k.size() == 1;
+            assert m != null && !F.isEmpty(m.allAssignments()) && k.size() == 1;
 
-            List<List<UUID>> assignments = m.assignments();
+            List<List<UUID>> assignments = m.allAssignments();
 
             if (U.assertionsEnabled()) {
                 for (List<UUID> assignment : assignments)
