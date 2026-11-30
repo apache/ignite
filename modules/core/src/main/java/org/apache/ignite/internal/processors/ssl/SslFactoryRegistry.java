@@ -130,11 +130,12 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
     }
 
     /**
-     * Reloads a registered factory. For a factory with automatic reload enabled, waits for its running check, resets its failure
+     * Reloads a registered factory. If the factory has automatic checks, waits for its running check, resets its failure
      * count and schedules its next check for the loaded certificates. If they are already due, the next check comes after
      * {@link #CHECK_PERIOD}, because an automatic reload right away would load the same certificates from the source. If the
      * factory cannot give the automatic reload time of the loaded certificates, the reload still succeeds, and the next check
-     * comes after {@link #CHECK_PERIOD}.
+     * comes after {@link #CHECK_PERIOD}. The node start schedules the first check of each factory with automatic reload
+     * enabled, so a reload before the start only loads the factory.
      *
      * @param factory Registered factory to reload.
      */
@@ -159,7 +160,7 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
         /** */
         private final AtomicInteger failures = new AtomicInteger();
 
-        /** */
+        /** Next automatic check, or {@code null} if the factory has no automatic checks. */
         @Nullable private ScheduledFuture<?> nextCheck;
 
         /** Automatic reload time that the registry logged last, or {@code -1} before the first log. */
@@ -260,11 +261,8 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
             return Math.max(0, Math.min(autoReloadTime - System.currentTimeMillis(), CHECK_PERIOD));
         }
 
-        /** Replaces the scheduled check of the factory with one after the given delay, once the registry has started. */
+        /** Replaces the scheduled check of the factory with one after the given delay. */
         private synchronized void scheduleCheck(long delay) {
-            if (executor == null)
-                return;
-
             if (nextCheck != null)
                 nextCheck.cancel(false);
 
@@ -282,7 +280,7 @@ public class SslFactoryRegistry extends GridProcessorAdapter {
 
             reloadable.init();
 
-            if (!reloadable.isAutoReloadEnabled())
+            if (nextCheck == null)
                 return;
 
             failures.set(0);
