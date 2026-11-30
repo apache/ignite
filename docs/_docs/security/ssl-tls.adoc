@@ -213,7 +213,7 @@ factory.setAutoReloadEnabled(false);
 ----
 
 Changing this setting requires a node restart.
-The reload command still reloads the factory.
+The link:tools/control-script#reloading-tls-certificates[reload command] still reloads the factory.
 For the HTTP REST endpoint, set this property on its Jetty factory, as described in link:restapi#https[HTTPS].
 
 The `SslContextFactory` of Ignite.NET has no `autoReloadEnabled` or `autoReloadBeforeExpiryMs` property.

@@ -41,7 +41,7 @@ import static org.apache.ignite.ssl.AbstractSslContextFactory.DFLT_AUTO_RELOAD_B
  * take the state under it too. Before loading a replacement, Jetty clears the state. So that new connections never see
  * a factory without keys, the reload and, if loading fails, the restore of the previous state run under this lock.
  * Jetty lets callers hold the lock only inside {@link SslContextFactory#unload(Consumer)} and
- * {@link SslContextFactory#reload(Consumer)}, so the work runs inside {@code unload(...)} and ends with {@link SkipUnload}.
+ * {@link SslContextFactory#reload(Consumer)}, so the work runs inside {@code unload(...)} and ends with {@link SkipUnloadException}.
  * Jetty selects certificates for SNI host names from the key store of the state, so the restore keeps SNI selection.
  * If the restore fails too, the factory has no state until the next successful reload, and the reload error carries
  * that failure as a suppressed exception. A failed reload outside Ignite, such as one by Jetty's {@code KeyStoreScanner},
@@ -84,7 +84,7 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
         try {
             factory.unload(ignored -> reloadOrRestore());
         }
-        catch (SkipUnload skip) {
+        catch (SkipUnloadException skip) {
             if (skip.loadErr != null)
                 throw new IgniteException(skip.loadErr);
         }
@@ -126,7 +126,7 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
 
     /**
      * Reloads the factory and, if loading fails, restores the state that new connections used before, if there was one.
-     * Runs under the factory lock inside {@code unload(...)}, and always throws {@link SkipUnload}.
+     * Runs under the factory lock inside {@code unload(...)}, and always throws {@link SkipUnloadException}.
      */
     private void reloadOrRestore() {
         TlsState prev = currentState();
@@ -138,10 +138,10 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
             if (prev != null)
                 restore(prev, e);
 
-            throw new SkipUnload(e);
+            throw new SkipUnloadException(e);
         }
 
-        throw new SkipUnload(null);
+        throw new SkipUnloadException(null);
     }
 
     /** @return State that new connections use, or {@code null} if a failed reload has left the factory without state. */
@@ -186,7 +186,7 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
      * Ends the outer {@code unload(...)} before it unloads the factory. It does not bring back the state that a failed
      * reload inside has already cleared: {@code restore(...)} does that.
      */
-    private static class SkipUnload extends RuntimeException {
+    private static class SkipUnloadException extends RuntimeException {
         /** */
         private static final long serialVersionUID = 0L;
 
@@ -194,7 +194,7 @@ class JettySslFactoryAdapter implements ReloadableSslFactory {
         @Nullable private final Throwable loadErr;
 
         /** */
-        private SkipUnload(@Nullable Throwable loadErr) {
+        private SkipUnloadException(@Nullable Throwable loadErr) {
             super(null, null, false, false);
 
             this.loadErr = loadErr;

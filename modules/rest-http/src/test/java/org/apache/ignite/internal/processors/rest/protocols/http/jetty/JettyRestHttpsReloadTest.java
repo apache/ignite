@@ -42,7 +42,6 @@ import org.apache.ignite.internal.management.ssl.SslReloadCommand;
 import org.apache.ignite.internal.processors.ssl.ReloadableSslFactory;
 import org.apache.ignite.ssl.TestCertificateAuthority;
 import org.apache.ignite.ssl.jetty.AutoReloadJettySslFactory;
-import org.apache.ignite.testframework.junits.WithSystemProperty;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.eclipse.jetty.util.resource.Resource;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
@@ -53,10 +52,8 @@ import org.junit.rules.TemporaryFolder;
 import static java.util.concurrent.TimeUnit.DAYS;
 import static java.util.concurrent.TimeUnit.HOURS;
 import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.apache.ignite.IgniteSystemProperties.IGNITE_JETTY_PORT;
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_REST_JETTY_PORT;
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_REST_TCP_PORT;
-import static org.apache.ignite.internal.processors.rest.protocols.http.jetty.GridJettyRestProtocol.DFLT_JETTY_PORT;
 import static org.apache.ignite.ssl.AbstractSslContextFactory.DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;
 import static org.apache.ignite.ssl.TestCertificateAuthority.PASSWORD;
 import static org.apache.ignite.ssl.TestCertificateAuthority.save;
@@ -69,10 +66,8 @@ import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
  * and requires an SNI host name ({@code jetty/https.xml}); {@code jetty/https-detector.xml} reads the same file through
  * a connector that accepts HTTP and HTTPS on one port. The custom factory ({@code jetty/https-source.xml}) takes its
  * key stores from {@link SourceSslContextFactory}; {@code jetty/https-source-manual.xml} configures the same source
- * with automatic reload disabled. The connectors in these files set no port, so the tests set {@code IGNITE_JETTY_PORT};
- * otherwise the node would publish port 0.
+ * with automatic reload disabled.
  */
-@WithSystemProperty(key = IGNITE_JETTY_PORT, value = DFLT_JETTY_PORT)
 public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
     /** Path read by the HTTPS connector in {@code jetty/https.xml}. */
     private static final String KEY_STORE_PATH = "ignite.test.JettyRestHttpsReloadTest.keyStorePath";
@@ -86,7 +81,7 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
     /** */
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
 
-    /** Current time rounded down to seconds, the precision of certificate dates. */
+    /** Current time in milliseconds without the part below a second, as certificates keep their dates in whole seconds. */
     private final long now = System.currentTimeMillis() / 1_000 * 1_000;
 
     /** Issuer of all server certificates, which the HTTPS clients trust. */
@@ -103,6 +98,7 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
     @Override protected void afterTest() throws Exception {
         stopAllGrids();
         SourceSslContextFactory.supply();
+        System.clearProperty(KEY_STORE_PATH);
 
         super.afterTest();
     }
@@ -113,7 +109,6 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
      * Then: the command reports HTTP REST as reloaded, and a new client sees B.
      */
     @Test
-    @WithSystemProperty(key = KEY_STORE_PATH, value = "")
     public void testReloadCommandAppliesReplacementKeyStore() throws Exception {
         KeyStore a = fresh();
         KeyStore b = fresh();
@@ -136,7 +131,6 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
      * Then: the command reports HTTP REST as reloaded, and a new client sees B.
      */
     @Test
-    @WithSystemProperty(key = KEY_STORE_PATH, value = "")
     public void testReloadCommandFindsTlsFactoryInsideDetector() throws Exception {
         KeyStore a = fresh();
         KeyStore b = fresh();
@@ -161,7 +155,6 @@ public class JettyRestHttpsReloadTest extends GridCommonAbstractTest {
      *     After the second command, a new client sees B.
      */
     @Test
-    @WithSystemProperty(key = KEY_STORE_PATH, value = "")
     public void testFailedReloadKeepsLastWorkingKeys() throws Exception {
         KeyStore a = fresh();
         KeyStore b = fresh();

@@ -20,11 +20,10 @@ package org.apache.ignite.ssl.jetty;
 import org.apache.ignite.ssl.AbstractSslContextFactory;
 
 /**
- * Automatic reload settings of a Jetty SSL context factory that serves HTTPS for the HTTP REST endpoint. To change the settings
- * of a factory, implement this interface in a subclass of Jetty's {@code SslContextFactory.Server}, add setters for both
- * properties, and set them on the factory in the Jetty XML file. A factory that does not implement this interface keeps
- * automatic reload enabled with the lead time {@link AbstractSslContextFactory#DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}.
- * The reload command reloads the factory either way.
+ * Automatic reload settings of a Jetty SSL context factory that serves HTTPS for the HTTP REST endpoint. Ignite reads them
+ * from the factory of the HTTPS connector. A factory that does not implement this interface keeps automatic reload enabled
+ * with the lead time {@link AbstractSslContextFactory#DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS}. The reload command reloads
+ * the factory either way.
  */
 public interface AutoReloadJettySslFactory {
     /** @return Whether Ignite reloads the factory before its certificates expire. Changes require a node restart. */
