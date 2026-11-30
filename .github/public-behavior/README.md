@@ -61,8 +61,8 @@ The check has two parts, connected by the description format below.
 - `describe/` finds the public declarations of a built source tree. `describe.sh` builds the tree, compiles the sources in
   `src/` and runs `PublicDeclarations.java`. It runs one collector for each kind of declarations from the package
   `collectors`, such as `SystemProperties`. The collectors use the package `framework` only through its public API.
-  There, `BuiltTree` gives them the source location of a declaration, `Declarations` merges declarations with the same key
-  and prints them, and `Collector` is the contract of a collector.
+  There, `BuiltTree` gives them the source location of a declaration, `Declarations` prints the declarations and fails if
+  two of them in the same area have the same key, and `Collector` is the contract of a collector.
 - `check/` decides what the descriptions mean for the PR. `compare.js` finds what the PR adds, removes or changes.
   `rfc.js` applies the RFC rules to the files of the PR and to the links in its description. `outcome.js` picks the result.
   `render.js` writes the report, and `report.js` runs them in the PR job.

@@ -47,9 +47,12 @@ function changesOnlyCheck(git) {
     return files.length > 0 && files.every(f => CHECK_FILES.some(prefix => f.startsWith(prefix)));
 }
 
+/** Errors of a path that does not lead to a file, such as a too long name. Any other error stops the check. */
+const NO_FILE = ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG'];
+
 /**
  * Looks for an RFC only when the PR changes the public contract: first among the files of the PR, then among the links in
- * its description. A link to a path that the file system rejects, such as a too long name, is a link to a missing file.
+ * its description.
  */
 function findRfc(findings, { pr, git, workspace }) {
     if (!findings.some(f => f.kind === 'contract'))
@@ -65,7 +68,10 @@ function findRfc(findings, { pr, git, workspace }) {
             return fs.statSync(path.join(workspace, 'base', f)).isFile();
         }
         catch (e) {
-            return false;
+            if (NO_FILE.includes(e.code))
+                return false;
+
+            throw e;
         }
     };
 

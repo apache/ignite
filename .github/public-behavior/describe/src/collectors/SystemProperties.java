@@ -21,15 +21,18 @@ import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.SystemProperty;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.startup.cmdline.CommandLineStartup;
 import framework.BuiltTree;
 import framework.Collector;
 import framework.Declarations;
 
 /**
- * Describes the system properties that {@code ignite.sh -systemProps} prints, without their descriptions. When several
- * constants name the same property, the command prints the last one, and so does the collector.
+ * Describes the system properties that {@code ignite.sh -systemProps} prints, without their descriptions. The collector
+ * picks the constants as {@link CommandLineStartup} does: it reads a name with {@link U#staticField}, skips a constant whose
+ * name it cannot read, such as one declared in an interface, and of several constants with the same name takes the last.
  */
 public class SystemProperties implements Collector {
     /** Field of {@link CommandLineStartup} that lists the classes declaring the system properties. */
@@ -46,8 +49,15 @@ public class SystemProperties implements Collector {
 
         for (Class<?> cls : (Collection<Class<?>>)propsCls.get(null)) {
             for (Field f : cls.getFields()) {
-                if (f.isAnnotationPresent(SystemProperty.class))
-                    props.put((String)f.get(null), f);
+                if (!f.isAnnotationPresent(SystemProperty.class))
+                    continue;
+
+                try {
+                    props.put(U.staticField(cls, f.getName()), f);
+                }
+                catch (IgniteCheckedException ignored) {
+                    // No-op.
+                }
             }
         }
 

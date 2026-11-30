@@ -168,6 +168,24 @@ test('report: a link whose name the file system rejects is a missing RFC and doe
     assert.ok(needed.summary.includes('is not on the target branch.'), needed.summary);
 });
 
+test('report: an RFC directory that cannot be read stops the check instead of hiding a valid link',
+    { skip: process.getuid?.() === 0 && 'root reads any directory' }, async () => {
+    const ws = workspace({ onTarget: { 'rfcs/IGNITE-7-y.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE });
+    const rfcs = path.join(ws, 'base', 'rfcs');
+
+    fs.chmodSync(rfcs, 0o000);
+
+    try {
+        const out = await report(ws, { body: 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-y.md' });
+
+        assert.strictEqual(out.title, 'Check could not finish');
+        assert.ok(out.annotations.some(a => a.includes('EACCES')), out.annotations.join('\n'));
+    }
+    finally {
+        fs.chmodSync(rfcs, 0o755);
+    }
+});
+
 test('report: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {
     const merge = BASE.replace(/\n.*IGNITE_EVICTION_PERMITS.*/, '');
     const out = await report(workspace({ files: { 'modules/core/IgniteSystemProperties.java': 'v2' }, merge }));
