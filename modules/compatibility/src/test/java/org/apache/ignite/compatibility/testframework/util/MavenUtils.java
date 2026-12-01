@@ -18,7 +18,6 @@
 package org.apache.ignite.compatibility.testframework.util;
 
 import java.io.File;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Writer;
 import java.nio.file.Files;
@@ -33,7 +32,6 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
-import org.apache.maven.model.io.xpp3.MavenXpp3Reader;
 import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -117,29 +115,6 @@ public class MavenUtils {
         return output.substring(output.lastIndexOf('>', endTagPos) + 1, endTagPos);
     }
 
-    /** @return Effective model of the Maven project. */
-    private static Model mavenProjectModel() throws Exception {
-        String workDir = System.getProperty("user.dir");
-
-        File prjPomFile = new File(workDir, "pom.xml");
-
-        if (!prjPomFile.exists())
-            return new Model();
-
-        Path outPath = Files.createTempFile("effective-pom", "");
-
-        try {
-            exec(buildMvnCommand() + " -f \"" + workDir + "\" help:effective-pom -Doutput=\"" + outPath.toAbsolutePath() + "\"");
-
-            try (InputStream input = Files.newInputStream(outPath)) {
-                return new MavenXpp3Reader().read(input);
-            }
-        }
-        finally {
-            Files.deleteIfExists(outPath);
-        }
-    }
-
     /**
      * Downloads and stores the given dependency in the local repository.
      *
@@ -149,7 +124,6 @@ public class MavenUtils {
     private static void downloadArtifact(Dependency dep) throws Exception {
         X.println("Downloading artifact... Identifier: " + dep.getManagementKey() + ':' + dep.getVersion());
 
-        Model project = mavenProjectModel();
         Model pom = new Model();
 
         pom.setModelVersion("4.0.0");
@@ -157,8 +131,6 @@ public class MavenUtils {
         pom.setArtifactId(dep.getArtifactId() + "-dependencies");
         pom.setVersion(dep.getVersion());
         pom.addDependency(dep);
-        pom.setRepositories(project.getRepositories());
-        pom.setPluginRepositories(project.getPluginRepositories());
 
         Path pomPath = Files.createTempFile("ignite-dependency-", ".pom");
 
