@@ -221,7 +221,7 @@ public abstract class QueryChecker {
         return new SubstringMatcher("contains", false, substring) {
             /** {@inheritDoc} */
             @Override protected boolean evalSubstringOf(String sIn) {
-                sIn = sIn.replaceAll("\n", "");
+                sIn = sIn.replace(System.lineSeparator(), "");
 
                 return sIn.matches(substring);
             }
