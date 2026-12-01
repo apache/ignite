@@ -83,7 +83,7 @@ public class TcpCommunicationSpiFreezingClientTest extends GridCommonAbstractTes
             () -> srv.compute(srv.cluster().forClients()).withNoFailover().run(() -> {}),
             ClusterTopologyException.class);
 
-        assertEquals(1, srv.cluster().nodes().size());
+        assertTrue(waitForCondition(() -> srv.cluster().nodes().size() == 1, getTestTimeout()));
     }
 
     /** Waits for all communication connections closed by idle. */
