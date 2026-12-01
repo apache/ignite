@@ -150,6 +150,11 @@ public class QueryStartRequest extends AbstractMessage implements DeferredUnmars
         return fragmentDesc;
     }
 
+    /** Restores fragment assignments after this request is received from another node. */
+    public void afterReceive() {
+        fragmentDesc.afterReceive();
+    }
+
     /**
      * @return Topology version.
      */

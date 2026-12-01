@@ -26,9 +26,10 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Query fragment description. <br>
- * Has to be prepared to send to another node.
+ * Has to be prepared to send to another node and restored after receiving from another node.
  *
  * @see #preparedToSend()
+ * @see #afterReceive()
  */
 public class FragmentDescription extends AbstractMessage {
     /** */
@@ -71,6 +72,14 @@ public class FragmentDescription extends AbstractMessage {
         mapping.colocationGrps.forEach(ColocationGroup::prepareToSend);
 
         return this;
+    }
+
+    /** Restores partition assignments after receiving a fragment from a remote node. */
+    public void afterReceive() {
+        if (target != null)
+            target.afterReceive();
+
+        mapping.colocationGrps.forEach(ColocationGroup::afterReceive);
     }
 
     /** */
