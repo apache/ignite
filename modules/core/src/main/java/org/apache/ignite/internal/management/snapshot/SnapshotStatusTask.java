@@ -21,6 +21,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -160,7 +161,10 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
                     chkStatus0.progress.putAll(chkStatus.progress);
             });
 
-            taskResult.addAll(mergedCheckStatuses.values());
+            mergedCheckStatuses.values().stream()
+                .sorted(Comparator.comparingLong((SnapshotOperationStatus status) -> status.startTime).reversed()
+                    .thenComparing(status -> status.name))
+                .forEach(taskResult::add);
         }
 
         return taskResult;
