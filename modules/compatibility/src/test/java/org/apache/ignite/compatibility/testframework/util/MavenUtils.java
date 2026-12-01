@@ -284,18 +284,18 @@ public class MavenUtils {
         Path mvnSettingsFilePath = resolveMavenSettingsFilePath();
 
         if (Files.exists(mvnSettingsFilePath))
-            mvnCmd += " -s " + mvnSettingsFilePath;
+            mvnCmd += " -s \"" + mvnSettingsFilePath + "\"";
 
         return mvnCmd;
     }
 
     /** */
     private static Path resolveMavenSettingsFilePath() {
-        String settingsPathEnv = System.getenv("LOCAL_PROXY_MAVEN_SETTINGS");
+        String settingsPath = System.getProperty("compatibility.maven.settings", System.getenv("LOCAL_PROXY_MAVEN_SETTINGS"));
 
-        return F.isEmpty(settingsPathEnv)
+        return F.isEmpty(settingsPath)
             ? Paths.get(System.getProperty("user.home"), ".m2", "local-proxy.xml")
-            : Paths.get(settingsPathEnv);
+            : Paths.get(settingsPath);
     }
 
     /** */
