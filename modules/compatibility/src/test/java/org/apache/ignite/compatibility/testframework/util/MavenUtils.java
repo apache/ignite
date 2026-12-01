@@ -193,15 +193,15 @@ public class MavenUtils {
 
         final Process p = pb.start();
 
-        String output = null;
+        StringBuffer output = new StringBuffer();
 
         try {
-            output = GridTestUtils.runAsync(() -> {
-                String res = CharStreams.toString(new InputStreamReader(p.getInputStream(), Charsets.UTF_8));
+            GridTestUtils.runAsync(() -> {
+                CharStreams.copy(new InputStreamReader(p.getInputStream(), Charsets.UTF_8), output);
 
                 p.waitFor();
 
-                return res;
+                return null;
             }).get(5, TimeUnit.MINUTES);
 
             int exitVal = p.exitValue();
@@ -209,7 +209,7 @@ public class MavenUtils {
             if (exitVal != 0)
                 throw new Exception(String.format("Abnormal exit value of %s for pid %s", exitVal, U.jvmPid()));
 
-            return output;
+            return output.toString();
         }
         catch (Exception e) {
             p.destroy();
