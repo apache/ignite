@@ -17,6 +17,7 @@
 
 package org.apache.ignite.client;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -137,6 +138,27 @@ public class IgniteBinaryTest extends GridCommonAbstractTest {
 
                 assertBinaryObjectsEqual(val, cachedVal);
             }
+        }
+    }
+
+    /** */
+    @Test
+    public void testRebuildWithCustomSerialization() throws Exception {
+        try (Ignite ignored = Ignition.start(Config.getServerConfiguration());
+             IgniteClient client = Ignition.startClient(new ClientConfiguration().setAddresses(Config.SERVER))) {
+            IgniteBinary binary = client.binary();
+
+            BinaryObject item = binary.builder("Item").setField("id", 42).build();
+
+            ArrayDeque<BinaryObject> deque = new ArrayDeque<>();
+
+            deque.add(item);
+
+            BinaryObject parent = binary.builder("Parent").setField("deque", deque).build();
+
+            ArrayDeque<BinaryObject> res = parent.toBuilder().build().field("deque");
+
+            assertEquals(Integer.valueOf(42), res.element().field("id"));
         }
     }
 

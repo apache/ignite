@@ -34,7 +34,6 @@ import java.net.InetSocketAddress;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.AbstractQueue;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -1096,26 +1095,6 @@ public class BinaryMarshallerSelfTest extends AbstractBinaryArraysTest {
         Object des = po.deserialize();
 
         assertEquals(obj, des);
-    }
-
-    /** */
-    @Test
-    public void testRebuildWithCustomSerialization() throws Exception {
-        BinaryContext ctx = binaryMarshaller().binaryMarshaller().context();
-
-        BinaryObject item = BinaryObjectBuilders.builder(ctx, "Item").setField("id", 42).build();
-
-        ArrayDeque<BinaryObject> deque = new ArrayDeque<>();
-
-        deque.add(item);
-
-        BinaryObject parent = BinaryObjectBuilders.builder(ctx, "Parent")
-            .setField("deque", deque)
-            .build();
-
-        ArrayDeque<BinaryObject> res = parent.toBuilder().build().field("deque");
-
-        assertEquals(Integer.valueOf(42), res.element().field("id"));
     }
 
     /**
