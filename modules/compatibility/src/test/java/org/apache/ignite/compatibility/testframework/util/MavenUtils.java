@@ -60,9 +60,12 @@ public class MavenUtils {
      * @return Path to the artifact.
      * @throws Exception In case of an error.
      */
-    public static String getPathToIgniteArtifact(@NotNull String groupId,
-        @NotNull String artifactId, @NotNull String ver,
-        @Nullable String classifier) throws Exception {
+    public static String getPathToIgniteArtifact(
+        @NotNull String groupId,
+        @NotNull String artifactId,
+        @NotNull String ver,
+        @Nullable String classifier
+    ) throws Exception {
         Dependency dep = new Dependency();
 
         dep.setGroupId(groupId);
@@ -234,21 +237,12 @@ public class MavenUtils {
         if (U.isWindows())
             mvnCmd = escapeSpaceCharsInPath(mvnCmd);
 
-        Path mvnSettingsFilePath = resolveMavenSettingsFilePath();
+        String settingsPath = System.getProperty("compatibility.maven.settings");
 
-        if (Files.exists(mvnSettingsFilePath))
-            mvnCmd += " -s \"" + mvnSettingsFilePath + "\"";
+        if (!F.isEmpty(settingsPath) && Files.exists(Paths.get(settingsPath)))
+            mvnCmd += " -s \"" + settingsPath + "\"";
 
         return mvnCmd;
-    }
-
-    /** */
-    private static Path resolveMavenSettingsFilePath() {
-        String settingsPath = System.getProperty("compatibility.maven.settings", System.getenv("LOCAL_PROXY_MAVEN_SETTINGS"));
-
-        return F.isEmpty(settingsPath)
-            ? Paths.get(System.getProperty("user.home"), ".m2", "local-proxy.xml")
-            : Paths.get(settingsPath);
     }
 
     /** */
