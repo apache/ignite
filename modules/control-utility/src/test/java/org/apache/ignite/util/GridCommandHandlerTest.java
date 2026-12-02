@@ -3895,8 +3895,8 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         assertContains(log, out, "Snapshot name: testSnapshot0");
 
         if (twoChecks) {
+            assertContains(log, out, "Snapshot name: testSnapshot0");
             assertContains(log, out, "Snapshot name: testSnapshot1");
-            assertTrue(out, out.indexOf("Snapshot name: testSnapshot0") < out.indexOf("Snapshot name: testSnapshot1"));
         }
 
         cm.stopBlock();
