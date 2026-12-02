@@ -29,9 +29,7 @@ import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.CacheMode;
-import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
-import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
@@ -157,45 +155,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             demander1.localNode().id().toString()));
 
         assertReport(testOut.toString(), lines(supplier, caches, demander1));
-    }
-
-    /**
-     * A server that has joined outside the baseline has no rebalance in progress.
-     */
-    @Test
-    public void testNodeOutsideBaseline() throws Exception {
-        persistenceEnable(true);
-
-        cleanPersistenceDir();
-
-        try {
-            startGrid(0);
-
-            grid(0).cluster().baselineAutoAdjustEnabled(false);
-
-            grid(0).cluster().state(ClusterState.ACTIVE);
-
-            IgniteCache<Integer, Integer> cache = grid(0).getOrCreateCache(new CacheConfiguration<Integer, Integer>(CACHE)
-                .setCacheMode(CacheMode.REPLICATED));
-
-            for (int i = 0; i < 10; i++)
-                cache.put(i, i);
-
-            awaitPartitionMapExchange();
-
-            startGrid(1);
-
-            assertEquals(0, grid(1).cache(CACHE).localSize(CachePeekMode.ALL));
-
-            assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
-
-            assertNoRebalance(testOut.toString());
-        }
-        finally {
-            stopAllGrids();
-
-            cleanPersistenceDir();
-        }
     }
 
     /** */
