@@ -60,7 +60,7 @@ public class MavenUtils {
      * @return Path to the artifact.
      * @throws Exception In case of an error.
      */
-    public static String getPathToIgniteArtifact(
+    public static String getPathToArtifact(
         @NotNull String groupId,
         @NotNull String artifactId,
         @NotNull String ver,
