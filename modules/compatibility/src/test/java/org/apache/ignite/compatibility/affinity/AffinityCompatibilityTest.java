@@ -85,7 +85,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** */
     private static final int NODES_PER_CELL = 4;
 
-    /** */
+    /** Fewer than the copies for the largest number of backups, so the zone filter runs out of zones and drops copies. */
     private static final int ZONES = 3;
 
     /** */
@@ -257,6 +257,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
         res.put("default", new RendezvousAffinityFunction());
         res.put("excludeNeighbors", new RendezvousAffinityFunction(true));
+        res.put("zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
         res.put("data center zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
         res.put("cells", withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
         res.put("MDC", withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
