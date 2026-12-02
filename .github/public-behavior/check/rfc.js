@@ -19,7 +19,7 @@
 
 'use strict';
 
-const RFC_NAME = /^rfcs\/IGNITE-\d+-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+const RFC_NAME = /^rfcs\/IGNITE-\d+-[^/\0]+\.md$/;
 const RFC_FORMAT = 'rfcs/IGNITE-<ticket>-<short-title>.md';
 const RFC_EXAMPLE = 'rfcs/IGNITE-12345-cache-timeout.md';
 const RFC_PATH = /^.+\/(rfcs\/.+)$/;
@@ -39,6 +39,33 @@ function rfcFiles(names) {
     return { ...NO_RFC, files, invalidNames: files.filter(f => !RFC_NAME.test(f)) };
 }
 
+/** Reads the Git path from a URL in PR text. Parentheses in a filename may precede the closing Markdown delimiter. */
+function rfcPath(rest) {
+    let open = 0;
+
+    for (const match of rest.matchAll(/[()?#]/g)) {
+        if (match[0] === '(')
+            open++;
+        else if (match[0] === ')' && open > 0)
+            open--;
+        else {
+            rest = rest.slice(0, match.index);
+            break;
+        }
+    }
+
+    const encoded = RFC_PATH.exec(rest.replace(/[.,;:!']+$/, ''))?.[1];
+
+    if (encoded) {
+        try {
+            return decodeURIComponent(encoded);
+        }
+        catch {
+            // Ignore malformed URLs and keep looking for another link.
+        }
+    }
+}
+
 /**
  * Finds direct links to RFC files in the PR description. A link counts if its whole path is an RFC file on the target branch.
  * The path starts at the last {@code rfcs/} of the link, because a branch name may contain slashes and {@code rfcs} too. The
@@ -50,12 +77,12 @@ function rfcFiles(names) {
  */
 function rfcLinks(body, repo, onTarget) {
     const prefix = `https://github.com/${repo}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp(prefix + '(?:blob|tree)/([^\\s<>"\'()\\[\\]]+)', 'g');
+    const pattern = new RegExp(prefix + '(?:blob|tree)/([^\\s<>"\\[\\]]+)', 'g');
     const linked = [];
     const badLinks = [];
 
     for (const [, rest] of (body || '').matchAll(pattern)) {
-        const file = RFC_PATH.exec(rest.replace(/[.,;:!]+$/, '').replace(/[?#].*$/, ''))?.[1];
+        const file = rfcPath(rest);
 
         if (!file || linked.includes(file) || badLinks.some(l => l.path === file))
             continue;

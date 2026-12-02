@@ -62,10 +62,12 @@ function renderFindings(findings) {
 }
 
 /** @return Link to an RFC file. */
-function rfcUrl(rfc, links) {
-    return rfc.source === 'pr'
-        ? `${links.headRepoUrl}/blob/${links.headSha}/${rfc.path}`
-        : `${links.baseRepoUrl}/blob/${links.baseRef.split('/').map(encodeURIComponent).join('/')}/${rfc.path}`;
+function rfcLink(rfc, links) {
+    const [repo, ref] = rfc.source === 'pr' ? [links.headRepoUrl, links.headSha] : [links.baseRepoUrl, links.baseRef];
+    const path = `${ref}/${rfc.path}`.split('/').map(encodeURIComponent).join('/').replaceAll('(', '%28').replaceAll(')', '%29');
+    const label = rfc.path.replace(/[\\`*_[\]~<>&]/g, '\\$&').replace(/[\r\n]/g, ' ');
+
+    return `[${label}](${repo}/blob/${path})`;
 }
 
 /** @return Title of an outcome. */
@@ -127,7 +129,7 @@ function render(res, links) {
             'Reviewer: check that the check still describes everything that users rely on, and describes it correctly.');
     }
     else if (res.outcome === 'rfc-found') {
-        out.push(`RFC: ${res.rfcs.map(r => `[${r.path}](${rfcUrl(r, links)})`).join(', ')}.`,
+        out.push(`RFC: ${res.rfcs.map(r => rfcLink(r, links)).join(', ')}.`,
             '',
             'Reviewer: check that the RFC covers the changes below, review compatibility and verify any required vote on the dev list.');
     }

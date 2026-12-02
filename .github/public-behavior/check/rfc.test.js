@@ -19,7 +19,14 @@
 
 const assert = require('assert');
 const { test } = require('node:test');
-const { rfcLinks } = require('./rfc.js');
+const { rfcFiles, rfcLinks } = require('./rfc.js');
+
+test('an RFC needs a ticket and a nonempty title in one filename', () => {
+    const invalid = ['rfcs/IGNITE-1-.md', 'rfcs/IGNITE-x-Title.md', 'rfcs/ignite-1-Title.md', 'rfcs/IGNITE-1-Title/sub.md'];
+    const names = ['rfcs/IGNITE-29351-Public-Behavior.md', ...invalid];
+
+    assert.deepStrictEqual(rfcFiles(names.join('\0')).invalidNames, invalid);
+});
 
 test('a link counts if its path is an RFC file on the target branch, whatever branch, tag or commit it names', () => {
     const body = 'Covered by https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-existing.md. ' +
@@ -54,6 +61,15 @@ test('only links to the target repository count', () => {
         'https://github.com/owner/stand.repo/blob/master/rfcs/IGNITE-9-w.md';
 
     assert.deepStrictEqual(rfcLinks(body, 'owner/stand.repo', () => true), { linked: ['rfcs/IGNITE-9-w.md'], badLinks: [] });
+});
+
+test('a malformed URL does not hide a valid link and an encoded slash cannot make a nested file an RFC', () => {
+    const root = 'https://github.com/apache/ignite/blob/master/rfcs/';
+    const body = `${root}IGNITE-1-%FF.md ${root}IGNITE-2-A%2FB.md ${root}IGNITE-3-API.md`;
+
+    assert.deepStrictEqual(rfcLinks(body, 'apache/ignite', () => true), {
+        linked: ['rfcs/IGNITE-3-API.md'], badLinks: [{ path: 'rfcs/IGNITE-2-A/B.md', reason: 'name' }],
+    });
 });
 
 test('a branch name may contain slashes and rfcs', () => {

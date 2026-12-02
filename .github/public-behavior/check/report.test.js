@@ -119,6 +119,21 @@ test('report: a contract change with an RFC in the PR passes with a warning and 
     assert.ok(out.summary.includes('+ system property IGNITE_NEW: Boolean, default false (A.java:1)'), out.summary);
 });
 
+test('report: an RFC with spaces and punctuation works both in the PR and as a link', async () => {
+    const file = 'rfcs/IGNITE-7-Public API_(v2) [café] #1.md';
+    const encoded = 'rfcs/IGNITE-7-Public%20API_%28v2%29%20%5Bcaf%C3%A9%5D%20%231.md';
+    const label = 'rfcs/IGNITE-7-Public API\\_(v2) \\[café\\] #1.md';
+    const inPr = await report(workspace({ files: { [file]: 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
+    const targetUrl = `https://github.com/apache/ignite/blob/master/${encoded}`;
+    const linked = await report(workspace({ onTarget: { [file]: 'rfc' }, merge: WITH_CONTRACT_CHANGE }),
+        { body: `**[RFC](${targetUrl.replace('%28v2%29', '(v2)')})**` });
+
+    assert.strictEqual(inPr.title, 'Review the RFC');
+    assert.ok(inPr.summary.includes(`[${label}](https://github.com/fork/ignite/blob/abc/${encoded})`), inPr.summary);
+    assert.strictEqual(linked.title, 'Review the RFC');
+    assert.ok(linked.summary.includes(`[${label}](${targetUrl})`), linked.summary);
+});
+
 test('report: the RFC files of the PR are the ones it adds, updates or renames to', async () => {
     const onTarget = {
         'rfcs/IGNITE-2-updated.md': 'v1', 'rfcs/IGNITE-3-old.md': 'old', 'rfcs/IGNITE-5-removed.md': 'gone', 'rfcs/TEMPLATE.md': 't',
