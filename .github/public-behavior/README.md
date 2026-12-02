@@ -47,11 +47,11 @@ The PR comment shows up to 100 lines of changes, starting with those that need a
 characters and keeps the end of the source location. The comment links to the job summary, which reports how many changes
 it omitted if it reaches its size limit.
 
-When the result changes, the bot posts a new comment and then deletes its previous one. When only the links change, the
-bot updates its comment without sending a notification. For example, editing only the text of an RFC in the PR updates
-the link to the new commit. The bot publishes results only for the current PR head and skips results superseded by a
-newer run or attempt. The reviewer checks that the RFC covers the changes, reviews compatibility and verifies any
-required vote on the dev list.
+When the findings or the advice change, the bot posts a new comment and then deletes its previous one. If only a source
+location or a link changes, the bot edits the existing comment. For example, editing the text of the same RFC updates its
+link to the new commit. The bot skips results for an older commit or a run with a newer result. Cancelling a run keeps the
+previous result. The reviewer checks that the RFC covers the changes, reviews compatibility and verifies any required
+vote on the dev list.
 
 ## What the check compares
 

@@ -81,6 +81,14 @@ test('result.json lists the findings that need an RFC first, and carries the dig
     assert.notStrictEqual(res.digest, other.digest);
 });
 
+test('moving a declaration updates its location and keeps the same check result', () => {
+    const before = fileResult(decide([CONTRACT], NO_RFC));
+    const moved = fileResult(decide([{ ...CONTRACT, location: 'A.java:2' }], NO_RFC));
+
+    assert.strictEqual(moved.findings[0].location, 'A.java:2');
+    assert.strictEqual(moved.digest, before.digest);
+});
+
 test('results that the PR job could not write are rejected, and unknown fields are dropped', () => {
     const ok = fileResult(decide([CONTRACT], NO_RFC));
     const check = fileResult(decide([DEPRECATED], NO_RFC, true));

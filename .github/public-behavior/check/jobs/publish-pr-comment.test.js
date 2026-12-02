@@ -309,6 +309,30 @@ test('a result that contradicts how the run ended is a check that could not fini
         assert.ok(gh.comments[0].body.includes('Check could not finish') && !gh.comments[0].body.includes('resolved'), gh.comments[0].body);
 });
 
+test('a publisher retry without the artifact keeps the result of that attempt and cleans up old comments', async () => {
+    const gh = github();
+
+    await publishResult(gh, MISSING);
+    gh.failNext('delete');
+    await assert.rejects(publishResult(gh, FOUND, { number: 2 }), /delete failed/);
+    const published = gh.comments[1];
+    const body = published.body;
+
+    await publishResult(gh, undefined, { number: 2, conclusion: 'success' });
+
+    assert.deepStrictEqual(gh.comments.map(c => [c.id, c.body]), [[published.id, body]]);
+});
+
+test('a publisher retry can replace a download error with the result of the same attempt', async () => {
+    const gh = github();
+
+    await publishResult(gh, undefined, { conclusion: 'success' });
+    await publishResult(gh, FOUND);
+
+    assert.deepStrictEqual(gh.calls, ['create', 'create', 'delete 100']);
+    assert.ok(gh.comments[0].body.includes('Review the RFC'));
+});
+
 test('a failed post keeps the earlier comment, and the next run replaces it with exactly one comment', async () => {
     const gh = github();
 

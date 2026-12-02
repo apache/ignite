@@ -99,7 +99,7 @@ function readResult(resultFile, run, core) {
         return res;
     }
     catch (e) {
-        core.warning(`Treating ${run.html_url} as a check that could not finish: ${e.message}`);
+        core.warning(`Cannot use the check result from ${run.html_url}: ${e.message}`);
 
         return null;
     }
@@ -109,8 +109,7 @@ function readResult(resultFile, run, core) {
  * Keeps one bot comment on the PR that shows the result of the run. A result never replaces the one of a newer run or attempt:
  * the marker of the comment shows a newer published result, and the runs of the commit show a newer one that needs no
  * comment. The comment is replaced when the result changes: the new comment is posted before the earlier ones are deleted, so
- * a failed call leaves a comment that the next run replaces. When only the links change, the comment is edited, which
- * notifies nobody.
+ * a failed call leaves a comment that the next run can clean up. A change to links or locations edits the existing comment.
  *
  * @param resultFile result.json of the PR job.
  * @param target Branch whose PRs the check runs for.
@@ -157,7 +156,9 @@ async function publishPrComment({ github, context, core, resultFile, target }) {
         headRepoUrl: run.head_repository.html_url, headSha: run.head_sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref,
         runUrl: read ? `${run.html_url}/attempts/${run.run_attempt}` : `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
     };
-    const current = previous.state === ours.state ? last : null;
+    // A publisher retry may lose access to the artifact after this attempt has already posted its result.
+    const keepPublished = !read && previous.run === ours.run && previous.attempt === ours.attempt;
+    const current = keepPublished || previous.state === ours.state ? last : null;
     const resolved = res.outcome === 'clean' ? ' All earlier issues are resolved.' : '';
     const body = `${MARKER} run:${ours.run}.${ours.attempt} state:${ours.state} -->\n` + render(res, links, COMMENT_LIMITS) + resolved;
 
@@ -166,13 +167,13 @@ async function publishPrComment({ github, context, core, resultFile, target }) {
 
         core.info(`Posted "${title(res)}" on PR #${pr.number}.`);
     }
-    else if (current.body !== body) {
+    else if (!keepPublished && current.body !== body) {
         await github.rest.issues.updateComment({ owner, repo, comment_id: current.id, body });
 
-        core.info(`Updated the links of the comment on PR #${pr.number}, which already shows this result.`);
+        core.info(`Updated the existing comment on PR #${pr.number}.`);
     }
     else
-        core.info(`The comment on PR #${pr.number} already shows this result.`);
+        core.info(`Kept the current comment on PR #${pr.number}.`);
 
     for (const c of own.filter(c => c !== current)) {
         await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });

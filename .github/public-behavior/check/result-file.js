@@ -87,9 +87,11 @@ function cutLists(res) {
     return notShown > 0 ? { ...cut, notShown } : cut;
 }
 
-/** @return SHA-256 of a result, which identifies it in the comment. */
+/** Source locations can move while the same changes still need review. */
 function digest(res) {
-    return crypto.createHash('sha256').update(JSON.stringify(res)).digest('hex');
+    const text = JSON.stringify(res, (key, value) => key === 'location' ? undefined : value);
+
+    return crypto.createHash('sha256').update(text).digest('hex');
 }
 
 /**
