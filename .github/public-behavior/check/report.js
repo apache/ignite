@@ -25,11 +25,14 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { compare } = require('./compare.js');
 const { NO_RFC, rfcFiles, rfcLinks } = require('./rfc.js');
-const { FAILED, decide, shorten, validate } = require('./outcome.js');
+const { FAILED, decide, cutLists, shorten, validate } = require('./outcome.js');
 const { title, render } = require('./render.js');
 
 /** Files of the check. A PR that changes nothing else changes only how the check describes declarations. */
 const CHECK_FILES = ['.github/public-behavior/', '.github/workflows/public-behavior-changes'];
+
+/** Largest job summary in UTF-8 bytes, below the GitHub limit of 1 MiB for the summary of a step. */
+const SUMMARY_BYTES = 1000 * 1000;
 
 /**
  * @param steps Outcomes of the workflow steps, in their order. Steps are skipped when the PR changes no sources or after an
@@ -101,28 +104,30 @@ async function report({ core, context, steps, workspace = '.' }) {
     const git = (dir, ...args) => execFileSync('git', ['-C', path.join(workspace, dir), ...args], { encoding: 'utf8' });
 
     let res = { outcome: 'error', step: failedStep(steps) };
+    let summary = res;
 
     try {
         if (!res.step) {
             const findings = compare(read('base.txt'), read('merge.txt'));
             const checkOnly = findings.length > 0 && changesOnlyCheck(git);
-
             const rfcs = checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace });
+            const decided = decide(findings, rfcs, checkOnly);
 
-            res = validate(withBlobs(shorten(decide(findings, rfcs, checkOnly)), git));
+            res = validate(withBlobs(shorten(decided), git));
+            summary = cutLists(decided);
         }
     }
     catch (e) {
         core.error(e.stack || String(e));
 
-        res = { outcome: 'error', step: 'report' };
+        res = summary = { outcome: 'error', step: 'report' };
     }
 
     fs.writeFileSync(path.join(workspace, 'result.json'), JSON.stringify(res));
 
     const links = { headRepoUrl: pr.head.repo.html_url, headSha: pr.head.sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref };
 
-    await core.summary.addRaw(render(res, links)).write();
+    await core.summary.addRaw(render(summary, links, { bytes: SUMMARY_BYTES })).write();
 
     if (FAILED.includes(res.outcome))
         core.setFailed(`${title(res)}. See the job summary.`);

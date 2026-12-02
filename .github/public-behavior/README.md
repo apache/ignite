@@ -43,11 +43,12 @@ has a different value. Descriptions are not compared, and moving a declaration w
 - **Check could not finish.** The check fails and says whether to fix the PR, update the check or rerun it.
 
 The result is shown in the job summary of the check and in one PR comment. The comment tells the author what to change and
-the reviewer what to check. It shows the first 100 lines of changes, and the job summary shows all of them. When the result
-changes, the bot deletes its previous comment and posts a new one. If the bot commented earlier and the new result has no
-issues, the new comment says that all earlier issues are resolved. Only the result for the current head of the PR is
-posted. The reviewer checks that the RFC covers the changes, reviews compatibility and verifies any required vote on the
-dev list.
+the reviewer what to check. It shows the first 100 lines of changes, cut to 250 characters before the location, and links
+the job summary, which shows the changes in full. When the result changes, the bot posts a new comment and then deletes its
+previous one. When only the links change, the bot edits its comment, which notifies nobody. If the bot commented earlier and
+the new result has no issues, the new comment says that all earlier issues are resolved. Only the result of the latest
+completed run for the current head of the PR is posted. The reviewer checks that the RFC covers the changes, reviews
+compatibility and verifies any required vote on the dev list.
 
 ## What the check compares
 
@@ -67,10 +68,10 @@ The check has two parts, connected by the description format below.
   `collectors`, such as `SystemProperties`. The collectors use the package `framework` only through its public API.
   There, `BuiltTree` gives them the source location of a declaration, `Declarations` prints the declarations and fails if
   two of them in the same area have the same key, and `Collector` is the contract of a collector.
-- `check/` decides what the descriptions mean for the PR. `compare.js` finds what the PR adds, removes or changes.
-  `rfc.js` applies the RFC rules to the files of the PR and to the links in its description. `outcome.js` picks the result
-  and checks `result.json`, which the PR job passes to the comment job. `render.js` writes the report. `report.js` runs in
-  the PR job. `publish.js` runs in the comment job, with the code of the target branch.
+- `check/` decides what the descriptions mean for the PR. `compare.js` finds what the PR adds, removes or changes. `rfc.js`
+  applies the RFC rules to the files of the PR and to the links in its description. `outcome.js` picks the result and checks
+  `result.json`, which the PR job passes to the comment job with what the comment shows. `render.js` writes the report.
+  `report.js` runs in the PR job. `publish.js` runs in the comment job, with the code of the target branch.
 
 Each build is described by its own version of the check: the PR merge by the version of the PR, the target branch by its
 own version. A version of the check can describe only the code it is written for. If the target branch has no check or its

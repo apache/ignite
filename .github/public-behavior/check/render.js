@@ -26,9 +26,6 @@ const PROCESS_URL = 'https://github.com/apache/ignite/tree/master/rfcs';
 const CONTRACT_URL = 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-29219-public-api-and-compatibility.md';
 const CHANGING_URL = 'https://github.com/apache/ignite/blob/master/.github/public-behavior/README.md#changing-the-check';
 
-/** Longest line of a change. With the lists that validate() allows, it keeps the comment within the GitHub limit. */
-const LINE_CHARS = 250;
-
 /** @return Inline code that cannot break out of its backticks. */
 function code(s) {
     return '`' + String(s).replace(/[`\r\n]/g, '') + '`';
@@ -42,43 +39,62 @@ function diffBlock(text) {
     return fence + 'diff\n' + text + '\n' + fence;
 }
 
-/** @return Diff line of a finding, cut to {@link LINE_CHARS}. The last line of a finding shows its location. */
-function diffLine(sign, f, val, last) {
+/**
+ * @return Diff line of a finding. The last line of a finding shows its location. A line longer than `lineChars` is cut
+ *      before the location, so that the location stays visible.
+ */
+function diffLine(sign, f, val, last, lineChars) {
     const note = f.kind === 'deprecated-removal' ? ' [deprecated]' : '';
-    const line = sign + ' ' + f.key + (val ? ': ' + val : '') + (last ? note + (f.location ? ' (' + f.location + ')' : '') : '');
+    const text = sign + ' ' + f.key + (val ? ': ' + val : '');
+    const where = last ? note + (f.location ? ' (' + f.location + ')' : '') : '';
 
-    return line.length > LINE_CHARS ? line.slice(0, LINE_CHARS - 3) + '...' : line;
+    if (text.length + where.length <= lineChars)
+        return text + where;
+
+    const tail = where.length <= lineChars / 2 ? where : where.slice(0, lineChars / 2 - 3) + '...';
+
+    return text.slice(0, lineChars - tail.length - 3) + '...' + tail;
 }
 
 /**
- * @param limit Maximum number of lines.
- * @param runUrl Link to the run whose summary shows all changes, or undefined.
- * @return Detected changes as a diff.
+ * @param limits Most lines, characters in a line and UTF-8 bytes of the diff. Each is unlimited if not set.
+ * @param runUrl Link to the run whose summary shows the changes in full, or undefined.
+ * @return Detected changes as a diff, with the number of changes that are not shown.
  */
-function renderFindings(findings, limit, runUrl) {
+function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = Infinity }, runUrl) {
     const diff = [];
+    let size = 0;
     let shown = 0;
 
-    for (const f of findings) {
-        const lines = [];
+    for (const f of res.findings) {
+        const add = [];
 
         if (f.before !== null)
-            lines.push(diffLine('-', f, f.before, f.after === null));
+            add.push(diffLine('-', f, f.before, f.after === null, lineChars));
 
         if (f.after !== null)
-            lines.push(diffLine('+', f, f.after, true));
+            add.push(diffLine('+', f, f.after, true, lineChars));
 
-        if (diff.length + lines.length > limit)
+        const addBytes = Buffer.byteLength(add.join('\n')) + 1;
+
+        if (diff.length + add.length > lines || size + addBytes > bytes)
             break;
 
-        diff.push(...lines);
+        diff.push(...add);
+        size += addBytes;
         shown++;
     }
 
-    const more = shown < findings.length ? `\n\n${findings.length - shown} more changes are not shown here.` +
-        (runUrl ? ` See the [check summary](${runUrl}).` : '') : '';
+    const out = [diffBlock(diff.join('\n'))];
+    const notShown = res.findings.length + (res.moreFindings || 0) - shown;
 
-    return diffBlock(diff.join('\n')) + more;
+    if (notShown > 0)
+        out.push(`${notShown} more changes are not shown here.`);
+
+    if (runUrl)
+        out.push(`The [check summary](${runUrl}) shows the changes in full.`);
+
+    return out.join('\n\n');
 }
 
 /** @return Link to an RFC file. */
@@ -117,12 +133,12 @@ function failure(step) {
 }
 
 /**
- * @param res Validated result.
+ * @param res Result: validated in the comment, or with all findings in the job summary.
  * @param links Head repository URL, head SHA, base repository URL, base ref and, in the comment, the run URL.
- * @param limit Maximum number of change lines.
+ * @param limits Most lines, characters in a line and UTF-8 bytes of the report, see {@link renderFindings}.
  * @return Markdown report.
  */
-function render(res, links, limit = Infinity) {
+function render(res, links, limits = {}) {
     const out = [`### Public behavior changes: ${title(res)}`, ''];
 
     if (res.outcome === 'clean') {
@@ -181,7 +197,11 @@ function render(res, links, limit = Infinity) {
         }
     }
 
-    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '', renderFindings(res.findings, limit, links.runUrl));
+    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '');
+
+    const bytes = (limits.bytes ?? Infinity) - Buffer.byteLength(out.join('\n'));
+
+    out.push(renderFindings(res, { ...limits, bytes }, links.runUrl));
 
     return out.join('\n').trimEnd();
 }

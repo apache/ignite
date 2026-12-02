@@ -108,10 +108,11 @@ jobs:
             const steps = { checkout: PREPARE, tests: TESTS, java: JAVA, base: BASE, merge: MERGE };
             await report({ core, context, steps });
 
+      # Each attempt of the run uploads its own result, so the comment never shows the result of an earlier attempt.
       - name: Upload result
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: public-behavior-changes
+          name: public-behavior-changes-${{ github.run_attempt }}
           path: result.json
           retention-days: 7

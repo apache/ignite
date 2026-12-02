@@ -221,11 +221,13 @@ test('report: an RFC directory that cannot be read stops the check instead of hi
     }
 });
 
-test('report: a declaration with a value too long for result.json still gets its outcome', async () => {
-    const out = await report(workspace({ merge: BASE + '\n' + property('IGNITE_NEW', 'String, default ' + 'x'.repeat(5000)) }));
+test('report: a value too long for result.json is cut there, and the job summary shows it in full with its location', async () => {
+    const value = 'String, default ' + 'x'.repeat(5000) + 'v2';
+    const out = await report(workspace({ merge: BASE + '\n' + property('IGNITE_NEW', value) }));
 
     assert.strictEqual(out.title, 'RFC needed');
-    assert.ok(out.result.findings[0].after.endsWith('x...') && out.result.findings[0].after.length === 4000, out.result.findings[0].after);
+    assert.ok(out.result.findings[0].after.endsWith('x...') && out.result.findings[0].after.length === 250, out.result.findings[0].after);
+    assert.ok(out.summary.includes(`+ system property IGNITE_NEW: ${value} (A.java:1)`), out.summary.slice(0, 500));
 });
 
 test('report: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {

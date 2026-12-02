@@ -24,10 +24,12 @@ on:
 
 permissions: {}
 
-# Publishes the results of one PR in the order their runs completed.
+# Publishes the results of one PR in the order their runs completed. The queue keeps every pending run: by default a pending
+# run is cancelled when the next one arrives, and a late event of an old run could cancel the publication of a newer result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   comment:
@@ -52,7 +54,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: public-behavior-changes
+          name: public-behavior-changes-${{ github.event.workflow_run.run_attempt }}
           path: result
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}

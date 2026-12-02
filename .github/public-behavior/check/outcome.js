@@ -35,8 +35,14 @@ const FAILED = ['rfc-name', 'rfc-missing', 'error'];
 /** Longest list of RFC files or links in a result. A longer list is cut after the outcome is decided. */
 const SHOWN_FILES = 20;
 
-/** Longest texts of a finding in a result. A longer text is cut, because a PR may declare a value of any length. */
-const TEXT_CHARS = { area: 100, key: 4000, value: 4000, location: 300 };
+/** Most findings in result.json: the comment shows at most this many, and the job summary shows all of them. */
+const SHOWN_FINDINGS = 100;
+
+/** Longest texts of a finding in result.json. A longer text is cut, because a PR may declare a value of any length. */
+const TEXT_CHARS = { area: 100, key: 250, value: 250, location: 300 };
+
+/** Largest result.json. The comment job checks the size before it reads the file. */
+const RESULT_BYTES = 1 << 20;
 
 /** Longest path of an RFC file in a result, in UTF-8 bytes: rfcs/ and a file name of at most 255 bytes. */
 const PATH_BYTES = 260;
@@ -88,25 +94,12 @@ function decide(findings, rfcs, checkOnly = false) {
 }
 
 /**
- * @return Result that fits result.json: its lists of RFC files and links are cut to {@link SHOWN_FILES}, with the number of
- *      entries left out, the texts of findings to {@link TEXT_CHARS}, and the paths of invalid names and links to
- *      {@link PATH_BYTES}. A link in the PR description may name a path of any length.
+ * @return Result whose lists of RFC files and links are cut to {@link SHOWN_FILES}, with the number of entries left out,
+ *      and whose paths of invalid names and links are cut to {@link PATH_BYTES}. A link in the PR description may name a
+ *      path of any length.
  */
-function shorten(res) {
-    const cutText = (s, max) => s === null || s.length <= max ? s : s.slice(0, max - 3) + '...';
+function cutLists(res) {
     const cut = { ...res };
-
-    if (cut.findings) {
-        cut.findings = cut.findings.map(f => ({
-            ...f,
-            area: cutText(f.area, TEXT_CHARS.area),
-            key: cutText(f.key, TEXT_CHARS.key),
-            before: cutText(f.before, TEXT_CHARS.value),
-            after: cutText(f.after, TEXT_CHARS.value),
-            location: cutText(f.location, TEXT_CHARS.location),
-        }));
-    }
-
     let notShown = 0;
 
     for (const shown of ['rfcs', 'invalidNames', 'badLinks']) {
@@ -123,6 +116,31 @@ function shorten(res) {
         cut.badLinks = cut.badLinks.map(l => ({ ...l, path: cutPath(l.path) }));
 
     return notShown > 0 ? { ...cut, notShown } : cut;
+}
+
+/**
+ * @return Result for result.json, which carries what the comment shows: {@link cutLists} applied, the first
+ *      {@link SHOWN_FINDINGS} findings with the number of findings left out, and their texts cut to {@link TEXT_CHARS}.
+ */
+function shorten(res) {
+    const cut = cutLists(res);
+
+    if (!cut.findings || cut.findings.length === 0)
+        return cut;
+
+    const text = (s, max) => s === null || s.length <= max ? s : s.slice(0, max - 3) + '...';
+    const more = cut.findings.length - SHOWN_FINDINGS;
+
+    cut.findings = cut.findings.slice(0, SHOWN_FINDINGS).map(f => ({
+        ...f,
+        area: text(f.area, TEXT_CHARS.area),
+        key: text(f.key, TEXT_CHARS.key),
+        before: text(f.before, TEXT_CHARS.value),
+        after: text(f.after, TEXT_CHARS.value),
+        location: text(f.location, TEXT_CHARS.location),
+    }));
+
+    return more > 0 ? { ...cut, moreFindings: more } : cut;
 }
 
 /**
@@ -147,7 +165,7 @@ function validate(res) {
     if (res.outcome === 'clean')
         return { outcome: 'clean' };
 
-    if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > 100000 || !res.findings.every(f => f
+    if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > SHOWN_FINDINGS || !res.findings.every(f => f
         && str(f.area, TEXT_CHARS.area) && str(f.key, TEXT_CHARS.key) && opt(f.before) && opt(f.after)
         && (f.before !== null || f.after !== null) && KINDS.includes(f.kind) && str(f.location, TEXT_CHARS.location)))
         fail('findings');
@@ -169,8 +187,10 @@ function validate(res) {
     if (!list(res.badLinks, l => path(l.path) && LINK_PROBLEMS.includes(l.reason)))
         fail('badLinks');
 
-    if (res.notShown !== undefined && !(Number.isInteger(res.notShown) && res.notShown > 0))
-        fail('notShown');
+    for (const count of ['notShown', 'moreFindings']) {
+        if (res[count] !== undefined && !(Number.isInteger(res[count]) && res[count] > 0))
+            fail(count);
+    }
 
     return {
         outcome: res.outcome,
@@ -179,7 +199,8 @@ function validate(res) {
         invalidNames: [...res.invalidNames],
         badLinks: res.badLinks.map(({ path, reason }) => ({ path, reason })),
         ...(res.notShown === undefined ? {} : { notShown: res.notShown }),
+        ...(res.moreFindings === undefined ? {} : { moreFindings: res.moreFindings }),
     };
 }
 
-module.exports = { FAILED, decide, shorten, validate };
+module.exports = { FAILED, RESULT_BYTES, decide, cutLists, shorten, validate };

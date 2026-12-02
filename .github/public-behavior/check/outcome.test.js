@@ -19,7 +19,7 @@
 
 const assert = require('assert');
 const { test } = require('node:test');
-const { decide, shorten, validate } = require('./outcome.js');
+const { RESULT_BYTES, decide, shorten, validate } = require('./outcome.js');
 const { NO_RFC } = require('./rfc.js');
 const { CONTRACT, DEPRECATED } = require('./test-fixtures.js');
 
@@ -70,6 +70,17 @@ test('long lists of RFC files and long paths are cut to fit result.json after th
     assert.deepStrictEqual(validate(missing), missing);
 });
 
+test('result.json keeps the findings that the comment shows, with their number, and fits its size limit', () => {
+    const long = '€'.repeat(5000);
+    const findings = Array.from({ length: 150 },
+        (_, i) => ({ ...CONTRACT, area: long, key: i + long, before: long, after: long, location: long }));
+    const res = shorten(decide(findings, NO_RFC));
+
+    assert.deepStrictEqual([res.findings.length, res.moreFindings, res.findings[0].after.length], [100, 50, 250]);
+    assert.deepStrictEqual(validate(res), res);
+    assert.ok(Buffer.byteLength(JSON.stringify(res)) <= RESULT_BYTES, String(Buffer.byteLength(JSON.stringify(res))));
+});
+
 test('results that the PR job could not write are rejected, and unknown fields are dropped', () => {
     const ok = decide([CONTRACT], NO_RFC);
     const check = decide([DEPRECATED], NO_RFC, true);
@@ -79,7 +90,8 @@ test('results that the PR job could not write are rejected, and unknown fields a
     assert.deepStrictEqual(validate({ outcome: 'error', step: 'rm -rf' }), { outcome: 'error', step: 'result' });
     assert.throws(() => validate({ outcome: 'approved' }));
     assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, key: 'x\n### Approved' }] }));
-    assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, after: 'x'.repeat(4001) }] }));
+    assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, after: 'x'.repeat(251) }] }));
+    assert.throws(() => validate({ ...ok, findings: Array.from({ length: 101 }, () => CONTRACT) }));
     assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md)](https://evil', source: 'pr' }] }));
     assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr', blob: 'x' }] }));
     assert.throws(() => validate({ ...ok, outcome: 'rfc-name', invalidNames: ['rfcs/' + 'x'.repeat(300)] }));
