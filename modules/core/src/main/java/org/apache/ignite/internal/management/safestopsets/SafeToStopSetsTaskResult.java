@@ -83,6 +83,10 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(8)
     Map<String, String> excludedGroups;
 
+    /** Cache groups whose topology state cannot be trusted, mapped to the caveat text, ordered by name. */
+    @Order(9)
+    Map<String, String> caveats;
+
     /**
      * For externalization only.
      */
@@ -108,6 +112,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param strategyClass Fully qualified class name of the strategy implementation.
      * @param gracefulShutdownNodes Nodes planned to stop gracefully.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
+     * @param caveats Cache groups whose topology state cannot be trusted, mapped to the caveat text.
      */
     public SafeToStopSetsTaskResult(
         List<SafeToStopSetsNodeInfo> nodes,
@@ -118,7 +123,8 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         String strategyName,
         String strategyClass,
         List<UUID> gracefulShutdownNodes,
-        Map<String, String> excludedGroups
+        Map<String, String> excludedGroups,
+        Map<String, String> caveats
     ) {
         this.nodes = nodes;
         this.topVer = topVer;
@@ -129,6 +135,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.strategyClass = strategyClass;
         this.gracefulShutdownNodes = gracefulShutdownNodes;
         this.excludedGroups = excludedGroups;
+        this.caveats = caveats;
     }
 
     /** @return Server nodes of the snapshot, ordered by consistent id. */
@@ -174,6 +181,11 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     /** @return Cache groups excluded from the computation, mapped to the reason why, ordered by name. */
     public Map<String, String> excludedGroups() {
         return excludedGroups;
+    }
+
+    /** @return Cache groups whose topology state cannot be trusted, mapped to the caveat text, ordered by name. */
+    public Map<String, String> caveats() {
+        return caveats;
     }
 
     /** {@inheritDoc} */

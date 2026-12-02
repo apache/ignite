@@ -42,6 +42,7 @@ import org.apache.ignite.internal.managers.discovery.DiscoCache;
 import org.apache.ignite.internal.processors.affinity.AffinityAssignment;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheGroupContext;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionTopology;
 import org.apache.ignite.internal.processors.cluster.DiscoveryDataClusterState;
 import org.apache.ignite.internal.processors.metastorage.DistributedMetaStorage;
@@ -75,6 +76,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
     /** Reason why a cache group without backups is excluded from the snapshot on the operator's request. */
     static final String NO_BACKUP_REASON = "has no backups: every partition exists in a single copy";
+
+    /** Caveat of a cache group whose topology reports the copies of the affinity plan instead of the actual ones. */
+    static final String REBALANCE_NONE_CAVEAT = "rebalance: none - the group does not rebalance on start, so every "
+        + "primary and backup is reported as owning its partitions without the data";
+
+    /** Caveat of a cache group whose topology does not track the loss of a partition. */
+    static final String LOSS_POLICY_IGNORE_CAVEAT = "loss-policy: ignore - the group does not track the loss of a "
+        + "partition, so a lost partition stays reported as owning";
 
     /** Ignite instance the snapshot is taken from. */
     private final IgniteEx ignite;
@@ -114,6 +123,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * nothing was excluded. The answer does not cover these groups.
      */
     private final Map<String, String> excludedGroups;
+
+    /** Cache groups whose topology state cannot be trusted, by name, with the caveat text. */
+    private final Map<String, String> caveats;
 
     /** Whether the actual partition owners can be read. */
     private final boolean ownersAvailable;
@@ -186,6 +198,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.configOnlyBlockers = snap.configOnlyBlockers;
         this.gracefulShutdownNodes = snap.gracefulShutdownNodes;
         this.excludedGroups = snap.excludedGroups;
+        this.caveats = snap.caveats;
         this.ownersAvailable = snap.ownersAvailable;
         this.reasons = new ArrayList<>(snap.reasons);
         this.notReady = !snap.ownersAvailable;
@@ -276,10 +289,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         for (CacheGroupContext grp : grpCtxs) {
             try {
-                if (!grp.rebalanceEnabled())
-                    return false;
-
-                if (grp.config().getPartitionLossPolicy() == PartitionLossPolicy.IGNORE)
+                if (untrustedStateReason(grp) != null)
                     return false;
 
                 GridDhtPartitionTopology top = grp.topology();
@@ -340,6 +350,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      */
     Map<String, String> excludedCacheGroups() {
         return excludedGroups;
+    }
+
+    /** @return Cache groups whose topology state cannot be trusted, mapped to the caveat text, ordered by name. */
+    Map<String, String> caveats() {
+        return caveats;
     }
 
     /**
@@ -405,6 +420,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
                 for (ClusterNode node : responsible) {
                     if (node.order() > startTopVer.topologyVersion() || !srvIds.contains(node.id()))
+                        continue;
+
+                    GridDhtPartitionState state = top.partitionState(node.id(), p);
+
+                    // The affinity plan is not a proof that the node actually holds the partition: an affinity
+                    // owner may have its copy evicted or lost, and counting such a node as a live copy would
+                    // widen the owner set and let a group cover all the remaining copies unnoticed.
+                    if (state == GridDhtPartitionState.EVICTED || state == GridDhtPartitionState.LOST)
                         continue;
 
                     partOwners.add(node.id());
@@ -612,6 +635,18 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         snap.excludedGroups = Collections.unmodifiableMap(new TreeMap<>(exclGrps));
 
+        // The caveats are taken after the exclusions: a group outside the answer cannot weaken it.
+        Map<String, String> caveats = new TreeMap<>();
+
+        for (CacheGroupContext grp : grps) {
+            String caveat = untrustedStateReason(grp);
+
+            if (caveat != null)
+                caveats.put(grp.cacheOrGroupName(), caveat);
+        }
+
+        snap.caveats = Collections.unmodifiableMap(caveats);
+
         Map<Integer, AffinityAssignment> affs = new HashMap<>();
         Map<String, Integer> affNodes = new LinkedHashMap<>();
 
@@ -772,6 +807,25 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
+     * The answer reads the state the group reports about its copies, so a group that reports the affinity plan or
+     * hides the loss of a partition leaves the answer without a proof, whatever the rest of the state says.
+     *
+     * @param grp Cache group context.
+     * @return The caveat text, or {@code null} if the state of the group describes its actual copies.
+     */
+    private static String untrustedStateReason(CacheGroupContext grp) {
+        // The partitions of the affinity plan are seeded as OWNING, so a copy looks live whatever it holds.
+        if (!grp.rebalanceEnabled())
+            return REBALANCE_NONE_CAVEAT;
+
+        // A lost partition is re-owned instead of being marked LOST, so the owner set keeps a dead copy.
+        if (grp.config().getPartitionLossPolicy() == PartitionLossPolicy.IGNORE)
+            return LOSS_POLICY_IGNORE_CAVEAT;
+
+        return null;
+    }
+
+    /**
      * Checks the configuration-level conditions that make the number of copies of every partition equal to
      * {@code backups + 1}: the affinity must be exactly {@link RendezvousAffinityFunction}, and the copy
      * filters must not drop copies. A filter together with {@code excludeNeighbors} does not block: the
@@ -870,6 +924,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         /** Cache groups excluded from the snapshot, by group name, with the reason why. */
         private Map<String, String> excludedGroups = Collections.emptyMap();
+
+        /** Cache groups whose topology state cannot be trusted, by group name, with the caveat text. */
+        private Map<String, String> caveats = Collections.emptyMap();
 
         /** Whether the actual partition owners can be read. */
         private boolean ownersAvailable;

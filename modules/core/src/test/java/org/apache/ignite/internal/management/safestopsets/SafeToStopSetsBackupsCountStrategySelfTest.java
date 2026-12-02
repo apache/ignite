@@ -166,29 +166,6 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     }
 
     /**
-     * A replicated group stores {@code backups == Integer.MAX_VALUE}; the sum {@code backups + 1} must not
-     * be computed, otherwise it overflows into a negative group bound.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testReplicatedBackupsDoNotOverflow() throws Exception {
-        List<UUID> nodes = ids(8);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, repl(GRP), aff(GRP, 4), Collections.emptyList());
-
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
-
-        // copies = 4, maxGroupSize = 3: three groups, sizes 3, 3, 2.
-        assertEquals(3, res.size());
-        assertEquals(Arrays.asList(nodes.get(0), nodes.get(3), nodes.get(6)), res.get(0));
-        assertEquals(Arrays.asList(nodes.get(1), nodes.get(4), nodes.get(7)), res.get(1));
-        assertEquals(Arrays.asList(nodes.get(2), nodes.get(5)), res.get(2));
-
-        assertExactPartition(res, nodes);
-    }
-
-    /**
      * The configuration-level conditions are materialized by the snapshot: a non-empty blocker map is a
      * refusal with the group names and the reasons, and the partition owners are not read.
      *

@@ -17,6 +17,7 @@
 
 package org.apache.ignite.internal.management.safestopsets;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collection;
@@ -110,16 +111,20 @@ public final class SafeToStopSetsHypergraph {
     public static SafeToStopSetsHypergraph of(SafeToStopSetsContext ctx) {
         List<PartitionOwners> owned = ctx.partitionOwners();
 
-        List<List<UUID>> edges = new ArrayList<>(owned.size());
-        List<String> origins = new ArrayList<>(owned.size());
+        // A view over the owner lists, not a copy of them: the edges are consumed by a single sequential pass,
+        // and a copy of one reference per partition of every group is the only thing a snapshot of a large
+        // cluster cannot afford. No random access: only the iteration and the indexed lookup by edge are used.
+        List<List<UUID>> edges = new AbstractList<List<UUID>>() {
+            @Override public List<UUID> get(int idx) {
+                return owned.get(idx).owners();
+            }
 
-        for (PartitionOwners owners : owned) {
-            edges.add(owners.owners());
+            @Override public int size() {
+                return owned.size();
+            }
+        };
 
-            origins.add("[" + owners.cacheGroupName() + '/' + owners.partition() + ']');
-        }
-
-        return of(ctx.nodes(), edges, origins);
+        return of(ctx.nodes(), edges, owned);
     }
 
     /**
@@ -154,8 +159,9 @@ public final class SafeToStopSetsHypergraph {
      *
      * @param nodes Snapshot nodes, an edge is a set of IDs of these nodes.
      * @param edges Edges over {@code nodes}.
-     * @param origins Per-edge coordinates for the failure messages, in the order of {@code edges}, {@code null}
-     *      when the edges do not come from the partitions of the snapshot and the index is used instead.
+     * @param origins Partitions the edges came from, in the order of {@code edges}, {@code null} when the edges
+     *      do not come from the partitions of the snapshot and the index is used instead: the coordinates of a
+     *      partition are formatted only on a failure, see {@link #originOf(List, int)}.
      * @return Hypergraph of the edges, deduplicated, undominated and sorted.
      * @throws IllegalStateException If an edge references a node that is not in {@code nodes}, or an edge is
      *      empty.
@@ -163,7 +169,7 @@ public final class SafeToStopSetsHypergraph {
     private static SafeToStopSetsHypergraph of(
         List<ClusterNode> nodes,
         Collection<List<UUID>> edges,
-        @Nullable List<String> origins
+        @Nullable List<PartitionOwners> origins
     ) {
         Map<UUID, Integer> nodeIdx = new HashMap<>(nodes.size() * 2);
 
@@ -219,34 +225,49 @@ public final class SafeToStopSetsHypergraph {
     }
 
     /**
-     * @param origins Per-edge coordinates of the snapshot partitions, {@code null} for arbitrary edges.
+     * @param origins Partitions the edges came from, {@code null} for arbitrary edges.
      * @param nodeId Node of an edge that is not in the node list.
      * @param edgeIdx Index of the edge in the input.
      * @return Message of the fail-fast on a node that is not in the node list.
      */
-    private static String foreignNodeMsg(@Nullable List<String> origins, UUID nodeId, int edgeIdx) {
+    private static String foreignNodeMsg(@Nullable List<PartitionOwners> origins, UUID nodeId, int edgeIdx) {
         if (origins == null) {
             return "Node of an edge is not a snapshot node: edge #" + edgeIdx + ", node [" + nodeId + "], the edges "
                 + "must be built over the nodes of the snapshot, this is a contract violation.";
         }
 
-        return "Owner is not a snapshot node: partition " + origins.get(edgeIdx) + ", owner [" + nodeId + "], nodes "
-            + "of the snapshot are the restricted owner sets, this is a snapshot contract violation.";
+        return "Owner is not a snapshot node: partition " + originOf(origins, edgeIdx) + ", owner [" + nodeId + "], "
+            + "nodes of the snapshot are the restricted owner sets, this is a snapshot contract violation.";
     }
 
     /**
-     * @param origins Per-edge coordinates of the snapshot partitions, {@code null} for arbitrary edges.
+     * @param origins Partitions the edges came from, {@code null} for arbitrary edges.
      * @param edgeIdx Index of the edge in the input.
      * @return Message of the fail-fast on an empty edge.
      */
-    private static String emptyEdgeMsg(@Nullable List<String> origins, int edgeIdx) {
+    private static String emptyEdgeMsg(@Nullable List<PartitionOwners> origins, int edgeIdx) {
         if (origins == null) {
             return "Edge #" + edgeIdx + " is empty: an empty edge is contained in any group, so no group would be "
                 + "safe, this is a contract violation.";
         }
 
-        return "Partition has no owner left among the snapshot nodes: " + origins.get(edgeIdx) + "; the snapshot "
-            + "must refuse to produce such a partition.";
+        return "Partition has no owner left among the snapshot nodes: " + originOf(origins, edgeIdx) + "; the "
+            + "snapshot must refuse to produce such a partition.";
+    }
+
+    /**
+     * Coordinates of the partition the edge came from. A snapshot of a large cluster has millions of partitions,
+     * so the coordinates are formatted on demand, on the failure path only, instead of being materialized for
+     * every partition up front.
+     *
+     * @param origins Partitions the edges came from.
+     * @param edgeIdx Index of the edge in the input.
+     * @return Coordinates of the partition of the edge.
+     */
+    private static String originOf(List<PartitionOwners> origins, int edgeIdx) {
+        PartitionOwners owners = origins.get(edgeIdx);
+
+        return "[" + owners.cacheGroupName() + '/' + owners.partition() + ']';
     }
 
     /**
@@ -321,11 +342,12 @@ public final class SafeToStopSetsHypergraph {
      * @return {@code true} if every bit of {@code smaller} is set in {@code superset}.
      */
     private static boolean contains(BitSet smaller, BitSet superset) {
-        BitSet rest = (BitSet)smaller.clone();
+        for (int i = smaller.nextSetBit(0); i >= 0; i = smaller.nextSetBit(i + 1)) {
+            if (!superset.get(i))
+                return false;
+        }
 
-        rest.andNot(superset);
-
-        return rest.isEmpty();
+        return true;
     }
 
     /**
