@@ -76,8 +76,9 @@ public final class CacheGroupInfo {
 
     /**
      * Number of backups as it is stored in the configuration. For a replicated group it is
-     * {@link Integer#MAX_VALUE}, therefore {@code backups + 1} overflows: the number of copies of a replicated
-     * group equals the size of its affinity node set, not {@code backups + 1} and not the number of server nodes.
+     * {@link Integer#MAX_VALUE}, so the number of copies of a replicated group equals the size of its affinity
+     * node set, not {@code backups + 1} and not the number of server nodes: a consumer must not sum it in
+     * {@code int}.
      *
      * @return Configured number of backups.
      */

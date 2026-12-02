@@ -135,6 +135,43 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
     }
 
     /**
+     * The snapshot factory names the coordinates of the partition of the offending edge: the coordinates are
+     * formatted on demand, on the failure path only, so the message must still carry the group and the partition
+     * number of that edge and not of the first one.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSnapshotFactoryReportsPartitionCoordinates() throws Exception {
+        List<UUID> nodes = ids(2);
+
+        List<PartitionOwners> foreignOwner = Arrays.asList(
+            new PartitionOwners(GRP, 3, singleton(nodes.get(0))),
+            new PartitionOwners(GRP, 7, singleton(UUID.randomUUID())));
+
+        try {
+            SafeToStopSetsHypergraph.of(ctx(nodes, foreignOwner));
+
+            fail("An owner outside the snapshot must be rejected");
+        }
+        catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("partition [" + GRP + "/7]"));
+        }
+
+        List<PartitionOwners> noOwner = Collections.singletonList(
+            new PartitionOwners(GRP, 11, Collections.emptyList()));
+
+        try {
+            SafeToStopSetsHypergraph.of(ctx(nodes, noOwner));
+
+            fail("A partition with no owner must be rejected");
+        }
+        catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("[" + GRP + "/11]"));
+        }
+    }
+
+    /**
      * The same edges in a different input order give the same hypergraph: the edge list is sorted, so the result
      * does not depend on the iteration order of any hash structure the strategy used to build its edges.
      *
