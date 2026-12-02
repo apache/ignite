@@ -17,9 +17,9 @@
 
 package org.apache.ignite.internal.management.cache;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +44,7 @@ import org.jetbrains.annotations.Nullable;
 @GridInternal
 public class RebalanceStatusTask extends VisorMultiNodeTask<
     CacheRebalanceStatusCommandArg,
-    Map<UUID, Set<RebalanceStatusInfoContainer>>,
+    List<RebalanceStatusInfoContainer>,
     Set<RebalanceStatusInfoContainer>> {
     /** */
     private static final long serialVersionUID = 0L;
@@ -55,19 +55,21 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
     }
 
     /** {@inheritDoc} */
-    @Nullable @Override protected Map<UUID, Set<RebalanceStatusInfoContainer>> reduce0(
+    @Nullable @Override protected List<RebalanceStatusInfoContainer> reduce0(
         List<ComputeJobResult> results
     ) throws IgniteException {
-        Map<UUID, Set<RebalanceStatusInfoContainer>> reduceRes = new HashMap<>();
+        List<RebalanceStatusInfoContainer> rows = new ArrayList<>();
 
         for (ComputeJobResult jobResult : results) {
-            if (jobResult.<Set<RebalanceStatusInfoContainer>>getData().isEmpty())
+            Set<RebalanceStatusInfoContainer> nodeRows = jobResult.<Set<RebalanceStatusInfoContainer>>getData();
+
+            if (nodeRows.isEmpty())
                 continue;
 
-            reduceRes.put(jobResult.getNode().id(), jobResult.getData());
+            rows.addAll(nodeRows);
         }
 
-        return reduceRes;
+        return rows;
     }
 
     /** {@inheritDoc} */

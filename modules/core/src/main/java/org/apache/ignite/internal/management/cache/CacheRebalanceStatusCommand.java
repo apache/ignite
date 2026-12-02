@@ -17,13 +17,9 @@
 
 package org.apache.ignite.internal.management.cache;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import java.util.function.Consumer;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.api.CommandUtils;
@@ -31,7 +27,7 @@ import org.apache.ignite.internal.management.api.ComputeCommand;
 
 /** Current rebalance status. */
 public class CacheRebalanceStatusCommand
-    implements ComputeCommand<CacheRebalanceStatusCommandArg, Map<UUID, Set<RebalanceStatusInfoContainer>>> {
+    implements ComputeCommand<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
     /** {@inheritDoc} */
     @Override public String description() {
         return "Show whether rebalance is in progress and which partitions are moving between nodes";
@@ -55,7 +51,7 @@ public class CacheRebalanceStatusCommand
     /** {@inheritDoc} */
     @Override public void printResult(
         CacheRebalanceStatusCommandArg arg,
-        Map<UUID, Set<RebalanceStatusInfoContainer>> res,
+        List<RebalanceStatusInfoContainer> res,
         Consumer<String> printer
     ) {
         if (res.isEmpty()) {
@@ -65,19 +61,14 @@ public class CacheRebalanceStatusCommand
             return;
         }
 
-        List<RebalanceStatusInfoContainer> rows = new ArrayList<>();
-
-        for (Set<RebalanceStatusInfoContainer> nodeRows : res.values())
-            rows.addAll(nodeRows);
-
-        rows.sort(Comparator.comparing(RebalanceStatusInfoContainer::grpName)
+        res.sort(Comparator.comparing(RebalanceStatusInfoContainer::grpName)
             .thenComparingInt(RebalanceStatusInfoContainer::partId)
             .thenComparing(RebalanceStatusInfoContainer::supplierNodeId));
 
         printer.accept("Rebalance is in progress.");
         printer.accept("");
 
-        for (RebalanceStatusInfoContainer row : rows)
+        for (RebalanceStatusInfoContainer row : res)
             printer.accept(row.line());
 
         printer.accept("");
