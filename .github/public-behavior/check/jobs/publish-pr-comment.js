@@ -62,12 +62,25 @@ function newer(a, b) {
 /**
  * @param runs Latest attempts of the runs of the check for the commit of the run.
  * @return Whether a newer run of the same PR, or a newer attempt of this run, has completed with a result to publish. Such a
- *      result may need no comment, such as a clean one, so the comments of the PR do not show it.
+ *      result may need no comment, such as a clean one, so the comments of the PR do not show it. The list of runs shows only
+ *      the latest attempt of each run, which may still run or be cancelled, so the earlier attempts are read one by one
+ *      while they are newer than the run.
  */
-function newerResult(runs, run) {
-    return runs.some(r => r.head_branch === run.head_branch && r.head_repository?.full_name === run.head_repository.full_name
-        && r.status === 'completed' && PUBLISHED.includes(r.conclusion)
-        && newer({ run: r.run_number, attempt: r.run_attempt }, { run: run.run_number, attempt: run.run_attempt }));
+async function newerResult(github, owner, repo, runs, run) {
+    const ours = { run: run.run_number, attempt: run.run_attempt };
+    const samePr = r => r.head_branch === run.head_branch && r.head_repository?.full_name === run.head_repository.full_name;
+
+    for (const latest of runs.filter(samePr)) {
+        for (let attempt = latest.run_attempt; attempt >= 1 && newer({ run: latest.run_number, attempt }, ours); attempt--) {
+            const a = attempt === latest.run_attempt ? latest
+                : (await github.rest.actions.getWorkflowRunAttempt({ owner, repo, run_id: latest.id, attempt_number: attempt })).data;
+
+            if (a.status === 'completed' && PUBLISHED.includes(a.conclusion))
+                return true;
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -115,7 +128,7 @@ async function publishPrComment({ github, context, core, resultFile, target }) {
         owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 100,
     });
 
-    if (newerResult(runs.workflow_runs, run)) {
+    if (await newerResult(github, owner, repo, runs.workflow_runs, run)) {
         core.info(`A newer run of ${run.head_sha} has completed; its result stands.`);
 
         return;

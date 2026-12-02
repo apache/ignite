@@ -40,10 +40,11 @@ after(() => dirs.forEach(d => fs.rmSync(d, { recursive: true, force: true })));
  * @param comments Comments that the PR already has.
  * @param runs Latest attempts of the runs of the check for the head commit: id, number, attempt, PR branch, status and
  *      conclusion.
+ * @param attempts Earlier attempts of a run, by run id and attempt number: status and conclusion.
  * @param prs Open PRs from the checked branch: number and target branch.
  * @return Stub whose failNext() makes the next comment call of a name fail: create, update or delete.
  */
-function github({ headSha = 'abc', comments = [], runs = [], prs = [{ number: 7, base: 'master' }] } = {}) {
+function github({ headSha = 'abc', comments = [], runs = [], attempts = {}, prs = [{ number: 7, base: 'master' }] } = {}) {
     const calls = [];
     const commented = [];
     let id = 100;
@@ -70,6 +71,14 @@ function github({ headSha = 'abc', comments = [], runs = [], prs = [{ number: 7,
                     })),
                 },
             }),
+            getWorkflowRunAttempt: async ({ run_id, attempt_number }) => {
+                const attempt = attempts[run_id]?.[attempt_number];
+
+                if (!attempt)
+                    throw new Error(`No attempt ${attempt_number} of run ${run_id}`);
+
+                return { data: { status: 'completed', ...attempt } };
+            },
         },
         issues: {
             listComments: 'issues.listComments',
@@ -221,6 +230,25 @@ test('a late result of an earlier attempt does not comment on a PR that a later 
     await publishResult(gh, MERGE_FAILED, { number: 1, attempt: 1 });
 
     assert.deepStrictEqual(gh.calls, []);
+});
+
+test('a late failed attempt does not comment when a later clean attempt is hidden behind a cancelled or queued one', async () => {
+    for (const latest of [{ conclusion: 'cancelled' }, { status: 'queued' }]) {
+        const gh = github({ runs: [{ id: 1, number: 1, attempt: 3, ...latest }], attempts: { 1: { 2: { conclusion: 'success' } } } });
+
+        await publishResult(gh, MERGE_FAILED, { number: 1, attempt: 1 });
+
+        assert.deepStrictEqual(gh.calls, []);
+    }
+});
+
+test('the run itself and its earlier attempts in the list of runs are not newer results', async () => {
+    const runs = [{ id: 1, number: 1, attempt: 2, conclusion: 'failure' }];
+    const gh = github({ runs, attempts: { 1: { 1: { conclusion: 'success' } } } });
+
+    await publishResult(gh, MISSING, { number: 1, attempt: 2 });
+
+    assert.deepStrictEqual(gh.calls, ['create']);
 });
 
 test('a cancelled only attempt of a newer run does not keep the result of an older run from being published', async () => {
