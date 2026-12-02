@@ -58,6 +58,7 @@ import org.apache.ignite.internal.processors.affinity.GridAffinityFunctionContex
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteProductVersion;
+import org.apache.ignite.util.AttributeNodeFilter;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -147,7 +148,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * A new affinity function or backup filter in the public API must be added to {@link #functions}.
+     * Fails when the affinity package has a function or backup filter class that {@link #functions} does not create.
      * The current version creates every function, including one that no release has yet.
      */
     @Test
@@ -196,8 +197,12 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
         List<ClusterNode> nodes = IntStream.range(0, NODES).mapToObj(AffinityCompatibilityTest::node).collect(Collectors.toList());
 
-        for (int backups : BACKUPS)
-            functions(backups, ver).forEach((name, aff) -> addAssignment(res, name + ", backups=" + backups, aff, nodes, backups));
+        for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes).entrySet()) {
+            for (int backups : BACKUPS) {
+                functions(backups, ver).forEach((name, aff) ->
+                    addAssignment(res, top.getKey() + ", " + name + ", backups=" + backups, aff, top.getValue(), backups));
+            }
+        }
 
         List<ClusterNode> twoHosts = nodes.subList(0, 2 * NODES_PER_HOST);
 
@@ -253,6 +258,23 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         attrs.put(ATTR_MACS, "host-" + idx / NODES_PER_HOST);
 
         return new DetachedClusterNode("node-" + idx, attrs);
+    }
+
+    /**
+     * An affinity function gets only the nodes that are in the topology and pass the node filter of the cache.
+     * Without a data center, cells and data centers have fewer nodes than copies, and the cell and MDC filters drop copies.
+     *
+     * @param nodes All nodes.
+     * @return Nodes that an affinity function gets, by their description.
+     */
+    private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes) {
+        Map<String, List<ClusterNode>> res = new LinkedHashMap<>();
+
+        res.put("all nodes", nodes);
+        res.put("dc-1 left", nodes.stream().filter(n -> !"dc-1".equals(n.attribute(ATTR_DATA_CENTER_ID))).collect(Collectors.toList()));
+        res.put("node filter by cell", nodes.stream().filter(new AttributeNodeFilter(CELL, "cell-0")::apply).collect(Collectors.toList()));
+
+        return res;
     }
 
     /**
