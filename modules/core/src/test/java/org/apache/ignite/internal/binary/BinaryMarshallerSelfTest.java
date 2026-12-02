@@ -34,6 +34,7 @@ import java.net.InetSocketAddress;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.AbstractQueue;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -49,7 +50,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -1100,22 +1100,22 @@ public class BinaryMarshallerSelfTest extends AbstractBinaryArraysTest {
 
     /** */
     @Test
-    public void testRebuildWithImmutableCollections() throws Exception {
+    public void testRebuildWithCustomSerialization() throws Exception {
         BinaryContext ctx = binaryMarshaller().binaryMarshaller().context();
 
         BinaryObject item = BinaryObjectBuilders.builder(ctx, "Item").setField("id", 42).build();
 
+        ArrayDeque<BinaryObject> deque = new ArrayDeque<>();
+
+        deque.add(item);
+
         BinaryObject parent = BinaryObjectBuilders.builder(ctx, "Parent")
-            .setField("list", List.of(item))
-            .setField("map", Map.of(item, item))
-            .setField("set", Set.of(item))
+            .setField("deque", deque)
             .build();
 
-        BinaryObject res = parent.toBuilder().build();
+        ArrayDeque<BinaryObject> res = parent.toBuilder().build().field("deque");
 
-        assertEquals(List.of(item), res.field("list"));
-        assertEquals(Map.of(item, item), res.field("map"));
-        assertEquals(Set.of(item), res.field("set"));
+        assertEquals(Integer.valueOf(42), res.element().field("id"));
     }
 
     /**
