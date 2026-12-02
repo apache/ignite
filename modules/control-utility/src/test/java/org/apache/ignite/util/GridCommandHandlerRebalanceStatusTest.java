@@ -20,6 +20,7 @@ package org.apache.ignite.util;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -324,8 +325,8 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         List<String> expSorted = new ArrayList<>(exp);
         List<String> reportedSorted = new ArrayList<>(reported);
 
-        expSorted.sort(this::fullOrder);
-        reportedSorted.sort(this::fullOrder);
+        expSorted.sort(Comparator.naturalOrder());
+        reportedSorted.sort(Comparator.naturalOrder());
 
         assertEquals(expSorted, reportedSorted);
 
@@ -344,16 +345,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             return c;
 
         return Integer.compare(part(ta[1]), part(tb[1]));
-    }
-
-    /** */
-    private int fullOrder(String a, String b) {
-        int c = groupPartOrder(a, b);
-
-        if (c != 0)
-            return c;
-
-        return fields(a)[3].compareTo(fields(b)[3]);
     }
 
     /** */
