@@ -76,7 +76,7 @@ public class PlannerTimeoutTest extends AbstractPlannerTest {
 
         GridTestUtils.assertTimeout(3 * PLANNER_TIMEOUT, TimeUnit.MILLISECONDS, () -> {
             try (IgnitePlanner planner = ctx.planner()) {
-                plan.set(physicalPlan(planner, ctx.query()));
+                plan.set(physicalPlan(planner, ctx.query(), ctx));
 
                 VolcanoPlanner volcanoPlanner = (VolcanoPlanner)ctx.cluster().getPlanner();
 
