@@ -62,7 +62,8 @@ test('an RFC in the PR or a link to an existing RFC passes with a review warning
 test('long lists of RFC files and long paths are cut to fit result.json after the outcome is decided', () => {
     const files = Array.from({ length: 21 }, (_, i) => `rfcs/IGNITE-${i}-x.md`);
     const found = shorten(decide([CONTRACT], { ...NO_RFC, files }));
-    const missing = shorten(decide([CONTRACT], { ...NO_RFC, badLinks: [{ path: 'rfcs/IGNITE-1-' + '€'.repeat(400) + '.md', reason: 'missing' }] }));
+    const longLink = { path: 'rfcs/IGNITE-1-' + '€'.repeat(400) + '.md', reason: 'missing' };
+    const missing = shorten(decide([CONTRACT], { ...NO_RFC, badLinks: [longLink] }));
 
     assert.deepStrictEqual([found.outcome, found.rfcs.length, found.notShown], ['rfc-found', 20, 1]);
     assert.ok(missing.badLinks[0].path.endsWith('€...') && Buffer.byteLength(missing.badLinks[0].path) <= 260, missing.badLinks[0].path);
@@ -78,10 +79,11 @@ test('results that the PR job could not write are rejected, and unknown fields a
     assert.deepStrictEqual(validate({ outcome: 'error', step: 'rm -rf' }), { outcome: 'error', step: 'result' });
     assert.throws(() => validate({ outcome: 'approved' }));
     assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, key: 'x\n### Approved' }] }));
+    assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, after: 'x'.repeat(4001) }] }));
     assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md)](https://evil', source: 'pr' }] }));
-    assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr', blob: 'not a blob' }] }));
+    assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr', blob: 'x' }] }));
     assert.throws(() => validate({ ...ok, outcome: 'rfc-name', invalidNames: ['rfcs/' + 'x'.repeat(300)] }));
-    assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-' + '€'.repeat(90) + '.md', source: 'link' }] }));
+    assert.throws(() => validate({ ...ok, outcome: 'rfc-found', rfcs: [{ path: `rfcs/IGNITE-1-${'€'.repeat(90)}.md`, source: 'pr' }] }));
     assert.throws(() => validate({ ...ok, outcome: 'review' }));
     assert.throws(() => validate({ ...check, outcome: 'rfc-missing' }));
     assert.throws(() => validate({ ...ok, outcome: 'rfc-found' }));

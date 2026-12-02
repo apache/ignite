@@ -75,5 +75,7 @@ test('a long report in the comment is cut and points to the check summary', () =
 });
 
 test('a check that could not finish links its log in the comment', () => {
-    assert.ok(render({ outcome: 'error', step: 'result' }, { runUrl: 'https://run' }).endsWith('The [check log](https://run) shows the cause.'));
+    const md = render({ outcome: 'error', step: 'result' }, { runUrl: 'https://run' });
+
+    assert.ok(md.endsWith('The [check log](https://run) shows the cause.'), md);
 });

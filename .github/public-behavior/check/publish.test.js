@@ -52,7 +52,10 @@ function github({
         actions: {
             listWorkflowRuns: async () => ({
                 data: {
-                    workflow_runs: runs.map(r => ({ run_number: r.number, head_branch: r.branch, head_repository: { full_name: 'fork/ignite' } })),
+                    workflow_runs: runs.map(r => ({
+                        run_number: r.number, head_branch: r.branch, head_repository: { full_name: 'fork/ignite' },
+                        conclusion: r.conclusion || null,
+                    })),
                 },
             }),
         },
@@ -165,6 +168,14 @@ test('a result is ignored when a newer run checks the same commit of the same PR
     await publishResult(gh, decide([CONTRACT], NO_RFC));
 
     assert.deepStrictEqual(gh.calls, []);
+});
+
+test('a cancelled newer run of the same commit does not suppress the result', async () => {
+    const gh = github({ runs: [{ number: 1, branch: 'ignite-1' }, { number: 2, branch: 'ignite-1', conclusion: 'cancelled' }] });
+
+    await publishResult(gh, decide([CONTRACT], NO_RFC));
+
+    assert.deepStrictEqual(gh.calls, ['create']);
 });
 
 test('a newer run of another PR with the same commit does not suppress the result', async () => {

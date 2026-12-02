@@ -35,6 +35,9 @@ const FAILED = ['rfc-name', 'rfc-missing', 'error'];
 /** Longest list of RFC files or links in a result. A longer list is cut after the outcome is decided. */
 const SHOWN_FILES = 20;
 
+/** Longest texts of a finding in a result. A longer text is cut, because a PR may declare a value of any length. */
+const TEXT_CHARS = { area: 100, key: 4000, value: 4000, location: 300 };
+
 /** Longest path of an RFC file in a result, in UTF-8 bytes: rfcs/ and a file name of at most 255 bytes. */
 const PATH_BYTES = 260;
 
@@ -86,11 +89,24 @@ function decide(findings, rfcs, checkOnly = false) {
 
 /**
  * @return Result that fits result.json: its lists of RFC files and links are cut to {@link SHOWN_FILES}, with the number of
- *      entries left out, and the paths of invalid names and links to {@link PATH_BYTES}. A link in the PR description may
- *      name a path of any length.
+ *      entries left out, the texts of findings to {@link TEXT_CHARS}, and the paths of invalid names and links to
+ *      {@link PATH_BYTES}. A link in the PR description may name a path of any length.
  */
 function shorten(res) {
+    const cutText = (s, max) => s === null || s.length <= max ? s : s.slice(0, max - 3) + '...';
     const cut = { ...res };
+
+    if (cut.findings) {
+        cut.findings = cut.findings.map(f => ({
+            ...f,
+            area: cutText(f.area, TEXT_CHARS.area),
+            key: cutText(f.key, TEXT_CHARS.key),
+            before: cutText(f.before, TEXT_CHARS.value),
+            after: cutText(f.after, TEXT_CHARS.value),
+            location: cutText(f.location, TEXT_CHARS.location),
+        }));
+    }
+
     let notShown = 0;
 
     for (const shown of ['rfcs', 'invalidNames', 'badLinks']) {
@@ -116,8 +132,8 @@ function shorten(res) {
  * @throws Error If the PR job could not have written the result.
  */
 function validate(res) {
-    const str = (s, max = 4000) => typeof s === 'string' && s.length <= max && !/[\r\n\t]/.test(s);
-    const opt = s => s === null || str(s);
+    const str = (s, max) => typeof s === 'string' && s.length <= max && !/[\r\n\t]/.test(s);
+    const opt = s => s === null || str(s, TEXT_CHARS.value);
     const path = s => typeof s === 'string' && fits(s);
     const list = (a, ok) => Array.isArray(a) && a.length <= SHOWN_FILES && a.every(x => x && ok(x));
     const fail = what => { throw new Error('Invalid result: ' + what); };
@@ -132,8 +148,8 @@ function validate(res) {
         return { outcome: 'clean' };
 
     if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > 100000 || !res.findings.every(f => f
-        && str(f.area, 100) && str(f.key) && opt(f.before) && opt(f.after) && (f.before !== null || f.after !== null)
-        && KINDS.includes(f.kind) && str(f.location, 300)))
+        && str(f.area, TEXT_CHARS.area) && str(f.key, TEXT_CHARS.key) && opt(f.before) && opt(f.after)
+        && (f.before !== null || f.after !== null) && KINDS.includes(f.kind) && str(f.location, TEXT_CHARS.location)))
         fail('findings');
 
     const contract = res.findings.some(f => f.kind === 'contract');

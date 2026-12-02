@@ -105,7 +105,9 @@ async function report(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
 
     await check.report({ core, context, steps, workspace: ws });
 
-    return { ...out, result: JSON.parse(fs.readFileSync(path.join(ws, 'result.json'), 'utf8')), title: out.summary.split('\n')[0].replace('### Public behavior changes: ', '') };
+    const result = JSON.parse(fs.readFileSync(path.join(ws, 'result.json'), 'utf8'));
+
+    return { ...out, result, title: out.summary.split('\n')[0].replace('### Public behavior changes: ', '') };
 }
 
 /** @return Paths of the RFC files that the summary links. */
@@ -217,6 +219,13 @@ test('report: an RFC directory that cannot be read stops the check instead of hi
     finally {
         fs.chmodSync(rfcs, 0o755);
     }
+});
+
+test('report: a declaration with a value too long for result.json still gets its outcome', async () => {
+    const out = await report(workspace({ merge: BASE + '\n' + property('IGNITE_NEW', 'String, default ' + 'x'.repeat(5000)) }));
+
+    assert.strictEqual(out.title, 'RFC needed');
+    assert.ok(out.result.findings[0].after.endsWith('x...') && out.result.findings[0].after.length === 4000, out.result.findings[0].after);
 });
 
 test('report: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {

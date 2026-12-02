@@ -23,7 +23,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const { validate } = require('./outcome.js');
-const { render } = require('./render.js');
+const { title, render } = require('./render.js');
 
 const MARKER = '<!-- ignite-public-behavior-changes';
 const COMMENT_LINES = 100;
@@ -42,7 +42,8 @@ async function findPr(github, owner, repo, run, target) {
 
 /**
  * Replaces the bot comment when the result changes. A newer run for the same commit of the same PR branch, started for example
- * by an edit of the PR description, publishes instead of this one. A run of another PR with the same commit does not count.
+ * by an edit of the PR description, publishes instead of this one, unless it was cancelled. A run of another PR with the same
+ * commit does not count.
  *
  * @param resultFile result.json of the PR job.
  * @param target Branch whose PRs the check runs for.
@@ -63,7 +64,7 @@ async function publish({ github, context, core, resultFile, target }) {
     });
     const samePr = r => r.head_branch === run.head_branch && r.head_repository?.full_name === run.head_repository.full_name;
 
-    if (runs.workflow_runs.some(r => samePr(r) && r.run_number > run.run_number)) {
+    if (runs.workflow_runs.some(r => samePr(r) && r.run_number > run.run_number && r.conclusion !== 'cancelled')) {
         core.info(`A newer run checks ${run.head_sha}; it publishes the result.`);
 
         return;
@@ -89,11 +90,17 @@ async function publish({ github, context, core, resultFile, target }) {
     const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
     const own = comments.filter(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(MARKER));
 
-    if (own.length === 0 && res.outcome === 'clean')
-        return;
+    if (own.length === 0 && res.outcome === 'clean') {
+        core.info(`PR #${pr.number} has no public behavior changes and no earlier comment.`);
 
-    if (own.length === 1 && own[0].body.startsWith(state))
         return;
+    }
+
+    if (own.length === 1 && own[0].body.startsWith(state)) {
+        core.info(`The comment on PR #${pr.number} already shows this result.`);
+
+        return;
+    }
 
     for (const c of own)
         await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
@@ -103,6 +110,8 @@ async function publish({ github, context, core, resultFile, target }) {
     await github.rest.issues.createComment({
         owner, repo, issue_number: pr.number, body: state + '\n' + render(res, links, COMMENT_LINES) + resolved,
     });
+
+    core.info(`Posted "${title(res)}" on PR #${pr.number}, replacing ${own.length} earlier comment(s).`);
 }
 
 module.exports = { publish };
