@@ -17,24 +17,28 @@
 
 package org.apache.ignite.ssl;
 
+import java.security.GeneralSecurityException;
 import java.security.KeyManagementException;
+import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.atomic.AtomicReference;
-import javax.cache.configuration.Factory;
 import javax.net.ssl.KeyManager;
+import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManager;
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.internal.processors.ssl.ReloadableSslFactory;
 import org.apache.ignite.internal.util.typedef.internal.A;
 
 /**
- * Represents abstract implementation of SSL Context Factory that caches the result of the first successful
- * attempt to create an {@link SSLContext} and always returns it as a result of further invocations of the
- * {@link AbstractSslContextFactory#create()}} method.
+ * Base class for SSL context factories that cache their {@link SSLContext}. {@link #init()} loads a new context, and
+ * {@link #create()} returns the last one that it loaded, loading one on the first call. The automatic reload time comes
+ * {@link #getAutoReloadBeforeExpiryMs()} before the earliest expiry in the key store that the factory passed to
+ * {@link #createKeyManagers(KeyManagerFactory, KeyStore, char[])} during the last successful load.
  */
-public abstract class AbstractSslContextFactory implements Factory<SSLContext> {
+public abstract class AbstractSslContextFactory implements ReloadableSslFactory {
     /** */
     private static final long serialVersionUID = 0L;
 
@@ -52,6 +56,53 @@ public abstract class AbstractSslContextFactory implements Factory<SSLContext> {
 
     /** Cached instance of an {@link SSLContext}. */
     protected final AtomicReference<SSLContext> sslCtx = new AtomicReference<>();
+
+    /** */
+    private boolean autoReloadEnabled = true;
+
+    /** */
+    private volatile long autoReloadBeforeExpiryMs = DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS;
+
+    /** */
+    private transient volatile long earliestExpiry;
+
+    /** */
+    private transient long pendingExpiry;
+
+    /** {@inheritDoc} */
+    @Override public boolean isAutoReloadEnabled() {
+        return autoReloadEnabled;
+    }
+
+    /**
+     * @param enabled Whether automatic certificate reload is enabled. It is enabled by default. Changes require
+     *     a node restart.
+     */
+    public void setAutoReloadEnabled(boolean enabled) {
+        autoReloadEnabled = enabled;
+    }
+
+    /** {@inheritDoc} */
+    @Override public long getAutoReloadBeforeExpiryMs() {
+        return autoReloadBeforeExpiryMs;
+    }
+
+    /**
+     * @param millis How long before the certificates expire automatic reload becomes due, in milliseconds. Must be positive.
+     *     It is {@link #DFLT_AUTO_RELOAD_BEFORE_EXPIRY_MS} by default.
+     */
+    public void setAutoReloadBeforeExpiryMs(long millis) {
+        A.ensure(millis > 0, "millis > 0");
+
+        autoReloadBeforeExpiryMs = millis;
+    }
+
+    /** {@inheritDoc} */
+    @Override public long autoReloadTime() {
+        long expiry = earliestExpiry;
+
+        return expiry == 0 ? 0 : expiry - getAutoReloadBeforeExpiryMs();
+    }
 
     /**
      * Gets protocol for secure transport.
@@ -118,6 +169,8 @@ public abstract class AbstractSslContextFactory implements Factory<SSLContext> {
     private SSLContext createSslContext() throws SSLException {
         checkParameters();
 
+        pendingExpiry = 0;
+
         KeyManager[] keyMgrs = createKeyManagers();
 
         TrustManager[] trustMgrs = createTrustManagers();
@@ -138,6 +191,8 @@ public abstract class AbstractSslContextFactory implements Factory<SSLContext> {
             }
 
             ctx.init(keyMgrs, trustMgrs, null);
+
+            earliestExpiry = pendingExpiry;
 
             return ctx;
         }
@@ -173,27 +228,52 @@ public abstract class AbstractSslContextFactory implements Factory<SSLContext> {
     protected abstract KeyManager[] createKeyManagers() throws SSLException;
 
     /**
+     * Creates key managers from the key store. For the automatic reload date, call it once per load with the key store that
+     * supplies the key managers.
+     *
+     * @param keyMgrFactory Key manager factory.
+     * @param store Key store with the private keys and their certificate chains.
+     * @param pwd Password of the private keys.
+     * @return Key managers of the key store.
+     * @throws GeneralSecurityException If the key managers cannot be created.
+     */
+    protected final synchronized KeyManager[] createKeyManagers(KeyManagerFactory keyMgrFactory, KeyStore store, char[] pwd)
+        throws GeneralSecurityException {
+        keyMgrFactory.init(store, pwd);
+
+        pendingExpiry = ReloadableSslFactory.keyChainsExpiry(store);
+
+        return keyMgrFactory.getKeyManagers();
+    }
+
+    /**
      * @return Created Trust Managers.
      * @throws SSLException If Trust Managers could not be created.
      */
     protected abstract TrustManager[] createTrustManagers() throws SSLException;
 
     /** {@inheritDoc} */
+    @Override public final synchronized void init() {
+        try {
+            sslCtx.set(createSslContext());
+        }
+        catch (SSLException e) {
+            throw new IgniteException(e);
+        }
+    }
+
+    /** {@inheritDoc} */
     @Override public SSLContext create() {
         SSLContext ctx = sslCtx.get();
 
-        if (ctx == null) {
-            try {
-                ctx = createSslContext();
+        if (ctx != null)
+            return ctx;
 
-                if (!sslCtx.compareAndSet(null, ctx))
-                    ctx = sslCtx.get();
-            }
-            catch (SSLException e) {
-                throw new IgniteException(e);
-            }
+        synchronized (this) {
+            if (sslCtx.get() == null)
+                init();
+
+            return sslCtx.get();
         }
-
-        return ctx;
     }
 }

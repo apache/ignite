@@ -34,6 +34,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Binary objects marshaller.
+ * <p>
+ * When adding a type flag, check its handling in {@code BinaryBuilderReader}, including {@code skipValue()}.
  */
 public class GridBinaryMarshaller {
     /** Binary context in TLS store. */
