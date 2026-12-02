@@ -21,17 +21,26 @@ import java.io.File;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.net.URL;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -41,20 +50,22 @@ import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheKeyConfiguration;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cache.affinity.AffinityFunction;
+import org.apache.ignite.cache.affinity.AffinityFunctionContext;
 import org.apache.ignite.cache.affinity.AffinityKey;
 import org.apache.ignite.cache.affinity.AffinityKeyMapped;
+import org.apache.ignite.cache.affinity.AffinityUuid;
 import org.apache.ignite.cache.affinity.rendezvous.ClusterNodeAttributeAffinityBackupFilter;
 import org.apache.ignite.cache.affinity.rendezvous.ClusterNodeAttributeColocatedBackupFilter;
 import org.apache.ignite.cache.affinity.rendezvous.MdcAffinityBackupFilter;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
+import org.apache.ignite.cluster.ClusterMetrics;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compatibility.IgniteReleasedVersion;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.internal.IgniteVersionUtils;
-import org.apache.ignite.internal.cluster.DetachedClusterNode;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.affinity.GridAffinityFunctionContextImpl;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteProductVersion;
@@ -68,9 +79,16 @@ import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_DATA_CENTER_I
 import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_MACS;
 
 /**
- * Checks that a released version and the current version distribute data in the same way: a key gets the same partition,
- * and a partition gets the same primary and backup nodes in the same order.
- * Otherwise, nodes of different versions in one cluster expect the same data on different nodes.
+ * Checks that the current version distributes data in the same way as each released version. For each affinity configuration
+ * that a release supports, a key gets the same partition, and a partition gets the same primary and backup nodes in the same order.
+ * The same nodes let nodes of both versions find data in one place during a rolling upgrade. The same partitions also matter
+ * for persistence: the data of a key is kept in the file of its partition, so after a cold upgrade the new version must look
+ * for the key in the same file.
+ * <p>
+ * Each case has the version from which it gives its current distribution, and a release older than that version skips the case.
+ * A new class or setting gets a case with the version of the next release. A changed distribution of an existing case fails
+ * the test for all releases. Then add the new behavior as a new setting, or raise the version of the case to break
+ * compatibility on purpose.
  */
 @RunWith(Parameterized.class)
 public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
@@ -148,31 +166,85 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * Fails when the affinity package has a function or backup filter class that {@link #functions} does not create.
-     * The current version creates every function, including one that no release has yet.
+     * Fails when no case uses a class of the affinity package, or when a setting of such a class has the default value in all cases.
+     * Either way, the test does not compare the class or the setting.
+     * The current version creates every case, including one that no release has yet.
      */
     @Test
-    public void testAllAffinityClassesChecked() throws Exception {
-        Set<Class<?>> checked = new HashSet<>();
+    public void testAllClassesAndSettingsChecked() throws Exception {
+        List<Object> used = new ArrayList<>(keys(startGrid(0), IgniteVersionUtils.VER).values());
 
         for (int backups : BACKUPS) {
             for (RendezvousAffinityFunction aff : functions(backups, IgniteVersionUtils.VER).values()) {
-                checked.add(aff.getClass());
+                used.add(aff);
 
                 if (aff.getAffinityBackupFilter() != null)
-                    checked.add(aff.getAffinityBackupFilter().getClass());
+                    used.add(aff.getAffinityBackupFilter());
             }
         }
 
-        Set<Class<?>> notChecked = ClassPath.from(AffinityFunction.class.getClassLoader())
-            .getTopLevelClassesRecursive(AffinityFunction.class.getPackage().getName()).stream()
-            .map(ClassPath.ClassInfo::load)
-            .filter(c -> AffinityFunction.class.isAssignableFrom(c) || IgniteBiPredicate.class.isAssignableFrom(c))
-            .filter(c -> !c.isInterface() && !Modifier.isAbstract(c.getModifiers()))
-            .filter(c -> !checked.contains(c))
-            .collect(Collectors.toSet());
+        URL productClasses = location(AffinityFunction.class);
+        Set<String> notChecked = new TreeSet<>();
 
-        assertTrue("Add to functions() with the first version that has them: " + notChecked, notChecked.isEmpty());
+        for (ClassPath.ClassInfo info : ClassPath.from(AffinityFunction.class.getClassLoader())
+            .getTopLevelClassesRecursive(AffinityFunction.class.getPackage().getName())) {
+            Class<?> cls = info.load();
+
+            if (cls.isInterface() || Modifier.isAbstract(cls.getModifiers()) || !productClasses.equals(location(cls)))
+                continue;
+
+            List<Object> objs = used.stream().filter(o -> o.getClass() == cls).collect(Collectors.toList());
+
+            if (objs.isEmpty())
+                notChecked.add(cls.getSimpleName());
+            else
+                notChecked.addAll(defaultSettings(cls, objs));
+        }
+
+        assertTrue("Add a case for each class or setting, with the first version that has it: " + notChecked, notChecked.isEmpty());
+    }
+
+    /**
+     * @param cls Class.
+     * @return Jar or directory of the class. Tests of the affinity package are in the same package, but in another location.
+     */
+    private static URL location(Class<?> cls) {
+        return cls.getProtectionDomain().getCodeSource().getLocation();
+    }
+
+    /**
+     * @param cls Class.
+     * @param objs Objects of the class.
+     * @return Settings of the class that have the default value in all objects. The default value is the value of a new object
+     *      if the class has a public constructor without parameters, and {@code null}, 0 or {@code false} otherwise.
+     */
+    private static List<String> defaultSettings(Class<?> cls, List<Object> objs) throws Exception {
+        Object dflt = Arrays.stream(cls.getConstructors()).anyMatch(c -> c.getParameterCount() == 0)
+            ? cls.getConstructor().newInstance()
+            : null;
+
+        List<String> res = new ArrayList<>();
+
+        for (Class<?> c = cls; c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || Modifier.isTransient(f.getModifiers()))
+                    continue;
+
+                f.setAccessible(true);
+
+                Object dfltVal = dflt != null ? f.get(dflt) : Array.get(Array.newInstance(f.getType(), 1), 0);
+
+                boolean changed = false;
+
+                for (Object obj : objs)
+                    changed |= !Objects.deepEquals(f.get(obj), dfltVal);
+
+                if (!changed)
+                    res.add(cls.getSimpleName() + "." + f.getName());
+            }
+        }
+
+        return res;
     }
 
     /**
@@ -192,47 +264,60 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
             Affinity<Object> aff = ign.affinity(cacheName);
 
-            keys(ign).forEach((name, key) -> res.put(name + ", partitions=" + parts, aff.partition(key)));
+            keys(ign, ver).forEach((name, key) -> res.put(name + ", partitions=" + parts, aff.partition(key)));
         }
 
         List<ClusterNode> nodes = IntStream.range(0, NODES).mapToObj(AffinityCompatibilityTest::node).collect(Collectors.toList());
 
-        for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes).entrySet()) {
+        for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes, ver).entrySet()) {
             for (int backups : BACKUPS) {
                 functions(backups, ver).forEach((name, aff) ->
                     addAssignment(res, top.getKey() + ", " + name + ", backups=" + backups, aff, top.getValue(), backups));
             }
         }
 
-        List<ClusterNode> twoHosts = nodes.subList(0, 2 * NODES_PER_HOST);
-
-        addAssignment(res, "excludeNeighbors, not enough hosts", new RendezvousAffinityFunction(true), twoHosts, twoHosts.size() - 1);
-        addAssignment(res, "replicated", new RendezvousAffinityFunction(), nodes, Integer.MAX_VALUE);
+        if (has(ver, "2.18.0"))
+            addAssignment(res, "replicated", new RendezvousAffinityFunction(), nodes, Integer.MAX_VALUE);
 
         return res;
     }
 
     /**
      * @param ign Node to build binary objects on.
-     * @return Keys by their description. Random keys are the same on any JVM because {@link Random} with a seed gives the same sequence.
+     * @param ver Version of the node that calculates the distribution.
+     * @return Keys by their description.
      */
-    private static Map<String, Object> keys(Ignite ign) {
-        Map<String, Object> keys = new LinkedHashMap<>();
-        Random rnd = new Random(0);
+    private static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
+        Map<String, IntFunction<Object>> types = new LinkedHashMap<>();
 
-        for (int i = 0; i < KEYS_PER_TYPE; i++) {
-            keys.put("Integer " + i, i);
-            keys.put("Long " + i, rnd.nextLong());
-            keys.put("String " + i, "key-" + i);
-            keys.put("UUID " + i, new UUID(rnd.nextLong(), rnd.nextLong()));
-            keys.put("AffinityKey " + i, new AffinityKey<>(i, "affinity-" + i));
-            keys.put("POJO " + i, new TestKey(i, "key-" + i));
-            keys.put("POJO with affinity field " + i, new TestAffinityKey(i, "affinity-" + i));
-            keys.put("BinaryObject " + i, binaryKey(ign, "TestBinaryKey", i));
-            keys.put("BinaryObject with configured affinity field " + i, binaryKey(ign, CONFIGURED_KEY_TYPE, i));
-        }
+        add(types, ver, "2.18.0", "Integer", () -> i -> i);
+        add(types, ver, "2.18.0", "Long", () -> random(Random::nextLong));
+        add(types, ver, "2.18.0", "String", () -> i -> "key-" + i);
+        add(types, ver, "2.18.0", "UUID", () -> random(rnd -> new UUID(rnd.nextLong(), rnd.nextLong())));
+        add(types, ver, "2.18.0", "AffinityKey", () -> i -> new AffinityKey<>(i, "affinity-" + i));
+        add(types, ver, "2.18.0", "AffinityUuid", () -> i -> new AffinityUuid("affinity-" + i));
+        add(types, ver, "2.18.0", "POJO", () -> i -> new TestKey(i, "key-" + i));
+        add(types, ver, "2.18.0", "POJO with affinity field", () -> i -> new TestAffinityKey(i, "affinity-" + i));
+        add(types, ver, "2.18.0", "BinaryObject", () -> i -> binaryKey(ign, "TestBinaryKey", i));
+        add(types, ver, "2.18.0", "BinaryObject with configured affinity field", () -> i -> binaryKey(ign, CONFIGURED_KEY_TYPE, i));
+
+        Map<String, Object> keys = new LinkedHashMap<>();
+
+        types.forEach((type, key) -> IntStream.range(0, KEYS_PER_TYPE).forEach(i -> keys.put(type + " " + i, key.apply(i))));
 
         return keys;
+    }
+
+    /**
+     * Random keys are the same on any JVM because {@link Random} with a seed gives the same sequence.
+     *
+     * @param key Creates a key from the random generator.
+     * @return Keys created from a random generator with a fixed seed.
+     */
+    private static IntFunction<Object> random(Function<Random, Object> key) {
+        Random rnd = new Random(0);
+
+        return i -> key.apply(rnd);
     }
 
     /**
@@ -257,22 +342,27 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         attrs.put(ATTR_DATA_CENTER_ID, "dc-" + idx % DATA_CENTERS);
         attrs.put(ATTR_MACS, "host-" + idx / NODES_PER_HOST);
 
-        return new DetachedClusterNode("node-" + idx, attrs);
+        return new TestNode(idx, attrs);
     }
 
     /**
      * An affinity function gets only the nodes that are in the topology and pass the node filter of the cache.
      * Without a data center, cells and data centers have fewer nodes than copies, and the cell and MDC filters drop copies.
+     * The nodes of one cell are on two hosts, fewer than the copies for the largest number of backups,
+     * so {@code excludeNeighbors} places the remaining copies on neighbors.
      *
      * @param nodes All nodes.
+     * @param ver Version of the node that calculates the distribution.
      * @return Nodes that an affinity function gets, by their description.
      */
-    private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes) {
+    private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes, IgniteProductVersion ver) {
         Map<String, List<ClusterNode>> res = new LinkedHashMap<>();
 
-        res.put("all nodes", nodes);
-        res.put("dc-1 left", nodes.stream().filter(n -> !"dc-1".equals(n.attribute(ATTR_DATA_CENTER_ID))).collect(Collectors.toList()));
-        res.put("node filter by cell", nodes.stream().filter(new AttributeNodeFilter(CELL, "cell-0")::apply).collect(Collectors.toList()));
+        add(res, ver, "2.18.0", "all nodes", () -> nodes);
+        add(res, ver, "2.18.0", "dc-1 left",
+            () -> nodes.stream().filter(n -> !"dc-1".equals(n.attribute(ATTR_DATA_CENTER_ID))).collect(Collectors.toList()));
+        add(res, ver, "2.18.0", "node filter by cell",
+            () -> nodes.stream().filter(new AttributeNodeFilter(CELL, "cell-0")::apply).collect(Collectors.toList()));
 
         return res;
     }
@@ -286,7 +376,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         Map<String, RendezvousAffinityFunction> res = new LinkedHashMap<>();
 
         add(res, ver, "2.18.0", "default", RendezvousAffinityFunction::new);
+        add(res, ver, "2.18.0", "partitions=" + PARTITIONS[1], () -> new RendezvousAffinityFunction(false, PARTITIONS[1]));
         add(res, ver, "2.18.0", "excludeNeighbors", () -> new RendezvousAffinityFunction(true));
+        add(res, ver, "2.18.0", "legacy zone filter", () -> new RendezvousAffinityFunction()
+            .setBackupFilter((primary, node) -> !Objects.equals(primary.attribute(ZONE), node.attribute(ZONE))));
         add(res, ver, "2.18.0", "zones", () -> withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
         add(res, ver, "2.18.0", "data center zones",
             () -> withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
@@ -297,19 +390,26 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * Adds the function if the node version has its classes.
-     * A released node does not have classes added after the release and fails to create such a function.
+     * Adds the case if the node version has it.
      *
-     * @param res Functions by their description.
-     * @param ver Version of the node that creates the functions.
-     * @param since Version from which a node has the classes of the function.
-     * @param name Description of the function.
-     * @param aff Creates the function.
+     * @param res Cases by their description.
+     * @param ver Version of the node that calculates the distribution.
+     * @param since Version from which the case gives its current distribution.
+     * @param name Description of the case.
+     * @param val Creates the case. A released node does not have classes added after the release and fails to create such a case.
      */
-    private static void add(Map<String, RendezvousAffinityFunction> res, IgniteProductVersion ver, String since, String name,
-        Supplier<RendezvousAffinityFunction> aff) {
-        if (ver.compareToIgnoreTimestamp(IgniteProductVersion.fromString(since)) >= 0)
-            res.put(name, aff.get());
+    private static <T> void add(Map<String, T> res, IgniteProductVersion ver, String since, String name, Supplier<T> val) {
+        if (has(ver, since))
+            res.put(name, val.get());
+    }
+
+    /**
+     * @param ver Version of the node that calculates the distribution.
+     * @param since Version from which a case gives its current distribution.
+     * @return {@code true} if the node version has the case.
+     */
+    private static boolean has(IgniteProductVersion ver, String since) {
+        return ver.compareToIgnoreTimestamp(IgniteProductVersion.fromString(since)) >= 0;
     }
 
     /** */
@@ -325,8 +425,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * @param backups Number of backups.
      */
     private static void addAssignment(Map<String, Object> res, String name, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
-        List<List<ClusterNode>> assignment = aff.assignPartitions(
-            new GridAffinityFunctionContextImpl(nodes, null, null, new AffinityTopologyVersion(1), backups));
+        List<List<ClusterNode>> assignment = aff.assignPartitions(new TestContext(nodes, backups));
 
         for (int part = 0; part < assignment.size(); part++) {
             res.put(name + ", partition=" + part,
@@ -380,6 +479,117 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         private TestAffinityKey(int id, String affKey) {
             this.id = id;
             this.affKey = affKey;
+        }
+    }
+
+    /** Node built from public interfaces only, so the released version runs the same test code. */
+    private static class TestNode implements ClusterNode {
+        /** */
+        private final int idx;
+
+        /** */
+        private final Map<String, Object> attrs;
+
+        /** */
+        private TestNode(int idx, Map<String, Object> attrs) {
+            this.idx = idx;
+            this.attrs = attrs;
+        }
+
+        /** {@inheritDoc} */
+        @Override public UUID id() {
+            return new UUID(0, idx);
+        }
+
+        /** {@inheritDoc} */
+        @Override public Object consistentId() {
+            return "node-" + idx;
+        }
+
+        /** {@inheritDoc} */
+        @SuppressWarnings("unchecked")
+        @Override public <T> T attribute(String name) {
+            return (T)attrs.get(name);
+        }
+
+        /** {@inheritDoc} */
+        @Override public ClusterMetrics metrics() {
+            return null;
+        }
+
+        /** {@inheritDoc} */
+        @Override public Map<String, Object> attributes() {
+            return attrs;
+        }
+
+        /** {@inheritDoc} */
+        @Override public Collection<String> addresses() {
+            return Collections.emptyList();
+        }
+
+        /** {@inheritDoc} */
+        @Override public Collection<String> hostNames() {
+            return Collections.emptyList();
+        }
+
+        /** {@inheritDoc} */
+        @Override public long order() {
+            return idx;
+        }
+
+        /** {@inheritDoc} */
+        @Override public IgniteProductVersion version() {
+            return null;
+        }
+
+        /** {@inheritDoc} */
+        @Override public boolean isLocal() {
+            return false;
+        }
+
+        /** {@inheritDoc} */
+        @Override public boolean isClient() {
+            return false;
+        }
+    }
+
+    /** Context of the first assignment: no previous assignment and no discovery event. */
+    private static class TestContext implements AffinityFunctionContext {
+        /** */
+        private final List<ClusterNode> nodes;
+
+        /** */
+        private final int backups;
+
+        /** */
+        private TestContext(List<ClusterNode> nodes, int backups) {
+            this.nodes = nodes;
+            this.backups = backups;
+        }
+
+        /** {@inheritDoc} */
+        @Override public List<ClusterNode> previousAssignment(int part) {
+            return null;
+        }
+
+        /** {@inheritDoc} */
+        @Override public int backups() {
+            return backups;
+        }
+
+        /** {@inheritDoc} */
+        @Override public List<ClusterNode> currentTopologySnapshot() {
+            return nodes;
+        }
+
+        /** {@inheritDoc} */
+        @Override public AffinityTopologyVersion currentTopologyVersion() {
+            return new AffinityTopologyVersion(1);
+        }
+
+        /** {@inheritDoc} */
+        @Override public DiscoveryEvent discoveryEvent() {
+            return null;
         }
     }
 }
