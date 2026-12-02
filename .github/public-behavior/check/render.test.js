@@ -77,6 +77,17 @@ test('a long report in the comment is cut, keeps the location of a cut line and 
     assert.ok(md.includes('The [check summary](https://run) shows the changes in full.'), md);
 });
 
+test('a cut line keeps the file name and line of a long location', () => {
+    const location = 'modules/core/src/main/java/org/apache/ignite/internal/processors/cache/query/continuous/' +
+        'CacheContinuousQueryEventBuffer.java:57';
+    const line = l => render({ outcome: 'rfc-missing', findings: [{ ...CONTRACT, after: 'x'.repeat(1000), location: l }], rfcs: [],
+        invalidNames: [], badLinks: [] }, {}, { lineChars: 250 }).split('\n').find(s => s.startsWith('+ '));
+
+    assert.ok(line(location).endsWith(`(${location})`), line(location));
+    assert.ok(line('a/'.repeat(100) + 'CacheContinuousQueryEventBuffer.java:57').endsWith('/CacheContinuousQueryEventBuffer.java:57)'),
+        line('a/'.repeat(100) + 'CacheContinuousQueryEventBuffer.java:57'));
+});
+
 test('the job summary shows long values in full and stops before its size limit', () => {
     const findings = Array.from({ length: 30 }, (_, i) => ({ ...CONTRACT, key: 'k' + i, after: 'x'.repeat(1000) }));
     const md = render({ outcome: 'rfc-missing', findings, rfcs: [], invalidNames: [], badLinks: [] }, {}, { bytes: 5000 });

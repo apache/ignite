@@ -82,13 +82,16 @@ test('result.json keeps the findings that the comment shows, with their number, 
 });
 
 test('results that the PR job could not write are rejected, and unknown fields are dropped', () => {
-    const ok = decide([CONTRACT], NO_RFC);
-    const check = decide([DEPRECATED], NO_RFC, true);
+    const ok = shorten(decide([CONTRACT], NO_RFC));
+    const check = shorten(decide([DEPRECATED], NO_RFC, true));
+    const digest = ok.digest;
 
     assert.deepStrictEqual(validate({ ...ok, comment: '@someone' }), ok);
     assert.deepStrictEqual(validate(check), check);
-    assert.deepStrictEqual(validate({ outcome: 'error', step: 'rm -rf' }), { outcome: 'error', step: 'result' });
-    assert.throws(() => validate({ outcome: 'approved' }));
+    assert.deepStrictEqual(validate({ outcome: 'error', step: 'rm -rf', digest }), { outcome: 'error', step: 'result', digest });
+    assert.throws(() => validate({ outcome: 'approved', digest }));
+    assert.throws(() => validate({ ...ok, digest: 'not a digest' }));
+    assert.throws(() => validate({ outcome: 'clean' }));
     assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, key: 'x\n### Approved' }] }));
     assert.throws(() => validate({ ...ok, findings: [{ ...CONTRACT, after: 'x'.repeat(251) }] }));
     assert.throws(() => validate({ ...ok, findings: Array.from({ length: 101 }, () => CONTRACT) }));

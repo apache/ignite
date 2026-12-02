@@ -20,6 +20,7 @@
 
 'use strict';
 
+const crypto = require('crypto');
 const { RFC_NAME } = require('./rfc.js');
 
 const KINDS = ['contract', 'deprecated-removal'];
@@ -28,6 +29,7 @@ const NEEDS_RFC = ['rfc-found', 'rfc-name', 'rfc-missing'];
 const STEPS = ['checkout', 'tests', 'java', 'base', 'merge', 'report', 'result'];
 const LINK_PROBLEMS = ['name', 'missing'];
 const BLOB = /^[0-9a-f]{40,64}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
 
 /** Outcomes that fail the check. */
 const FAILED = ['rfc-name', 'rfc-missing', 'error'];
@@ -118,20 +120,28 @@ function cutLists(res) {
     return notShown > 0 ? { ...cut, notShown } : cut;
 }
 
+/** @return SHA-256 of a result, which identifies it in the comment. */
+function digest(res) {
+    return crypto.createHash('sha256').update(JSON.stringify(res)).digest('hex');
+}
+
 /**
  * @return Result for result.json, which carries what the comment shows: {@link cutLists} applied, the first
  *      {@link SHOWN_FINDINGS} findings with the number of findings left out, and their texts cut to {@link TEXT_CHARS}.
+ *      Findings that need an RFC come first, so that the comment shows why the outcome needs one. The digest of the full
+ *      result tells the comment job whether the result changed beyond what result.json keeps.
  */
 function shorten(res) {
-    const cut = cutLists(res);
+    const cut = { ...cutLists(res), digest: digest(res) };
 
     if (!cut.findings || cut.findings.length === 0)
         return cut;
 
     const text = (s, max) => s === null || s.length <= max ? s : s.slice(0, max - 3) + '...';
     const more = cut.findings.length - SHOWN_FINDINGS;
+    const ordered = [...cut.findings.filter(f => f.kind === 'contract'), ...cut.findings.filter(f => f.kind !== 'contract')];
 
-    cut.findings = cut.findings.slice(0, SHOWN_FINDINGS).map(f => ({
+    cut.findings = ordered.slice(0, SHOWN_FINDINGS).map(f => ({
         ...f,
         area: text(f.area, TEXT_CHARS.area),
         key: text(f.key, TEXT_CHARS.key),
@@ -159,11 +169,14 @@ function validate(res) {
     if (!res || !OUTCOMES.includes(res.outcome))
         fail('outcome');
 
+    if (typeof res.digest !== 'string' || !DIGEST.test(res.digest))
+        fail('digest');
+
     if (res.outcome === 'error')
-        return { outcome: 'error', step: STEPS.includes(res.step) ? res.step : 'result' };
+        return { outcome: 'error', step: STEPS.includes(res.step) ? res.step : 'result', digest: res.digest };
 
     if (res.outcome === 'clean')
-        return { outcome: 'clean' };
+        return { outcome: 'clean', digest: res.digest };
 
     if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > SHOWN_FINDINGS || !res.findings.every(f => f
         && str(f.area, TEXT_CHARS.area) && str(f.key, TEXT_CHARS.key) && opt(f.before) && opt(f.after)
@@ -200,7 +213,8 @@ function validate(res) {
         badLinks: res.badLinks.map(({ path, reason }) => ({ path, reason })),
         ...(res.notShown === undefined ? {} : { notShown: res.notShown }),
         ...(res.moreFindings === undefined ? {} : { moreFindings: res.moreFindings }),
+        digest: res.digest,
     };
 }
 
-module.exports = { FAILED, RESULT_BYTES, decide, cutLists, shorten, validate };
+module.exports = { FAILED, RESULT_BYTES, decide, cutLists, digest, shorten, validate };

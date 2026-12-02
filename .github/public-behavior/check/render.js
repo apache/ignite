@@ -41,7 +41,8 @@ function diffBlock(text) {
 
 /**
  * @return Diff line of a finding. The last line of a finding shows its location. A line longer than `lineChars` is cut
- *      before the location, so that the location stays visible.
+ *      before the location, so that the location stays visible. A location longer than two thirds of the line keeps its end,
+ *      with the file name and the line.
  */
 function diffLine(sign, f, val, last, lineChars) {
     const note = f.kind === 'deprecated-removal' ? ' [deprecated]' : '';
@@ -51,7 +52,8 @@ function diffLine(sign, f, val, last, lineChars) {
     if (text.length + where.length <= lineChars)
         return text + where;
 
-    const tail = where.length <= lineChars / 2 ? where : where.slice(0, lineChars / 2 - 3) + '...';
+    const room = Math.floor(lineChars * 2 / 3);
+    const tail = where.length <= room ? where : note + ' (...' + f.location.slice(-(room - note.length - 6)) + ')';
 
     return text.slice(0, lineChars - tail.length - 3) + '...' + tail;
 }

@@ -49,9 +49,10 @@ function write(dir, files) {
  * @param files Files that the PR adds or changes, by path.
  * @param removed Files of the target branch that the PR removes.
  * @param onTarget Files of the target branch, by path.
+ * @param base Description of the target branch.
  * @param merge Description of the PR merge, or null if the builds were skipped.
  */
-function workspace({ files = {}, removed = [], onTarget = {}, merge = null } = {}) {
+function workspace({ files = {}, removed = [], onTarget = {}, base = BASE, merge = null } = {}) {
     const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'pbc-ws-'));
     const dir = path.join(ws, 'merge');
 
@@ -69,7 +70,7 @@ function workspace({ files = {}, removed = [], onTarget = {}, merge = null } = {
     git(dir, 'worktree', 'add', '-q', '--detach', '../base', 'HEAD^1');
 
     if (merge !== null) {
-        fs.writeFileSync(path.join(ws, 'base.txt'), BASE);
+        fs.writeFileSync(path.join(ws, 'base.txt'), base);
         fs.writeFileSync(path.join(ws, 'merge.txt'), merge);
     }
 
@@ -230,6 +231,25 @@ test('report: a value too long for result.json is cut there, and the job summary
     assert.ok(out.summary.includes(`+ system property IGNITE_NEW: ${value} (A.java:1)`), out.summary.slice(0, 500));
 });
 
+test('report: result.json keeps a change that needs an RFC even when other changes come first', async () => {
+    const base = Array.from({ length: 100 }, (_, i) => property(`IGNITE_A${100 + i}`, 'Integer, deprecated', 'deprecated')).join('\n');
+    const merge = property('IGNITE_ZZZ', 'Boolean, default false');
+    const found = await report(workspace({ base, merge, files: { 'rfcs/IGNITE-1-x.md': 'rfc' } }));
+    const missing = await report(workspace({ base, merge }));
+
+    assert.deepStrictEqual([found.title, missing.title], ['Review the RFC', 'RFC needed']);
+    assert.deepStrictEqual([missing.result.findings[0].key, missing.result.moreFindings], ['system property IGNITE_ZZZ', 1]);
+});
+
+test('report: results that differ only past the cut of result.json have different digests', async () => {
+    const value = end => property('IGNITE_NEW', 'String, default ' + 'x'.repeat(5000) + end);
+    const [v1, again, v2] = await Promise.all(['v1', 'v1', 'v2'].map(end => report(workspace({ merge: BASE + '\n' + value(end) }))));
+
+    assert.deepStrictEqual(v1.result.findings, v2.result.findings);
+    assert.strictEqual(v1.result.digest, again.result.digest);
+    assert.notStrictEqual(v1.result.digest, v2.result.digest);
+});
+
 test('report: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {
     const merge = BASE.replace(/\n.*IGNITE_EVICTION_PERMITS.*/, '');
     const out = await report(workspace({ files: { 'modules/core/IgniteSystemProperties.java': 'v2' }, merge }));
@@ -266,7 +286,7 @@ test('report: failing tests of the check fail the check and ask to fix the check
     const out = await report(workspace(), { steps: { ...SKIPPED, tests: 'failure' } });
 
     assert.deepStrictEqual(out.annotations, ['failed: Check could not finish. See the job summary.']);
-    assert.deepStrictEqual(out.result, { outcome: 'error', step: 'tests' });
+    assert.deepStrictEqual([out.result.outcome, out.result.step], ['error', 'tests']);
     assert.ok(out.summary.includes('The tests of the check fail.'), out.summary);
 });
 

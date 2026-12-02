@@ -23,7 +23,7 @@ const os = require('os');
 const path = require('path');
 const { test, after } = require('node:test');
 const { publish } = require('./publish.js');
-const { FAILED, RESULT_BYTES, decide } = require('./outcome.js');
+const { FAILED, RESULT_BYTES, decide, shorten } = require('./outcome.js');
 const { NO_RFC } = require('./rfc.js');
 const { CONTRACT, APACHE } = require('./test-fixtures.js');
 
@@ -37,12 +37,10 @@ after(() => dirs.forEach(d => fs.rmSync(d, { recursive: true, force: true })));
  *
  * @param headSha Head commit of the open PR.
  * @param comments Comments that the PR already has.
- * @param runs Other runs of the check for the head commit, or later attempts of the published run: id, number, attempt, PR
- *      branch, status and conclusion.
  * @param prs Open PRs from the checked branch: number and target branch.
  * @return Stub whose failNext() makes the next comment call of a name fail: create, update or delete.
  */
-function github({ headSha = 'abc', comments = [], runs = [], prs = [{ number: 7, base: 'master' }] } = {}) {
+function github({ headSha = 'abc', comments = [], prs = [{ number: 7, base: 'master' }] } = {}) {
     const calls = [];
     const commented = [];
     let id = 100;
@@ -60,16 +58,6 @@ function github({ headSha = 'abc', comments = [], runs = [], prs = [{ number: 7,
 
     const rest = {
         pulls: { list: 'pulls.list' },
-        actions: {
-            listWorkflowRuns: async () => ({
-                data: {
-                    workflow_runs: runs.map(r => ({
-                        id: r.id, run_number: r.number, run_attempt: r.attempt || 1, head_branch: r.branch || 'ignite-1',
-                        head_repository: { full_name: 'fork/ignite' }, status: r.status || 'completed', conclusion: r.conclusion || null,
-                    })),
-                },
-            }),
-        },
         issues: {
             listComments: 'issues.listComments',
             createComment: call('create', ({ issue_number, body }) => {
@@ -127,13 +115,16 @@ async function publishResult(gh, res, { number = 1, attempt = 1, conclusion } = 
     await publish({ github: gh, context, core: { info() {}, warning() {} }, resultFile: file, target: 'master' });
 }
 
-const MISSING = decide([CONTRACT], NO_RFC);
-const FOUND = decide([CONTRACT], { ...NO_RFC, files: ['rfcs/IGNITE-1-x.md'] });
+/** Results as the PR job writes them. */
+const MISSING = shorten(decide([CONTRACT], NO_RFC));
+const FOUND = shorten(decide([CONTRACT], { ...NO_RFC, files: ['rfcs/IGNITE-1-x.md'] }));
+const CLEAN = shorten({ outcome: 'clean' });
+const MERGE_FAILED = shorten({ outcome: 'error', step: 'merge' });
 
 test('a clean PR gets no comment', async () => {
     const gh = github();
 
-    await publishResult(gh, { outcome: 'clean' });
+    await publishResult(gh, CLEAN);
 
     assert.deepStrictEqual(gh.calls, []);
 });
@@ -152,8 +143,8 @@ test('the comment is replaced only when the result changes and says when all iss
     assert.deepStrictEqual(gh.calls, ['create', 'create', 'delete 100']);
     assert.ok(gh.comments[0].body.includes('[rfcs/IGNITE-1-x.md](https://github.com/fork/ignite/blob/abc/rfcs/IGNITE-1-x.md)'));
 
-    await publishResult(gh, { outcome: 'clean' });
-    await publishResult(gh, { outcome: 'clean' });
+    await publishResult(gh, CLEAN);
+    await publishResult(gh, CLEAN);
 
     assert.deepStrictEqual(gh.calls, ['create', 'create', 'delete 100', 'create', 'delete 101']);
     assert.ok(gh.comments[0].body.includes('All earlier issues are resolved.'));
@@ -161,7 +152,8 @@ test('the comment is replaced only when the result changes and says when all iss
 
 test('a new version of the RFC text replaces the comment, so its link leads to the current text', async () => {
     const gh = github();
-    const withBlob = blob => ({ ...FOUND, rfcs: [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr', blob }] });
+    const rfc = blob => [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr', blob }];
+    const withBlob = blob => shorten({ ...decide([CONTRACT], NO_RFC), outcome: 'rfc-found', rfcs: rfc(blob) });
 
     await publishResult(gh, withBlob('a'.repeat(40)));
     await publishResult(gh, withBlob('a'.repeat(40)));
@@ -173,8 +165,8 @@ test('a new version of the RFC text replaces the comment, so its link leads to t
 test('the same result of a newer run edits the links of the comment instead of posting a new one', async () => {
     const gh = github();
 
-    await publishResult(gh, { outcome: 'error', step: 'merge' }, { number: 1 });
-    await publishResult(gh, { outcome: 'error', step: 'merge' }, { number: 2 });
+    await publishResult(gh, MERGE_FAILED, { number: 1 });
+    await publishResult(gh, MERGE_FAILED, { number: 2 });
 
     assert.deepStrictEqual(gh.calls, ['create', 'update 100']);
     assert.ok(gh.comments[0].body.includes('(https://github.com/apache/ignite/actions/runs/2)'), gh.comments[0].body);
@@ -196,32 +188,41 @@ test('a result for an outdated PR head is ignored', async () => {
     assert.deepStrictEqual(gh.calls, []);
 });
 
-test('a completed newer run of the same commit publishes instead, and so does a later attempt of the same run', async () => {
-    const newerRun = github({ runs: [{ id: 2, number: 2, conclusion: 'success' }] });
-    const laterAttempt = github({ runs: [{ id: 1, number: 1, attempt: 2, conclusion: 'timed_out' }] });
+test('a late result of an older run or attempt does not replace the result of a newer one', async () => {
+    const olderRun = github();
+    const olderAttempt = github();
 
-    await publishResult(newerRun, MISSING);
-    await publishResult(laterAttempt, MISSING);
+    await publishResult(olderRun, FOUND, { number: 2 });
+    await publishResult(olderRun, MISSING, { number: 1 });
+    await publishResult(olderAttempt, MERGE_FAILED, { number: 1, attempt: 2 });
+    await publishResult(olderAttempt, MISSING, { number: 1, attempt: 1 });
 
-    assert.deepStrictEqual([newerRun.calls, laterAttempt.calls], [[], []]);
+    assert.deepStrictEqual([olderRun.calls, olderAttempt.calls], [['create'], ['create']]);
+    assert.ok(olderRun.comments[0].body.includes('Review the RFC') && olderAttempt.comments[0].body.includes('Check could not finish'));
 });
 
-test('a newer run that is still running or was cancelled does not keep the result from being published', async () => {
-    const running = github({ runs: [{ id: 2, number: 2, status: 'queued' }] });
-    const cancelled = github({ runs: [{ id: 2, number: 2, conclusion: 'cancelled' }] });
+test('a rerun of an older run does not replace the result of a newer run, even if the newer run was rerun and cancelled', async () => {
+    const gh = github();
 
-    await publishResult(running, MISSING);
-    await publishResult(cancelled, MISSING);
+    await publishResult(gh, MISSING, { number: 1 });
+    await publishResult(gh, FOUND, { number: 2 });
 
-    assert.deepStrictEqual([running.calls, cancelled.calls], [['create'], ['create']]);
+    const published = gh.comments.map(c => c.id);
+
+    await publishResult(gh, MISSING, { number: 1, attempt: 2 });
+
+    assert.deepStrictEqual(gh.comments.map(c => c.id), published);
+    assert.ok(gh.comments[0].body.includes('Review the RFC'), gh.comments[0].body);
 });
 
-test('a newer run of another PR with the same commit does not suppress the result', async () => {
-    const gh = github({ runs: [{ id: 2, number: 2, branch: 'ignite-1-copy', conclusion: 'success' }] });
+test('a new digest of the full result replaces the comment even when the shown changes are the same', async () => {
+    const gh = github();
 
-    await publishResult(gh, MISSING);
+    await publishResult(gh, { ...MISSING, digest: 'a'.repeat(64) });
+    await publishResult(gh, { ...MISSING, digest: 'a'.repeat(64) });
+    await publishResult(gh, { ...MISSING, digest: 'b'.repeat(64) });
 
-    assert.deepStrictEqual(gh.calls, ['create']);
+    assert.deepStrictEqual(gh.calls, ['create', 'create', 'delete 100']);
 });
 
 test('the comment goes to the PR into the target branch, not to a PR of the same branch into a release branch', async () => {
@@ -233,7 +234,7 @@ test('the comment goes to the PR into the target branch, not to a PR of the same
 });
 
 test('a missing, forged or too large result is a check that could not finish, with the log of the comment job', async () => {
-    const forged = '{"outcome": "rfc-found", "findings": [], "rfcs": [], "invalidNames": [], "badLinks": []}';
+    const forged = JSON.stringify({ ...MISSING, outcome: 'rfc-found' });
 
     const cases = [[undefined, 'failure'], [forged, 'success'], [JSON.stringify(MISSING) + ' '.repeat(RESULT_BYTES), 'failure']];
 
@@ -252,7 +253,7 @@ test('a result that contradicts how the run ended is a check that could not fini
     const timedOut = github({ comments: [earlier] });
     const passed = github();
 
-    await publishResult(timedOut, { outcome: 'clean' }, { conclusion: 'timed_out' });
+    await publishResult(timedOut, CLEAN, { conclusion: 'timed_out' });
     await publishResult(passed, MISSING, { conclusion: 'success' });
 
     for (const gh of [timedOut, passed])
@@ -264,11 +265,11 @@ test('a failed post keeps the earlier comment, and the next run replaces it with
 
     await publishResult(gh, MISSING);
     gh.failNext('create');
-    await assert.rejects(publishResult(gh, { outcome: 'clean' }));
+    await assert.rejects(publishResult(gh, CLEAN));
 
     assert.ok(gh.comments.length === 1 && gh.comments[0].body.includes('RFC needed'), JSON.stringify(gh.comments));
 
-    await publishResult(gh, { outcome: 'clean' });
+    await publishResult(gh, CLEAN);
 
     assert.ok(gh.comments.length === 1 && gh.comments[0].body.includes('All earlier issues are resolved.'), JSON.stringify(gh.comments));
 });
@@ -278,11 +279,11 @@ test('a failed delete leaves the new comment, and the next run keeps it and dele
 
     await publishResult(gh, MISSING);
     gh.failNext('delete');
-    await assert.rejects(publishResult(gh, { outcome: 'clean' }));
+    await assert.rejects(publishResult(gh, CLEAN));
 
     assert.strictEqual(gh.comments.length, 2);
 
-    await publishResult(gh, { outcome: 'clean' });
+    await publishResult(gh, CLEAN);
 
     assert.deepStrictEqual(gh.comments.map(c => c.id), [101]);
     assert.ok(gh.comments[0].body.includes('All earlier issues are resolved.'), gh.comments[0].body);

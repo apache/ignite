@@ -43,12 +43,12 @@ has a different value. Descriptions are not compared, and moving a declaration w
 - **Check could not finish.** The check fails and says whether to fix the PR, update the check or rerun it.
 
 The result is shown in the job summary of the check and in one PR comment. The comment tells the author what to change and
-the reviewer what to check. It shows the first 100 lines of changes, cut to 250 characters before the location, and links
-the job summary, which shows the changes in full. When the result changes, the bot posts a new comment and then deletes its
-previous one. When only the links change, the bot edits its comment, which notifies nobody. If the bot commented earlier and
-the new result has no issues, the new comment says that all earlier issues are resolved. Only the result of the latest
-completed run for the current head of the PR is posted. The reviewer checks that the RFC covers the changes, reviews
-compatibility and verifies any required vote on the dev list.
+the reviewer what to check. It shows the first 100 lines of changes, those that need an RFC first, cut to 250 characters
+before the location. It links the job summary, which shows the changes in full. When the result changes, the bot posts a new
+comment and then deletes its previous one. When only the links change, the bot edits its comment, which notifies nobody. If
+the bot commented earlier and the new result has no issues, the new comment says that all earlier issues are resolved. Only
+the result for the current head of the PR is posted, and it never replaces the result of a newer run or attempt. The
+reviewer checks that the RFC covers the changes, reviews compatibility and verifies any required vote on the dev list.
 
 ## What the check compares
 
