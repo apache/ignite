@@ -20,6 +20,9 @@
 const assert = require('assert');
 const { test } = require('node:test');
 const { render } = require('./render.js');
+const { decide } = require('./outcome.js');
+const { fileResult } = require('./result-file.js');
+const { NO_RFC } = require('./rfc.js');
 const { CONTRACT, DEPRECATED } = require('./test-fixtures.js');
 
 test('PR data cannot escape code formatting', () => {
@@ -86,6 +89,14 @@ test('a cut line keeps the file name and line of a long location', () => {
     assert.ok(line(location).endsWith(`(${location})`), line(location));
     assert.ok(line('a/'.repeat(100) + 'CacheContinuousQueryEventBuffer.java:57').endsWith('/CacheContinuousQueryEventBuffer.java:57)'),
         line('a/'.repeat(100) + 'CacheContinuousQueryEventBuffer.java:57'));
+});
+
+test('a location too long for result.json keeps its file name and line in the comment', () => {
+    const location = 'modules/' + 'a/'.repeat(150) + 'CacheContinuousQueryEventBuffer.java:57';
+    const res = fileResult(decide([{ ...CONTRACT, after: 'x'.repeat(1000), location }], NO_RFC));
+    const line = render(res, {}, { lineChars: 250 }).split('\n').find(s => s.startsWith('+ '));
+
+    assert.ok(location.length > 300 && line.endsWith('/CacheContinuousQueryEventBuffer.java:57)'), line);
 });
 
 test('the job summary shows long values in full and stops before its size limit', () => {

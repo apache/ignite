@@ -63,5 +63,5 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            const { publish } = require('./.github/public-behavior/check/publish.js');
-            await publish({ github, context, core, resultFile: 'result/result.json', target: 'master' });
+            const { publishPrComment } = require('./.github/public-behavior/check/jobs/publish-pr-comment.js');
+            await publishPrComment({ github, context, core, resultFile: 'result/result.json', target: 'master' });

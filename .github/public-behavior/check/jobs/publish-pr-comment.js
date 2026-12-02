@@ -15,14 +15,14 @@
  * limitations under the License.
  */
 
-// Runs in the workflow_run job, which runs the code of the target branch and can write to the PR. It treats result.json of
+// Entry point of the comment job, which runs the code of the target branch and can write to the PR. It reads result.json of
 // the PR job as untrusted data and renders the comment itself.
 
 'use strict';
 
-const fs = require('fs');
-const { FAILED, RESULT_BYTES, digest, validate } = require('./outcome.js');
-const { title, render } = require('./render.js');
+const { FAILED } = require('../outcome.js');
+const { title, render } = require('../render.js');
+const { fileResult, readResultFile } = require('../result-file.js');
 
 const MARKER = '<!-- ignite-public-behavior-changes';
 
@@ -44,6 +44,9 @@ async function findPr(github, owner, repo, run, target) {
     return prs.find(p => p.head.sha === run.head_sha) || null;
 }
 
+/** Conclusions of the runs whose results are published. The comment workflow runs only for them. */
+const PUBLISHED = ['success', 'failure', 'timed_out'];
+
 /** @return Run, attempt and state of a bot comment. A comment without them comes before any run. */
 function marker(body) {
     const m = MARKER_FIELDS.exec(body);
@@ -57,17 +60,23 @@ function newer(a, b) {
 }
 
 /**
- * @return Result of the run, or null if result.json is missing, too large or invalid, or contradicts how the run ended: the
- *      PR job fails exactly when the result fails the check.
+ * @param runs Latest attempts of the runs of the check for the commit of the run.
+ * @return Whether a newer run of the same PR, or a newer attempt of this run, has completed with a result to publish. Such a
+ *      result may need no comment, such as a clean one, so the comments of the PR do not show it.
+ */
+function newerResult(runs, run) {
+    return runs.some(r => r.head_branch === run.head_branch && r.head_repository?.full_name === run.head_repository.full_name
+        && r.status === 'completed' && PUBLISHED.includes(r.conclusion)
+        && newer({ run: r.run_number, attempt: r.run_attempt }, { run: run.run_number, attempt: run.run_attempt }));
+}
+
+/**
+ * @return Result of the run, or null if result.json cannot be read or contradicts how the run ended: the PR job fails exactly
+ *      when the result fails the check.
  */
 function readResult(resultFile, run, core) {
     try {
-        const size = fs.statSync(resultFile).size;
-
-        if (size > RESULT_BYTES)
-            throw new Error(`result.json has ${size} bytes, more than ${RESULT_BYTES}`);
-
-        const res = validate(JSON.parse(fs.readFileSync(resultFile, 'utf8')));
+        const res = readResultFile(resultFile);
 
         if (FAILED.includes(res.outcome) !== (run.conclusion !== 'success'))
             throw new Error(`the run ended with ${run.conclusion}, but its result is ${res.outcome}`);
@@ -82,15 +91,16 @@ function readResult(resultFile, run, core) {
 }
 
 /**
- * Keeps one bot comment on the PR that shows the result of the run. A result never replaces the one of a newer run or attempt,
- * which may have been published earlier. The comment is replaced when the result changes: the new comment is posted before
- * the earlier ones are deleted, so a failed call leaves a comment that the next run replaces. When only the links change, the
- * comment is edited, which notifies nobody.
+ * Keeps one bot comment on the PR that shows the result of the run. A result never replaces the one of a newer run or attempt:
+ * the marker of the comment shows a newer published result, and the runs of the commit show a newer one that needs no
+ * comment. The comment is replaced when the result changes: the new comment is posted before the earlier ones are deleted, so
+ * a failed call leaves a comment that the next run replaces. When only the links change, the comment is edited, which
+ * notifies nobody.
  *
  * @param resultFile result.json of the PR job.
  * @param target Branch whose PRs the check runs for.
  */
-async function publish({ github, context, core, resultFile, target }) {
+async function publishPrComment({ github, context, core, resultFile, target }) {
     const { owner, repo } = context.repo;
     const run = context.payload.workflow_run;
     const pr = await findPr(github, owner, repo, run, target);
@@ -101,13 +111,23 @@ async function publish({ github, context, core, resultFile, target }) {
         return;
     }
 
+    const { data: runs } = await github.rest.actions.listWorkflowRuns({
+        owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 100,
+    });
+
+    if (newerResult(runs.workflow_runs, run)) {
+        core.info(`A newer run of ${run.head_sha} has completed; its result stands.`);
+
+        return;
+    }
+
     const read = readResult(resultFile, run, core);
-    const res = read || { outcome: 'error', step: 'result' };
+    const res = read || fileResult({ outcome: 'error', step: 'result' });
     const links = {
         headRepoUrl: run.head_repository.html_url, headSha: run.head_sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref,
         runUrl: read ? run.html_url : `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
     };
-    const ours = { run: run.run_number, attempt: run.run_attempt, state: (read ? res.digest : digest(res)).slice(0, 16) };
+    const ours = { run: run.run_number, attempt: run.run_attempt, state: res.digest.slice(0, 16) };
 
     const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
     const own = comments.filter(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(MARKER));
@@ -149,4 +169,4 @@ async function publish({ github, context, core, resultFile, target }) {
     }
 }
 
-module.exports = { publish };
+module.exports = { publishPrComment };

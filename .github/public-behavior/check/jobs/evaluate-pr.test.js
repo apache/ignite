@@ -23,8 +23,8 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { test, after } = require('node:test');
-const check = require('./report.js');
-const { property, BASE, APACHE } = require('./test-fixtures.js');
+const { evaluatePr } = require('./evaluate-pr.js');
+const { property, BASE, APACHE } = require('../test-fixtures.js');
 
 /** Workspaces of the tests, removed after them. */
 const workspaces = [];
@@ -82,13 +82,13 @@ const SKIPPED = { checkout: 'success', tests: 'success', java: 'skipped', base: 
 const WITH_CONTRACT_CHANGE = BASE + '\n' + property('IGNITE_NEW', 'Boolean, default false');
 
 /**
- * Runs report() in the workspace.
+ * Runs the PR job in the workspace.
  *
  * @param body PR description.
  * @param repo Target repository of the PR.
  * @return Title of the outcome, the job summary, the annotations and result.json.
  */
-async function report(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
+async function evaluate(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
     const out = { summary: '', annotations: [] };
     const core = {
         summary: { addRaw(s) { out.summary = s; return this; }, async write() {} },
@@ -104,7 +104,7 @@ async function report(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
         },
     };
 
-    await check.report({ core, context, steps, workspace: ws });
+    await evaluatePr({ core, context, steps, workspace: ws });
 
     const result = JSON.parse(fs.readFileSync(path.join(ws, 'result.json'), 'utf8'));
 
@@ -114,21 +114,21 @@ async function report(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
 /** @return Paths of the RFC files that the summary links. */
 const linkedRfcs = summary => [...(summary.match(/^RFC: .*$/m) || [''])[0].matchAll(/\[([^\]]+)\]/g)].map(m => m[1]);
 
-test('report: a contract change with an RFC in the PR passes with a warning and links the RFC in the PR', async () => {
-    const out = await report(workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
+test('PR job: a contract change with an RFC in the PR passes with a warning and links the RFC in the PR', async () => {
+    const out = await evaluate(workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
 
     assert.deepStrictEqual(out.annotations, ['warning: Review the RFC']);
     assert.ok(out.summary.includes('[rfcs/IGNITE-1-x.md](https://github.com/fork/ignite/blob/abc/rfcs/IGNITE-1-x.md)'), out.summary);
     assert.ok(out.summary.includes('+ system property IGNITE_NEW: Boolean, default false (A.java:1)'), out.summary);
 });
 
-test('report: an RFC with spaces and punctuation works both in the PR and as a link', async () => {
+test('PR job: an RFC with spaces and punctuation works both in the PR and as a link', async () => {
     const file = 'rfcs/IGNITE-7-Public API_(v2) [café] #1.md';
     const encoded = 'rfcs/IGNITE-7-Public%20API_%28v2%29%20%5Bcaf%C3%A9%5D%20%231.md';
     const label = 'rfcs/IGNITE-7-Public API\\_(v2) \\[café\\] #1.md';
-    const inPr = await report(workspace({ files: { [file]: 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
+    const inPr = await evaluate(workspace({ files: { [file]: 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
     const targetUrl = `https://github.com/apache/ignite/blob/master/${encoded}`;
-    const linked = await report(workspace({ onTarget: { [file]: 'rfc' }, merge: WITH_CONTRACT_CHANGE }),
+    const linked = await evaluate(workspace({ onTarget: { [file]: 'rfc' }, merge: WITH_CONTRACT_CHANGE }),
         { body: `**[RFC](${targetUrl.replace('%28v2%29', '(v2)')})**` });
 
     assert.strictEqual(inPr.title, 'Review the RFC');
@@ -137,25 +137,25 @@ test('report: an RFC with spaces and punctuation works both in the PR and as a l
     assert.ok(linked.summary.includes(`[${label}](${targetUrl})`), linked.summary);
 });
 
-test('report: result.json names the version of each RFC file of the PR, so the comment changes with its text', async () => {
+test('PR job: result.json names the version of each RFC file of the PR, so the comment changes with its text', async () => {
     const ws = workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE });
-    const out = await report(ws);
+    const out = await evaluate(ws);
 
     assert.deepStrictEqual(out.result.rfcs, [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr',
         blob: git(path.join(ws, 'merge'), 'rev-parse', 'HEAD:rfcs/IGNITE-1-x.md').toString().trim() }]);
 });
 
-test('report: all RFC names are checked, and only the list in result.json is cut', async () => {
+test('PR job: all RFC names are checked, and the list is cut in result.json but not in the job summary', async () => {
     const files = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`rfcs/IGNITE-${100 + i}-feature.md`, 'rfc']));
-    const valid = await report(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
-    const lastInvalid = await report(workspace({ files: { ...files, 'rfcs/zz-proposal.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
+    const valid = await evaluate(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
+    const lastInvalid = await evaluate(workspace({ files: { ...files, 'rfcs/zz-proposal.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
 
     assert.deepStrictEqual([valid.result.outcome, valid.result.rfcs.length, valid.result.notShown], ['rfc-found', 20, 1]);
-    assert.match(valid.summary, /IGNITE-119-feature\.md\) and 1 more\./);
+    assert.match(valid.summary, /IGNITE-120-feature\.md\)\./);
     assert.deepStrictEqual([lastInvalid.result.outcome, lastInvalid.result.invalidNames], ['rfc-name', ['rfcs/zz-proposal.md']]);
 });
 
-test('report: the RFC files of the PR are the ones it adds, updates or renames to', async () => {
+test('PR job: the RFC files of the PR are the ones it adds, updates or renames to', async () => {
     const onTarget = {
         'rfcs/IGNITE-2-updated.md': 'v1', 'rfcs/IGNITE-3-old.md': 'old', 'rfcs/IGNITE-5-removed.md': 'gone', 'rfcs/TEMPLATE.md': 't',
     };
@@ -164,25 +164,25 @@ test('report: the RFC files of the PR are the ones it adds, updates or renames t
         'rfcs/TEMPLATE.md': 't2', 'rfcs/diagram.png': 'png',
     };
     const ws = workspace({ onTarget, files, removed: ['rfcs/IGNITE-3-old.md', 'rfcs/IGNITE-5-removed.md'], merge: WITH_CONTRACT_CHANGE });
-    const out = await report(ws);
+    const out = await evaluate(ws);
 
     assert.deepStrictEqual([out.title, linkedRfcs(out.summary)],
         ['Review the RFC', ['rfcs/IGNITE-1-new-feature.md', 'rfcs/IGNITE-2-updated.md', 'rfcs/IGNITE-4-renamed.md']]);
 });
 
-test('report: an RFC file whose name git would quote fails with the filename error', async () => {
-    const out = await report(workspace({ files: { 'rfcs/обзор.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
+test('PR job: an RFC file whose name git would quote fails with the filename error', async () => {
+    const out = await evaluate(workspace({ files: { 'rfcs/обзор.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
 
     assert.strictEqual(out.title, 'Fix the RFC filename');
     assert.ok(out.summary.includes('- `rfcs/обзор.md` does not match'), out.summary);
 });
 
-test('report: a link counts only to the target repository and only if its file is on the target branch', async () => {
+test('PR job: a link counts only to the target repository and only if its file is on the target branch', async () => {
     const stand = { owner: { login: 'owner' }, name: 'stand', full_name: 'owner/stand', html_url: 'https://github.com/owner/stand' };
     const onTarget = { 'rfcs/IGNITE-7-y.md': 'rfc' };
-    const missing = await report(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { repo: stand,
+    const missing = await evaluate(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { repo: stand,
         body: 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-y.md https://github.com/owner/stand/blob/mastr/rfcs/IGNITE-8-z.md' });
-    const found = await report(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { repo: stand,
+    const found = await evaluate(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { repo: stand,
         body: 'https://github.com/owner/stand/blob/mastr/rfcs/IGNITE-7-y.md' });
 
     assert.strictEqual(missing.title, 'RFC needed');
@@ -192,19 +192,19 @@ test('report: a link counts only to the target repository and only if its file i
     assert.ok(found.summary.includes('(https://github.com/owner/stand/blob/master/rfcs/IGNITE-7-y.md)'), found.summary);
 });
 
-test('report: a link whose name the file system rejects is a missing RFC and does not stop the check', async () => {
+test('PR job: a link whose name the file system rejects is a missing RFC and does not stop the check', async () => {
     const tooLong = 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-' + 'x'.repeat(300) + '.md';
     const onTarget = { 'rfcs/IGNITE-2-contract.md': 'rfc' };
-    const clean = await report(workspace({ onTarget, files: { 'modules/core/A.java': 'v2' }, merge: BASE }), { body: tooLong });
-    const inPr = await report(workspace({ onTarget, files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }),
+    const clean = await evaluate(workspace({ onTarget, files: { 'modules/core/A.java': 'v2' }, merge: BASE }), { body: tooLong });
+    const inPr = await evaluate(workspace({ onTarget, files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }),
         { body: tooLong });
-    const needed = await report(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { body: tooLong });
+    const needed = await evaluate(workspace({ onTarget, merge: WITH_CONTRACT_CHANGE }), { body: tooLong });
 
     assert.deepStrictEqual([clean.title, inPr.title, needed.title], ['No public behavior changes', 'Review the RFC', 'RFC needed']);
     assert.ok(needed.summary.includes('is not on the target branch.'), needed.summary);
 });
 
-test('report: an RFC directory that cannot be read stops the check instead of hiding a valid link',
+test('PR job: an RFC directory that cannot be read stops the check instead of hiding a valid link',
     { skip: process.getuid?.() === 0 && 'root reads any directory' }, async () => {
     const ws = workspace({ onTarget: { 'rfcs/IGNITE-7-y.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE });
     const rfcs = path.join(ws, 'base', 'rfcs');
@@ -212,7 +212,7 @@ test('report: an RFC directory that cannot be read stops the check instead of hi
     fs.chmodSync(rfcs, 0o000);
 
     try {
-        const out = await report(ws, { body: 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-y.md' });
+        const out = await evaluate(ws, { body: 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-7-y.md' });
 
         assert.strictEqual(out.title, 'Check could not finish');
         assert.ok(out.annotations.some(a => a.includes('EACCES')), out.annotations.join('\n'));
@@ -222,82 +222,82 @@ test('report: an RFC directory that cannot be read stops the check instead of hi
     }
 });
 
-test('report: a value too long for result.json is cut there, and the job summary shows it in full with its location', async () => {
+test('PR job: a value too long for result.json is cut there, and the job summary shows it in full with its location', async () => {
     const value = 'String, default ' + 'x'.repeat(5000) + 'v2';
-    const out = await report(workspace({ merge: BASE + '\n' + property('IGNITE_NEW', value) }));
+    const out = await evaluate(workspace({ merge: BASE + '\n' + property('IGNITE_NEW', value) }));
 
     assert.strictEqual(out.title, 'RFC needed');
     assert.ok(out.result.findings[0].after.endsWith('x...') && out.result.findings[0].after.length === 250, out.result.findings[0].after);
     assert.ok(out.summary.includes(`+ system property IGNITE_NEW: ${value} (A.java:1)`), out.summary.slice(0, 500));
 });
 
-test('report: result.json keeps a change that needs an RFC even when other changes come first', async () => {
+test('PR job: result.json keeps a change that needs an RFC even when other changes come first', async () => {
     const base = Array.from({ length: 100 }, (_, i) => property(`IGNITE_A${100 + i}`, 'Integer, deprecated', 'deprecated')).join('\n');
     const merge = property('IGNITE_ZZZ', 'Boolean, default false');
-    const found = await report(workspace({ base, merge, files: { 'rfcs/IGNITE-1-x.md': 'rfc' } }));
-    const missing = await report(workspace({ base, merge }));
+    const found = await evaluate(workspace({ base, merge, files: { 'rfcs/IGNITE-1-x.md': 'rfc' } }));
+    const missing = await evaluate(workspace({ base, merge }));
 
     assert.deepStrictEqual([found.title, missing.title], ['Review the RFC', 'RFC needed']);
     assert.deepStrictEqual([missing.result.findings[0].key, missing.result.moreFindings], ['system property IGNITE_ZZZ', 1]);
 });
 
-test('report: results that differ only past the cut of result.json have different digests', async () => {
+test('PR job: results that differ only past the cut of result.json have different digests', async () => {
     const value = end => property('IGNITE_NEW', 'String, default ' + 'x'.repeat(5000) + end);
-    const [v1, again, v2] = await Promise.all(['v1', 'v1', 'v2'].map(end => report(workspace({ merge: BASE + '\n' + value(end) }))));
+    const [v1, again, v2] = await Promise.all(['v1', 'v1', 'v2'].map(end => evaluate(workspace({ merge: BASE + '\n' + value(end) }))));
 
     assert.deepStrictEqual(v1.result.findings, v2.result.findings);
     assert.strictEqual(v1.result.digest, again.result.digest);
     assert.notStrictEqual(v1.result.digest, v2.result.digest);
 });
 
-test('report: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {
+test('PR job: a PR that only removes a deprecated declaration passes with a warning and needs no RFC', async () => {
     const merge = BASE.replace(/\n.*IGNITE_EVICTION_PERMITS.*/, '');
-    const out = await report(workspace({ files: { 'modules/core/IgniteSystemProperties.java': 'v2' }, merge }));
+    const out = await evaluate(workspace({ files: { 'modules/core/IgniteSystemProperties.java': 'v2' }, merge }));
 
     assert.deepStrictEqual(out.annotations, ['warning: Review the removed deprecated declarations']);
 });
 
-test('report: a PR that changes only the check shows what the check describes differently and needs no RFC', async () => {
+test('PR job: a PR that changes only the check shows what the check describes differently and needs no RFC', async () => {
     const files = {
         '.github/public-behavior/describe/src/collectors/SystemProperties.java': 'v2', '.github/workflows/public-behavior-changes.yml': 'v2',
     };
-    const out = await report(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
+    const out = await evaluate(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
 
     assert.deepStrictEqual(out.annotations, ['warning: Review the changes to the check']);
     assert.ok(out.summary.includes('+ system property IGNITE_NEW: Boolean, default false (A.java:1)'), out.summary);
 });
 
-test('report: a PR that changes the check and Ignite code needs an RFC for its changes', async () => {
+test('PR job: a PR that changes the check and Ignite code needs an RFC for its changes', async () => {
     const files = { '.github/public-behavior/describe/src/collectors/SystemProperties.java': 'v2', 'modules/core/IgniteSystemProperties.java': 'v2' };
-    const out = await report(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
+    const out = await evaluate(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
 
     assert.strictEqual(out.title, 'RFC needed');
 });
 
-test('report: a PR without public changes passes quietly, whether the builds ran or not', async () => {
-    const skipped = await report(workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' } }), { steps: SKIPPED });
-    const built = await report(workspace({ files: { 'modules/core/A.java': 'v2' }, merge: BASE.replace(/A\.java:1/g, 'A.java:2') }));
+test('PR job: a PR without public changes passes quietly, whether the builds ran or not', async () => {
+    const skipped = await evaluate(workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' } }), { steps: SKIPPED });
+    const built = await evaluate(workspace({ files: { 'modules/core/A.java': 'v2' }, merge: BASE.replace(/A\.java:1/g, 'A.java:2') }));
 
     assert.deepStrictEqual([skipped.title, skipped.annotations], ['No public behavior changes', []]);
     assert.deepStrictEqual([built.title, built.annotations], ['No public behavior changes', []]);
 });
 
-test('report: failing tests of the check fail the check and ask to fix the check', async () => {
-    const out = await report(workspace(), { steps: { ...SKIPPED, tests: 'failure' } });
+test('PR job: failing tests of the check fail the check and ask to fix the check', async () => {
+    const out = await evaluate(workspace(), { steps: { ...SKIPPED, tests: 'failure' } });
 
     assert.deepStrictEqual(out.annotations, ['failed: Check could not finish. See the job summary.']);
     assert.deepStrictEqual([out.result.outcome, out.result.step], ['error', 'tests']);
     assert.ok(out.summary.includes('The tests of the check fail.'), out.summary);
 });
 
-test('report: a failed Java setup fails as a check that could not finish, not as a clean PR', async () => {
-    const out = await report(workspace(), { steps: { ...SKIPPED, java: 'failure' } });
+test('PR job: a failed Java setup fails as a check that could not finish, not as a clean PR', async () => {
+    const out = await evaluate(workspace(), { steps: { ...SKIPPED, java: 'failure' } });
 
     assert.ok(out.summary.includes('could not set up Java'), out.summary);
 });
 
-test('report: a PR merge that does not build fails as a check that could not finish', async () => {
-    const out = await report(workspace(), { steps: { ...BUILT, merge: 'failure' } });
+test('PR job: a PR merge that does not build fails as a check that could not finish', async () => {
+    const out = await evaluate(workspace(), { steps: { ...BUILT, merge: 'failure' } });
 
     assert.strictEqual(out.title, 'Check could not finish');
     assert.ok(out.summary.includes('If the PR does not compile, fix it.'), out.summary);
