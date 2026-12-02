@@ -17,6 +17,7 @@
 
 package org.apache.ignite.compatibility.persistence;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
@@ -27,13 +28,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -44,7 +48,9 @@ import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
+import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.BPlusIO;
+import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.processors.cache.tree.DataInnerIO;
 import org.apache.ignite.internal.util.GridUnsafe;
 import org.apache.ignite.lang.IgniteBiTuple;
@@ -53,22 +59,15 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Generates sample WAL records with no code per record type: record classes are found by a scan, a sample is created
- * without a constructor, and its fields are set by their declared types.
+ * without a constructor, and its fields are set by their declared types. A value depends only on the names of the
+ * class and of the field, and is never a default one.
  * <p>
- * Both versions must build the same sample: a value depends only on the names of the class and of the field, and an
- * enum constant is taken by the name the previous version has chosen. A value is never a default one.
+ * Also tells the values of the fields of a record, for two versions to compare what they read from the same bytes.
  * <p>
  * A value means nothing beyond its type: an enum ordinal kept in a number, as in {@code PartitionMetaStateRecord},
  * does not follow a change of the enum.
  */
 public class WalSampleRecordsFactory {
-    /** Abandoned records: written but never read, the constructor throws. The only types listed by name. */
-    public static final Set<RecordType> ABANDONED_TYPES = Set.of(
-        RecordType.BTREE_FORWARD_PAGE_SPLIT,
-        RecordType.BTREE_PAGE_INNER_REPLACE,
-        RecordType.BTREE_PAGE_MERGE
-    );
-
     /** Root package of the product. */
     private static final String IGNITE_PKG = "org.apache.ignite.";
 
@@ -109,11 +108,24 @@ public class WalSampleRecordsFactory {
     /**
      * @param cls Record class.
      * @param entry Entry of the data records: only a node can create its cache objects.
-     * @param enums Enum constant names by field path: taken from here, or chosen and put here.
      * @return Sample record with all fields set.
      */
-    public static WALRecord buildSampleRecord(Class<?> cls, DataEntry entry, Map<String, String> enums) throws Exception {
-        return (WALRecord)fill(GridUnsafe.allocateInstance(cls), null, entry, enums);
+    public static WALRecord buildSampleRecord(Class<?> cls, DataEntry entry) throws Exception {
+        return (WALRecord)fill(GridUnsafe.allocateInstance(cls), null, entry);
+    }
+
+    /**
+     * @param rec Record.
+     * @return Values of the fields of the record by the path of a field.
+     */
+    public static Map<String, String> fieldValues(WALRecord rec) throws Exception {
+        Map<String, String> res = new TreeMap<>();
+
+        res.put("type()", String.valueOf(rec.type()));
+
+        values(rec, "", res);
+
+        return res;
     }
 
     /** @return Names of the product classes located with {@link WALRecord}: in a jar or in a directory. */
@@ -136,33 +148,37 @@ public class WalSampleRecordsFactory {
         }
     }
 
-    /** @return The object with all fields set; {@code path} is {@code null} for a record itself. */
-    private static Object fill(Object obj, @Nullable String path, DataEntry entry, Map<String, String> enums) throws Exception {
-        // The writer sets the fields of WALRecord itself.
+    /** @return Fields of the object, the ones of {@link WALRecord} itself excluded: the writer sets them. */
+    private static List<Field> fields(Object obj) {
+        List<Field> res = new ArrayList<>();
+
         for (Class<?> cls = obj.getClass(); cls != WALRecord.class && cls != Object.class; cls = cls.getSuperclass()) {
             for (Field fld : cls.getDeclaredFields()) {
-                if (Modifier.isStatic(fld.getModifiers()))
-                    continue;
+                if (!Modifier.isStatic(fld.getModifiers())) {
+                    fld.setAccessible(true);
 
-                // By the declaring class: an inherited field has the same value in all subclasses.
-                String fldPath = (path == null ? cls.getSimpleName() : path) + '.' + fld.getName();
-
-                fld.setAccessible(true);
-                fld.set(obj, value(fld.getGenericType(), fldPath, obj, entry, enums));
+                    res.add(fld);
+                }
             }
+        }
+
+        return res;
+    }
+
+    /** @return The object with all fields set; {@code path} is {@code null} for a record itself. */
+    private static Object fill(Object obj, @Nullable String path, DataEntry entry) throws Exception {
+        for (Field fld : fields(obj)) {
+            // By the declaring class: an inherited field has the same value in all subclasses.
+            String fldPath = (path == null ? fld.getDeclaringClass().getSimpleName() : path) + '.' + fld.getName();
+
+            fld.set(obj, value(fld.getGenericType(), fldPath, obj, entry));
         }
 
         return obj;
     }
 
     /** @return Value of a field by its declared type, derived from the path of the field. */
-    private static Object value(
-        Type type,
-        String path,
-        Object owner,
-        DataEntry entry,
-        Map<String, String> enums
-    ) throws Exception {
+    private static Object value(Type type, String path, Object owner, DataEntry entry) throws Exception {
         if (type instanceof ParameterizedType paramType) {
             Class<?> raw = (Class<?>)paramType.getRawType();
             Type[] args = paramType.getActualTypeArguments();
@@ -170,7 +186,7 @@ public class WalSampleRecordsFactory {
             if (raw == Map.class) {
                 Map<Object, Object> map = new HashMap<>();
 
-                map.put(value(args[0], path + ".key", owner, entry, enums), value(args[1], path + ".val", owner, entry, enums));
+                map.put(value(args[0], path + ".key", owner, entry), value(args[1], path + ".val", owner, entry));
 
                 return map;
             }
@@ -178,14 +194,14 @@ public class WalSampleRecordsFactory {
             if (raw == Collection.class || raw == List.class || raw == Set.class) {
                 Collection<Object> col = raw == Set.class ? new HashSet<>() : new ArrayList<>();
 
-                col.add(value(args[0], path + ".elem", owner, entry, enums));
+                col.add(value(args[0], path + ".elem", owner, entry));
 
                 return col;
             }
 
             if (IgniteBiTuple.class.isAssignableFrom(raw)) {
-                return raw.getConstructor(Object.class, Object.class).newInstance(
-                    value(args[0], path + ".1", owner, entry, enums), value(args[1], path + ".2", owner, entry, enums));
+                return raw.getConstructor(Object.class, Object.class)
+                    .newInstance(value(args[0], path + ".1", owner, entry), value(args[1], path + ".2", owner, entry));
             }
 
             type = raw;
@@ -225,11 +241,7 @@ public class WalSampleRecordsFactory {
         if (cls.isEnum()) {
             Object[] consts = cls.getEnumConstants();
 
-            // By name: the order of the constants may differ between the versions.
-            String name = enums.computeIfAbsent(path,
-                k -> ((Enum<?>)consts[consts.length == 1 ? 0 : (int)(1 + seed % (consts.length - 1))]).name());
-
-            return Enum.valueOf(cls.asSubclass(Enum.class), name);
+            return consts[consts.length == 1 ? 0 : (int)(1 + seed % (consts.length - 1))];
         }
 
         // Values that cannot be derived from the declared type.
@@ -258,9 +270,70 @@ public class WalSampleRecordsFactory {
             return entry;
 
         if (cls.getName().startsWith(IGNITE_PKG) && !cls.isInterface() && !Modifier.isAbstract(cls.getModifiers()))
-            return fill(GridUnsafe.allocateInstance(cls), path, entry, enums);
+            return fill(GridUnsafe.allocateInstance(cls), path, entry);
 
         throw new IgniteException("No sample value for a field of such type [field=" + path + ", type=" + cls.getName() + ']');
+    }
+
+    /** Puts the values of the object, a field by a field, under the path. */
+    private static void values(@Nullable Object obj, String path, Map<String, String> res) throws Exception {
+        if (obj != null && obj.getClass().isArray() && !(obj instanceof byte[])) {
+            List<Object> elems = new ArrayList<>();
+
+            for (int i = 0; i < Array.getLength(obj); i++)
+                elems.add(Array.get(obj, i));
+
+            obj = elems;
+        }
+
+        if (obj == null || obj instanceof Number || obj instanceof Boolean || obj instanceof String || obj instanceof UUID)
+            res.put(path, String.valueOf(obj));
+        // By name: the numbers of the constants may differ between the versions.
+        else if (obj instanceof Enum)
+            res.put(path, ((Enum<?>)obj).name());
+        else if (obj instanceof byte[])
+            res.put(path, Arrays.toString((byte[])obj));
+        // A tuple is a map too.
+        else if (obj instanceof Collection || obj instanceof Map) {
+            List<Map<String, String>> elems = new ArrayList<>();
+
+            for (Object elem : obj instanceof Map ? ((Map<?, ?>)obj).entrySet() : (Collection<?>)obj) {
+                Map<String, String> elemVals = new TreeMap<>();
+
+                if (elem instanceof Map.Entry<?, ?> e) {
+                    values(e.getKey(), "key", elemVals);
+                    values(e.getValue(), "val", elemVals);
+                }
+                else
+                    values(elem, "", elemVals);
+
+                elems.add(elemVals);
+            }
+
+            // The order of a set or of a map means nothing.
+            if (!(obj instanceof List))
+                elems.sort(Comparator.comparing(Object::toString));
+
+            res.put(path + ".size", String.valueOf(elems.size()));
+
+            for (int i = 0; i < elems.size(); i++) {
+                String elemPath = path + '[' + i + ']';
+
+                elems.get(i).forEach((k, v) -> res.put(k.isEmpty() ? elemPath : elemPath + '.' + k, v));
+            }
+        }
+        else if (obj instanceof CacheObject)
+            res.put(path, ((CacheObject)obj).cacheObjectType() + ":" + Arrays.toString(((CacheObject)obj).valueBytes(null)));
+        else if (obj instanceof PageIO)
+            res.put(path, ((PageIO)obj).getType() + ":" + ((PageIO)obj).getVersion());
+        // A logger is not data.
+        else if (!(obj instanceof IgniteLogger)) {
+            if (!obj.getClass().getName().startsWith(IGNITE_PKG))
+                throw new IgniteException("No rule to tell the value of a field [field=" + path + ", type=" + obj.getClass() + ']');
+
+            for (Field fld : fields(obj))
+                values(fld.get(obj), path.isEmpty() ? fld.getName() : path + '.' + fld.getName(), res);
+        }
     }
 
     /** @return Sample bytes. */
