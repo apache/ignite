@@ -18,6 +18,7 @@
 package org.apache.ignite.util;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -101,7 +102,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-        assertReport(testOut.toString(), lines(supplier, demander));
+        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander));
 
         TestRecordingCommunicationSpi.spi(supplier).stopBlock();
 
@@ -126,7 +127,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             demander.localNode().id().toString()));
 
-        assertReport(testOut.toString(), lines(supplier, demander));
+        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             supplier.localNode().id().toString()));
@@ -145,14 +146,16 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         IgniteEx demander1 = grid(1);
         IgniteEx demander2 = grid(2);
 
+        List<String> caches = Arrays.asList(CACHE, CACHE_2);
+
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-        assertReport(testOut.toString(), lines(supplier, demander1, demander2));
+        assertReport(testOut.toString(), lines(supplier, caches, demander1, demander2));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             demander1.localNode().id().toString()));
 
-        assertReport(testOut.toString(), lines(supplier, demander1));
+        assertReport(testOut.toString(), lines(supplier, caches, demander1));
     }
 
     /**
@@ -291,17 +294,12 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     }
 
     /** */
-    private List<String> lines(IgniteEx supplier, IgniteEx... demanders) {
+    private List<String> lines(IgniteEx supplier, List<String> cacheNames, IgniteEx... demanders) {
         List<String> lines = new ArrayList<>();
 
         for (IgniteEx demander : demanders) {
-            for (String name : new String[] {CACHE, CACHE_2}) {
-                Set<Integer> parts = userRemaining(demander, name).get(supplier.localNode().id());
-
-                if (parts == null)
-                    continue;
-
-                for (int part : parts)
+            for (String name : cacheNames) {
+                for (int part = 0; part < PARTS; part++)
                     lines.add("grp=" + name + ", part=" + part + ", supplier=" + nodeText(supplier) +
                         ", demander=" + nodeText(demander));
             }
