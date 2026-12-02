@@ -98,6 +98,7 @@ import org.apache.ignite.internal.processors.query.calcite.prepare.IgniteConvert
 import org.apache.ignite.internal.processors.query.calcite.prepare.IgniteSqlCallRewriteTable;
 import org.apache.ignite.internal.processors.query.calcite.prepare.IgniteSqlValidator;
 import org.apache.ignite.internal.processors.query.calcite.prepare.IgniteTypeCoercion;
+import org.apache.ignite.internal.processors.query.calcite.prepare.KeyValueModifyPlan;
 import org.apache.ignite.internal.processors.query.calcite.prepare.MultiStepPlan;
 import org.apache.ignite.internal.processors.query.calcite.prepare.PrepareServiceImpl;
 import org.apache.ignite.internal.processors.query.calcite.prepare.QueryPlan;
@@ -780,6 +781,9 @@ public class CalciteQueryProcessor extends GridProcessorAdapter implements Query
         switch (plan.type()) {
             case QUERY:
             case DML:
+                if (plan instanceof KeyValueModifyPlan kvPlan)
+                    return (isParamsMeta ? kvPlan.paramsMetadata() : kvPlan.fieldsMetadata()).queryFieldsMetadata(typeFactory);
+
                 MultiStepPlan msPlan = (MultiStepPlan)plan;
 
                 FieldsMetadata meta = isParamsMeta ? msPlan.paramsMetadata() : msPlan.fieldsMetadata();
