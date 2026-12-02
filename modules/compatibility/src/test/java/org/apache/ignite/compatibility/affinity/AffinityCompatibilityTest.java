@@ -29,12 +29,15 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import com.google.common.reflect.ClassPath;
 import org.apache.ignite.Ignite;
+import org.apache.ignite.binary.BinaryObject;
+import org.apache.ignite.cache.CacheKeyConfiguration;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cache.affinity.AffinityFunction;
 import org.apache.ignite.cache.affinity.AffinityKey;
@@ -67,11 +70,14 @@ import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_MACS;
  */
 @RunWith(Parameterized.class)
 public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
-    /** Node attribute that groups nodes into cells. */
+    /** Node attribute that groups nodes into cells. Each cell spans all data centers. */
     private static final String CELL = "CELL";
 
     /** Node attribute that groups nodes into availability zones. */
     private static final String ZONE = "AVAILABILITY_ZONE";
+
+    /** Binary type whose affinity field is set in the cache configuration, as SQL does for a table with an affinity key. */
+    private static final String CONFIGURED_KEY_TYPE = "TestConfiguredKey";
 
     /** */
     private static final int NODES = 12;
@@ -172,7 +178,9 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         for (int parts : PARTITIONS) {
             String cacheName = "partitions-" + parts;
 
-            ign.getOrCreateCache(new CacheConfiguration<>(cacheName).setAffinity(new RendezvousAffinityFunction(false, parts)));
+            ign.getOrCreateCache(new CacheConfiguration<>(cacheName)
+                .setAffinity(new RendezvousAffinityFunction(false, parts))
+                .setKeyConfiguration(new CacheKeyConfiguration(CONFIGURED_KEY_TYPE, "name")));
 
             Affinity<Object> aff = ign.affinity(cacheName);
 
@@ -184,6 +192,9 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         for (int backups : BACKUPS)
             functions(backups).forEach((name, aff) -> addAssignment(res, name + ", backups=" + backups, aff, nodes, backups));
 
+        List<ClusterNode> twoHosts = nodes.subList(0, 2 * NODES_PER_HOST);
+
+        addAssignment(res, "excludeNeighbors, not enough hosts", new RendezvousAffinityFunction(true), twoHosts, twoHosts.size() - 1);
         addAssignment(res, "replicated", new RendezvousAffinityFunction(), nodes, Integer.MAX_VALUE);
 
         return res;
@@ -191,23 +202,35 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param ign Node to build binary objects on.
-     * @return Keys by their description.
+     * @return Keys by their description. Random keys are the same on any JVM because {@link Random} with a seed gives the same sequence.
      */
     private static Map<String, Object> keys(Ignite ign) {
         Map<String, Object> keys = new LinkedHashMap<>();
+        Random rnd = new Random(0);
 
         for (int i = 0; i < KEYS_PER_TYPE; i++) {
             keys.put("Integer " + i, i);
-            keys.put("Long " + i, (long)i);
+            keys.put("Long " + i, rnd.nextLong());
             keys.put("String " + i, "key-" + i);
-            keys.put("UUID " + i, new UUID(i, -i));
+            keys.put("UUID " + i, new UUID(rnd.nextLong(), rnd.nextLong()));
             keys.put("AffinityKey " + i, new AffinityKey<>(i, "affinity-" + i));
             keys.put("POJO " + i, new TestKey(i, "key-" + i));
             keys.put("POJO with affinity field " + i, new TestAffinityKey(i, "affinity-" + i));
-            keys.put("BinaryObject " + i, ign.binary().builder("TestBinaryKey").setField("id", i).setField("name", "key-" + i).build());
+            keys.put("BinaryObject " + i, binaryKey(ign, "TestBinaryKey", i));
+            keys.put("BinaryObject with configured affinity field " + i, binaryKey(ign, CONFIGURED_KEY_TYPE, i));
         }
 
         return keys;
+    }
+
+    /**
+     * @param ign Node to build the binary object on.
+     * @param type Binary type name.
+     * @param i Key index.
+     * @return Binary object with the {@code id} and {@code name} fields.
+     */
+    private static BinaryObject binaryKey(Ignite ign, String type, int i) {
+        return ign.binary().builder(type).setField("id", i).setField("name", "key-" + i).build();
     }
 
     /**
@@ -234,11 +257,16 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
         res.put("default", new RendezvousAffinityFunction());
         res.put("excludeNeighbors", new RendezvousAffinityFunction(true));
-        res.put("zones", new RendezvousAffinityFunction().setAffinityBackupFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
-        res.put("cells", new RendezvousAffinityFunction().setAffinityBackupFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
-        res.put("MDC", new RendezvousAffinityFunction().setAffinityBackupFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
+        res.put("data center zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
+        res.put("cells", withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
+        res.put("MDC", withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
 
         return res;
+    }
+
+    /** */
+    private static RendezvousAffinityFunction withFilter(IgniteBiPredicate<ClusterNode, List<ClusterNode>> filter) {
+        return new RendezvousAffinityFunction().setAffinityBackupFilter(filter);
     }
 
     /**
