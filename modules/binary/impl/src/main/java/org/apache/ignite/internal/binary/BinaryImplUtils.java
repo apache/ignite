@@ -369,6 +369,8 @@ public class BinaryImplUtils {
 
         ByteArrayInputStream input = new ByteArrayInputStream(in.array(), in.position(), len);
 
+        BinaryContext oldCtx = GridBinaryMarshaller.pushContext(ctx);
+
         try {
             return ctx.optimizedMarsh().unmarshal(input, CommonUtils.resolveClassLoader(clsLdr, ctx.classLoader()));
         }
@@ -376,6 +378,8 @@ public class BinaryImplUtils {
             throw new BinaryObjectException("Failed to unmarshal object with optimized marshaller", e);
         }
         finally {
+            GridBinaryMarshaller.popContext(oldCtx);
+
             in.position(in.position() + len);
         }
     }

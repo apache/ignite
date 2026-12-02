@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -1095,6 +1096,26 @@ public class BinaryMarshallerSelfTest extends AbstractBinaryArraysTest {
         Object des = po.deserialize();
 
         assertEquals(obj, des);
+    }
+
+    /** */
+    @Test
+    public void testRebuildWithImmutableCollections() throws Exception {
+        BinaryContext ctx = binaryMarshaller().binaryMarshaller().context();
+
+        BinaryObject item = BinaryObjectBuilders.builder(ctx, "Item").setField("id", 42).build();
+
+        BinaryObject parent = BinaryObjectBuilders.builder(ctx, "Parent")
+            .setField("list", List.of(item))
+            .setField("map", Map.of(item, item))
+            .setField("set", Set.of(item))
+            .build();
+
+        BinaryObject res = parent.toBuilder().build();
+
+        assertEquals(List.of(item), res.field("list"));
+        assertEquals(Map.of(item, item), res.field("map"));
+        assertEquals(Set.of(item), res.field("set"));
     }
 
     /**
