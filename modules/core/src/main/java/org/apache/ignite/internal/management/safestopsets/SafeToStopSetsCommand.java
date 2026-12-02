@@ -88,6 +88,13 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
                 printer.accept("  Reason: " + reason);
         }
 
+        if (!res.caveats().isEmpty()) {
+            printer.accept("State caveats (the answer relies on the topology state, verify before stopping):");
+
+            for (Map.Entry<String, String> e : new TreeMap<>(res.caveats()).entrySet())
+                printer.accept("  " + e.getKey() + " - " + e.getValue());
+        }
+
         if (!res.excludedGroups().isEmpty()) {
             printer.accept("Excluded cache groups (not covered by this answer):");
 
