@@ -137,12 +137,11 @@ test('PR job: an RFC with spaces and punctuation works both in the PR and as a l
     assert.ok(linked.summary.includes(`[${label}](${targetUrl})`), linked.summary);
 });
 
-test('PR job: result.json names the version of each RFC file of the PR, so the comment changes with its text', async () => {
-    const ws = workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE });
-    const out = await evaluate(ws);
+test('PR job: editing the text of the same RFC keeps the same check result', async () => {
+    const before = await evaluate(workspace({ files: { 'rfcs/IGNITE-1-x.md': 'Draft.' }, merge: WITH_CONTRACT_CHANGE }));
+    const after = await evaluate(workspace({ files: { 'rfcs/IGNITE-1-x.md': 'Revised.' }, merge: WITH_CONTRACT_CHANGE }));
 
-    assert.deepStrictEqual(out.result.rfcs, [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr',
-        blob: git(path.join(ws, 'merge'), 'rev-parse', 'HEAD:rfcs/IGNITE-1-x.md').toString().trim() }]);
+    assert.deepStrictEqual(after.result, before.result);
 });
 
 test('PR job: all RFC names are checked, and the list is cut in result.json but not in the job summary', async () => {

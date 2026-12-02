@@ -83,17 +83,6 @@ function findRfc(findings, { pr, git, workspace }) {
 }
 
 /**
- * Adds to each RFC file of the PR the blob of its text. The comment links the file at the commit it was written for, so the
- * digest of the result includes the blob, and the comment is replaced when the text changes.
- */
-function withBlobs(res, git) {
-    if (!res.rfcs)
-        return res;
-
-    return { ...res, rfcs: res.rfcs.map(r => r.source !== 'pr' ? r : { ...r, blob: git('merge', 'rev-parse', `HEAD:${r.path}`).trim() }) };
-}
-
-/**
  * Runs after both builds are described.
  *
  * @param steps Outcomes of the workflow steps, in their order.
@@ -105,30 +94,29 @@ async function evaluatePr({ core, context, steps, workspace = '.' }) {
     const git = (dir, ...args) => execFileSync('git', ['-C', path.join(workspace, dir), ...args], { encoding: 'utf8' });
 
     const resultFile = path.join(workspace, 'result.json');
-    let full = { outcome: 'error', step: failedStep(steps) };
-    let res;
+    let res = { outcome: 'error', step: failedStep(steps) };
 
     try {
-        if (!full.step) {
+        if (!res.step) {
             const findings = compare(read('base.txt'), read('merge.txt'));
             const checkOnly = findings.length > 0 && changesOnlyCheck(git);
             const rfcs = checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace });
 
-            full = withBlobs(decide(findings, rfcs, checkOnly), git);
+            res = decide(findings, rfcs, checkOnly);
         }
 
-        res = writeResultFile(resultFile, full);
+        writeResultFile(resultFile, res);
     }
     catch (e) {
         core.error(e.stack || String(e));
 
-        full = { outcome: 'error', step: 'report' };
-        res = writeResultFile(resultFile, full);
+        res = { outcome: 'error', step: 'report' };
+        writeResultFile(resultFile, res);
     }
 
     const links = { headRepoUrl: pr.head.repo.html_url, headSha: pr.head.sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref };
 
-    await core.summary.addRaw(render(full, links, { bytes: SUMMARY_BYTES })).write();
+    await core.summary.addRaw(render(res, links, { bytes: SUMMARY_BYTES })).write();
 
     if (FAILED.includes(res.outcome))
         core.setFailed(`${title(res)}. See the job summary.`);

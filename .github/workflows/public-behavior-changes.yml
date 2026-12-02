@@ -115,4 +115,3 @@ jobs:
         with:
           name: public-behavior-changes-${{ github.run_attempt }}
           path: result.json
-          retention-days: 7

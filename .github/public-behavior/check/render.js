@@ -60,7 +60,7 @@ function diffLine(sign, f, val, last, lineChars) {
 
 /**
  * @param limits Most lines, characters in a line and UTF-8 bytes of the diff. Each is unlimited if not set.
- * @param runUrl Link to the run whose summary shows the changes in full, or undefined.
+ * @param runUrl Link to the run with the check summary, or undefined.
  * @return Detected changes as a diff, with the number of changes that are not shown.
  */
 function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = Infinity }, runUrl) {
@@ -94,7 +94,7 @@ function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = I
         out.push(`${notShown} more changes are not shown here.`);
 
     if (runUrl)
-        out.push(`The [check summary](${runUrl}) shows the changes in full.`);
+        out.push(`See the [check summary](${runUrl}).`);
 
     return out.join('\n\n');
 }
@@ -158,9 +158,6 @@ function render(res, links, limits = {}) {
         return out.join('\n');
     }
 
-    const notShown = res.notShown ? `${res.notShown} more` : '';
-    const notShownLine = notShown ? [`- ${notShown} not shown.`] : [];
-
     if (res.outcome === 'review') {
         out.push(`This PR removes deprecated declarations. The [RFC process](${PROCESS_URL}) lets authors remove APIs ` +
             'deprecated before it without an RFC.',
@@ -174,13 +171,12 @@ function render(res, links, limits = {}) {
             'Reviewer: check that the check still describes everything that users rely on, and describes it correctly.');
     }
     else if (res.outcome === 'rfc-found') {
-        out.push(`RFC: ${res.rfcs.map(r => rfcLink(r, links)).join(', ')}${notShown ? ` and ${notShown}` : ''}.`,
+        out.push(`RFC: ${res.rfcs.map(r => rfcLink(r, links)).join(', ')}.`,
             '',
             'Reviewer: check that the RFC covers the changes below, review compatibility and verify any required vote on the dev list.');
     }
     else if (res.outcome === 'rfc-name') {
         out.push(...res.invalidNames.map(p => `- ${code(p)} does not match ${code(RFC_FORMAT)}.`),
-            ...notShownLine,
             '',
             `Rename the file, for example to ${code(RFC_EXAMPLE)}.`);
     }
@@ -195,9 +191,12 @@ function render(res, links, limits = {}) {
             out.push('', ...res.badLinks.map(l => `- ${code(l.path)} ` + {
                 name: `does not match ${code(RFC_FORMAT)}.`,
                 missing: 'is not on the target branch.',
-            }[l.reason]), ...notShownLine);
+            }[l.reason]));
         }
     }
+
+    if (res.notShown)
+        out.push('', `This comment shows only part of the RFC list (${res.notShown} more).`);
 
     out.push('', 'Detected changes (`-` target branch, `+` this PR):', '');
 

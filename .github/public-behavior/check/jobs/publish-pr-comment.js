@@ -34,14 +34,14 @@ const COMMENT_LIMITS = { lines: 100, lineChars: 250 };
 
 /**
  * Finds the open PR into the target branch whose head is the commit that the run checked. The same branch may have another PR
- * into another branch, which the check does not run for.
+ * into another branch, or a new PR opened after the run started.
  */
 async function findPr(github, owner, repo, run, target) {
     const prs = await github.paginate(github.rest.pulls.list, {
         owner, repo, state: 'open', head: `${run.head_repository.owner.login}:${run.head_branch}`, base: target, per_page: 100,
     });
 
-    return prs.find(p => p.head.sha === run.head_sha) || null;
+    return prs.find(p => p.head.sha === run.head_sha && p.created_at <= run.created_at);
 }
 
 /** Conclusions of the runs whose results are published. The comment workflow runs only for them. */
@@ -60,13 +60,15 @@ function newer(a, b) {
 }
 
 /**
- * @param runs Latest attempts of the runs of the check for the commit of the run.
  * @return Whether a newer run of the same PR, or a newer attempt of this run, has completed with a result to publish. Such a
  *      result may need no comment, such as a clean one, so the comments of the PR do not show it. The list of runs shows only
  *      the latest attempt of each run, which may still run or be cancelled, so the earlier attempts are read one by one
  *      while they are newer than the run.
  */
-async function newerResult(github, owner, repo, runs, run) {
+async function newerResult(github, owner, repo, run) {
+    const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+        owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 100,
+    });
     const ours = { run: run.run_number, attempt: run.run_attempt };
     const samePr = r => r.head_branch === run.head_branch && r.head_repository?.full_name === run.head_repository.full_name;
 
@@ -124,41 +126,38 @@ async function publishPrComment({ github, context, core, resultFile, target }) {
         return;
     }
 
-    const { data: runs } = await github.rest.actions.listWorkflowRuns({
-        owner, repo, workflow_id: run.workflow_id, head_sha: run.head_sha, event: 'pull_request', per_page: 100,
-    });
-
-    if (await newerResult(github, owner, repo, runs.workflow_runs, run)) {
-        core.info(`A newer run of ${run.head_sha} has completed; its result stands.`);
-
-        return;
-    }
-
     const read = readResult(resultFile, run, core);
     const res = read || fileResult({ outcome: 'error', step: 'result' });
-    const links = {
-        headRepoUrl: run.head_repository.html_url, headSha: run.head_sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref,
-        runUrl: read ? run.html_url : `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
-    };
     const ours = { run: run.run_number, attempt: run.run_attempt, state: res.digest.slice(0, 16) };
 
     const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
     const own = comments.filter(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(MARKER));
+    const last = own.at(-1); // GitHub lists comments in creation order.
+    const previous = marker(last?.body);
 
-    if (own.some(c => newer(marker(c.body), ours))) {
+    if (newer(previous, ours)) {
         core.info(`PR #${pr.number} already shows the result of a newer run than ${run.html_url}.`);
 
         return;
     }
 
-    const current = own.find(c => marker(c.body).state === ours.state);
-
-    if (own.length === 0 && res.outcome === 'clean') {
+    if (!last && res.outcome === 'clean') {
         core.info(`PR #${pr.number} has no public behavior changes and no earlier comment.`);
 
         return;
     }
 
+    if (await newerResult(github, owner, repo, run)) {
+        core.info(`A newer run of ${run.head_sha} has completed; its result stands.`);
+
+        return;
+    }
+
+    const links = {
+        headRepoUrl: run.head_repository.html_url, headSha: run.head_sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref,
+        runUrl: read ? `${run.html_url}/attempts/${run.run_attempt}` : `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+    };
+    const current = previous.state === ours.state ? last : null;
     const resolved = res.outcome === 'clean' ? ' All earlier issues are resolved.' : '';
     const body = `${MARKER} run:${ours.run}.${ours.attempt} state:${ours.state} -->\n` + render(res, links, COMMENT_LIMITS) + resolved;
 

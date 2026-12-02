@@ -27,7 +27,8 @@ has a different value. Descriptions are not compared, and moving a declaration w
 
 ## Results
 
-- **No change.** The check passes. Such a PR gets no comment, including a PR that changes only an RFC.
+- **No change.** The check passes, including when the PR changes only an RFC. The bot comments only to confirm that
+  earlier issues are resolved.
 - **Removed deprecated declarations only.** The check passes with a review warning. The RFC process lets authors remove
   APIs deprecated before it without an RFC. The reviewer decides whether the removal needs an RFC.
 - **RFC in the PR.** Every Markdown file in `rfcs/` that the PR adds or updates, except `rfcs/TEMPLATE.md`, must be named
@@ -42,13 +43,15 @@ has a different value. Descriptions are not compared, and moving a declaration w
   describes differently. See [Changing the check](#changing-the-check).
 - **Check could not finish.** The check fails and says whether to fix the PR, update the check or rerun it.
 
-The result is shown in the job summary of the check and in one PR comment. The comment tells the author what to change and
-the reviewer what to check. It shows the first 100 lines of changes, those that need an RFC first, cut to 250 characters
-before the location. It links the job summary, which shows the changes in full. When the result changes, the bot posts a new
-comment and then deletes its previous one. When only the links change, the bot edits its comment, which notifies nobody. If
-the bot commented earlier and the new result has no issues, the new comment says that all earlier issues are resolved. Only
-the result for the current head of the PR is posted, and it never replaces the result of a newer run or attempt. The
-reviewer checks that the RFC covers the changes, reviews compatibility and verifies any required vote on the dev list.
+The PR comment shows up to 100 lines of changes, starting with those that need an RFC. It shortens long lines to 250
+characters and keeps the end of the source location. The comment links to the job summary, which reports how many changes
+it omitted if it reaches its size limit.
+
+When the result changes, the bot posts a new comment and then deletes its previous one. When only the links change, the
+bot updates its comment without sending a notification. For example, editing only the text of an RFC in the PR updates
+the link to the new commit. The bot publishes results only for the current PR head and skips results superseded by a
+newer run or attempt. The reviewer checks that the RFC covers the changes, reviews compatibility and verifies any
+required vote on the dev list.
 
 ## What the check compares
 

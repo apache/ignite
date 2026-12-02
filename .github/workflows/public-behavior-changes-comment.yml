@@ -24,11 +24,9 @@ on:
 
 permissions: {}
 
-# Publishes the results of one PR in the order their runs completed. The queue keeps every pending run: by default a pending
-# run is cancelled when the next one arrives, and a late event of an old run could cancel the publication of a newer result.
+# Queue comment jobs for each PR branch so a late event from an older run cannot displace a newer result waiting to publish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
   queue: max
 
 jobs:

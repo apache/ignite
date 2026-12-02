@@ -43,9 +43,11 @@ function readBack(res) {
 
 test('the comment job reads what the PR job writes', () => {
     const file = path.join(dir, 'written.json');
-    const written = writeResultFile(file, decide([CONTRACT, DEPRECATED], NO_RFC));
+    const result = decide([CONTRACT, DEPRECATED], NO_RFC);
 
-    assert.deepStrictEqual(readResultFile(file), written);
+    writeResultFile(file, result);
+
+    assert.deepStrictEqual(readResultFile(file), fileResult(result));
 });
 
 test('long lists of RFC files and long paths are cut to fit result.json after the outcome is decided', () => {
@@ -94,7 +96,8 @@ test('results that the PR job could not write are rejected, and unknown fields a
     assert.throws(() => readBack({ ...ok, findings: [{ ...CONTRACT, after: 'x'.repeat(251) }] }));
     assert.throws(() => readBack({ ...ok, findings: Array.from({ length: 101 }, () => CONTRACT) }));
     assert.throws(() => readBack({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md)](https://evil', source: 'pr' }] }));
-    assert.throws(() => readBack({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr', blob: 'x' }] }));
+    assert.throws(() => readBack({ ...ok, outcome: 'rfc-found', rfcs: [{ path: 'rfcs/IGNITE-1-\ud800.md', source: 'pr' }] }),
+        /Invalid result: rfcs/);
     assert.throws(() => readBack({ ...ok, outcome: 'rfc-name', invalidNames: ['rfcs/' + 'x'.repeat(300)] }));
     assert.throws(() => readBack({ ...ok, outcome: 'rfc-found', rfcs: [{ path: `rfcs/IGNITE-1-${'€'.repeat(90)}.md`, source: 'pr' }] }));
     assert.throws(() => readBack({ ...ok, outcome: 'review' }));

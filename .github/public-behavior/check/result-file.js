@@ -29,17 +29,16 @@ const OUTCOMES = ['clean', 'review', 'check', 'rfc-found', 'rfc-name', 'rfc-miss
 const NEEDS_RFC = ['rfc-found', 'rfc-name', 'rfc-missing'];
 const STEPS = ['checkout', 'tests', 'java', 'base', 'merge', 'report', 'result'];
 const LINK_PROBLEMS = ['name', 'missing'];
-const BLOB = /^[0-9a-f]{40,64}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 
 /** Longest list of RFC files or links in a result. A longer list is cut after the outcome is decided. */
 const SHOWN_FILES = 20;
 
-/** Most findings in result.json: the comment shows at most this many, and the job summary shows all of them. */
+/** Most findings in result.json. The job summary includes more findings up to its own size limit. */
 const SHOWN_FINDINGS = 100;
 
 /** Longest texts of a finding in result.json. A longer text is cut, because a PR may declare a value of any length. */
-const TEXT_CHARS = { area: 100, key: 250, value: 250, location: 300 };
+const TEXT_CHARS = { key: 250, value: 250, location: 300 };
 
 /** Largest result.json. The comment job checks the size before it reads the file. */
 const RESULT_BYTES = 1 << 20;
@@ -57,12 +56,10 @@ function cutPath(path) {
     if (fits(path))
         return path;
 
-    const chars = Array.from(path.slice(0, PATH_BYTES));
+    const prefix = Buffer.alloc(PATH_BYTES - 3);
+    const written = prefix.write(path);
 
-    while (!fits(chars.join('') + '...'))
-        chars.pop();
-
-    return chars.join('') + '...';
+    return prefix.toString('utf8', 0, written) + '...';
 }
 
 /**
@@ -114,8 +111,7 @@ function shorten(res) {
     const ordered = [...cut.findings.filter(f => f.kind === 'contract'), ...cut.findings.filter(f => f.kind !== 'contract')];
 
     cut.findings = ordered.slice(0, SHOWN_FINDINGS).map(f => ({
-        ...f,
-        area: text(f.area, TEXT_CHARS.area),
+        kind: f.kind,
         key: text(f.key, TEXT_CHARS.key),
         before: text(f.before, TEXT_CHARS.value),
         after: text(f.after, TEXT_CHARS.value),
@@ -151,7 +147,7 @@ function validate(res) {
         return { outcome: 'clean', digest: res.digest };
 
     if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > SHOWN_FINDINGS || !res.findings.every(f => f
-        && str(f.area, TEXT_CHARS.area) && str(f.key, TEXT_CHARS.key) && opt(f.before) && opt(f.after)
+        && str(f.key, TEXT_CHARS.key) && opt(f.before) && opt(f.after)
         && (f.before !== null || f.after !== null) && KINDS.includes(f.kind) && str(f.location, TEXT_CHARS.location)))
         fail('findings');
 
@@ -160,8 +156,7 @@ function validate(res) {
     if (res.outcome === 'review' ? contract : NEEDS_RFC.includes(res.outcome) && !contract)
         fail('outcome');
 
-    const rfc = r => path(r.path) && RFC_NAME.test(r.path) && ['pr', 'link'].includes(r.source)
-        && (r.blob === undefined || BLOB.test(r.blob));
+    const rfc = r => path(r.path) && r.path.isWellFormed() && RFC_NAME.test(r.path) && ['pr', 'link'].includes(r.source);
 
     if (!list(res.rfcs, rfc) || (res.outcome === 'rfc-found') !== (res.rfcs.length > 0))
         fail('rfcs');
@@ -179,9 +174,9 @@ function validate(res) {
 
     return {
         outcome: res.outcome,
-        findings: res.findings.map(({ area, key, before, after, kind, location }) => ({ area, key, before, after, kind, location })),
-        rfcs: res.rfcs.map(({ path, source, blob }) => ({ path, source, ...(blob === undefined ? {} : { blob }) })),
-        invalidNames: [...res.invalidNames],
+        findings: res.findings.map(({ key, before, after, kind, location }) => ({ key, before, after, kind, location })),
+        rfcs: res.rfcs.map(({ path, source }) => ({ path, source })),
+        invalidNames: res.invalidNames,
         badLinks: res.badLinks.map(({ path, reason }) => ({ path, reason })),
         ...(res.notShown === undefined ? {} : { notShown: res.notShown }),
         ...(res.moreFindings === undefined ? {} : { moreFindings: res.moreFindings }),
@@ -194,17 +189,9 @@ function fileResult(full) {
     return validate(shorten(full));
 }
 
-/**
- * Writes result.json for a result of the PR job.
- *
- * @return Result that the file carries.
- */
+/** Writes the PR result for the comment job. */
 function writeResultFile(file, full) {
-    const res = fileResult(full);
-
-    fs.writeFileSync(file, JSON.stringify(res));
-
-    return res;
+    fs.writeFileSync(file, JSON.stringify(fileResult(full)));
 }
 
 /**

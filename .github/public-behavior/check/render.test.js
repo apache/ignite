@@ -45,12 +45,13 @@ test('a changed declaration shows its old and new values and, once, its location
         md);
 });
 
-test('a linked RFC is shown on the target repository and branch', () => {
-    const rfcs = [{ path: 'rfcs/IGNITE-7-y.md', source: 'link' }];
-    const res = { outcome: 'rfc-found', findings: [CONTRACT], rfcs, invalidNames: [], badLinks: [] };
+test('a long list of linked RFCs shows links to the target branch and the number omitted', () => {
+    const linked = Array.from({ length: 21 }, (_, i) => `rfcs/IGNITE-${i}-y.md`);
+    const res = fileResult(decide([CONTRACT], { ...NO_RFC, linked }));
     const md = render(res, { baseRepoUrl: 'https://github.com/owner/stand', baseRef: 'release/docs' });
 
     assert.ok(md.includes('(https://github.com/owner/stand/blob/release/docs/rfcs/IGNITE-7-y.md)'), md);
+    assert.ok(md.includes('only part of the RFC list (1 more).'), md);
 });
 
 test('a failed description says who fixes it: the PR for its merge, the target branch for itself', () => {
@@ -77,7 +78,7 @@ test('a long report in the comment is cut, keeps the location of a cut line and 
     assert.ok(cut.length === 250 && cut.endsWith('x... (A.java:1)'), cut);
     assert.ok(md.includes('+ k9: x') && !md.includes('+ k10: x'), md);
     assert.ok(md.includes('25 more changes are not shown here.'), md);
-    assert.ok(md.includes('The [check summary](https://run) shows the changes in full.'), md);
+    assert.ok(md.includes('[check summary](https://run)'), md);
 });
 
 test('a cut line keeps the file name and line of a long location', () => {
