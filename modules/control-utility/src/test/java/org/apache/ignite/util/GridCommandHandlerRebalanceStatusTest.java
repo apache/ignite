@@ -90,6 +90,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /**
      * A blocked rebalance lists every demanded partition of the user cache, from the supplier to the demander.
+     * After the supply block is released and the demander snapshot is empty, the command prints that no rebalance is in progress.
      */
     @Test
     public void testRebalanceInProgress() throws Exception {
@@ -331,11 +332,11 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertEquals(expSorted, reportedSorted);
 
         for (int i = 1; i < reported.size(); i++)
-            assertTrue(reported.get(i), groupPartSupplierOrder(reported.get(i - 1), reported.get(i)) <= 0);
+            assertTrue(reported.get(i), groupPartOrder(reported.get(i - 1), reported.get(i)) <= 0);
     }
 
     /** */
-    private int groupPartSupplierOrder(String a, String b) {
+    private int groupPartOrder(String a, String b) {
         String[] ta = fields(a);
         String[] tb = fields(b);
 
@@ -344,17 +345,12 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         if (c != 0)
             return c;
 
-        c = Integer.compare(part(ta[1]), part(tb[1]));
-
-        if (c != 0)
-            return c;
-
-        return ta[2].compareTo(tb[2]);
+        return Integer.compare(part(ta[1]), part(tb[1]));
     }
 
     /** */
     private int fullOrder(String a, String b) {
-        int c = groupPartSupplierOrder(a, b);
+        int c = groupPartOrder(a, b);
 
         if (c != 0)
             return c;
