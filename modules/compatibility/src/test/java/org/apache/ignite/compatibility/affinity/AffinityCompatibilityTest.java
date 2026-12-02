@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import com.google.common.reflect.ClassPath;
@@ -50,11 +51,13 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compatibility.IgniteReleasedVersion;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.apache.ignite.internal.IgniteVersionUtils;
 import org.apache.ignite.internal.cluster.DetachedClusterNode;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.affinity.GridAffinityFunctionContextImpl;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
+import org.apache.ignite.lang.IgniteProductVersion;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -126,12 +129,12 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         File exportFile = new File(U.defaultWorkDirectory(), "affinity-distribution.bin");
 
         try {
-            startGrid(1, oldVer, cfg -> {/* No-op. */}, ign -> export(distribution(ign), exportFile));
+            startGrid(1, oldVer, cfg -> {/* No-op. */}, ign -> export(distribution(ign, ign.version()), exportFile));
 
             stopAllGrids();
 
             Map<String, Object> exp = read(exportFile);
-            Map<String, Object> act = distribution(startGrid(0));
+            Map<String, Object> act = distribution(startGrid(0), IgniteProductVersion.fromString(oldVer));
 
             assertEquals(exp.size(), act.size());
 
@@ -143,13 +146,16 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         }
     }
 
-    /** A new affinity function or backup filter in the public API must be added to {@link #functions(int)}. */
+    /**
+     * A new affinity function or backup filter in the public API must be added to {@link #functions}.
+     * The current version creates every function, including one that no release has yet.
+     */
     @Test
     public void testAllAffinityClassesChecked() throws Exception {
         Set<Class<?>> checked = new HashSet<>();
 
         for (int backups : BACKUPS) {
-            for (RendezvousAffinityFunction aff : functions(backups).values()) {
+            for (RendezvousAffinityFunction aff : functions(backups, IgniteVersionUtils.VER).values()) {
                 checked.add(aff.getClass());
 
                 if (aff.getAffinityBackupFilter() != null)
@@ -165,14 +171,15 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
             .filter(c -> !checked.contains(c))
             .collect(Collectors.toSet());
 
-        assertTrue("Not checked: " + notChecked, notChecked.isEmpty());
+        assertTrue("Add to functions() with the first version that has them: " + notChecked, notChecked.isEmpty());
     }
 
     /**
      * @param ign Node to calculate partitions of keys on.
+     * @param ver Version of the node that calculates the distribution.
      * @return Partitions of keys and nodes of partitions by their description.
      */
-    private static Map<String, Object> distribution(Ignite ign) {
+    private static Map<String, Object> distribution(Ignite ign, IgniteProductVersion ver) {
         Map<String, Object> res = new LinkedHashMap<>();
 
         for (int parts : PARTITIONS) {
@@ -190,7 +197,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         List<ClusterNode> nodes = IntStream.range(0, NODES).mapToObj(AffinityCompatibilityTest::node).collect(Collectors.toList());
 
         for (int backups : BACKUPS)
-            functions(backups).forEach((name, aff) -> addAssignment(res, name + ", backups=" + backups, aff, nodes, backups));
+            functions(backups, ver).forEach((name, aff) -> addAssignment(res, name + ", backups=" + backups, aff, nodes, backups));
 
         List<ClusterNode> twoHosts = nodes.subList(0, 2 * NODES_PER_HOST);
 
@@ -250,19 +257,37 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param backups Number of backups.
+     * @param ver Version of the node that creates the functions.
      * @return Affinity functions by their description.
      */
-    private static Map<String, RendezvousAffinityFunction> functions(int backups) {
+    private static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
         Map<String, RendezvousAffinityFunction> res = new LinkedHashMap<>();
 
-        res.put("default", new RendezvousAffinityFunction());
-        res.put("excludeNeighbors", new RendezvousAffinityFunction(true));
-        res.put("zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
-        res.put("data center zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
-        res.put("cells", withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
-        res.put("MDC", withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
+        add(res, ver, "2.18.0", "default", RendezvousAffinityFunction::new);
+        add(res, ver, "2.18.0", "excludeNeighbors", () -> new RendezvousAffinityFunction(true));
+        add(res, ver, "2.18.0", "zones", () -> withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
+        add(res, ver, "2.18.0", "data center zones",
+            () -> withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
+        add(res, ver, "2.18.0", "cells", () -> withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
+        add(res, ver, "2.18.0", "MDC", () -> withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
 
         return res;
+    }
+
+    /**
+     * Adds the function if the node version has its classes.
+     * A released node does not have classes added after the release and fails to create such a function.
+     *
+     * @param res Functions by their description.
+     * @param ver Version of the node that creates the functions.
+     * @param since Version from which a node has the classes of the function.
+     * @param name Description of the function.
+     * @param aff Creates the function.
+     */
+    private static void add(Map<String, RendezvousAffinityFunction> res, IgniteProductVersion ver, String since, String name,
+        Supplier<RendezvousAffinityFunction> aff) {
+        if (ver.compareToIgnoreTimestamp(IgniteProductVersion.fromString(since)) >= 0)
+            res.put(name, aff.get());
     }
 
     /** */
