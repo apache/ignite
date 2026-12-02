@@ -15,12 +15,46 @@
  * limitations under the License.
  */
 
-// Outcome of the check, following the decision tree of IGNITE-29326.
+// Outcome of the check, following the decision tree of IGNITE-29326, and the result.json that carries it from the PR job to
+// the job that comments on the PR.
 
 'use strict';
 
+const { RFC_NAME } = require('./rfc.js');
+
+const KINDS = ['contract', 'deprecated-removal'];
+const OUTCOMES = ['clean', 'review', 'check', 'rfc-found', 'rfc-name', 'rfc-missing', 'error'];
+const NEEDS_RFC = ['rfc-found', 'rfc-name', 'rfc-missing'];
+const STEPS = ['checkout', 'tests', 'java', 'base', 'merge', 'report', 'result'];
+const LINK_PROBLEMS = ['name', 'missing'];
+const BLOB = /^[0-9a-f]{40,64}$/;
+
 /** Outcomes that fail the check. */
 const FAILED = ['rfc-name', 'rfc-missing', 'error'];
+
+/** Longest list of RFC files or links in a result. A longer list is cut after the outcome is decided. */
+const SHOWN_FILES = 20;
+
+/** Longest path of an RFC file in a result, in UTF-8 bytes: rfcs/ and a file name of at most 255 bytes. */
+const PATH_BYTES = 260;
+
+/** @return Whether a path fits {@link PATH_BYTES}. */
+function fits(path) {
+    return Buffer.byteLength(path) <= PATH_BYTES;
+}
+
+/** @return Path cut to {@link PATH_BYTES}, ending with an ellipsis if it was cut. */
+function cutPath(path) {
+    if (fits(path))
+        return path;
+
+    const chars = Array.from(path.slice(0, PATH_BYTES));
+
+    while (!fits(chars.join('') + '...'))
+        chars.pop();
+
+    return chars.join('') + '...';
+}
 
 /**
  * @param rfcs RFC files of the PR and RFC links in its description, see rfc.js.
@@ -50,4 +84,86 @@ function decide(findings, rfcs, checkOnly = false) {
         : { outcome: 'rfc-missing', ...res, badLinks: rfcs.badLinks };
 }
 
-module.exports = { FAILED, decide };
+/**
+ * @return Result that fits result.json: its lists of RFC files and links are cut to {@link SHOWN_FILES}, with the number of
+ *      entries left out, and the paths of invalid names and links to {@link PATH_BYTES}. A link in the PR description may
+ *      name a path of any length.
+ */
+function shorten(res) {
+    const cut = { ...res };
+    let notShown = 0;
+
+    for (const shown of ['rfcs', 'invalidNames', 'badLinks']) {
+        if (cut[shown]) {
+            notShown += Math.max(0, cut[shown].length - SHOWN_FILES);
+            cut[shown] = cut[shown].slice(0, SHOWN_FILES);
+        }
+    }
+
+    if (cut.invalidNames)
+        cut.invalidNames = cut.invalidNames.map(cutPath);
+
+    if (cut.badLinks)
+        cut.badLinks = cut.badLinks.map(l => ({ ...l, path: cutPath(l.path) }));
+
+    return notShown > 0 ? { ...cut, notShown } : cut;
+}
+
+/**
+ * Checks result.json as untrusted data: the PR job runs PR code, which can write any file.
+ *
+ * @return Result with only the fields that the PR job writes.
+ * @throws Error If the PR job could not have written the result.
+ */
+function validate(res) {
+    const str = (s, max = 4000) => typeof s === 'string' && s.length <= max && !/[\r\n\t]/.test(s);
+    const opt = s => s === null || str(s);
+    const path = s => typeof s === 'string' && fits(s);
+    const list = (a, ok) => Array.isArray(a) && a.length <= SHOWN_FILES && a.every(x => x && ok(x));
+    const fail = what => { throw new Error('Invalid result: ' + what); };
+
+    if (!res || !OUTCOMES.includes(res.outcome))
+        fail('outcome');
+
+    if (res.outcome === 'error')
+        return { outcome: 'error', step: STEPS.includes(res.step) ? res.step : 'result' };
+
+    if (res.outcome === 'clean')
+        return { outcome: 'clean' };
+
+    if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > 100000 || !res.findings.every(f => f
+        && str(f.area, 100) && str(f.key) && opt(f.before) && opt(f.after) && (f.before !== null || f.after !== null)
+        && KINDS.includes(f.kind) && str(f.location, 300)))
+        fail('findings');
+
+    const contract = res.findings.some(f => f.kind === 'contract');
+
+    if (res.outcome === 'review' ? contract : NEEDS_RFC.includes(res.outcome) && !contract)
+        fail('outcome');
+
+    const rfc = r => path(r.path) && RFC_NAME.test(r.path) && ['pr', 'link'].includes(r.source)
+        && (r.blob === undefined || BLOB.test(r.blob));
+
+    if (!list(res.rfcs, rfc) || (res.outcome === 'rfc-found') !== (res.rfcs.length > 0))
+        fail('rfcs');
+
+    if (!list(res.invalidNames, path) || (res.outcome === 'rfc-name') !== (res.invalidNames.length > 0))
+        fail('invalidNames');
+
+    if (!list(res.badLinks, l => path(l.path) && LINK_PROBLEMS.includes(l.reason)))
+        fail('badLinks');
+
+    if (res.notShown !== undefined && !(Number.isInteger(res.notShown) && res.notShown > 0))
+        fail('notShown');
+
+    return {
+        outcome: res.outcome,
+        findings: res.findings.map(({ area, key, before, after, kind, location }) => ({ area, key, before, after, kind, location })),
+        rfcs: res.rfcs.map(({ path, source, blob }) => ({ path, source, ...(blob === undefined ? {} : { blob }) })),
+        invalidNames: [...res.invalidNames],
+        badLinks: res.badLinks.map(({ path, reason }) => ({ path, reason })),
+        ...(res.notShown === undefined ? {} : { notShown: res.notShown }),
+    };
+}
+
+module.exports = { FAILED, decide, shorten, validate };

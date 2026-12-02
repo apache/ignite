@@ -85,7 +85,7 @@ const WITH_CONTRACT_CHANGE = BASE + '\n' + property('IGNITE_NEW', 'Boolean, defa
  *
  * @param body PR description.
  * @param repo Target repository of the PR.
- * @return Title of the outcome, the job summary and the annotations.
+ * @return Title of the outcome, the job summary, the annotations and result.json.
  */
 async function report(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
     const out = { summary: '', annotations: [] };
@@ -105,7 +105,7 @@ async function report(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
 
     await check.report({ core, context, steps, workspace: ws });
 
-    return { ...out, title: out.summary.split('\n')[0].replace('### Public behavior changes: ', '') };
+    return { ...out, result: JSON.parse(fs.readFileSync(path.join(ws, 'result.json'), 'utf8')), title: out.summary.split('\n')[0].replace('### Public behavior changes: ', '') };
 }
 
 /** @return Paths of the RFC files that the summary links. */
@@ -132,6 +132,24 @@ test('report: an RFC with spaces and punctuation works both in the PR and as a l
     assert.ok(inPr.summary.includes(`[${label}](https://github.com/fork/ignite/blob/abc/${encoded})`), inPr.summary);
     assert.strictEqual(linked.title, 'Review the RFC');
     assert.ok(linked.summary.includes(`[${label}](${targetUrl})`), linked.summary);
+});
+
+test('report: result.json names the version of each RFC file of the PR, so the comment changes with its text', async () => {
+    const ws = workspace({ files: { 'rfcs/IGNITE-1-x.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE });
+    const out = await report(ws);
+
+    assert.deepStrictEqual(out.result.rfcs, [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr',
+        blob: git(path.join(ws, 'merge'), 'rev-parse', 'HEAD:rfcs/IGNITE-1-x.md').toString().trim() }]);
+});
+
+test('report: all RFC names are checked, and only the list in result.json is cut', async () => {
+    const files = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`rfcs/IGNITE-${100 + i}-feature.md`, 'rfc']));
+    const valid = await report(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
+    const lastInvalid = await report(workspace({ files: { ...files, 'rfcs/zz-proposal.md': 'rfc' }, merge: WITH_CONTRACT_CHANGE }));
+
+    assert.deepStrictEqual([valid.result.outcome, valid.result.rfcs.length, valid.result.notShown], ['rfc-found', 20, 1]);
+    assert.match(valid.summary, /IGNITE-119-feature\.md\) and 1 more\./);
+    assert.deepStrictEqual([lastInvalid.result.outcome, lastInvalid.result.invalidNames], ['rfc-name', ['rfcs/zz-proposal.md']]);
 });
 
 test('report: the RFC files of the PR are the ones it adds, updates or renames to', async () => {
@@ -237,6 +255,7 @@ test('report: failing tests of the check fail the check and ask to fix the check
     const out = await report(workspace(), { steps: { ...SKIPPED, tests: 'failure' } });
 
     assert.deepStrictEqual(out.annotations, ['failed: Check could not finish. See the job summary.']);
+    assert.deepStrictEqual(out.result, { outcome: 'error', step: 'tests' });
     assert.ok(out.summary.includes('The tests of the check fail.'), out.summary);
 });
 

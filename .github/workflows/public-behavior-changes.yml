@@ -16,6 +16,7 @@
 name: Public behavior changes
 
 # pull_request (NOT pull_request_target): the job builds and runs PR code, so it keeps the read-only token.
+# public-behavior-changes-comment.yml posts the PR comment from the uploaded result.
 # "edited" reruns the check when the author links an RFC in the PR description. A run cannot be skipped instead:
 # GitHub treats a skipped required check as passed.
 on:
@@ -106,3 +107,11 @@ jobs:
             const { PREPARE, TESTS, JAVA, BASE, MERGE } = process.env;
             const steps = { checkout: PREPARE, tests: TESTS, java: JAVA, base: BASE, merge: MERGE };
             await report({ core, context, steps });
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-behavior-changes
+          path: result.json
+          retention-days: 7

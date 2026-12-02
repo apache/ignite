@@ -15,8 +15,8 @@
  * limitations under the License.
  */
 
-// Markdown report of the outcome for the job summary. Everything that comes from the PR is formatted so that it cannot break
-// out of its code span or block.
+// Markdown report of a validated result for the job summary and the PR comment. Everything that comes from the PR is formatted
+// so that it cannot break out of its code span or block.
 
 'use strict';
 
@@ -25,6 +25,9 @@ const { RFC_FORMAT, RFC_EXAMPLE } = require('./rfc.js');
 const PROCESS_URL = 'https://github.com/apache/ignite/tree/master/rfcs';
 const CONTRACT_URL = 'https://github.com/apache/ignite/blob/master/rfcs/IGNITE-29219-public-api-and-compatibility.md';
 const CHANGING_URL = 'https://github.com/apache/ignite/blob/master/.github/public-behavior/README.md#changing-the-check';
+
+/** Longest line of a change. With the lists that validate() allows, it keeps the comment within the GitHub limit. */
+const LINE_CHARS = 250;
 
 /** @return Inline code that cannot break out of its backticks. */
 function code(s) {
@@ -39,26 +42,43 @@ function diffBlock(text) {
     return fence + 'diff\n' + text + '\n' + fence;
 }
 
-/** @return Diff line of a finding. The last line of a finding shows its location. */
+/** @return Diff line of a finding, cut to {@link LINE_CHARS}. The last line of a finding shows its location. */
 function diffLine(sign, f, val, last) {
     const note = f.kind === 'deprecated-removal' ? ' [deprecated]' : '';
+    const line = sign + ' ' + f.key + (val ? ': ' + val : '') + (last ? note + (f.location ? ' (' + f.location + ')' : '') : '');
 
-    return sign + ' ' + f.key + (val ? ': ' + val : '') + (last ? note + (f.location ? ' (' + f.location + ')' : '') : '');
+    return line.length > LINE_CHARS ? line.slice(0, LINE_CHARS - 3) + '...' : line;
 }
 
-/** @return Detected changes as a diff. */
-function renderFindings(findings) {
+/**
+ * @param limit Maximum number of lines.
+ * @param runUrl Link to the run whose summary shows all changes, or undefined.
+ * @return Detected changes as a diff.
+ */
+function renderFindings(findings, limit, runUrl) {
     const diff = [];
+    let shown = 0;
 
     for (const f of findings) {
+        const lines = [];
+
         if (f.before !== null)
-            diff.push(diffLine('-', f, f.before, f.after === null));
+            lines.push(diffLine('-', f, f.before, f.after === null));
 
         if (f.after !== null)
-            diff.push(diffLine('+', f, f.after, true));
+            lines.push(diffLine('+', f, f.after, true));
+
+        if (diff.length + lines.length > limit)
+            break;
+
+        diff.push(...lines);
+        shown++;
     }
 
-    return diffBlock(diff.join('\n'));
+    const more = shown < findings.length ? `\n\n${findings.length - shown} more changes are not shown here.` +
+        (runUrl ? ` See the [check summary](${runUrl}).` : '') : '';
+
+    return diffBlock(diff.join('\n')) + more;
 }
 
 /** @return Link to an RFC file. */
@@ -97,11 +117,12 @@ function failure(step) {
 }
 
 /**
- * @param res Outcome.
- * @param links Head repository URL, head SHA, base repository URL and base ref.
+ * @param res Validated result.
+ * @param links Head repository URL, head SHA, base repository URL, base ref and, in the comment, the run URL.
+ * @param limit Maximum number of change lines.
  * @return Markdown report.
  */
-function render(res, links) {
+function render(res, links, limit = Infinity) {
     const out = [`### Public behavior changes: ${title(res)}`, ''];
 
     if (res.outcome === 'clean') {
@@ -113,8 +134,14 @@ function render(res, links) {
     if (res.outcome === 'error') {
         out.push(failure(res.step));
 
+        if (links.runUrl)
+            out.push('', `The [check log](${links.runUrl}) shows the cause.`);
+
         return out.join('\n');
     }
+
+    const notShown = res.notShown ? `${res.notShown} more` : '';
+    const notShownLine = notShown ? [`- ${notShown} not shown.`] : [];
 
     if (res.outcome === 'review') {
         out.push(`This PR removes deprecated declarations. The [RFC process](${PROCESS_URL}) lets authors remove APIs ` +
@@ -129,12 +156,13 @@ function render(res, links) {
             'Reviewer: check that the check still describes everything that users rely on, and describes it correctly.');
     }
     else if (res.outcome === 'rfc-found') {
-        out.push(`RFC: ${res.rfcs.map(r => rfcLink(r, links)).join(', ')}.`,
+        out.push(`RFC: ${res.rfcs.map(r => rfcLink(r, links)).join(', ')}${notShown ? ` and ${notShown}` : ''}.`,
             '',
             'Reviewer: check that the RFC covers the changes below, review compatibility and verify any required vote on the dev list.');
     }
     else if (res.outcome === 'rfc-name') {
         out.push(...res.invalidNames.map(p => `- ${code(p)} does not match ${code(RFC_FORMAT)}.`),
+            ...notShownLine,
             '',
             `Rename the file, for example to ${code(RFC_EXAMPLE)}.`);
     }
@@ -149,11 +177,11 @@ function render(res, links) {
             out.push('', ...res.badLinks.map(l => `- ${code(l.path)} ` + {
                 name: `does not match ${code(RFC_FORMAT)}.`,
                 missing: 'is not on the target branch.',
-            }[l.reason]));
+            }[l.reason]), ...notShownLine);
         }
     }
 
-    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '', renderFindings(res.findings));
+    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '', renderFindings(res.findings, limit, links.runUrl));
 
     return out.join('\n').trimEnd();
 }

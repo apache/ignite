@@ -64,3 +64,16 @@ test('a removed deprecated declaration is marked, and the review warning explain
     assert.ok(md.includes('- system property IGNITE_EVICTION_PERMITS: Integer, deprecated [deprecated] (A.java:1)'), md);
     assert.ok(md.includes('when each declaration was deprecated'), md);
 });
+
+test('a long report in the comment is cut and points to the check summary', () => {
+    const findings = Array.from({ length: 30 }, (_, i) => ({ ...CONTRACT, key: 'k' + i, after: 'x'.repeat(i === 0 ? 1000 : 1) }));
+    const md = render({ outcome: 'rfc-missing', findings, rfcs: [], invalidNames: [], badLinks: [] }, { runUrl: 'https://run' }, 10);
+
+    assert.strictEqual(md.split('\n').find(l => l.startsWith('+ k0')).length, 250);
+    assert.ok(md.includes('+ k9: x') && !md.includes('+ k10: x'), md);
+    assert.ok(md.includes('20 more changes are not shown here. See the [check summary](https://run).'), md);
+});
+
+test('a check that could not finish links its log in the comment', () => {
+    assert.ok(render({ outcome: 'error', step: 'result' }, { runUrl: 'https://run' }).endsWith('The [check log](https://run) shows the cause.'));
+});

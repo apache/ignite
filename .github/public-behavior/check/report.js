@@ -16,7 +16,7 @@
  */
 
 // Runs in the PR job, which builds PR code and has a read-only token: compares the descriptions of both builds, looks for
-// the RFC and shows the report in the job summary.
+// the RFC, writes result.json for the job that comments on the PR and shows the report in the job summary.
 
 'use strict';
 
@@ -25,7 +25,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { compare } = require('./compare.js');
 const { NO_RFC, rfcFiles, rfcLinks } = require('./rfc.js');
-const { FAILED, decide } = require('./outcome.js');
+const { FAILED, decide, shorten, validate } = require('./outcome.js');
 const { title, render } = require('./render.js');
 
 /** Files of the check. A PR that changes nothing else changes only how the check describes declarations. */
@@ -79,6 +79,17 @@ function findRfc(findings, { pr, git, workspace }) {
 }
 
 /**
+ * Adds to each RFC file of the PR the blob of its text. The comment links the file at the commit it was written for, so it is
+ * replaced when the text changes.
+ */
+function withBlobs(res, git) {
+    if (!res.rfcs)
+        return res;
+
+    return { ...res, rfcs: res.rfcs.map(r => r.source !== 'pr' ? r : { ...r, blob: git('merge', 'rev-parse', `HEAD:${r.path}`).trim() }) };
+}
+
+/**
  * Runs after both builds are described.
  *
  * @param steps Outcomes of the workflow steps, in their order.
@@ -96,7 +107,9 @@ async function report({ core, context, steps, workspace = '.' }) {
             const findings = compare(read('base.txt'), read('merge.txt'));
             const checkOnly = findings.length > 0 && changesOnlyCheck(git);
 
-            res = decide(findings, checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace }), checkOnly);
+            const rfcs = checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace });
+
+            res = validate(withBlobs(shorten(decide(findings, rfcs, checkOnly)), git));
         }
     }
     catch (e) {
@@ -104,6 +117,8 @@ async function report({ core, context, steps, workspace = '.' }) {
 
         res = { outcome: 'error', step: 'report' };
     }
+
+    fs.writeFileSync(path.join(workspace, 'result.json'), JSON.stringify(res));
 
     const links = { headRepoUrl: pr.head.repo.html_url, headSha: pr.head.sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref };
 
