@@ -1228,7 +1228,7 @@ control.bat --cache rebalance_status [--node-id nodeId]
 
 If `--node-id` is omitted, the report covers all server nodes. With `--node-id`, only transfers observed on that node are printed.
 
-A rebalance that is only scheduled, before any partition is sent, is not in progress.
+A rebalance that is still waiting for the rebalance delay is not in progress.
 
 Output when no partition is being transferred:
 
