@@ -154,8 +154,8 @@ public class SafeToStopSetsCommandSelfTest {
     }
 
     /**
-     * The section is printed only when something was actually excluded: an empty declaration must not carry an
-     * empty header.
+     * The sections are printed only when their declaration is not empty: neither an empty exclusion nor an empty
+     * caveat may carry a header.
      *
      * @throws Exception If failed.
      */
@@ -167,6 +167,37 @@ public class SafeToStopSetsCommandSelfTest {
         List<String> out = print(res);
 
         assertFalse(out.toString(), out.stream().anyMatch(line -> line.contains("Excluded cache groups")));
+        assertFalse(out.toString(), out.stream().anyMatch(line -> line.contains("State caveats")));
+    }
+
+    /**
+     * A group whose topology state cannot be trusted is printed with the caveat text before the excluded groups:
+     * the answer still covers the group, so the warning has to stand next to the answer, not next to the
+     * exclusions. The order of the caveats is the group name order.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPrintResultListsCaveats() {
+        Map<String, String> caveats = new LinkedHashMap<>();
+
+        caveats.put("cache-b", "rebalance: none - no data");
+        caveats.put("cache-a", "loss-policy: ignore - loss is not tracked");
+
+        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
+            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.emptyList(),
+            Collections.emptyMap(), caveats);
+
+        List<String> out = print(res);
+
+        int header = out.indexOf("State caveats (the answer relies on the topology state, verify before stopping):");
+
+        assertTrue(out.toString(), header >= 0);
+
+        int first = out.indexOf("  cache-a - loss-policy: ignore - loss is not tracked");
+        int second = out.indexOf("  cache-b - rebalance: none - no data");
+
+        assertTrue("The caveats are printed in the group name order: " + out, first > header && first < second);
     }
 
     /**
@@ -325,6 +356,28 @@ public class SafeToStopSetsCommandSelfTest {
         List<UUID> gracefulShutdownNodes,
         Map<String, String> excludedGroups
     ) {
+        return result(groups, mode, notVerified, gracefulShutdownNodes, excludedGroups, Collections.emptyMap());
+    }
+
+    /**
+     * Builds a result: the node of each group gets its consistent ID from the group contents in order.
+     *
+     * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
+     * @param mode Verification mode.
+     * @param notVerified Reasons of the configuration-only qualification.
+     * @param gracefulShutdownNodes Kill set.
+     * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
+     * @param caveats Cache groups whose topology state cannot be trusted, mapped to the caveat text.
+     * @return The result.
+     */
+    private static SafeToStopSetsTaskResult result(
+        List<List<String>> groups,
+        String mode,
+        List<String> notVerified,
+        List<UUID> gracefulShutdownNodes,
+        Map<String, String> excludedGroups,
+        Map<String, String> caveats
+    ) {
         List<SafeToStopSetsNodeInfo> nodes = new ArrayList<>();
         List<List<UUID>> nodeGrps = new ArrayList<>();
 
@@ -350,7 +403,8 @@ public class SafeToStopSetsCommandSelfTest {
             BackupsCountSafeToStopSetsStrategy.NAME,
             BackupsCountSafeToStopSetsStrategy.class.getName(),
             gracefulShutdownNodes,
-            excludedGroups
+            excludedGroups,
+            caveats
         );
     }
 }

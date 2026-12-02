@@ -215,6 +215,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     /**
      * A cache with rebalance disabled cannot prove that the ownership matches the affinity, so the default
      * strategy reads the actual partition owners and the answer is verified against them: exact, exit code 0.
+     * The group still carries the caveat: the state the answer reads reports the copies of the affinity plan,
+     * so the operator is warned that the stop needs his own check.
      *
      * @throws Exception If failed.
      */
@@ -229,6 +231,9 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Verified: exact");
         GridTestUtils.assertContains(log, out,
             "Groups (stop the nodes of one group at a time, then re-run this command):");
+        GridTestUtils.assertContains(log, out,
+            "State caveats (the answer relies on the topology state, verify before stopping):");
+        GridTestUtils.assertContains(log, out, "  " + CACHE_NAME + " - rebalance: none - ");
         assertFalse("configuration-only must be absent, output:\n" + out, out.contains("Verified: configuration-only"));
     }
 

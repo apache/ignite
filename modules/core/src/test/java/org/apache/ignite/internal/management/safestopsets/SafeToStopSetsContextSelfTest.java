@@ -138,6 +138,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         assertTrue(ctx.partitionOwnersAvailable());
         assertTrue(ctx.topologyStable());
         assertTrue(ctx.ownershipMatchesAffinity());
+        assertTrue(ctx.caveats().toString(), ctx.caveats().isEmpty());
 
         List<ClusterNode> nodes = ctx.nodes();
 
@@ -569,6 +570,60 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     }
 
     /**
+     * The affinity assignment of a lost partition keeps listing the surviving nodes, but none of them holds a
+     * copy any more. Reporting them as the owners would let the answer cover the whole owner set of that
+     * partition and declare a cluster with lost data safe to stop, so a partition without a single live copy
+     * makes the snapshot unusable instead.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLostPartitionLeavesNoOwner() throws Exception {
+        startGridsMultiThreaded(3);
+
+        // A group without backups keeps exactly one copy of every partition, so the partitions of a stopped
+        // node are lost for good instead of being re-created from a backup.
+        createCache(partitionedCache(NO_BACKUP_CACHE_NAME, 0));
+
+        fillCache(NO_BACKUP_CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        stopGrid(1);
+
+        CacheGroupContext grp = grid(0).context().cache().cacheGroup(CU.cacheId(NO_BACKUP_CACHE_NAME));
+
+        assertNotNull(grp);
+
+        // The partition map of a lost partition is never updated again, so the exchange is awaited through the
+        // loss itself instead of awaitPartitionMapExchange().
+        assertTrue("The partition loss was not detected", GridTestUtils.waitForCondition(
+            () -> !grp.topology().lostPartitions().isEmpty()
+                && grp.topology().readyTopologyVersion()
+                    .compareTo(grid(0).context().discovery().topologyVersionEx()) >= 0,
+            30_000));
+
+        Set<Integer> lost = grp.topology().lostPartitions();
+
+        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
+
+        assertTrue("The layout stays readable until the owners are built", ctx.partitionOwnersAvailable());
+
+        try {
+            ctx.partitionOwners();
+
+            fail("A partition without a single copy must not be reported as owned [lost=" + lost + ']');
+        }
+        catch (IgniteException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("No owner is left"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("lostPartitions"));
+        }
+
+        assertTrue(ctx.notReady());
+        assertFalse("A snapshot that lost a partition is not usable any more", ctx.partitionOwnersAvailable());
+    }
+
+    /**
      * A snapshot of a non-activated cluster is marked as not ready instead of throwing from the constructor.
      *
      * @throws Exception If failed.
@@ -614,6 +669,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertTrue(ctx.partitionOwnersAvailable());
         assertFalse(ctx.ownershipMatchesAffinity());
+        assertEquals(Collections.singleton(NO_REBALANCE_CACHE_NAME), ctx.caveats().keySet());
     }
 
     /**
@@ -635,6 +691,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertTrue(ctx.partitionOwnersAvailable());
         assertFalse(ctx.ownershipMatchesAffinity());
+        assertEquals(Collections.singleton(IGNORE_LOSS_CACHE_NAME), ctx.caveats().keySet());
     }
 
     /**

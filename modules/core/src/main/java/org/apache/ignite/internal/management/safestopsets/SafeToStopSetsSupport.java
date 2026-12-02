@@ -227,8 +227,12 @@ public final class SafeToStopSetsSupport {
      * <p>
      * The copy bound of a group is {@code |affinityNodes(group)|}, not the number of server nodes: with
      * persistence the affinity node set is restricted by the baseline, and for a {@code REPLICATED} group it is
-     * the copy set itself. For a {@code REPLICATED} group the bound is {@code |affinityNodes(group)|} computed
-     * without {@code backups + 1}: {@code backups} is {@link Integer#MAX_VALUE} there and the sum overflows.
+     * the copy set itself. A group may report {@code backups == Integer#MAX_VALUE}: every {@code REPLICATED}
+     * group, a group without an explicit affinity, and a {@code PARTITIONED} group whose configuration sets that
+     * value explicitly (the setter does not validate it). Rendezvous affinity reads that value as "every
+     * affinity node", so the copy count is {@code |affinityNodes(group)|} and the sum is computed in
+     * {@code long}: {@code MAX_VALUE + 1} wraps into {@code MIN_VALUE}, and the bound of the group would
+     * silently read as "no limit".
      * <p>
      * This is the single definition of the two edge cases the strategies share, so no strategy has to repeat
      * the arithmetic: {@link Integer#MAX_VALUE} when the snapshot has no cache group in scope (there is no copy
@@ -247,19 +251,19 @@ public final class SafeToStopSetsSupport {
         if (ctx.cacheGroups().isEmpty())
             return Integer.MAX_VALUE;
 
-        int smallest = Integer.MAX_VALUE;
+        long smallest = Long.MAX_VALUE;
 
         for (CacheGroupInfo grp : ctx.cacheGroups().values()) {
             int affNodes = ctx.affinityNodesCount(grp.name());
 
-            int copies = grp.mode() == CacheMode.REPLICATED
+            long copies = grp.mode() == CacheMode.REPLICATED
                 ? affNodes
-                : Math.min(grp.backups() + 1, affNodes);
+                : Math.min((long)grp.backups() + 1L, affNodes);
 
             smallest = Math.min(smallest, copies);
         }
 
-        return Math.max(1, smallest - 1);
+        return (int)Math.max(1L, smallest - 1L);
     }
 
     /**
