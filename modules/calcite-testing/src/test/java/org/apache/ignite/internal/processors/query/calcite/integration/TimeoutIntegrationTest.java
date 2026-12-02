@@ -47,6 +47,8 @@ import org.apache.ignite.spi.metric.LongMetric;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+
+import static org.apache.ignite.internal.processors.query.calcite.exec.rel.AbstractNode.QRY_TIMEOUT_MSG;
 import static org.apache.ignite.internal.processors.query.running.RunningQueryManager.SQL_USER_QUERIES_REG_NAME;
 
 /**
@@ -181,7 +183,7 @@ public class TimeoutIntegrationTest extends AbstractBasicIntegrationTest {
                 sql("INSERT INTO person (id, val) VALUES (?, ?)", i, "val" + i);
 
             GridTestUtils.assertThrowsAnyCause(log, () -> qryExecutor.apply(qry),
-                QueryCancelledException.class, "The query was timed out.");
+                QueryCancelledException.class, QRY_TIMEOUT_MSG);
         }
         finally {
             sql("DROP TABLE person");

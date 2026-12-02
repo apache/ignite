@@ -31,6 +31,7 @@ import org.apache.ignite.internal.processors.tx.SqlTransactionsIsolationTest;
 import org.apache.ignite.internal.processors.tx.SqlTransactionsSavepointTest;
 import org.apache.ignite.internal.processors.tx.SqlTransactionsTopologyChangeTest;
 import org.apache.ignite.internal.processors.tx.SqlTransactionsUnsupportedModesTest;
+import org.apache.ignite.internal.processors.tx.TxIntegrationTest;
 import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.Suite;
 
@@ -55,6 +56,7 @@ import org.junit.platform.suite.api.Suite;
     SqlTransactionsUnsupportedModesTest.class,
     SqlTransactionsSavepointTest.class,
     SqlTransactionsTopologyChangeTest.class,
+    TxIntegrationTest.class,
     IgniteStatisticsImplTest.class,
     IgniteStatisticsImplRollingUpgradeTest.class,
     SqlTransactionsDmlTest.class,

@@ -42,6 +42,12 @@ public interface CacheTableDescriptor extends TableDescriptor<CacheDataRow> {
     GridCacheContext cacheContext();
 
     /**
+     * @return {@code True} if the underlying cache is configured with a cache interceptor. Unlike the cache
+     *      configuration, this flag is valid on client nodes too, where the interceptor is not deserialized.
+     */
+    boolean hasInterceptor();
+
+    /**
      * Checks whether a provided cache row belongs to described table.
      *
      * @param row Cache row.

@@ -220,7 +220,7 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         @Nullable RelOptListener planLsnr,
         String... disabledRules
     ) {
-        return plannerCtx(sql, Collections.singleton(publicSchema), planLsnr, null, ImmutableSet.copyOf(disabledRules), null);
+        return plannerCtx(sql, Collections.singleton(publicSchema), planLsnr, null, ImmutableSet.copyOf(disabledRules), null, null);
     }
 
     /** */
@@ -230,9 +230,10 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         @Nullable RelOptListener planLsnr,
         Collection<Object> params,
         Collection<String> disabledRules,
-        @Nullable Context additionalCtx
+        @Nullable Context additionalCtx,
+        @Nullable int[] parts
     ) {
-        Context parentCtx = Contexts.of(baseQueryContext(schemas), planLsnr);
+        Context parentCtx = Contexts.of(baseQueryContext(schemas, parts), planLsnr);
 
         PlanningContext.Builder ctxBuilder = PlanningContext.builder()
             .parentContext(additionalCtx == null ? parentCtx : Contexts.chain(parentCtx, additionalCtx))
@@ -273,12 +274,12 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
             assertNotNull(planner);
             assertNotNull(ctx.query());
 
-            return physicalPlan(planner, ctx.query());
+            return physicalPlan(planner, ctx.query(), ctx);
         }
     }
 
     /** */
-    protected IgniteRel physicalPlan(IgnitePlanner planner, String qry) throws Exception {
+    protected IgniteRel physicalPlan(IgnitePlanner planner, String qry, PlanningContext ctx) throws Exception {
         // Parse
         SqlNode sqlNode = planner.parse(qry);
 
@@ -286,7 +287,7 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         sqlNode = planner.validate(sqlNode);
 
         try {
-            return PlannerHelper.optimize(sqlNode, planner, log);
+            return PlannerHelper.optimize(sqlNode, planner, log, ctx);
         }
         catch (Throwable ex) {
             System.err.println(planner.dump());
@@ -772,6 +773,11 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
 
     /** */
     protected BaseQueryContext baseQueryContext(Collection<IgniteSchema> schemas) {
+        return baseQueryContext(schemas, null);
+    }
+
+    /** */
+    protected BaseQueryContext baseQueryContext(Collection<IgniteSchema> schemas, @Nullable int[] parts) {
         SchemaPlus rootSchema = createRootSchema(false);
         SchemaPlus dfltSchema = null;
 
@@ -785,6 +791,7 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         return BaseQueryContext.builder()
             .defaultSchema(dfltSchema)
             .logger(lsnrLog)
+            .partitions(parts)
             .build();
     }
 
@@ -849,6 +856,9 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         @Nullable private Context additionalCtx;
 
         /** */
+        @Nullable private int[] parts;
+
+        /** */
         public TestPlanningContextBuilder query(String qry) {
             query = qry;
             return this;
@@ -897,8 +907,14 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         }
 
         /** */
+        public TestPlanningContextBuilder partitions(int... parts) {
+            this.parts = parts;
+            return this;
+        }
+
+        /** */
         PlanningContext build() {
-            return plannerCtx(query, schemas, planListener, params, disabledRules, additionalCtx);
+            return plannerCtx(query, schemas, planListener, params, disabledRules, additionalCtx, parts);
         }
     }
 
