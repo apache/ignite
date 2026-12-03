@@ -625,7 +625,7 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.blocker(GRP, "copy filter without excludeNeighbors");
 
-        TestOwnersSafeToStopSetsStrategy strategy = new TestOwnersSafeToStopSetsStrategy();
+        TestOwnersStrategy strategy = new TestOwnersStrategy();
         List<List<UUID>> res = strategy.split(ctx);
 
         assertFalse("The faulty strategy must not read the owners", ctx.ownersRead());
@@ -650,7 +650,7 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.ownershipMatchesAffinity(false);
 
-        TestOwnersSafeToStopSetsStrategy strategy = new TestOwnersSafeToStopSetsStrategy();
+        TestOwnersStrategy strategy = new TestOwnersStrategy();
         List<List<UUID>> res = strategy.split(ctx);
 
         assertFalse("The faulty strategy must not read the owners", ctx.ownersRead());
@@ -857,7 +857,7 @@ public class SafeToStopSetsSupportSelfTest {
     @Test
     public void testCheckOptionsOfStrategyWithoutOptions() throws Exception {
         try {
-            SafeToStopSetsSupport.checkOptions(new TestOwnersSafeToStopSetsStrategy(), options("bar", ""));
+            SafeToStopSetsSupport.checkOptions(new TestOwnersStrategy(), options("bar", ""));
 
             fail("A strategy without options must reject the given options");
         }
@@ -908,7 +908,7 @@ public class SafeToStopSetsSupportSelfTest {
     @Test
     public void testApplyExclusionsDefaultStrategyExcludesNothing() throws Exception {
         Map<String, String> res = SafeToStopSetsSupport.applyExclusions(
-            new TestOwnersSafeToStopSetsStrategy(), Collections.emptyMap(), groups(GRP));
+            new TestOwnersStrategy(), Collections.emptyMap(), groups(GRP));
 
         assertTrue("A strategy without exclusions must not narrow the snapshot", res.isEmpty());
 

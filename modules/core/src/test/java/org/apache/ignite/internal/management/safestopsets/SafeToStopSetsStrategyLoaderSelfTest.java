@@ -34,7 +34,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Tests the {@link SafeToStopSetsStrategies} resolver without a cluster: the default strategy on a
+ * Tests the {@link StrategyLoader} resolver without a cluster: the default strategy on a
  * {@code null} or empty name, name-based resolution, unknown names, an empty provider set, duplicate
  * names and a broken provider.
  * <p>
@@ -43,7 +43,7 @@ import static org.junit.Assert.fail;
  * the providers through the context class loader, so swapping it isolates the registry without touching
  * the shared test service file.
  */
-public class SafeToStopSetsStrategiesSelfTest {
+public class SafeToStopSetsStrategyLoaderSelfTest {
     /** Name of the {@code META-INF/services} file of the strategy SPI. */
     private static final String SERVICES_FILE =
         "META-INF/services/org.apache.ignite.internal.management.safestopsets.SafeToStopSetsStrategy";
@@ -56,12 +56,12 @@ public class SafeToStopSetsStrategiesSelfTest {
      */
     @Test
     public void testDefaultStrategyWithoutClasspath() throws Exception {
-        assertTrue(SafeToStopSetsStrategies.resolve(null) instanceof BackupsCountSafeToStopSetsStrategy);
-        assertTrue(SafeToStopSetsStrategies.resolve("") instanceof BackupsCountSafeToStopSetsStrategy);
+        assertTrue(StrategyLoader.resolve(null) instanceof BackupsCountStrategy);
+        assertTrue(StrategyLoader.resolve("") instanceof BackupsCountStrategy);
 
         withServicesFile(Collections.emptyList(), () -> {
-            assertTrue(SafeToStopSetsStrategies.resolve(null) instanceof BackupsCountSafeToStopSetsStrategy);
-            assertTrue(SafeToStopSetsStrategies.resolve("") instanceof BackupsCountSafeToStopSetsStrategy);
+            assertTrue(StrategyLoader.resolve(null) instanceof BackupsCountStrategy);
+            assertTrue(StrategyLoader.resolve("") instanceof BackupsCountStrategy);
         });
     }
 
@@ -73,13 +73,13 @@ public class SafeToStopSetsStrategiesSelfTest {
     @Test
     public void testResolveByName() throws Exception {
         withServicesFile(Arrays.asList(
-            BackupsCountSafeToStopSetsStrategy.class.getName(),
-            TestOwnersSafeToStopSetsStrategy.class.getName()
+            BackupsCountStrategy.class.getName(),
+            TestOwnersStrategy.class.getName()
         ), () -> {
-            assertTrue(SafeToStopSetsStrategies.resolve(BackupsCountSafeToStopSetsStrategy.NAME)
-                instanceof BackupsCountSafeToStopSetsStrategy);
-            assertTrue(SafeToStopSetsStrategies.resolve(TestOwnersSafeToStopSetsStrategy.NAME)
-                instanceof TestOwnersSafeToStopSetsStrategy);
+            assertTrue(StrategyLoader.resolve(BackupsCountStrategy.NAME)
+                instanceof BackupsCountStrategy);
+            assertTrue(StrategyLoader.resolve(TestOwnersStrategy.NAME)
+                instanceof TestOwnersStrategy);
         });
     }
 
@@ -91,18 +91,18 @@ public class SafeToStopSetsStrategiesSelfTest {
     @Test
     public void testUnknownName() throws Exception {
         withServicesFile(Arrays.asList(
-            BackupsCountSafeToStopSetsStrategy.class.getName(),
-            TestOwnersSafeToStopSetsStrategy.class.getName()
+            BackupsCountStrategy.class.getName(),
+            TestOwnersStrategy.class.getName()
         ), () -> {
             try {
-                SafeToStopSetsStrategies.resolve("nope");
+                StrategyLoader.resolve("nope");
 
                 fail("Unknown strategy name must fail");
             }
             catch (IllegalArgumentException e) {
                 assertTrue(e.getMessage(), e.getMessage().contains("nope"));
-                assertTrue(e.getMessage(), e.getMessage().contains(BackupsCountSafeToStopSetsStrategy.NAME));
-                assertTrue(e.getMessage(), e.getMessage().contains(TestOwnersSafeToStopSetsStrategy.NAME));
+                assertTrue(e.getMessage(), e.getMessage().contains(BackupsCountStrategy.NAME));
+                assertTrue(e.getMessage(), e.getMessage().contains(TestOwnersStrategy.NAME));
             }
         });
     }
@@ -117,7 +117,7 @@ public class SafeToStopSetsStrategiesSelfTest {
     public void testNoProviders() throws Exception {
         withServicesFile(Collections.emptyList(), () -> {
             try {
-                SafeToStopSetsStrategies.resolve(BackupsCountSafeToStopSetsStrategy.NAME);
+                StrategyLoader.resolve(BackupsCountStrategy.NAME);
 
                 fail("A missing provider must fail");
             }
@@ -138,11 +138,11 @@ public class SafeToStopSetsStrategiesSelfTest {
     @Test
     public void testDuplicateName() throws Exception {
         withServicesFile(Arrays.asList(
-            BackupsCountSafeToStopSetsStrategy.class.getName(),
-            TestDuplicateNameSafeToStopSetsStrategy.class.getName()
+            BackupsCountStrategy.class.getName(),
+            TestDuplicateNameStrategy.class.getName()
         ), () -> {
-            assertDuplicateName(BackupsCountSafeToStopSetsStrategy.NAME);
-            assertDuplicateName(TestOwnersSafeToStopSetsStrategy.NAME);
+            assertDuplicateName(BackupsCountStrategy.NAME);
+            assertDuplicateName(TestOwnersStrategy.NAME);
         });
     }
 
@@ -154,16 +154,16 @@ public class SafeToStopSetsStrategiesSelfTest {
      */
     @Test
     public void testBrokenProvider() throws Exception {
-        withServicesFile(Collections.singletonList(BrokenSafeToStopSetsStrategy.class.getName()), () -> {
+        withServicesFile(Collections.singletonList(BrokenProviderStrategy.class.getName()), () -> {
             try {
-                SafeToStopSetsStrategies.resolve("test-broken");
+                StrategyLoader.resolve("test-broken");
 
                 fail("A broken provider must fail");
             }
             catch (IgniteException e) {
                 String msg = e.getMessage();
 
-                assertTrue(msg, msg.contains(BrokenSafeToStopSetsStrategy.class.getName()));
+                assertTrue(msg, msg.contains(BrokenProviderStrategy.class.getName()));
                 assertTrue(e.getCause() instanceof ServiceConfigurationError);
                 assertTrue(causeChainContains(e, "Simulated provider failure"));
             }
@@ -175,13 +175,13 @@ public class SafeToStopSetsStrategiesSelfTest {
      */
     private static void assertDuplicateName(String requestedName) {
         try {
-            SafeToStopSetsStrategies.resolve(requestedName);
+            StrategyLoader.resolve(requestedName);
 
             fail("Duplicate strategy name must fail");
         }
         catch (IllegalArgumentException e) {
-            assertTrue(e.getMessage(), e.getMessage().contains(BackupsCountSafeToStopSetsStrategy.class.getName()));
-            assertTrue(e.getMessage(), e.getMessage().contains(TestDuplicateNameSafeToStopSetsStrategy.class.getName()));
+            assertTrue(e.getMessage(), e.getMessage().contains(BackupsCountStrategy.class.getName()));
+            assertTrue(e.getMessage(), e.getMessage().contains(TestDuplicateNameStrategy.class.getName()));
         }
     }
 
@@ -239,7 +239,7 @@ public class SafeToStopSetsStrategiesSelfTest {
      * @return The isolating class loader.
      */
     private static ClassLoader isolatedLoader(Path dir) {
-        return new ClassLoader(SafeToStopSetsStrategiesSelfTest.class.getClassLoader()) {
+        return new ClassLoader(SafeToStopSetsStrategyLoaderSelfTest.class.getClassLoader()) {
             /** {@inheritDoc} */
             @Override public URL getResource(String name) {
                 if (!SERVICES_FILE.equals(name))

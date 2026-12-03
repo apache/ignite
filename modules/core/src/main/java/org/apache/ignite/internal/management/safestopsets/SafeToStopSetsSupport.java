@@ -211,8 +211,9 @@ public final class SafeToStopSetsSupport {
 
     /**
      * Builds the owner hypergraph of the snapshot: one edge per distinct partition owner set, dominated
-     * edges removed. The read is expensive, so the result is cached in the snapshot and shared by the
-     * hypergraph, the greedy pass and the verification.
+     * edges removed. The hypergraph itself is not cached and is rebuilt on every call, but it reads the owners
+     * through {@link SafeToStopSetsContext#partitionOwners()}, so the expensive material is read once per
+     * snapshot.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the owner sets, edges are bit sets over {@link SafeToStopSetsContext#nodes()}.

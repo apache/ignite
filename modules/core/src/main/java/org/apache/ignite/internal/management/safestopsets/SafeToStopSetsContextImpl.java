@@ -183,7 +183,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param snap Collected snapshot data.
      * @param strategyOptions Options of this run, ordered by key.
      */
-    private SafeToStopSetsContextImpl(IgniteEx ignite, Snapshot snap, Map<String, String> strategyOptions) {
+    private SafeToStopSetsContextImpl(IgniteEx ignite, TopologySnapshot snap, Map<String, String> strategyOptions) {
         this.ignite = ignite;
         this.startTopVer = snap.startTopVer;
         this.nodes = snap.nodes;
@@ -465,8 +465,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * Collects the snapshot data. Every failure is recorded in {@link Snapshot#reasons} and leaves the snapshot
-     * unusable instead of throwing: the caller decides how to report the reasons.
+     * Collects the snapshot data. Every failure is recorded in {@link TopologySnapshot#reasons} and leaves the
+     * snapshot unusable instead of throwing: the caller decides how to report the reasons.
      *
      * @param ignite Ignite instance.
      * @param noBackup Whether the cache groups without backups leave the snapshot.
@@ -475,13 +475,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param strategy Strategy that declares the groups it does not cover, {@code null} to cover every group.
      * @return Collected data, possibly marked as not ready.
      */
-    private static Snapshot collect(
+    private static TopologySnapshot collect(
         IgniteEx ignite,
         boolean noBackup,
         Map<String, String> strategyOptions,
         @Nullable SafeToStopSetsStrategy strategy
     ) {
-        Snapshot snap = new Snapshot();
+        TopologySnapshot snap = new TopologySnapshot();
 
         AffinityTopologyVersion startTopVer = null;
         DiscoCache disco = null;
@@ -893,8 +893,12 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         return Collections.unmodifiableList(res);
     }
 
-    /** Mutable holder of the collected snapshot data. */
-    private static class Snapshot {
+    /**
+     * Mutable holder of the state collected in one read: the topology of the fixed version, the configuration of
+     * the cache groups in scope and the diagnostics of the read. A slice of the topology, not a persistent
+     * cluster snapshot taken by the {@code snapshot} command of the control utility.
+     */
+    private static class TopologySnapshot {
         /** Topology version of the snapshot. */
         private AffinityTopologyVersion startTopVer = AffinityTopologyVersion.NONE;
 

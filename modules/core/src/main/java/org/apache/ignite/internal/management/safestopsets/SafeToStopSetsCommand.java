@@ -29,6 +29,7 @@ import java.util.function.Consumer;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.ComputeCommand;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.internal.util.typedef.X;
 
 /**
@@ -104,7 +105,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
 
         Map<UUID, String> consistentId = new HashMap<>();
 
-        for (SafeToStopSetsNodeInfo node : res.nodes())
+        for (NodeInfo node : res.nodes())
             consistentId.put(node.id(), node.consistentId());
 
         List<List<UUID>> grps = new ArrayList<>(res.groups());

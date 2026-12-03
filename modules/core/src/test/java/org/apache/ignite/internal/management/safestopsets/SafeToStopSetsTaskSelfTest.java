@@ -59,7 +59,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
-        TestOptionsSafeToStopSetsStrategy.reset();
+        TestOptionsStrategy.reset();
 
         stopAllGrids();
 
@@ -328,7 +328,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             String msg = X.cause(e, IllegalArgumentException.class).getMessage();
 
             assertTrue(msg, msg.contains("Option(s) [foo] are not supported by strategy"));
-            assertTrue(msg, msg.contains(BackupsCountSafeToStopSetsStrategy.NAME));
+            assertTrue(msg, msg.contains(BackupsCountStrategy.NAME));
             assertTrue(msg, msg.contains("supported: []"));
         }
     }
@@ -347,11 +347,11 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         awaitPartitionMapExchange();
 
-        TestOptionsSafeToStopSetsStrategy.reset();
+        TestOptionsStrategy.reset();
 
         SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
 
-        arg.strategy(TestOptionsSafeToStopSetsStrategy.NAME);
+        arg.strategy(TestOptionsStrategy.NAME);
         arg.strategyOptions(new String[] {"baz", "bar=1"});
 
         SafeToStopSetsTaskResult res = executeTask(arg);
@@ -364,7 +364,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         expected.put("baz", "");
 
         assertEquals("The strategy must receive the options of the run, ordered by name",
-            expected, TestOptionsSafeToStopSetsStrategy.seenOptions());
+            expected, TestOptionsStrategy.seenOptions());
     }
 
     /**

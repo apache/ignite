@@ -26,10 +26,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteException;
-import org.apache.ignite.cache.CacheMode;
-import org.apache.ignite.cache.PartitionLossPolicy;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -53,7 +56,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
      */
     @Test
     public void testName() {
-        assertEquals("backups-count", new BackupsCountSafeToStopSetsStrategy().name());
+        assertEquals("backups-count", new BackupsCountStrategy().name());
     }
 
     /**
@@ -68,7 +71,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 6), Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         // copies = 2, maxGroupSize = 1.
         assertEquals(nodes, singletons(res));
@@ -93,7 +96,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         // The replicated group has 4 affinity nodes, copies = 4, and does not change the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, grps, aff(GRP, 7, GRP2, 4), Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         // maxGroupSize = 3 - 1 = 2: 7 nodes over 4 groups, sizes 2, 2, 2, 1.
         assertEquals(4, res.size());
@@ -118,7 +121,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 0), aff(GRP, 6), Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertEquals(nodes, singletons(res));
         assertFalse(ctx.ownersRead());
@@ -136,7 +139,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, repl(GRP), aff(GRP, 3), Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         // copies = |affinityNodes| = 3, maxGroupSize = 2: three groups of two nodes.
         assertEquals(3, res.size());
@@ -159,7 +162,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 1), Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertEquals(1, res.size());
         assertEquals(nodes, singletons(res));
@@ -181,7 +184,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         ctx.blocker(GRP2, "copy filters are set without excludeNeighbors");
 
         try {
-            new BackupsCountSafeToStopSetsStrategy().split(ctx);
+            new BackupsCountStrategy().split(ctx);
 
             fail("A blocked configuration must be refused");
         }
@@ -212,7 +215,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
             nodes, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertEquals(1, res.size());
         assertEquals(nodes, res.get(0));
@@ -239,7 +242,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         ctx.ownershipMatchesAffinity(false);
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertTrue("The state guard must read the partition owners", ctx.ownersRead());
         assertExactPartition(res, nodes);
@@ -273,7 +276,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         // lossPolicy = IGNORE or rebalanceMode = NONE makes the snapshot report a mismatch.
         ctx.ownershipMatchesAffinity(false);
 
-        List<List<UUID>> res = new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertTrue("A loss-policy mismatch must read the partition owners", ctx.ownersRead());
         assertExactPartition(res, nodes);
@@ -300,7 +303,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         ctx.ownersAvailable(false);
 
         try {
-            new BackupsCountSafeToStopSetsStrategy().split(ctx);
+            new BackupsCountStrategy().split(ctx);
 
             fail("The layout must not be computed from a non-ready snapshot");
         }
@@ -321,67 +324,10 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), Collections.emptyList());
 
-        BackupsCountSafeToStopSetsStrategy strategy = new BackupsCountSafeToStopSetsStrategy();
+        BackupsCountStrategy strategy = new BackupsCountStrategy();
 
         assertEquals(strategy.split(ctx), strategy.split(ctx));
         assertFalse(ctx.ownersRead());
-    }
-
-    /**
-     * @param n Number of nodes.
-     * @return Node IDs, in snapshot order.
-     */
-    private static List<UUID> ids(int n) {
-        List<UUID> res = new ArrayList<>(n);
-
-        for (int i = 0; i < n; i++)
-            res.add(UUID.randomUUID());
-
-        return res;
-    }
-
-    /**
-     * @param name Group name.
-     * @param backups Number of backups.
-     * @return Partitioned group configuration.
-     */
-    private static CacheGroupInfo grp(String name, int backups) {
-        return new CacheGroupInfo(name, CacheMode.PARTITIONED, backups, PartitionLossPolicy.READ_WRITE_SAFE, null);
-    }
-
-    /**
-     * @param name Group name.
-     * @return Replicated group configuration, with the {@code Integer.MAX_VALUE} backups of the real
-     *      configuration.
-     */
-    private static CacheGroupInfo repl(String name) {
-        return new CacheGroupInfo(name, CacheMode.REPLICATED, Integer.MAX_VALUE, PartitionLossPolicy.READ_WRITE_SAFE, null);
-    }
-
-    /**
-     * @param name Group name.
-     * @param affinityNodes Size of the affinity node set.
-     * @return Affinity node set size of the one group.
-     */
-    private static Map<String, Integer> aff(String name, int affinityNodes) {
-        Map<String, Integer> res = new LinkedHashMap<>();
-        res.put(name, affinityNodes);
-
-        return res;
-    }
-
-    /**
-     * @param first First group name.
-     * @param firstAffinityNodes Size of the affinity node set of the first group.
-     * @param second Second group name.
-     * @param secondAffinityNodes Size of the affinity node set of the second group.
-     * @return Affinity node set sizes of the two groups.
-     */
-    private static Map<String, Integer> aff(String first, int firstAffinityNodes, String second, int secondAffinityNodes) {
-        Map<String, Integer> res = aff(first, firstAffinityNodes);
-        res.put(second, secondAffinityNodes);
-
-        return res;
     }
 
     /**
@@ -415,21 +361,6 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         grps.put(grp.name(), grp);
 
         return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, owners);
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @return Node IDs of the singleton groups, in group order; a group of another size is a failure.
-     */
-    private static List<UUID> singletons(List<List<UUID>> res) {
-        List<UUID> flat = new ArrayList<>();
-
-        for (List<UUID> grp : res) {
-            assertEquals(1, grp.size());
-            flat.add(grp.get(0));
-        }
-
-        return flat;
     }
 
     /**

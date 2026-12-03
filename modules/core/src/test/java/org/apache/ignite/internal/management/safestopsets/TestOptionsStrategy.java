@@ -33,7 +33,7 @@ import java.util.UUID;
  * The split is delegated to the default strategy, so the answer of the run stays valid on a real cluster and the
  * test observes the full task path, not a stub: the recording is the only thing this implementation adds.
  */
-public class TestOptionsSafeToStopSetsStrategy implements SafeToStopSetsStrategy {
+public class TestOptionsStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, test-only. */
     public static final String NAME = "test-options";
 
@@ -69,7 +69,7 @@ public class TestOptionsSafeToStopSetsStrategy implements SafeToStopSetsStrategy
 
     /** {@inheritDoc} */
     @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
-        return new BackupsCountSafeToStopSetsStrategy().split(ctx);
+        return new BackupsCountStrategy().split(ctx);
     }
 
     /** @return Options of the last run, {@code null} when the strategy was not called. */
