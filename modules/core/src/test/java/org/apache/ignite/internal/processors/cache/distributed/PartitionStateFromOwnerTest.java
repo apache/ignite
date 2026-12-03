@@ -261,8 +261,8 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Node 0, the coordinator outside the node filter, gets the report of node 1, the new owner, after node 2 leaves, and
-     * closes the cache before it resends the report to the other nodes.
+     * Node 0, the coordinator outside the node filter, gets the report of node 1, the new owner, after node 2 leaves,
+     * and closes the cache before it resends the report to the other nodes.
      *
      * @throws Exception If failed.
      */
@@ -292,8 +292,8 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Node 4, outside the node filter, closes the cache after node 2 leaves and opens it again before the next exchange.
-     * It must see the states and the lost partitions it saw before.
+     * Node 4, outside the node filter, closes the cache after node 2 leaves and opens it again before the next
+     * exchange. It must see the states and the lost partitions it saw before.
      *
      * @throws Exception If failed.
      */
@@ -341,8 +341,8 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         awaitPartitionMapExchange();
 
         AffinityTopologyVersion topVer = crd.context().discovery().topologyVersionEx();
-        AffinityTopologyVersion createVer = new AffinityTopologyVersion(topVer.topologyVersion(),
-            topVer.minorTopologyVersion() + 2);
+        AffinityTopologyVersion destroyVer = new AffinityTopologyVersion(topVer.topologyVersion(),
+            topVer.minorTopologyVersion() + 1);
 
         UUID node1 = grid(1).localNode().id();
 
@@ -357,14 +357,16 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
             crd.createCache(new CacheConfiguration<>(OTHER).setNodeFilter(new AttributeNodeFilter(DATA_ATTR, true)));
         });
 
-        assertTrue(waitForCondition(() -> grid(1).context().discovery().topologyVersionEx().compareTo(createVer) >= 0,
+        // Node 1 has queued the exchange that creates the cache again.
+        assertTrue(waitForCondition(() -> grid(1).context().discovery().topologyVersionEx().after(destroyVer),
             getTestTimeout()));
 
         spi.stopBlock();
 
         recreate.get(getTestTimeout());
 
-        awaitPartitionMapExchange();
+        // Node 1 joins this exchange only after its exchange worker applies the held map.
+        crd.createCache(DEFAULT_CACHE_NAME);
 
         GridDhtPartitionMap row = grid(1).cachex(OTHER).context().topology().partitionMap(false)
             .get(noData.localNode().id());
