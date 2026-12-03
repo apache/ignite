@@ -17,10 +17,8 @@
 
 package org.apache.ignite.internal.management.safestopsets;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,10 +27,9 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
-import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
-import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -41,13 +38,13 @@ import static org.junit.Assert.fail;
  * Tests the consumption contract of {@link AbstractSafeToStopSetsStrategy}: a strategy that only needs its own
  * visiting order overrides {@link AbstractSafeToStopSetsStrategy#orderNodes} alone, and the group bound is the
  * one {@link SafeToStopSetsSupport#maxSafeGroupSize(SafeToStopSetsContext)} derives from the configuration.
+ * <p>
+ * The bound formula over the real configurations is covered through {@link BackupsCountStrategy} by
+ * {@link SafeToStopSetsBackupsCountStrategySelfTest}; this class only pins the contract of the hook itself.
  */
 public class SafeToStopSetsAbstractStrategySelfTest {
     /** Name of the group used in the configuration. */
     private static final String GRP = "grp";
-
-    /** Name of the second group used in the configuration. */
-    private static final String GRP2 = "grp2";
 
     /**
      * A subclass that overrides the visiting order alone: the shape the abstract base is meant to be consumed
@@ -112,91 +109,6 @@ public class SafeToStopSetsAbstractStrategySelfTest {
     }
 
     /**
-     * Without a user cache group there is no copy bound at all: the bound is "no limit" and the whole cluster is
-     * one group.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testDefaultBoundWithoutCacheGroupsIsUnlimited() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
-            nodes, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
-
-        assertEquals(Integer.MAX_VALUE, SafeToStopSetsSupport.maxSafeGroupSize(ctx));
-
-        List<List<UUID>> res = new OrderOnlyStrategy().split(ctx);
-
-        assertEquals(1, res.size());
-        assertEquals(nodes, res.get(0));
-    }
-
-    /**
-     * With zero backups a partition has a single copy, so the bound is {@code 1}: no two nodes may be stopped
-     * together.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testDefaultBoundWithSingleCopyIsOne() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 0), aff(GRP, 4));
-
-        assertEquals(1, SafeToStopSetsSupport.maxSafeGroupSize(ctx));
-
-        List<List<UUID>> res = new OrderOnlyStrategy().split(ctx);
-
-        assertEquals(nodes, singletons(res));
-    }
-
-    /**
-     * The copy set of a replicated group is its affinity node set, so the bound is computed without
-     * {@code backups + 1}: the {@code Integer.MAX_VALUE} backups of the real configuration must not overflow.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testReplicatedGroupBoundIsAffinityNodesMinusOne() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, repl(GRP), aff(GRP, 3));
-
-        assertEquals(2, SafeToStopSetsSupport.maxSafeGroupSize(ctx));
-
-        List<List<UUID>> res = new OrderOnlyStrategy().split(ctx);
-
-        assertEquals(3, res.size());
-        assertExactPartition(res, nodes);
-
-        for (List<UUID> grp : res)
-            assertTrue(grp + " is larger than the bound", grp.size() <= 2);
-    }
-
-    /**
-     * The smallest copy bound over the groups is the binding one, and the affinity node set of a group is used
-     * instead of the number of server nodes.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testDefaultBoundIsSmallestOverGroups() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
-        grps.put(GRP, grp(GRP, 2));
-        grps.put(GRP2, repl(GRP2));
-
-        // The partitioned group has min(2 + 1, 6) = 3 copies, the replicated one has 2: the replicated group
-        // binds the answer, so no two nodes may be stopped together.
-        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
-            nodes, grps, aff(GRP, 6, GRP2, 2), Collections.emptyList());
-
-        assertEquals(1, SafeToStopSetsSupport.maxSafeGroupSize(ctx));
-    }
-
-    /**
      * A bound below {@code 1} violates the contract of the hook: the base class fails with a usage error naming
      * the offending strategy instead of silently clamping the value to {@code 1}.
      *
@@ -236,21 +148,5 @@ public class SafeToStopSetsAbstractStrategySelfTest {
         grps.put(grp.name(), grp);
 
         return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, Collections.emptyList());
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @param all Expected node IDs.
-     */
-    private static void assertExactPartition(List<List<UUID>> res, List<UUID> all) {
-        List<UUID> flat = new ArrayList<>();
-
-        for (List<UUID> grp : res) {
-            assertTrue("Empty groups are not allowed", !grp.isEmpty());
-            flat.addAll(grp);
-        }
-
-        assertEquals(new HashSet<>(all), new HashSet<>(flat));
-        assertEquals(all.size(), flat.size());
     }
 }

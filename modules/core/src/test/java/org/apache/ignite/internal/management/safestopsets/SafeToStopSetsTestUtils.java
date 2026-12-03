@@ -26,13 +26,18 @@ import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 /**
  * Inputs of a {@link TestSafeToStopSetsContext} and the expected shape of a strategy answer, shared by the
- * strategy tests: node IDs, cache group configurations, affinity node set sizes and the flattening of an
- * all-singletons result. A single definition keeps the twins from drifting apart.
+ * strategy tests: node IDs, cache group configurations, affinity node set sizes, the flattening of an
+ * all-singletons result and the snapshot of a one-group cluster. A single definition keeps the twins from
+ * drifting apart.
  */
 final class SafeToStopSetsTestUtils {
+    /** Name of the group of a snapshot built by {@link #ctx(List, List, int)}. */
+    static final String GRP = "grp";
+
     /**
      * @param n Number of nodes.
      * @return Node IDs, in snapshot order.
@@ -103,5 +108,81 @@ final class SafeToStopSetsTestUtils {
         }
 
         return flat;
+    }
+
+    /**
+     * @param nodes Node IDs, in snapshot order.
+     * @param sets Owner sets as indices into {@code nodes}; one partition per entry.
+     * @return Partition owners, all for the group {@value #GRP}.
+     */
+    static List<PartitionOwners> ownersFor(List<UUID> nodes, int[][] sets) {
+        List<PartitionOwners> res = new ArrayList<>(sets.length);
+
+        for (int i = 0; i < sets.length; i++) {
+            List<UUID> owners = new ArrayList<>(sets[i].length);
+
+            for (int idx : sets[i])
+                owners.add(nodes.get(idx));
+
+            res.add(new PartitionOwners(GRP, i, owners));
+        }
+
+        return res;
+    }
+
+    /**
+     * @param nodes Node IDs, in snapshot order.
+     * @param owners Partition owners.
+     * @return Fake snapshot with the one {@code PARTITIONED} group of one backup.
+     */
+    static TestSafeToStopSetsContext ctx(List<UUID> nodes, List<PartitionOwners> owners) {
+        return ctx(nodes, owners, 1);
+    }
+
+    /**
+     * @param nodes Node IDs, in snapshot order.
+     * @param owners Partition owners.
+     * @param backups Number of backups of the group.
+     * @return Fake snapshot with the one {@code PARTITIONED} group.
+     */
+    static TestSafeToStopSetsContext ctx(List<UUID> nodes, List<PartitionOwners> owners, int backups) {
+        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
+        grps.put(GRP, grp(GRP, backups));
+
+        return new TestSafeToStopSetsContext(nodes, grps, new LinkedHashMap<>(), owners);
+    }
+
+    /**
+     * @param res Groups of node IDs.
+     * @param id Node ID.
+     * @return The group that contains the node.
+     */
+    static List<UUID> grpOf(List<List<UUID>> res, UUID id) {
+        for (List<UUID> grp : res) {
+            if (grp.contains(id))
+                return grp;
+        }
+
+        throw new AssertionError("Node [" + id + "] is not in any group: " + res);
+    }
+
+    /**
+     * Checks that the groups partition the node list exactly: no empty group, no missing node, no node twice.
+     *
+     * @param res Groups of node IDs.
+     * @param all Expected node IDs.
+     */
+    static void assertExactPartition(List<List<UUID>> res, List<UUID> all) {
+        List<UUID> flat = new ArrayList<>();
+
+        for (List<UUID> grp : res) {
+            assertFalse("Empty groups are not allowed", grp.isEmpty());
+            flat.addAll(grp);
+        }
+
+        assertEquals(all.size(), flat.size());
+
+        for (UUID id : all)
+            assertEquals(1, flat.stream().filter(id::equals).count());
     }
 }
