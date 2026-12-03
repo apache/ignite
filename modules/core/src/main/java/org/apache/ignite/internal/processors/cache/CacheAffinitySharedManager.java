@@ -525,7 +525,8 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                         excFut.validate(grp);
 
                         // A resend between beforeExchange() and this copy sent the group's map without these rows.
-                        cctx.exchange().scheduleResendPartitions();
+                        if (crd)
+                            cctx.exchange().scheduleResendPartitions();
                     }
 
                     assert grpHolder.affinity().lastVersion().equals(grp.affinity().lastVersion());
