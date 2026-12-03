@@ -690,6 +690,11 @@ public class MarshallerContextImpl implements MarshallerContext {
         return fileStore != null;
     }
 
+    /** {@inheritDoc} */
+    @Override public boolean isNodeContext() {
+        return transport != null;
+    }
+
     /**
      * Sets custom marshaller mapping files directory. Used for standalone WAL iteration
      *
