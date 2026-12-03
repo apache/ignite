@@ -25,11 +25,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.apache.ignite.cache.CacheMode;
-import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -220,63 +223,6 @@ public class SafeToStopSetsAbstractStrategySelfTest {
     }
 
     /**
-     * @param n Number of nodes.
-     * @return Node IDs, in snapshot order.
-     */
-    private static List<UUID> ids(int n) {
-        List<UUID> res = new ArrayList<>(n);
-
-        for (int i = 0; i < n; i++)
-            res.add(UUID.randomUUID());
-
-        return res;
-    }
-
-    /**
-     * @param name Group name.
-     * @param backups Number of backups.
-     * @return Partitioned group configuration.
-     */
-    private static CacheGroupInfo grp(String name, int backups) {
-        return new CacheGroupInfo(name, CacheMode.PARTITIONED, backups, PartitionLossPolicy.READ_WRITE_SAFE, null);
-    }
-
-    /**
-     * @param name Group name.
-     * @return Replicated group configuration, with the {@code Integer.MAX_VALUE} backups of the real
-     *      configuration.
-     */
-    private static CacheGroupInfo repl(String name) {
-        return new CacheGroupInfo(name, CacheMode.REPLICATED, Integer.MAX_VALUE, PartitionLossPolicy.READ_WRITE_SAFE, null);
-    }
-
-    /**
-     * @param name Group name.
-     * @param affinityNodes Size of the affinity node set.
-     * @return Affinity node set size of the one group.
-     */
-    private static Map<String, Integer> aff(String name, int affinityNodes) {
-        Map<String, Integer> res = new LinkedHashMap<>();
-        res.put(name, affinityNodes);
-
-        return res;
-    }
-
-    /**
-     * @param first First group name.
-     * @param firstAffinityNodes Size of the affinity node set of the first group.
-     * @param second Second group name.
-     * @param secondAffinityNodes Size of the affinity node set of the second group.
-     * @return Affinity node set sizes of the two groups.
-     */
-    private static Map<String, Integer> aff(String first, int firstAffinityNodes, String second, int secondAffinityNodes) {
-        Map<String, Integer> res = aff(first, firstAffinityNodes);
-        res.put(second, secondAffinityNodes);
-
-        return res;
-    }
-
-    /**
      * @param nodes Node IDs, in snapshot order.
      * @param grp Single group configuration.
      * @param affinityNodes Affinity node set sizes.
@@ -290,21 +236,6 @@ public class SafeToStopSetsAbstractStrategySelfTest {
         grps.put(grp.name(), grp);
 
         return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, Collections.emptyList());
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @return Node IDs of the singleton groups, in group order; a group of another size is a failure.
-     */
-    private static List<UUID> singletons(List<List<UUID>> res) {
-        List<UUID> flat = new ArrayList<>();
-
-        for (List<UUID> grp : res) {
-            assertEquals(1, grp.size());
-            flat.add(grp.get(0));
-        }
-
-        return flat;
     }
 
     /**

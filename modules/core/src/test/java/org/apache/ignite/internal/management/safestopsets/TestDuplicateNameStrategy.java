@@ -21,16 +21,16 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Test-only strategy whose name duplicates {@link BackupsCountSafeToStopSetsStrategy#name()}. It is
- * deliberately not registered in the shared test service file: {@link SafeToStopSetsStrategiesSelfTest}
+ * Test-only strategy whose name duplicates {@link BackupsCountStrategy#name()}. It is
+ * deliberately not registered in the shared test service file: {@link SafeToStopSetsStrategyLoaderSelfTest}
  * writes isolated service files that include it, so the default test classpath keeps unique names.
  */
-public class TestDuplicateNameSafeToStopSetsStrategy implements SafeToStopSetsStrategy {
+public class TestDuplicateNameStrategy implements SafeToStopSetsStrategy {
     /**
      * @return The same name as the default strategy, which is the point of this provider.
      */
     @Override public String name() {
-        return BackupsCountSafeToStopSetsStrategy.NAME;
+        return BackupsCountStrategy.NAME;
     }
 
     /**
