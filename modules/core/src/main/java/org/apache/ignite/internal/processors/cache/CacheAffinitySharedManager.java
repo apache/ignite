@@ -590,12 +590,12 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
                 GridDhtPartitionFullMap ownMap = clientTop == null ? null : clientTop.partitionMap(true);
 
-                // The server may answer before it applies a map this node already has.
+                // The server may answer before it applies the maps this node already has.
                 if (ownMap != null) {
                     for (GridDhtPartitionMap row : ownMap.values()) {
                         GridDhtPartitionMap fetched = partMap.get(row.nodeId());
 
-                        if (fetched != null && row.compareTo(fetched) > 0)
+                        if (fetched == null || row.compareTo(fetched) > 0)
                             partMap.put(row.nodeId(), row);
                     }
                 }
