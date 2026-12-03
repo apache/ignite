@@ -46,6 +46,7 @@ import static org.apache.ignite.cache.PartitionLossPolicy.IGNORE;
 import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
 import static org.apache.ignite.events.EventType.EVT_CACHE_REBALANCE_PART_DATA_LOST;
 import static org.apache.ignite.events.EventType.EVT_CACHE_STARTED;
+import static org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState.OWNING;
 import static org.apache.ignite.testframework.GridTestUtils.runAsync;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
@@ -277,10 +278,13 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
 
         awaitPartitionMapExchange(true, true, null);
 
+        int part = crd.affinity(CACHE).primaryPartitions(grid(2).localNode())[0];
+
         stopGrid(2);
 
-        // Close the cache once the coordinator has the report, before its resend 1.5 s later.
-        assertTrue(waitForCondition(() -> partitionMapMismatches(crd, CACHE).isEmpty(), getTestTimeout()));
+        // Close the cache once the coordinator has the report of node 1, before its resend 1.5 s later.
+        assertTrue(waitForCondition(() -> crd.cachex(CACHE).context().topology()
+            .partitionState(grid(1).localNode().id(), part) == OWNING, getTestTimeout()));
 
         cache.close();
 
