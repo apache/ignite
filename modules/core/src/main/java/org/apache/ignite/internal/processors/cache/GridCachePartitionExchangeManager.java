@@ -1867,8 +1867,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                         cctx.affinity().checkRebalanceState(top, grpId);
                     }
 
-                    // A local start or close of the cache replaces the group's topology: none may be found yet, or
-                    // the old one may be copied before this update.
+                    // A local start or close of the cache is replacing the group's topology.
                     if (top == null || cctx.cache().cacheGroup(grpId) != grp)
                         changing = true;
                 }

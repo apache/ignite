@@ -271,7 +271,7 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
 
         stopGrid(2);
 
-        // The coordinator resends a report 1.5 s after it applies it.
+        // Close the cache once the coordinator has the report, before its resend 1.5 s later.
         assertTrue(waitForCondition(() -> partitionMapMismatches(crd, CACHE).isEmpty(), getTestTimeout()));
 
         cache.close();
