@@ -40,6 +40,7 @@ import org.junit.Test;
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_INVALID_ARGUMENTS;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK;
+import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_UNEXPECTED_ERROR;
 
 /**
  * Integration tests for the {@code --safe-to-stop-sets} command: the full path
@@ -239,7 +240,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A non-activated cluster: the snapshot is not usable, the command fails closed with the not-ready
-     * operator rejection, exit code 1, and no answer is printed.
+     * internal error, exit code 4, no answer is printed, and the command line is not blamed.
      *
      * @throws Exception If failed.
      */
@@ -249,11 +250,11 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         startGrids(4);
 
-        String out = exec(EXIT_CODE_INVALID_ARGUMENTS, SAFE_TO_STOP_SETS);
+        String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Check arguments.");
         GridTestUtils.assertContains(log, out, "not-ready:");
         GridTestUtils.assertContains(log, out, "Cluster is not active");
+        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
         assertFalse("No answer must be printed, output:\n" + out, out.contains("Topology version:"));
     }
 

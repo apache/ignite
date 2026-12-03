@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
@@ -42,8 +43,8 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Tests the safe-to-stop-sets task job: the success path on the coordinator, the operator rejection when
- * no safe group exists, and the not-ready rejection on a non-activated cluster.
+ * Tests the safe-to-stop-sets task job: the success path on the coordinator, the operator rejections that fail
+ * with exit code 1, and the internal errors that fail with exit code 4.
  */
 public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     /** Test cache name. */
@@ -116,39 +117,6 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
             assertTrue("Message must identify the no-safe-group case: " + msg,
                 msg.contains("No safe group of more than one node"));
-        }
-    }
-
-    /**
-     * The operator rejection from the job is correctly wrapped by the Visor framework: the cause chain
-     * contains an IllegalArgumentException (the marker the handleException in the command uses to
-     * identify operator rejections).
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testOperatorRejectionIsInCauseChain() throws Exception {
-        startGridsMultiThreaded(2);
-
-        createCache(1);
-
-        awaitPartitionMapExchange();
-
-        try {
-            executeTask();
-
-            fail("Expected an operator rejection");
-        }
-        catch (Exception e) {
-            // The Visor framework wraps the job exception in ComputeUserUndeclaredException;
-            // the original IAE must be in the cause chain for the command's handleException to
-            // identify it as an operator rejection and produce exit code 1.
-            assertTrue("IAE must be in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
-
-            String msg = X.cause(e, IllegalArgumentException.class).getMessage();
-
-            assertTrue("Message must not contain internal wrapper text: " + msg,
-                !msg.contains("ComputeUserUndeclared"));
         }
     }
 
@@ -232,6 +200,53 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             assertTrue(msg, msg.contains(CACHE_NAME));
             assertTrue(msg, msg.contains("not RendezvousAffinityFunction"));
             assertTrue(msg, msg.contains("--strategy"));
+        }
+    }
+
+    /**
+     * A strategy that forms the groups without reading the partition owners is rejected by the verification
+     * with {@code UNPROVABLE} when the configuration alone does not prove the number of copies: the job fails
+     * with an internal error, not with the usage-level marker, so the command handler reports an unexpected
+     * error instead of blaming the command line arguments.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testUnprovableStrategyIsInternalError() throws Exception {
+        startGridsMultiThreaded(3);
+
+        grid(0).createCache(new CacheConfiguration<>(CACHE_NAME)
+            .setCacheMode(PARTITIONED)
+            .setBackups(2)
+            .setPartitionLossPolicy(READ_WRITE_SAFE)
+            .setAffinity(new CustomAffinityFunction(false, 32)));
+
+        awaitPartitionMapExchange();
+
+        SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
+
+        arg.strategy(TestOwnersStrategy.NAME);
+
+        try {
+            executeTask(arg);
+
+            fail("A configuration-only answer must not be provable for this cache");
+        }
+        catch (Exception e) {
+            assertTrue("The verification failure must be an internal error: " + e,
+                X.hasCause(e, IgniteException.class));
+            assertFalse("The verification failure must not look like a usage error: " + e,
+                X.hasCause(e, IllegalArgumentException.class));
+
+            StringBuilder chain = new StringBuilder();
+
+            for (Throwable t : X.getThrowableList(e))
+                chain.append(t).append('\n');
+
+            String msg = chain.toString();
+
+            assertTrue(msg, msg.contains("verification failed [UNPROVABLE]"));
+            assertTrue(msg, msg.contains("The strategy must read the partition owners"));
         }
     }
 

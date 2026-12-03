@@ -26,11 +26,11 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.ComputeCommand;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
-import org.apache.ignite.internal.util.typedef.X;
 
 /**
  * Command that prints groups of server nodes which can be stopped simultaneously without losing data.
@@ -61,18 +61,12 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
     @Override public Collection<ClusterNode> nodes(Collection<ClusterNode> nodes, SafeToStopSetsCommandArg arg) {
         Collection<ClusterNode> coordinator = CommandUtils.coordinatorOrNull(nodes);
 
+        // A topology without server nodes is the state of the cluster, not a usage error: the default node
+        // (the local node) would run the computation on a client, where no partition owner is visible.
         if (coordinator == null)
-            throw new IllegalArgumentException("The command requires at least one server node in the topology");
+            throw new IgniteException("The command requires at least one server node in the topology");
 
         return coordinator;
-    }
-
-    /** {@inheritDoc} */
-    @Override public SafeToStopSetsTaskResult handleException(Exception e, Consumer<String> printer) throws Exception {
-        if (X.hasCause(e, IllegalArgumentException.class))
-            throw X.cause(e, IllegalArgumentException.class);
-
-        throw e;
     }
 
     /** {@inheritDoc} */

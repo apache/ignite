@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.testframework.GridTestNode;
@@ -226,9 +227,8 @@ public class SafeToStopSetsCommandSelfTest {
     }
 
     /**
-     * A topology without server nodes is an operator rejection, not a fallback to the default node.
-     *
-     * @throws Exception If failed.
+     * A topology without server nodes is an unexpected error of the cluster state, not a fallback to the
+     * default node and not a usage error: the computation must not run on a client.
      */
     @Test
     public void testNodesWithoutServersFails() {
@@ -242,51 +242,10 @@ public class SafeToStopSetsCommandSelfTest {
         try {
             cmd.nodes(Collections.singletonList(client), new SafeToStopSetsCommandArg());
 
-            fail("Expected an operator rejection");
+            fail("Expected an unexpected error");
         }
-        catch (IllegalArgumentException expected) {
+        catch (IgniteException expected) {
             // No-op.
-        }
-    }
-
-    /**
-     * An operator rejection (IllegalArgumentException) wrapped in a client exception is unwrapped: the
-     * handler re-throws the inner IAE so the command handler prints the operator message and returns code 1.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testHandleExceptionUnwrapsIae() throws Exception {
-        IllegalArgumentException opReject = new IllegalArgumentException("not-ready: cluster is not active");
-        RuntimeException wrapped = new RuntimeException("Compute task failed", opReject);
-
-        try {
-            cmd.handleException(wrapped, s -> { });
-
-            fail("Expected IllegalArgumentException to be rethrown");
-        }
-        catch (IllegalArgumentException expected) {
-            assertEquals(opReject, expected);
-        }
-    }
-
-    /**
-     * A non-operator exception is rethrown as-is: the command handler prints the generic message and
-     * returns code 4.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testHandleExceptionRethrowsOther() throws Exception {
-        RuntimeException internal = new RuntimeException("NPE in DHT");
-
-        try {
-            cmd.handleException(internal, s -> { });
-
-            fail("Expected the exception to be rethrown");
-        }
-        catch (RuntimeException expected) {
-            assertEquals(internal, expected);
         }
     }
 

@@ -31,6 +31,11 @@ import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -1095,39 +1100,6 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * @param n Number of nodes.
-     * @return Node IDs, in snapshot order.
-     */
-    private static List<UUID> ids(int n) {
-        List<UUID> res = new ArrayList<>(n);
-
-        for (int i = 0; i < n; i++)
-            res.add(UUID.randomUUID());
-
-        return res;
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param sets Owner sets as indices into {@code nodes}; one partition per entry.
-     * @return Partition owners, all for the group {@value #GRP}.
-     */
-    private static List<PartitionOwners> ownersFor(List<UUID> nodes, int[][] sets) {
-        List<PartitionOwners> res = new ArrayList<>(sets.length);
-
-        for (int i = 0; i < sets.length; i++) {
-            List<UUID> owners = new ArrayList<>(sets[i].length);
-
-            for (int idx : sets[i])
-                owners.add(nodes.get(idx));
-
-            res.add(new PartitionOwners(GRP, i, owners));
-        }
-
-        return res;
-    }
-
-    /**
      * @param sets Owner set indices, in reverse order.
      */
     private static int[][] reverse(int[][] sets) {
@@ -1137,59 +1109,5 @@ public class SafeToStopSetsSupportSelfTest {
             res[i] = sets[sets.length - 1 - i];
 
         return res;
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param owners Partition owners.
-     * @return Fake snapshot with the one {@code PARTITIONED} group.
-     */
-    private static TestSafeToStopSetsContext ctx(List<UUID> nodes, List<PartitionOwners> owners) {
-        return ctx(nodes, owners, 1);
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param owners Partition owners.
-     * @param backups Number of backups of the group.
-     * @return Fake snapshot with the one {@code PARTITIONED} group.
-     */
-    private static TestSafeToStopSetsContext ctx(List<UUID> nodes, List<PartitionOwners> owners, int backups) {
-        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
-        grps.put(GRP, new CacheGroupInfo(GRP, CacheMode.PARTITIONED, backups, PartitionLossPolicy.READ_WRITE_SAFE, null));
-
-        return new TestSafeToStopSetsContext(nodes, grps, new LinkedHashMap<>(), owners);
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @param id Node ID.
-     * @return The group that contains the node.
-     */
-    private static List<UUID> grpOf(List<List<UUID>> res, UUID id) {
-        for (List<UUID> grp : res) {
-            if (grp.contains(id))
-                return grp;
-        }
-
-        throw new AssertionError("Node [" + id + "] is not in any group: " + res);
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @param all Expected node IDs.
-     */
-    private static void assertExactPartition(List<List<UUID>> res, List<UUID> all) {
-        List<UUID> flat = new ArrayList<>();
-
-        for (List<UUID> grp : res) {
-            assertFalse("Empty groups are not allowed", grp.isEmpty());
-            flat.addAll(grp);
-        }
-
-        assertEquals(all.size(), flat.size());
-
-        for (UUID id : all)
-            assertEquals(1, flat.stream().filter(id::equals).count());
     }
 }
