@@ -524,7 +524,7 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
                         excFut.validate(grp);
 
-                        // A resend built before the copy lacked the client topology's rows.
+                        // A resend between beforeExchange() and this copy sent the group's map without these rows.
                         cctx.exchange().scheduleResendPartitions();
                     }
 
