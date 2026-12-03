@@ -59,13 +59,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Generates sample WAL records with no code per record type: record classes are found by a scan, a sample is created
- * without a constructor, and its fields are set by their declared types. A value depends only on the names of the
- * class and of the field, and is never a default one.
- * <p>
+ * without a constructor, and its fields are set by their declared types to values that are never default ones.
  * Also tells the values of the fields of a record, for two versions to compare what they read from the same bytes.
- * <p>
- * A value means nothing beyond its type: an enum ordinal kept in a number, as in {@code PartitionMetaStateRecord},
- * does not follow a change of the enum.
  */
 public class WalSampleRecordsFactory {
     /** Root package of the product. */
@@ -75,7 +70,7 @@ public class WalSampleRecordsFactory {
     private static final BPlusIO<?> ROW_IO = DataInnerIO.VERSIONS.forVersion(1);
 
     /** @return Record classes of the running version by record type. */
-    public static Map<RecordType, Class<?>> recordClasses() throws Exception {
+    static Map<RecordType, Class<?>> recordClasses() throws Exception {
         Map<RecordType, Class<?>> res = new EnumMap<>(RecordType.class);
 
         for (String clsName : classNames()) {
@@ -105,20 +100,13 @@ public class WalSampleRecordsFactory {
         return res;
     }
 
-    /**
-     * @param cls Record class.
-     * @param entry Entry of the data records: only a node can create its cache objects.
-     * @return Sample record with all fields set.
-     */
-    public static WALRecord buildSampleRecord(Class<?> cls, DataEntry entry) throws Exception {
+    /** @return Sample record with all fields set; {@code entry} is for the data records: only a node can create cache objects. */
+    static WALRecord buildSampleRecord(Class<?> cls, DataEntry entry) throws Exception {
         return (WALRecord)fill(GridUnsafe.allocateInstance(cls), null, entry);
     }
 
-    /**
-     * @param rec Record.
-     * @return Values of the fields of the record by the path of a field.
-     */
-    public static Map<String, String> fieldValues(WALRecord rec) throws Exception {
+    /** @return Values of the fields of the record by the path of a field. */
+    static Map<String, String> fieldValues(WALRecord rec) throws Exception {
         Map<String, String> res = new TreeMap<>();
 
         res.put("type()", String.valueOf(rec.type()));
@@ -168,7 +156,6 @@ public class WalSampleRecordsFactory {
     /** @return The object with all fields set; {@code path} is {@code null} for a record itself. */
     private static Object fill(Object obj, @Nullable String path, DataEntry entry) throws Exception {
         for (Field fld : fields(obj)) {
-            // By the declaring class: an inherited field has the same value in all subclasses.
             String fldPath = (path == null ? fld.getDeclaringClass().getSimpleName() : path) + '.' + fld.getName();
 
             fld.set(obj, value(fld.getGenericType(), fldPath, obj, entry));
@@ -209,7 +196,6 @@ public class WalSampleRecordsFactory {
 
         Class<?> cls = (Class<?>)type;
 
-        // The hash of a string is the same on any JVM.
         long seed = Integer.toUnsignedLong(path.hashCode());
 
         if (cls == boolean.class || cls == Boolean.class)
