@@ -30,7 +30,6 @@ import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
-import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
@@ -167,15 +166,18 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
 
         Integer key = primaryKey(crd.cache(CACHE));
 
+        boolean deferred;
+
         // The exchange waits for the transaction, so the second departure merges into it, and the coordinator's
         // scheduled resend reaches the server outside the node filter while that server is still in the exchange.
+        // The map of the result version comes only after the commit.
         try (Transaction tx = cln.transactions().txStart(PESSIMISTIC, REPEATABLE_READ)) {
             cln.cache(CACHE).put(key, key);
 
             stopGrid(getTestIgniteInstanceName(2), true, false);
             stopGrid(getTestIgniteInstanceName(1), true, false);
 
-            U.sleep(3_000);
+            deferred = initDeferred.check(10_000);
 
             tx.commit();
         }
@@ -187,7 +189,7 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         assertTrue("The departures didn't merge into one exchange",
             exchFut.initialVersion().before(exchFut.topologyVersion()));
 
-        boolean deferred = initDeferred.check() && resDeferred.check();
+        deferred &= resDeferred.check();
 
         noData.cache(CACHE);
 
