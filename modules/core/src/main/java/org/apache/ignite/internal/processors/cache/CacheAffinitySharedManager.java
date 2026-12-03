@@ -524,7 +524,8 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
                         excFut.validate(grp);
 
-                        // A resend between beforeExchange() and this copy sent the group's map without these rows.
+                        // The coordinator's resend between beforeExchange() and this copy sent the group's map without
+                        // these rows.
                         if (crd)
                             cctx.exchange().scheduleResendPartitions();
                     }
@@ -630,13 +631,13 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
      * before it applies the maps this node already has.
      *
      * @param fetched Map fetched from a server.
-     * @param own Map the node kept without the cache, {@code null} if its topology is stopping.
+     * @param kept Map the node kept without the cache, {@code null} if its topology is stopping.
      */
-    private static void keepNewerRows(GridDhtPartitionFullMap fetched, @Nullable GridDhtPartitionFullMap own) {
-        if (own == null)
+    private static void keepNewerRows(GridDhtPartitionFullMap fetched, @Nullable GridDhtPartitionFullMap kept) {
+        if (kept == null)
             return;
 
-        for (GridDhtPartitionMap row : own.values()) {
+        for (GridDhtPartitionMap row : kept.values()) {
             GridDhtPartitionMap cur = fetched.get(row.nodeId());
 
             if (cur == null || row.compareTo(cur) > 0)

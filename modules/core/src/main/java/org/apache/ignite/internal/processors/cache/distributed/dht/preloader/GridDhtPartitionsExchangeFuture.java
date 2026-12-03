@@ -3503,7 +3503,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
     /**
      * Sends the maps of the cache groups where a local partition changed at the end of the exchange.
      *
-     * @param grps Cache groups.
+     * @param grps Cache groups where a local partition changed.
      * @param resTopVer Result topology version.
      */
     private void sendLocalPartitionChanges(Collection<CacheGroupContext> grps, AffinityTopologyVersion resTopVer) {
