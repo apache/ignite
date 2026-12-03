@@ -1744,6 +1744,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                 for (Map.Entry<Integer, GridDhtPartitionFullMap> entry : msg.partitions().entrySet()) {
                     Integer grpId = entry.getKey();
 
+                    if (beforeGroupStart(grpId, msg.topologyVersion()))
+                        continue;
+
                     CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 
                     GridDhtPartitionTopology top = grp == null ? clientTops.get(grpId) : grp.topology();
@@ -1786,6 +1789,20 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
         finally {
             leaveBusy();
         }
+    }
+
+    /**
+     * @param grpId Cache group ID.
+     * @param topVer Version of a partition map sent outside an exchange.
+     * @return {@code True} if the map was sent before the group was created in the cluster, for a destroyed group with
+     *      the same ID.
+     */
+    private boolean beforeGroupStart(int grpId, AffinityTopologyVersion topVer) {
+        CacheGroupDescriptor desc = cctx.cache().cacheGroupDescriptor(grpId);
+
+        AffinityTopologyVersion startVer = desc == null ? null : desc.startTopologyVersion();
+
+        return startVer != null && topVer.before(startVer);
     }
 
     /**
@@ -1850,6 +1867,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                 for (Map.Entry<Integer, GridDhtPartitionMap> entry : msg.partitions().entrySet()) {
                     Integer grpId = entry.getKey();
+
+                    if (beforeGroupStart(grpId, entry.getValue().topologyVersion()))
+                        continue;
 
                     CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 

@@ -20,6 +20,7 @@ package org.apache.ignite.internal.processors.cache.distributed;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.PartitionLossPolicy;
@@ -28,8 +29,11 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.events.CacheEvent;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
+import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionMap;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
+import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsFullMessage;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
@@ -56,6 +60,9 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
     /** */
     private static final String CACHE = "cache";
 
+    /** Cache that a test destroys and creates again. */
+    private static final String OTHER = "other";
+
     /** Attribute of the nodes that keep the cache's data. */
     private static final String DATA_ATTR = "data";
 
@@ -76,7 +83,8 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         boolean data = !igniteInstanceName.equals(getTestIgniteInstanceName(noDataIdx));
 
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName)
-            .setUserAttributes(Collections.singletonMap(DATA_ATTR, data));
+            .setUserAttributes(Collections.singletonMap(DATA_ATTR, data))
+            .setCommunicationSpi(new TestRecordingCommunicationSpi());
 
         if (!data)
             return cfg.setGridLogger(noDataLog);
@@ -311,6 +319,53 @@ public class PartitionStateFromOwnerTest extends GridCommonAbstractTest {
         awaitPartitionMapsMatchLocalStates(CACHE);
 
         assertEquals(lost, new HashSet<>(cache.lostPartitions()));
+    }
+
+    /**
+     * The coordinator's map of a cache reaches node 1 after the cache is destroyed and created again with a node filter
+     * that leaves out node 4. The new cache must not take node 4's partitions from that map.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testMapOfDestroyedCacheSkipped() throws Exception {
+        IgniteEx crd = startGrids(2);
+        IgniteEx noData = startGrid(NO_DATA);
+
+        crd.createCache(new CacheConfiguration<>(OTHER));
+
+        awaitPartitionMapExchange();
+
+        AffinityTopologyVersion topVer = crd.context().discovery().topologyVersionEx();
+        AffinityTopologyVersion createVer = new AffinityTopologyVersion(topVer.topologyVersion(),
+            topVer.minorTopologyVersion() + 2);
+
+        UUID node1 = grid(1).localNode().id();
+
+        TestRecordingCommunicationSpi spi = TestRecordingCommunicationSpi.spi(crd);
+
+        spi.blockMessages((node, msg) -> node.id().equals(node1) && msg instanceof GridDhtPartitionsFullMessage);
+
+        crd.context().cache().context().exchange().refreshPartitions();
+
+        IgniteInternalFuture<?> recreate = runAsync(() -> {
+            crd.destroyCache(OTHER);
+            crd.createCache(new CacheConfiguration<>(OTHER).setNodeFilter(new AttributeNodeFilter(DATA_ATTR, true)));
+        });
+
+        assertTrue(waitForCondition(() -> grid(1).context().discovery().topologyVersionEx().compareTo(createVer) >= 0,
+            getTestTimeout()));
+
+        spi.stopBlock();
+
+        recreate.get(getTestTimeout());
+
+        awaitPartitionMapExchange();
+
+        GridDhtPartitionMap row = grid(1).cachex(OTHER).context().topology().partitionMap(false)
+            .get(noData.localNode().id());
+
+        assertTrue("Node 1 sees node 4's partitions of the destroyed cache: " + row, row == null || row.size() == 0);
     }
 
     /**
