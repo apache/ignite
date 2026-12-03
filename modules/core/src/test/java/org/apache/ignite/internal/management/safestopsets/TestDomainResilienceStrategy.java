@@ -39,7 +39,7 @@ import org.apache.ignite.cluster.ClusterNode;
  * real cluster and checks that an answer with a domain constraint over the extension point is verified as
  * {@link SafeToStopSetsVerification.Mode#EXACT}.
  */
-public class TestDomainResilienceSafeToStopSetsStrategy extends AbstractSafeToStopSetsStrategy {
+public class TestDomainResilienceStrategy extends AbstractSafeToStopSetsStrategy {
     /** Strategy name, test-only. */
     public static final String NAME = "test-domain-resilience";
 

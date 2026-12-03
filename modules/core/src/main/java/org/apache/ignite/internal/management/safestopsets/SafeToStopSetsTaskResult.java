@@ -39,7 +39,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
 
     /** Server nodes of the snapshot, ordered by consistent id. */
     @Order(0)
-    List<SafeToStopSetsNodeInfo> nodes;
+    List<NodeInfo> nodes;
 
     /** Topology version the snapshot was taken at. */
     @Order(1)
@@ -97,7 +97,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param nodes Server nodes of the snapshot, ordered by consistent id.
      * @param topVer Topology version the snapshot was taken at.
      */
-    public SafeToStopSetsTaskResult(List<SafeToStopSetsNodeInfo> nodes, long topVer) {
+    public SafeToStopSetsTaskResult(List<NodeInfo> nodes, long topVer) {
         this.nodes = nodes;
         this.topVer = topVer;
     }
@@ -115,7 +115,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param caveats Cache groups whose topology state cannot be trusted, mapped to the caveat text.
      */
     public SafeToStopSetsTaskResult(
-        List<SafeToStopSetsNodeInfo> nodes,
+        List<NodeInfo> nodes,
         long topVer,
         List<List<UUID>> groups,
         String mode,
@@ -139,7 +139,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     }
 
     /** @return Server nodes of the snapshot, ordered by consistent id. */
-    public List<SafeToStopSetsNodeInfo> nodes() {
+    public List<NodeInfo> nodes() {
         return nodes;
     }
 
@@ -191,5 +191,63 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     /** {@inheritDoc} */
     @Override public String toString() {
         return S.toString(SafeToStopSetsTaskResult.class, this);
+    }
+
+    /**
+     * Identity of a server node of the snapshot: only marshallable types are transferred, the
+     * {@code ClusterNode} itself never crosses the task boundary.
+     */
+    public static class NodeInfo extends IgniteDataTransferObject {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** Node id. */
+        @Order(0)
+        UUID id;
+
+        /** Node consistent id. */
+        @Order(1)
+        String consistentId;
+
+        /** Node host. */
+        @Order(2)
+        String host;
+
+        /**
+         * For externalization only.
+         */
+        public NodeInfo() {
+        }
+
+        /**
+         * @param id Node id.
+         * @param consistentId Node consistent id.
+         * @param host Node host.
+         */
+        public NodeInfo(UUID id, String consistentId, String host) {
+            this.id = id;
+            this.consistentId = consistentId;
+            this.host = host;
+        }
+
+        /** @return Node id. */
+        public UUID id() {
+            return id;
+        }
+
+        /** @return Node consistent id. */
+        public String consistentId() {
+            return consistentId;
+        }
+
+        /** @return Node host. */
+        public String host() {
+            return host;
+        }
+
+        /** {@inheritDoc} */
+        @Override public String toString() {
+            return S.toString(NodeInfo.class, this);
+        }
     }
 }

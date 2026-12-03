@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compute.ComputeJobResult;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
@@ -80,8 +81,8 @@ public class SafeToStopSetsTask
      * @param node Server node.
      * @return Node identity to transfer to the client.
      */
-    private static SafeToStopSetsNodeInfo nodeInfo(ClusterNode node) {
-        return new SafeToStopSetsNodeInfo(
+    private static NodeInfo nodeInfo(ClusterNode node) {
+        return new NodeInfo(
             node.id(),
             String.valueOf(node.consistentId()),
             nodeHost(node)
@@ -126,7 +127,7 @@ public class SafeToStopSetsTask
             // reported before the cluster is read, whatever the state of the cluster is.
             Map<String, String> opts = SafeToStopSetsSupport.parseStrategyOptions(arg.strategyOptions());
 
-            SafeToStopSetsStrategy strategy = SafeToStopSetsStrategies.resolve(arg.strategy());
+            SafeToStopSetsStrategy strategy = StrategyLoader.resolve(arg.strategy());
 
             SafeToStopSetsSupport.checkOptions(strategy, opts);
 
@@ -168,7 +169,7 @@ public class SafeToStopSetsTask
             if (grps.stream().noneMatch(grp -> grp.size() > 1))
                 throw noSafeGroup(ctx);
 
-            List<SafeToStopSetsNodeInfo> nodes = ctx.nodes().stream()
+            List<NodeInfo> nodes = ctx.nodes().stream()
                 .map(SafeToStopSetsTask::nodeInfo)
                 .collect(Collectors.toList());
 

@@ -39,9 +39,9 @@ import org.jetbrains.annotations.Nullable;
  * {@link IgniteException} carrying the provider's fully qualified class name and the cause.
  */
 @GridInternal
-public final class SafeToStopSetsStrategies {
+public final class StrategyLoader {
     /** */
-    private SafeToStopSetsStrategies() {
+    private StrategyLoader() {
         // No instances.
     }
 
@@ -59,7 +59,7 @@ public final class SafeToStopSetsStrategies {
      */
     public static SafeToStopSetsStrategy resolve(@Nullable String name) {
         if (name == null || name.isEmpty())
-            return new BackupsCountSafeToStopSetsStrategy();
+            return new BackupsCountStrategy();
 
         SafeToStopSetsStrategy found = null;
         Map<String, String> byName = new LinkedHashMap<>();

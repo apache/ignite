@@ -31,7 +31,7 @@ import org.apache.ignite.cluster.ClusterNode;
  * answer, and no OSS strategy can rely on its output. It exists so the verification's
  * {@code UNPROVABLE} branch is covered by a test without a live cluster.
  */
-public class TestOwnersSafeToStopSetsStrategy implements SafeToStopSetsStrategy {
+public class TestOwnersStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, test-only. */
     public static final String NAME = "test-owners";
 

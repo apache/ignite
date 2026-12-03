@@ -30,10 +30,10 @@ import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.management.safestopsets.BackupsCountSafeToStopSetsStrategy;
+import org.apache.ignite.internal.management.safestopsets.BackupsCountStrategy;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsContextImpl;
-import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsNodeInfo;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.junit.Test;
 
@@ -110,7 +110,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
         GridTestUtils.assertContains(log, out, "Topology version: ");
-        GridTestUtils.assertContains(log, out, "Strategy: " + BackupsCountSafeToStopSetsStrategy.NAME);
+        GridTestUtils.assertContains(log, out, "Strategy: " + BackupsCountStrategy.NAME);
         GridTestUtils.assertContains(log, out,
             "Groups (stop the nodes of one group at a time, then re-run this command):");
 
@@ -180,7 +180,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         GridTestUtils.assertContains(log, out, "Check arguments.");
         GridTestUtils.assertContains(log, out, "Unknown safe-to-stop-sets strategy [name=bogus]");
-        GridTestUtils.assertContains(log, out, BackupsCountSafeToStopSetsStrategy.NAME);
+        GridTestUtils.assertContains(log, out, BackupsCountStrategy.NAME);
     }
 
     /**
@@ -281,7 +281,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         UUID clientId = grid(CLIENT_NODE_NAME_PREFIX).localNode().id();
 
-        for (SafeToStopSetsNodeInfo node : res.nodes())
+        for (NodeInfo node : res.nodes())
             assertFalse("The client node must not be part of the snapshot", clientId.equals(node.id()));
 
         for (List<UUID> grp : res.groups())
