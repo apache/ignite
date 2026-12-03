@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import javax.cache.configuration.Factory;
 import javax.cache.event.CacheEntryEvent;
 import javax.cache.event.CacheEntryEventFilter;
@@ -65,6 +64,7 @@ import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
 import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeploymentManager;
+import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtLocalPartition;
 import org.apache.ignite.internal.processors.cache.query.CacheQueryType;
@@ -252,8 +252,11 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
     /** */
     private CacheContinuousQueryAcknowledgeBuffer ackBuf;
 
-    /** Events of a local-only query that wait in the async callback pool, counted by partition. */
-    private final ConcurrentMap<Integer, AtomicInteger> locOnlyQueued = new ConcurrentHashMap<>();
+    /** Keys of a local-only query with events that wait in the async callback pool, and the number of these events. */
+    private final ConcurrentMap<KeyCacheObject, Integer> locOnlyQueued = new ConcurrentHashMap<>();
+
+    /** Locks that serialize the local listener calls of a normal query, by partition. */
+    private final ConcurrentMap<Integer, Object> locDeliveryLocks = new ConcurrentHashMap<>();
 
     /** */
     private int cacheId;
@@ -1295,8 +1298,10 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
     }
 
     /**
-     * Converts a local event the same way as an event from another node and passes it through the same ordering and
-     * delivery, so that a retried event is not overtaken by the next events of its partition.
+     * Converts a local event the same way as an event from another node and passes it through the same ordering step.
+     * If the class of the transformer result is not registered yet, the event is retried in the async callback pool.
+     * The later events of the partition do not wait for the retry: the ordering step holds them back until the retried
+     * event arrives, as it does on the node of a remote listener.
      *
      * @param evt Event.
      * @param transVal Transformer result.
@@ -1319,7 +1324,12 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                 }
             }
 
-            notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
+            // A retried event is delivered by a pool thread and the others by the update threads. One delivery at a
+            // time per partition keeps the order of the ordering step, as the one receiving thread of a remote
+            // listener does. The lock is taken after the conversion, so no thread waits for a registration under it.
+            synchronized (locDeliveryLocks.computeIfAbsent(entry.partition(), p -> new Object())) {
+                notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
+            }
         }
         catch (Exception ex) {
             U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
@@ -1327,18 +1337,18 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
     }
 
     /**
-     * Delivers an event of a local-only query. Such a query has no ordering step, so while earlier events of the
-     * partition wait in the async callback pool for their class registration, the event is queued behind them.
+     * Delivers an event of a local-only query. Such a query has no ordering step: the events of a key keep their order
+     * because the listener is called under the entry lock. While earlier events of the key wait in the async callback
+     * pool for their class registration, the event is queued behind them. Events of other keys are delivered at once.
      *
      * @param evt Event.
      * @param transVal Transformer result.
      */
     private void notifyLocalOnlyTransformedListener(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
-        int part = evt.partitionId();
+        KeyCacheObject key = evt.entry().key();
 
-        AtomicInteger queued = locOnlyQueued.computeIfAbsent(part, p -> new AtomicInteger());
-
-        if (queued.get() == 0) {
+        // Counted in one step, so that the pool thread cannot remove the key between the check and the count.
+        if (locOnlyQueued.computeIfPresent(key, (k, cnt) -> cnt + 1) == null) {
             try {
                 notifyLocalListener(F.asList(transformedEvent(evt, transVal)), returnValTrans);
 
@@ -1352,21 +1362,37 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
 
                 return;
             }
+
+            locOnlyQueued.merge(key, 1, Integer::sum);
         }
 
-        queued.incrementAndGet();
+        try {
+            ctx.pools().asyncCallbackPool().execute(() -> {
+                try {
+                    notifyLocalListener(F.asList(transformedEvent(evt, transVal)), returnValTrans);
+                }
+                catch (Exception ex) {
+                    U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
+                }
+                finally {
+                    onLocalOnlyEventDone(key);
+                }
+            }, evt.partitionId());
+        }
+        catch (Exception ex) {
+            onLocalOnlyEventDone(key);
 
-        ctx.pools().asyncCallbackPool().execute(() -> {
-            try {
-                notifyLocalListener(F.asList(transformedEvent(evt, transVal)), returnValTrans);
-            }
-            catch (Exception ex) {
-                U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
-            }
-            finally {
-                queued.decrementAndGet();
-            }
-        }, part);
+            U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
+        }
+    }
+
+    /**
+     * Uncounts a queued event of a local-only query and forgets the key after its last one.
+     *
+     * @param key Key.
+     */
+    private void onLocalOnlyEventDone(KeyCacheObject key) {
+        locOnlyQueued.computeIfPresent(key, (k, cnt) -> cnt == 1 ? null : cnt - 1);
     }
 
     /**

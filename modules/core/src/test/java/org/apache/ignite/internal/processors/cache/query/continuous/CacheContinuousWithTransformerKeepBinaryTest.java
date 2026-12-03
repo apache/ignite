@@ -64,20 +64,24 @@ public class CacheContinuousWithTransformerKeepBinaryTest extends GridCommonAbst
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
         grid(0).cache(DEFAULT_CACHE_NAME).removeAll();
+
+        super.afterTest();
     }
 
     /** {@inheritDoc} */
     @Override protected void beforeTestsStarted() throws Exception {
+        super.beforeTestsStarted();
+
         startGrids(DFLT_SERVER_NODE_CNT);
 
         awaitPartitionMapExchange();
-
-        super.beforeTestsStarted();
     }
 
     /** {@inheritDoc} */
     @Override protected void afterTestsStopped() throws Exception {
         stopAllGrids(true);
+
+        super.afterTestsStopped();
     }
 
     /** */

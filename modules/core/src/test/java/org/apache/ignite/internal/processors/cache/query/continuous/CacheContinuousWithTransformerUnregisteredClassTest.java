@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.cache.configuration.FactoryBuilder;
 import javax.cache.event.CacheEntryEvent;
 import org.apache.ignite.IgniteCache;
@@ -35,6 +37,7 @@ import org.apache.ignite.internal.managers.discovery.DiscoveryCustomMessage;
 import org.apache.ignite.internal.processors.cache.binary.MetadataUpdateProposedMessage;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteClosure;
+import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.spi.discovery.tcp.TestTcpDiscoverySpi;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
@@ -187,8 +190,72 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
     }
 
     /**
+     * Checks that while an event of a local-only query waits for the registration of its result class, an event of
+     * another key of the same partition is not held back behind it.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLocalOnlyQueryDoesNotHoldBackOtherKeys() throws Exception {
+        List<Object> received = Collections.synchronizedList(new ArrayList<>());
+
+        ContinuousQueryWithTransformer<Integer, Object, Object> qry = new ContinuousQueryWithTransformer<>();
+
+        qry.setRemoteTransformerFactory(FactoryBuilder.factoryOf(new ToLocalOnlyKeyPersonOrValue()));
+
+        qry.setLocal(true);
+
+        qry.setLocalListener(evts -> {
+            for (Object e : evts)
+                received.add(e);
+        });
+
+        IgniteCache<Integer, Object> cache = grid(0).cache(DEFAULT_CACHE_NAME);
+
+        // Two keys of one partition, primary on node 0, where the query runs.
+        int key = primaryKey(cache);
+
+        int part = grid(0).affinity(DEFAULT_CACHE_NAME).partition(key);
+
+        int otherKey = key + 1;
+
+        while (grid(0).affinity(DEFAULT_CACHE_NAME).partition(otherKey) != part)
+            otherKey++;
+
+        try (QueryCursor<?> ignored = cache.withKeepBinary().query(qry)) {
+            regLatch = new CountDownLatch(1);
+
+            try {
+                // The result has an unregistered class: its retry waits for the held back registration.
+                cache.put(key, 1);
+
+                // The result is an Integer that needs no registration, and its key has nothing waiting.
+                cache.put(otherKey, 2);
+
+                boolean otherKeyReceived = GridTestUtils.waitForCondition(() -> received.contains(2), 5_000);
+
+                assertTrue("Received: " + received, otherKeyReceived);
+
+                regLatch.countDown();
+
+                boolean allReceived = GridTestUtils.waitForCondition(() -> received.size() == 2, 5_000);
+
+                assertTrue("Received: " + received, allReceived);
+
+                assertTrue("Unexpected events: " + received, received.get(1) instanceof BinaryObject);
+            }
+            finally {
+                // Released before the cursor closes: closing it needs discovery, which a held back registration blocks.
+                regLatch.countDown();
+
+                regLatch = null;
+            }
+        }
+    }
+
+    /**
      * Checks that a local event, whose result class is registered in the async callback pool, is not overtaken by the
-     * next event of its key.
+     * next events of its key: neither while it waits for the registration nor while the listener gets it.
      *
      * @param trans Transformer that returns an unregistered class for the value 1 and the value itself otherwise.
      * @param locOnly Whether the query is local-only.
@@ -198,6 +265,12 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
         boolean locOnly) throws Exception {
         List<Object> received = Collections.synchronizedList(new ArrayList<>());
 
+        AtomicBoolean firstCall = new AtomicBoolean(true);
+
+        CountDownLatch inFirstCall = new CountDownLatch(1);
+
+        CountDownLatch lsnrLatch = new CountDownLatch(1);
+
         ContinuousQueryWithTransformer<Integer, Object, Object> qry = new ContinuousQueryWithTransformer<>();
 
         qry.setRemoteTransformerFactory(FactoryBuilder.factoryOf(trans));
@@ -205,6 +278,18 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
         qry.setLocal(locOnly);
 
         qry.setLocalListener(evts -> {
+            // The first call waits before it records its events, so that a later event could overtake them.
+            if (firstCall.compareAndSet(true, false)) {
+                inFirstCall.countDown();
+
+                try {
+                    lsnrLatch.await(10, TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
             for (Object e : evts)
                 received.add(e);
         });
@@ -217,31 +302,46 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
         try (QueryCursor<?> ignored = cache.withKeepBinary().query(qry)) {
             regLatch = new CountDownLatch(1);
 
-            // The first result has an unregistered class: its retry waits for the held back registration.
-            cache.put(locKey, 1);
+            try {
+                // The first result has an unregistered class: its retry waits for the held back registration.
+                cache.put(locKey, 1);
 
-            // The second result is an Integer that needs no registration.
-            cache.put(locKey, 2);
+                // The second result is an Integer that needs no registration.
+                cache.put(locKey, 2);
 
-            // Give the second event time to arrive before the first one, then let the registration go.
-            GridTestUtils.waitForCondition(() -> !received.isEmpty(), 1_000);
+                // Give the second event time to arrive before the first one, then let the registration go.
+                inFirstCall.await(1, TimeUnit.SECONDS);
 
-            regLatch.countDown();
+                regLatch.countDown();
 
-            boolean allReceived = GridTestUtils.waitForCondition(() -> received.size() == 2, 5_000);
+                // The retried event is in the listener now: the third event must wait behind it.
+                assertTrue("The listener was not called", inFirstCall.await(5, TimeUnit.SECONDS));
 
-            assertTrue("Received: " + received, allReceived);
+                IgniteFuture<Void> fut = cache.putAsync(locKey, 3);
 
-            assertTrue("Unexpected events: " + received, received.get(0) instanceof BinaryObject);
-            assertEquals(2, received.get(1));
-        }
-        finally {
-            CountDownLatch latch = regLatch;
+                // Give the third event time to reach the listener; the put may wait until the listener returns.
+                GridTestUtils.waitForCondition(fut::isDone, 1_000);
 
-            if (latch != null)
-                latch.countDown();
+                lsnrLatch.countDown();
 
-            regLatch = null;
+                fut.get(5, TimeUnit.SECONDS);
+
+                boolean allReceived = GridTestUtils.waitForCondition(() -> received.size() == 3, 5_000);
+
+                assertTrue("Received: " + received, allReceived);
+
+                assertTrue("Unexpected events: " + received, received.get(0) instanceof BinaryObject);
+                assertEquals(2, received.get(1));
+                assertEquals(3, received.get(2));
+            }
+            finally {
+                // Released before the cursor closes: closing it needs discovery, which a held back registration blocks.
+                regLatch.countDown();
+
+                regLatch = null;
+
+                lsnrLatch.countDown();
+            }
         }
     }
 
@@ -323,6 +423,28 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
             int val = (Integer)evt.getValue();
 
             return val == 1 ? new LocalOnlyOrderPerson(val) : val;
+        }
+    }
+
+    /** Result class only for the local-only other key test, so that it is not registered by the other tests. */
+    private static class LocalOnlyKeyPerson {
+        /** */
+        final int id;
+
+        /** */
+        LocalOnlyKeyPerson(int id) {
+            this.id = id;
+        }
+    }
+
+    /** Returns a {@link LocalOnlyKeyPerson} for the value 1 and the value itself otherwise. */
+    private static class ToLocalOnlyKeyPersonOrValue
+        implements IgniteClosure<CacheEntryEvent<? extends Integer, ?>, Object> {
+        /** {@inheritDoc} */
+        @Override public Object apply(CacheEntryEvent<? extends Integer, ?> evt) {
+            int val = (Integer)evt.getValue();
+
+            return val == 1 ? new LocalOnlyKeyPerson(val) : val;
         }
     }
 }
