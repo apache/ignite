@@ -155,15 +155,18 @@ public class SafeToStopSetsTask
 
             SafeToStopSetsVerification verification = SafeToStopSetsSupport.verify(grps, ctx);
 
+            // A failed verification is a fault of the strategy, not a usage error of the operator: the
+            // command must not claim the arguments are wrong and must report an unexpected error instead.
             if (verification.failed())
-                throw new IllegalArgumentException("verification failed [" + verification.mode() + "]: "
+                throw new IgniteException("verification failed [" + verification.mode() + "]: "
                     + String.join("; ", verification.violations()));
 
             String start = ctx.topologyVersion();
             String cur = ctx.currentTopologyVersion();
 
+            // A topology that changed during the computation is the state of the cluster, not a usage error.
             if (!start.equals(cur))
-                throw new IllegalArgumentException("unstable: topology changed during computation: "
+                throw new IgniteException("unstable: topology changed during computation: "
                     + start + " -> " + cur + ", retry");
 
             if (grps.stream().noneMatch(grp -> grp.size() > 1))
@@ -206,14 +209,16 @@ public class SafeToStopSetsTask
         }
 
         /**
-         * Operator rejection for a snapshot that cannot be used: the message carries the snapshot's reasons,
-         * with the coordinates of the affected groups and the lost partitions.
+         * Internal error for a snapshot that cannot be used: the message carries the snapshot's reasons, with
+         * the coordinates of the affected groups and the lost partitions. The cluster state is what makes the
+         * answer impossible, the command line is not at fault, so the command handler must not blame the
+         * arguments and reports an unexpected error instead.
          *
          * @param ctx Not-ready snapshot.
-         * @return The operator rejection, exit code 1.
+         * @return The internal error, exit code 4.
          */
-        private static IllegalArgumentException notReady(SafeToStopSetsContextImpl ctx) {
-            return new IllegalArgumentException("not-ready: " + String.join("; ", ctx.notReadyReasons()));
+        private static IgniteException notReady(SafeToStopSetsContextImpl ctx) {
+            return new IgniteException("not-ready: " + String.join("; ", ctx.notReadyReasons()));
         }
 
         /**
