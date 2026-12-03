@@ -447,7 +447,11 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
         this.hnd = hnd;
         this.pauseDetector = pauseDetector;
 
-        marshCtx = new MarshallerContextImpl(plugins);
+        marshCtx = new MarshallerContextImpl(plugins) {
+            @Override public boolean isNodeContext() {
+                return true;
+            }
+        };
 
         defragMgr = new IgniteDefragmentationImpl(this);
 
