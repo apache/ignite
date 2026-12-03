@@ -1744,10 +1744,10 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                 for (Map.Entry<Integer, GridDhtPartitionFullMap> entry : msg.partitions().entrySet()) {
                     Integer grpId = entry.getKey();
 
+                    CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
+
                     if (beforeGroupStart(grpId, msg.topologyVersion()))
                         continue;
-
-                    CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 
                     GridDhtPartitionTopology top = grp == null ? clientTops.get(grpId) : grp.topology();
 
@@ -1800,7 +1800,11 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
     private boolean beforeGroupStart(int grpId, AffinityTopologyVersion topVer) {
         CacheGroupDescriptor desc = cctx.cache().cacheGroupDescriptor(grpId);
 
-        AffinityTopologyVersion startVer = desc == null ? null : desc.startTopologyVersion();
+        if (desc == null)
+            return false;
+
+        AffinityTopologyVersion startVer = desc.startTopologyVersion() != null ? desc.startTopologyVersion() :
+            desc.receivedFromStartVersion();
 
         return startVer != null && topVer.before(startVer);
     }
@@ -1867,10 +1871,10 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                 for (Map.Entry<Integer, GridDhtPartitionMap> entry : msg.partitions().entrySet()) {
                     Integer grpId = entry.getKey();
 
+                    CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
+
                     if (beforeGroupStart(grpId, entry.getValue().topologyVersion()))
                         continue;
-
-                    CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 
                     if (grp != null && !grp.topology().initialized()) {
                         changing = true;

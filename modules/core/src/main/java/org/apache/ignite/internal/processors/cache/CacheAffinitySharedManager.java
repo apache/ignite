@@ -627,8 +627,7 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
     }
 
     /**
-     * Puts into the fetched map the rows of the node's own map that are newer or missing there: the server may answer
-     * before it applies the maps this node already has.
+     * Puts into the fetched map the rows of the node's own map that are newer or missing there.
      *
      * @param fetched Map fetched from a server.
      * @param kept Map the node kept without the cache, {@code null} if its topology is stopping.
