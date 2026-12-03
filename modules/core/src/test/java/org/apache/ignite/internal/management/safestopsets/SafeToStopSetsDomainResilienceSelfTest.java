@@ -31,6 +31,7 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.management.api.CommandUtils;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
@@ -44,7 +45,7 @@ import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
  * answer verified as {@link SafeToStopSetsVerification.Mode#EXACT}.
  * <p>
  * The test cluster has four server nodes, that is two domains of two nodes (see
- * {@link TestDomainResilienceSafeToStopSetsStrategy}), and every partition of the test cache is replicated to
+ * {@link TestDomainResilienceStrategy}), and every partition of the test cache is replicated to
  * every server node: any group takes one node of every domain and keeps at least one copy of every partition in
  * both domains. The core verifies only the default invariant "no group holds a whole owner set", so the domain
  * property itself is checked by the test.
@@ -91,16 +92,16 @@ public class SafeToStopSetsDomainResilienceSelfTest extends GridCommonAbstractTe
 
         List<PartitionOwners> owners = snapshot.partitionOwners();
 
-        SafeToStopSetsTaskResult res = executeTask(TestDomainResilienceSafeToStopSetsStrategy.NAME);
+        SafeToStopSetsTaskResult res = executeTask(TestDomainResilienceStrategy.NAME);
 
         assertEquals("The answer of a strategy with a domain constraint must be verified exactly",
             SafeToStopSetsVerification.Mode.EXACT.name(), res.mode());
-        assertEquals(TestDomainResilienceSafeToStopSetsStrategy.NAME, res.strategyName());
-        assertEquals(TestDomainResilienceSafeToStopSetsStrategy.class.getName(), res.strategyClass());
+        assertEquals(TestDomainResilienceStrategy.NAME, res.strategyName());
+        assertEquals(TestDomainResilienceStrategy.class.getName(), res.strategyClass());
         assertTrue("An exact answer must carry no reasons: " + res.notVerified(), res.notVerified().isEmpty());
         assertEquals(NODES, res.nodes().size());
 
-        Map<UUID, Integer> domains = TestDomainResilienceSafeToStopSetsStrategy.domains(snapshot.nodes());
+        Map<UUID, Integer> domains = TestDomainResilienceStrategy.domains(snapshot.nodes());
 
         assertGroupsTakeOneNodeOfEveryDomain(res, domains);
 
@@ -155,7 +156,7 @@ public class SafeToStopSetsDomainResilienceSelfTest extends GridCommonAbstractTe
 
         Set<UUID> snapshot = new HashSet<>();
 
-        for (SafeToStopSetsNodeInfo node : res.nodes())
+        for (NodeInfo node : res.nodes())
             snapshot.add(node.id());
 
         Set<UUID> seen = new HashSet<>();

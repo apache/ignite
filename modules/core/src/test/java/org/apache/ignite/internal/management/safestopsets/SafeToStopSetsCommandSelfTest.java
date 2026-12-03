@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.testframework.GridTestNode;
 import org.junit.Test;
 
@@ -61,7 +62,7 @@ public class SafeToStopSetsCommandSelfTest {
 
         assertTrue(out.toString(), out.contains("Topology version: 7"));
         assertTrue(out.toString(), out.contains(
-            "Strategy: backups-count [class=" + BackupsCountSafeToStopSetsStrategy.class.getName() + "]"));
+            "Strategy: backups-count [class=" + BackupsCountStrategy.class.getName() + "]"));
         assertTrue(out.toString(), out.contains("Verified: exact"));
         assertTrue(out.toString(), out.contains("Groups (stop the nodes of one group at a time, then re-run this command):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
@@ -378,7 +379,7 @@ public class SafeToStopSetsCommandSelfTest {
         Map<String, String> excludedGroups,
         Map<String, String> caveats
     ) {
-        List<SafeToStopSetsNodeInfo> nodes = new ArrayList<>();
+        List<NodeInfo> nodes = new ArrayList<>();
         List<List<UUID>> nodeGrps = new ArrayList<>();
 
         for (List<String> grp : groups) {
@@ -388,7 +389,7 @@ public class SafeToStopSetsCommandSelfTest {
                 UUID nodeId = UUID.randomUUID();
 
                 ids.add(nodeId);
-                nodes.add(new SafeToStopSetsNodeInfo(nodeId, id, "127.0.0.1"));
+                nodes.add(new NodeInfo(nodeId, id, "127.0.0.1"));
             }
 
             nodeGrps.add(ids);
@@ -400,8 +401,8 @@ public class SafeToStopSetsCommandSelfTest {
             nodeGrps,
             mode,
             notVerified,
-            BackupsCountSafeToStopSetsStrategy.NAME,
-            BackupsCountSafeToStopSetsStrategy.class.getName(),
+            BackupsCountStrategy.NAME,
+            BackupsCountStrategy.class.getName(),
             gracefulShutdownNodes,
             excludedGroups,
             caveats

@@ -18,7 +18,6 @@
 package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,7 +35,7 @@ import org.apache.ignite.cluster.ClusterNode;
  * configuration only; the verification marks it {@code configuration-only} instead of claiming a proof against
  * the actual layout.
  */
-public class BackupsCountSafeToStopSetsStrategy implements SafeToStopSetsStrategy {
+public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, the value of the {@code --strategy} command line option. */
     public static final String NAME = "backups-count";
 
@@ -68,7 +67,7 @@ public class BackupsCountSafeToStopSetsStrategy implements SafeToStopSetsStrateg
             return splitByOwners(ctx);
 
         if (maxGrpSize <= 1)
-            return singletons(ctx.nodes());
+            return SafeToStopSetsSupport.singletons(ctx.nodes());
 
         return roundRobin(ctx.nodes(), maxGrpSize);
     }
@@ -100,19 +99,6 @@ public class BackupsCountSafeToStopSetsStrategy implements SafeToStopSetsStrateg
 
         for (int i = 0; i < nodes.size(); i++)
             res.get(i % grps).add(nodes.get(i).id());
-
-        return res;
-    }
-
-    /**
-     * @param nodes Snapshot nodes, ordered by consistent ID.
-     * @return A group of one node per snapshot node: no two nodes may be stopped together.
-     */
-    private static List<List<UUID>> singletons(List<ClusterNode> nodes) {
-        List<List<UUID>> res = new ArrayList<>(nodes.size());
-
-        for (ClusterNode node : nodes)
-            res.add(Collections.singletonList(node.id()));
 
         return res;
     }

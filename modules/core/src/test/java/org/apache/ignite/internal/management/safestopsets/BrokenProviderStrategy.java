@@ -23,12 +23,12 @@ import java.util.UUID;
 /**
  * Test-only strategy whose constructor always fails, simulating a broken {@code ServiceLoader} provider
  * (a linkage error or an SPI version mismatch). It is deliberately not registered in the shared test
- * service file: {@link SafeToStopSetsStrategiesSelfTest} writes isolated service files that include it,
+ * service file: {@link SafeToStopSetsStrategyLoaderSelfTest} writes isolated service files that include it,
  * so the broken provider does not break the other resolver scenarios.
  */
-public class BrokenSafeToStopSetsStrategy implements SafeToStopSetsStrategy {
+public class BrokenProviderStrategy implements SafeToStopSetsStrategy {
     /** Fails on purpose, as a broken provider must. */
-    public BrokenSafeToStopSetsStrategy() {
+    public BrokenProviderStrategy() {
         throw new IllegalStateException("Simulated provider failure");
     }
 
