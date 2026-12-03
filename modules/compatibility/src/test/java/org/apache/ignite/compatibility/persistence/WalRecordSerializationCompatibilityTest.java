@@ -417,7 +417,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         LoggedRecord[] res = {
             logRecord(ignite, new PartitionMetaStateRecord(CU.cacheId(CACHE_NAME), ignite.affinity(CACHE_NAME).partition(KEY),
                 GridDhtPartitionState.OWNING, 0)),
-            logRecord(ignite, new DataRecord(List.of(dataEntry(ignite)), 1_000L))
+            logRecord(ignite, new DataRecord(dataEntry(ignite), 1_000L))
         };
 
         // The node gets killed: after a checkpoint the current version starts with no need to apply the WAL.

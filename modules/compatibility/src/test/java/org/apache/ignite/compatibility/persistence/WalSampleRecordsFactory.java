@@ -318,8 +318,12 @@ public class WalSampleRecordsFactory {
             if (!obj.getClass().getName().startsWith(IGNITE_PKG))
                 throw new IgniteException("No rule to tell the value of a field [field=" + path + ", type=" + obj.getClass() + ']');
 
-            for (Field fld : fields(obj))
-                values(fld.get(obj), path.isEmpty() ? fld.getName() : path + '.' + fld.getName(), res);
+            for (Field fld : fields(obj)) {
+                // A data record keeps a single entry as it is, or a list of entries: the same record on the disk.
+                Object val = obj instanceof DataRecord rec && fld.getType() == Object.class ? rec.writeEntries() : fld.get(obj);
+
+                values(val, path.isEmpty() ? fld.getName() : path + '.' + fld.getName(), res);
+            }
         }
     }
 
