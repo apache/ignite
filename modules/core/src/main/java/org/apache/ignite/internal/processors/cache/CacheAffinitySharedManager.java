@@ -589,17 +589,8 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
                 Set<Integer> lostParts = clientTop == null ? null : clientTop.lostPartitions();
 
-                GridDhtPartitionFullMap clientMap = clientTop == null ? null : clientTop.partitionMap(true);
-
-                // The server may answer before it applies the maps this node already has.
-                if (clientMap != null) {
-                    for (GridDhtPartitionMap row : clientMap.values()) {
-                        GridDhtPartitionMap fetched = partMap.get(row.nodeId());
-
-                        if (fetched == null || row.compareTo(fetched) > 0)
-                            partMap.put(row.nodeId(), row);
-                    }
-                }
+                if (clientTop != null)
+                    keepNewerRows(partMap, clientTop.partitionMap(true));
 
                 grp.topology().update(topVer, partMap, null, Collections.emptySet(), null, null, null, lostParts);
 
@@ -632,6 +623,25 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
         cctx.cache().completeClientCacheChangeFuture(msg.requestId(), null);
 
         return startedInfos;
+    }
+
+    /**
+     * Puts into the fetched map the rows of the node's own map that are newer or missing there: the server may answer
+     * before it applies the maps this node already has.
+     *
+     * @param fetched Map fetched from a server.
+     * @param own Map the node kept without the cache, {@code null} if its topology is stopping.
+     */
+    private static void keepNewerRows(GridDhtPartitionFullMap fetched, @Nullable GridDhtPartitionFullMap own) {
+        if (own == null)
+            return;
+
+        for (GridDhtPartitionMap row : own.values()) {
+            GridDhtPartitionMap cur = fetched.get(row.nodeId());
+
+            if (cur == null || row.compareTo(cur) > 0)
+                fetched.put(row.nodeId(), row);
+        }
     }
 
     /**
