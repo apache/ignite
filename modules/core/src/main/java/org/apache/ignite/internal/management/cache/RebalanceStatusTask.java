@@ -31,6 +31,7 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.internal.processors.cache.CacheGroupContext;
 import org.apache.ignite.internal.processors.cache.GridCachePreloader;
+import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionDemander;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.visor.VisorJob;
@@ -113,7 +114,12 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
                 if (!(preldr instanceof GridDhtPreloader))
                     continue;
 
-                Map<UUID, Set<Integer>> remaining = ((GridDhtPreloader)preldr).demander().remainingPartitions();
+                GridDhtPartitionDemander demander = ((GridDhtPreloader)preldr).demander();
+
+                if (demander == null)
+                    continue;
+
+                Map<UUID, Set<Integer>> remaining = demander.remainingPartitions();
 
                 for (Map.Entry<UUID, Set<Integer>> e : remaining.entrySet()) {
                     UUID supplierId = e.getKey();
