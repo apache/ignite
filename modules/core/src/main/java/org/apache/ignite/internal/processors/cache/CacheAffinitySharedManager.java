@@ -523,6 +523,9 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                             clientTop.lostPartitions());
 
                         excFut.validate(grp);
+
+                        // A resend built before the copy lacked the client topology's rows.
+                        cctx.exchange().scheduleResendPartitions();
                     }
 
                     assert grpHolder.affinity().lastVersion().equals(grp.affinity().lastVersion());
