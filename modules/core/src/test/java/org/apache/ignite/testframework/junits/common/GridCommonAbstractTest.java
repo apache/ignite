@@ -900,6 +900,8 @@ public abstract class GridCommonAbstractTest extends GridAbstractTest {
 
         assertNotNull(viewer.name(), viewerTop);
 
+        GridDhtPartitionFullMap viewerMap = viewerTop.partitionMap(false);
+
         List<String> res = new ArrayList<>();
 
         for (Ignite g : G.allGrids()) {
@@ -909,7 +911,7 @@ public abstract class GridCommonAbstractTest extends GridAbstractTest {
             if (g.cluster().localNode().isClient() || holder == null)
                 continue;
 
-            GridDhtPartitionMap view = viewerTop.partitionMap(false).get(g.cluster().localNode().id());
+            GridDhtPartitionMap view = viewerMap.get(g.cluster().localNode().id());
 
             GridDhtPartitionTopology top = holder.context().topology();
 
