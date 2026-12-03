@@ -33,6 +33,7 @@ import org.apache.ignite.compatibility.persistence.MoveBinaryMetadataCompatibili
 import org.apache.ignite.compatibility.persistence.PersistenceBasicCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.SnapshotCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest;
+import org.apache.ignite.compatibility.persistence.WalRecordTypesCoverageTest;
 import org.apache.ignite.compatibility.spi.discovery.TcpDiscoveryDifferentClusterVersionsTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtilsTest;
 import org.junit.runner.RunWith;
@@ -59,6 +60,7 @@ import org.junit.runners.Suite;
     SnapshotCompatibilityTest.class,
     CheckpointMapSnapshotCompatibilityTest.class,
     WalRecordSerializationCompatibilityTest.class,
+    WalRecordTypesCoverageTest.class,
     CdcEventSerializationCompatibilityTest.class,
     TcpDiscoveryDifferentClusterVersionsTest.class
 })

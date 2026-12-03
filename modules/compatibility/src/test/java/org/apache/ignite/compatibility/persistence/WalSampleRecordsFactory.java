@@ -49,6 +49,7 @@ import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.processors.cache.CacheObject;
+import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.BPlusIO;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.processors.cache.tree.DataInnerIO;
@@ -312,8 +313,8 @@ public class WalSampleRecordsFactory {
             res.put(path, ((CacheObject)obj).cacheObjectType() + ":" + Arrays.toString(((CacheObject)obj).valueBytes(null)));
         else if (obj instanceof PageIO)
             res.put(path, ((PageIO)obj).getType() + ":" + ((PageIO)obj).getVersion());
-        // A logger is not data.
-        else if (!(obj instanceof IgniteLogger)) {
+        // A logger and a context of cache objects are not data.
+        else if (!(obj instanceof IgniteLogger) && !(obj instanceof CacheObjectValueContext)) {
             if (!obj.getClass().getName().startsWith(IGNITE_PKG))
                 throw new IgniteException("No rule to tell the value of a field [field=" + path + ", type=" + obj.getClass() + ']');
 
