@@ -448,12 +448,19 @@ This mechanism allows for more optimal use of server node resources – when a t
 
 Consider the following example of starting a transaction from a thin client:
 
-//TODO: Тут надо вставить сниппет
+[tabs]
+--
+tab:Java[]
+[source,java]
+----
+include::{javaFile}[tags=suspend,indent=0]
+----
+--
 
-1. When the transaction is started, the thin client sends a ClientTxStartRequest to the server. Immediately after creation, the transaction has the ACTIVE status, but is transitioned to the SUSPENDED status, after which the suspended transaction is stored in the client's transactional context on the server.
-2. The client performs cache.put(), and a ClientCachePutRequest is sent to the cluster. On the server, the method GridNearTxLocal#resume is called, and the transaction is transitioned back to the ACTIVE state. After cache.put() is executed, the transactional context is released, and the transaction is transitioned to SUSPENDED again.
-3. The client performs cache.get(), and the transaction is transitioned to ACTIVE again. The trigger is ClientCacheGetRequest. Similar to step 2, after cache.get() is executed, the transactional context is released, and the transaction is transitioned back to SUSPENDED.
-4. After calling tx.commit(), the transaction exits the SUSPENDED status and its commit is performed.
+. When the transaction is started, the thin client sends a ClientTxStartRequest to the server. Immediately after creation, the transaction has the ACTIVE status, but is transitioned to the SUSPENDED status, after which the suspended transaction is stored in the client's transactional context on the server.
+. The client performs cache.put(), and a ClientCachePutRequest is sent to the cluster. On the server, the method GridNearTxLocal#resume is called, and the transaction is transitioned back to the ACTIVE state. After cache.put() is executed, the transactional context is released, and the transaction is transitioned to SUSPENDED again.
+. The client performs cache.get(), and the transaction is transitioned to ACTIVE again. The trigger is ClientCacheGetRequest. Similar to step 2, after cache.get() is executed, the transactional context is released, and the transaction is transitioned back to SUSPENDED.
+. After calling tx.commit(), the transaction exits the SUSPENDED status and its commit is performed.
 
 Thus, during its lifecycle, a transaction may enter and exit the SUSPENDED status multiple times.
 
@@ -469,11 +476,25 @@ The following lines appear in the Apache Ignite logs:
 
 Solution: Explicitly specify a timeout when starting the transaction in the application code, for example:
 
-//TODO: Тут тоже надо вставить сниппет
+[tabs]
+--
+tab:Java[]
+[source,java]
+----
+include::{javaFile}[tags=timeout,indent=0]
+----
+--
 
 For recurring occurrences of LRT in SUSPENDED status, use labels for transactions. The label will be displayed in the logs when the long LRT list is printed. This will help determine exactly how the problematic transactions are started and what they are doing.
 
-//TODO: И тут
+[tabs]
+--
+tab:Java[]
+[source,java]
+----
+include::{javaFile}[tags=label,indent=0]
+----
+--
 
 == Monitoring Transactions
 
