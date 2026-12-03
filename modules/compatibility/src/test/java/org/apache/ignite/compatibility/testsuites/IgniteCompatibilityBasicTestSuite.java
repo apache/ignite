@@ -59,10 +59,10 @@ import org.junit.runners.Suite;
     CompoundIndexCompatibilityTest.class,
     SnapshotCompatibilityTest.class,
     CheckpointMapSnapshotCompatibilityTest.class,
-    WalRecordSerializationCompatibilityTest.class,
-    WalRecordTypesCoverageTest.class,
     CdcEventSerializationCompatibilityTest.class,
-    TcpDiscoveryDifferentClusterVersionsTest.class
+    TcpDiscoveryDifferentClusterVersionsTest.class,
+    WalRecordSerializationCompatibilityTest.class,
+    WalRecordTypesCoverageTest.class
 })
 public class IgniteCompatibilityBasicTestSuite {
 }
