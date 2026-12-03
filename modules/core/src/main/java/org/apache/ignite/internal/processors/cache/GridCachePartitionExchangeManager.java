@@ -1806,6 +1806,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
      * @param task Task.
      */
     private void processPartitionsMessage(PartitionsMessageTask task) {
+        // The update waits for the checkpoint read lock on a persistent node.
+        exchangerBlockingSectionBegin();
+
         try {
             if (task.msg() instanceof GridDhtPartitionsFullMessage fullMsg)
                 processFullPartitionUpdate(task.node(), fullMsg);
@@ -1816,6 +1819,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
             U.error(log, "Failed processing message [senderId=" + task.node().id() + ", msg=" + task.msg() + ']', e);
 
             cctx.kernalContext().failure().process(new FailureContext(CRITICAL_ERROR, e));
+        }
+        finally {
+            exchangerBlockingSectionEnd();
         }
     }
 
