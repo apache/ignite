@@ -1806,9 +1806,8 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
     }
 
     /**
-     * Hands a partition map sent outside an exchange to the exchange worker. The worker also runs exchanges, and starts
-     * and closes caches without an exchange, so the map is applied before or after such a change of the groups'
-     * topologies.
+     * Hands a partition map sent outside an exchange to the exchange worker, which applies it between exchanges and
+     * cache starts and closes.
      *
      * @param node Sender.
      * @param msg Full or single partition map without an exchange id.
