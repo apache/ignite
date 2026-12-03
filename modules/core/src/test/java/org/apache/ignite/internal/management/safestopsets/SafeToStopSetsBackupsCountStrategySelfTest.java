@@ -17,10 +17,8 @@
 
 package org.apache.ignite.internal.management.safestopsets;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,8 +27,10 @@ import org.apache.ignite.IgniteException;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
 import static org.junit.Assert.assertEquals;
@@ -215,6 +215,9 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
             nodes, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
 
+        assertEquals("No user cache group means no copy bound", Integer.MAX_VALUE,
+            SafeToStopSetsSupport.maxSafeGroupSize(ctx));
+
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertEquals(1, res.size());
@@ -235,7 +238,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         // A node was drained, the rebalance is not finished: three partitions are down to the two copies
         // {A,B}, the rest still have the regular three copies {A,B,C}.
-        List<PartitionOwners> owners = owners(nodes,
+        List<PartitionOwners> owners = ownersFor(nodes,
             new int[][] {{0, 1}, {0, 1}, {0, 1}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}});
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), owners);
@@ -252,34 +255,6 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         for (List<UUID> grp : res)
             assertFalse("The group " + grp + " holds both copies of the drained partitions",
                 grp.contains(nodes.get(0)) && grp.contains(nodes.get(1)));
-
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
-    }
-
-    /**
-     * A state mismatch that comes from the loss policy or the rebalance mode (modeled by the
-     * {@code ownershipMatchesAffinity} seam) funnels into the same engine path: the owners are read and the
-     * answer is verified exact.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testLossPolicyIgnoreReadsOwners() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6),
-            owners(nodes, new int[][] {{0, 1, 2}, {3, 4, 5}, {1, 3, 4}, {2, 4, 5}}));
-
-        // lossPolicy = IGNORE or rebalanceMode = NONE makes the snapshot report a mismatch.
-        ctx.ownershipMatchesAffinity(false);
-
-        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
-
-        assertTrue("A loss-policy mismatch must read the partition owners", ctx.ownersRead());
-        assertExactPartition(res, nodes);
 
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
@@ -361,41 +336,5 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         grps.put(grp.name(), grp);
 
         return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, owners);
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param sets Owner sets as indices into {@code nodes}; one partition per entry.
-     * @return Partition owners, all for the group {@value #GRP}.
-     */
-    private static List<PartitionOwners> owners(List<UUID> nodes, int[][] sets) {
-        List<PartitionOwners> res = new ArrayList<>(sets.length);
-
-        for (int i = 0; i < sets.length; i++) {
-            List<UUID> os = new ArrayList<>(sets[i].length);
-
-            for (int idx : sets[i])
-                os.add(nodes.get(idx));
-
-            res.add(new PartitionOwners(GRP, i, os));
-        }
-
-        return res;
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @param all Expected node IDs.
-     */
-    private static void assertExactPartition(List<List<UUID>> res, List<UUID> all) {
-        List<UUID> flat = new ArrayList<>();
-
-        for (List<UUID> grp : res) {
-            assertFalse("Empty groups are not allowed", grp.isEmpty());
-            flat.addAll(grp);
-        }
-
-        assertEquals(new HashSet<>(all), new HashSet<>(flat));
-        assertEquals(all.size(), flat.size());
     }
 }

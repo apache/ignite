@@ -25,11 +25,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.apache.ignite.cache.CacheMode;
-import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -85,9 +87,11 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
     }
 
     /**
-     * The public factory normalizes exactly as the snapshot factory: duplicates collapsed, dominated edges
-     * dropped, the rest sorted by size and then by bits; a node outside the node list and an empty edge are
-     * rejected fail-fast.
+     * The public factory normalizes the edge list: an edge that strictly contains another edge is dropped as
+     * dominated, the rest is sorted by size and then by bits, and an edge over a node outside the node list or an
+     * empty edge is rejected fail-fast. The deduplication and the order independence of the normalization are
+     * covered on the shared path by {@link SafeToStopSetsSupportSelfTest}, and the two factories are proven
+     * equivalent by {@link #testFactoriesAreEquivalent()}.
      *
      * @throws Exception If failed.
      */
@@ -100,15 +104,8 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         UUID b = nodes.get(1);
         UUID c = nodes.get(2);
 
-        SafeToStopSetsHypergraph hg = SafeToStopSetsHypergraph.of(clusterNodes, Arrays.asList(
-            singleton(a), Arrays.asList(a, b), Arrays.asList(a, b), Arrays.asList(a, b, c)));
-
-        assertEquals("The duplicate and the dominated edges must be removed", 1, hg.edgeCount());
-        assertEquals(1, hg.minEdgeSize());
-        assertEquals(1, hg.maxEdgeSize());
-
         // {A} dominates {A,B,C}; {B,C} is neither a duplicate nor dominated and stays.
-        hg = SafeToStopSetsHypergraph.of(clusterNodes, Arrays.asList(
+        SafeToStopSetsHypergraph hg = SafeToStopSetsHypergraph.of(clusterNodes, Arrays.asList(
             Arrays.asList(a, b, c), Arrays.asList(b, c), singleton(a)));
 
         assertEquals(2, hg.edgeCount());
@@ -169,37 +166,6 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         catch (IllegalStateException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("[" + GRP + "/11]"));
         }
-    }
-
-    /**
-     * The same edges in a different input order give the same hypergraph: the edge list is sorted, so the result
-     * does not depend on the iteration order of any hash structure the strategy used to build its edges.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testNewFactoryDeterminism() throws Exception {
-        List<UUID> nodes = ids(6);
-        int[][] sets = {{0, 1}, {2, 3}, {4, 5}, {0, 2, 4}, {1, 3, 5}, {0, 1, 2}, {2, 3}};
-
-        List<ClusterNode> clusterNodes = ctx(nodes, Collections.emptyList()).nodes();
-
-        List<List<UUID>> forward = edgesOf(nodes, sets);
-
-        SafeToStopSetsHypergraph h1 = SafeToStopSetsHypergraph.of(clusterNodes, forward);
-        SafeToStopSetsHypergraph h2 = SafeToStopSetsHypergraph.of(clusterNodes, reversed(forward));
-        SafeToStopSetsHypergraph h3 = SafeToStopSetsHypergraph.of(clusterNodes, reordered(forward));
-
-        assertEquals("The edge list must not depend on the input order", h1.edges(), h2.edges());
-        assertEquals(h1.edges(), h3.edges());
-        assertEquals(h1.edgeCount(), h3.edgeCount());
-        assertEquals(h1.minEdgeSize(), h3.minEdgeSize());
-        assertEquals(h1.maxEdgeSize(), h3.maxEdgeSize());
-
-        List<UUID> sample = nodes.subList(0, 3);
-
-        assertEquals(h1.violations(bits(h1, sample)), h2.violations(bits(h2, sample)));
-        assertEquals(h1.violations(bits(h1, sample)), h3.violations(bits(h3, sample)));
     }
 
     // ---------------------------------------------------------------------
@@ -472,19 +438,6 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * @param n Number of nodes.
-     * @return Node IDs, in snapshot order.
-     */
-    private static List<UUID> ids(int n) {
-        List<UUID> res = new ArrayList<>(n);
-
-        for (int i = 0; i < n; i++)
-            res.add(UUID.randomUUID());
-
-        return res;
-    }
-
-    /**
      * @param nodes Node IDs, in snapshot order.
      * @param sets Sets as indices into {@code nodes}; one entry per set.
      * @return The sets as node ID lists.
@@ -505,43 +458,11 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
     }
 
     /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param sets Owner sets as indices into {@code nodes}; one partition per entry.
-     * @return Partition owners, all for the group {@value #GRP}.
-     */
-    private static List<PartitionOwners> ownersFor(List<UUID> nodes, int[][] sets) {
-        List<PartitionOwners> res = new ArrayList<>(sets.length);
-
-        for (int i = 0; i < sets.length; i++) {
-            List<UUID> owners = new ArrayList<>(sets[i].length);
-
-            for (int idx : sets[i])
-                owners.add(nodes.get(idx));
-
-            res.add(new PartitionOwners(GRP, i, owners));
-        }
-
-        return res;
-    }
-
-    /**
      * @param id Node ID.
      * @return A set of one node.
      */
     private static List<UUID> singleton(UUID id) {
         return Collections.singletonList(id);
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param owners Partition owners.
-     * @return Fake snapshot with the one {@code PARTITIONED} group.
-     */
-    private static TestSafeToStopSetsContext ctx(List<UUID> nodes, List<PartitionOwners> owners) {
-        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
-        grps.put(GRP, new CacheGroupInfo(GRP, CacheMode.PARTITIONED, 1, PartitionLossPolicy.READ_WRITE_SAFE, null));
-
-        return new TestSafeToStopSetsContext(nodes, grps, new LinkedHashMap<>(), owners);
     }
 
     /**
@@ -554,48 +475,6 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         for (UUID id : ids)
             res.set(hg.indexOf(id));
-
-        return res;
-    }
-
-    /**
-     * @param res Groups of node IDs.
-     * @param id Node ID.
-     * @return The group that contains the node.
-     */
-    private static List<UUID> grpOf(List<List<UUID>> res, UUID id) {
-        for (List<UUID> grp : res) {
-            if (grp.contains(id))
-                return grp;
-        }
-
-        throw new AssertionError("Node [" + id + "] is not in any group: " + res);
-    }
-
-    /**
-     * @param list Edges in the input order.
-     * @return The same edges in the reversed order.
-     */
-    private static <T> List<T> reversed(List<T> list) {
-        List<T> res = new ArrayList<>(list);
-
-        Collections.reverse(res);
-
-        return res;
-    }
-
-    /**
-     * @param list Edges in the input order.
-     * @return The same edges, the even indices first, then the odd ones.
-     */
-    private static <T> List<T> reordered(List<T> list) {
-        List<T> res = new ArrayList<>(list.size());
-
-        for (int i = 0; i < list.size(); i += 2)
-            res.add(list.get(i));
-
-        for (int i = 1; i < list.size(); i += 2)
-            res.add(list.get(i));
 
         return res;
     }
