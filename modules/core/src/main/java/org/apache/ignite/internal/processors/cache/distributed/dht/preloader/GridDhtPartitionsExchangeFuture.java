@@ -2398,16 +2398,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                         locChangedGrps.add(grp);
                 }
 
-                if (!locChangedGrps.isEmpty()) {
-                    if (log.isDebugEnabled()) {
-                        log.debug("Refresh partitions due to local partition changes at the end of exchange [grps=" +
-                            locChangedGrps.stream().map(CacheGroupContext::cacheOrGroupName)
-                                .collect(Collectors.toList()) + ']');
-                    }
-
-                    // This future isn't done yet, so the exchange manager would take the initial version.
-                    cctx.exchange().refreshPartitions(locChangedGrps, res);
-                }
+                sendLocalPartitionChanges(locChangedGrps, res);
 
                 if (changedAffinity())
                     cctx.walState().disableGroupDurabilityForPreloading(this);
@@ -3507,6 +3498,25 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
         if (deepestReserved.get2() > ownerReservedHistCntr)
             deepestReserved.set(ownerId, ownerReservedHistCntr);
+    }
+
+    /**
+     * Sends the maps of the cache groups where a local partition changed at the end of the exchange.
+     *
+     * @param grps Cache groups.
+     * @param resTopVer Result topology version.
+     */
+    private void sendLocalPartitionChanges(Collection<CacheGroupContext> grps, AffinityTopologyVersion resTopVer) {
+        if (grps.isEmpty())
+            return;
+
+        if (log.isDebugEnabled()) {
+            log.debug("Refresh partitions due to local partition changes at the end of exchange [grps=" +
+                grps.stream().map(CacheGroupContext::cacheOrGroupName).collect(Collectors.toList()) + ']');
+        }
+
+        // This future isn't done yet, so the exchange manager would take the initial version.
+        cctx.exchange().refreshPartitions(grps, resTopVer);
     }
 
     /**
