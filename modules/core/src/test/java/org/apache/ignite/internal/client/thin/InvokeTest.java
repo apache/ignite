@@ -22,6 +22,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.cache.processor.EntryProcessor;
 import javax.cache.processor.EntryProcessorException;
 import javax.cache.processor.EntryProcessorResult;
@@ -48,6 +49,9 @@ import org.junit.runners.Parameterized;
 public class InvokeTest extends AbstractThinClientTest {
     /** */
     private static final int NODE_CNT = 3;
+
+    /** */
+    private static final AtomicInteger CACHE_COUNTER = new AtomicInteger();
 
     /** Client. */
     private static IgniteClient client;
@@ -79,16 +83,18 @@ public class InvokeTest extends AbstractThinClientTest {
         super.beforeTest();
 
         cache = client.getOrCreateCache(new ClientCacheConfiguration()
-            .setName(DEFAULT_CACHE_NAME)
+            .setName(createUniqueCacheName())
             .setAtomicityMode(atomic ? CacheAtomicityMode.ATOMIC : CacheAtomicityMode.TRANSACTIONAL)
         );
+
+        awaitPartitionMapExchange();
     }
 
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
         super.afterTest();
 
-        client.destroyCache(DEFAULT_CACHE_NAME);
+        client.destroyCache(cache.getName());
     }
 
     /**
@@ -351,5 +357,10 @@ public class InvokeTest extends AbstractThinClientTest {
 
             return arguments[0];
         }
+    }
+
+    /** */
+    private static String createUniqueCacheName() {
+        return DEFAULT_CACHE_NAME + '-' + CACHE_COUNTER.getAndIncrement();
     }
 }
