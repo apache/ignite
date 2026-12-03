@@ -18,13 +18,10 @@
 package org.apache.ignite.internal.processors.cache;
 
 import java.util.Collection;
-import javax.cache.processor.EntryProcessorException;
 import org.apache.ignite.IgniteCache;
-import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheEntryProcessor;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
-import org.apache.ignite.internal.processors.cache.IgniteCacheInvokeAbstractTest.TestValue;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.apache.ignite.transactions.Transaction;
@@ -44,9 +41,6 @@ import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
 /** */
 @RunWith(Parameterized.class)
 public class IgniteCacheTxInvokeChainTest extends GridCommonAbstractTest {
-    /** */
-    private static final String PROC_ERR_MSG = "Entry processor failed";
-
     /** */
     @Parameterized.Parameter
     public TransactionConcurrency txConcurrency;
@@ -106,89 +100,6 @@ public class IgniteCacheTxInvokeChainTest extends GridCommonAbstractTest {
     }
 
     /** */
-    @Test
-    public void testInvokeChainStopsOnErrorOnPrimaryAndBackup() {
-        IgniteCache<Integer, Integer> cache = grid(0).cache(DEFAULT_CACHE_NAME);
-        int key = primaryKey(cache);
-
-        IgniteCache<Integer, Integer> backup = backupCache(key, cache.getName());
-
-        cache.put(key, 10);
-
-        try (Transaction tx = grid(0).transactions().txStart(txConcurrency, txIsolation)) {
-            assertEquals(Integer.valueOf(10), cache.invoke(key, remove()));
-
-            GridTestUtils.assertThrows(log, () -> cache.invoke(key, setValueAndThrow(30, PROC_ERR_MSG)),
-                EntryProcessorException.class, PROC_ERR_MSG);
-
-            GridTestUtils.assertThrows(log, () -> cache.invoke(key, insert(20)),
-                EntryProcessorException.class, PROC_ERR_MSG);
-
-            tx.commit();
-        }
-
-        assertNull(cache.localPeek(key, PRIMARY));
-        assertNull(backup.localPeek(key, BACKUP));
-    }
-
-    /** */
-    @Test
-    public void testInvokeChainKeepsIntermediateValueBinary() {
-        IgniteCache<Integer, Object> cache = grid(0).<Integer, Object>cache(DEFAULT_CACHE_NAME).withKeepBinary();
-        int key = primaryKey(cache);
-        IgniteCache<Integer, Integer> backup = backupCache(key, cache.getName());
-
-        cache.put(key, 10);
-
-        try (Transaction tx = grid(0).transactions().txStart(txConcurrency, txIsolation)) {
-            cache.invoke(key, (entry, args) -> {
-                entry.setValue(new TestValue("intermediate"));
-
-                return null;
-            });
-
-            Integer result = cache.invoke(key, (entry, args) -> {
-                int val = entry.getValue() instanceof BinaryObject ? 20 : 30;
-
-                entry.setValue(val);
-
-                return val;
-            });
-
-            assertEquals(Integer.valueOf(20), result);
-            assertEquals(Integer.valueOf(20), cache.get(key));
-
-            tx.commit();
-        }
-
-        assertEquals(Integer.valueOf(20), cache.localPeek(key, PRIMARY));
-        assertEquals(Integer.valueOf(20), backup.localPeek(key, BACKUP));
-    }
-
-    /** */
-    @Test
-    public void testReadAfterInvokeThrows() {
-        IgniteCache<Integer, Integer> cache = grid(0).cache(DEFAULT_CACHE_NAME);
-        int key = primaryKey(cache);
-        IgniteCache<Integer, Integer> backup = backupCache(key, cache.getName());
-
-        cache.put(key, 10);
-
-        try (Transaction tx = grid(0).transactions().txStart(txConcurrency, txIsolation)) {
-            GridTestUtils.assertThrows(log, () -> cache.invoke(key, setValueAndThrow(20, PROC_ERR_MSG)),
-                EntryProcessorException.class, PROC_ERR_MSG);
-
-            assertEquals(Integer.valueOf(10), cache.get(key));
-
-            tx.commit();
-        }
-
-        assertEquals(Integer.valueOf(10), cache.get(key));
-        assertEquals(Integer.valueOf(10), cache.localPeek(key, PRIMARY));
-        assertEquals(Integer.valueOf(10), backup.localPeek(key, BACKUP));
-    }
-
-    /** */
     private static CacheEntryProcessor<Integer, Integer, Integer> remove() {
         return (entry, args) -> {
             Integer oldVal = entry.getValue();
@@ -208,15 +119,6 @@ public class IgniteCacheTxInvokeChainTest extends GridCommonAbstractTest {
             entry.setValue(val);
 
             return true;
-        };
-    }
-
-    /** */
-    private static CacheEntryProcessor<Integer, Integer, Void> setValueAndThrow(int val, String errMsg) {
-        return (entry, args) -> {
-            entry.setValue(val);
-
-            throw new EntryProcessorException(errMsg);
         };
     }
 }

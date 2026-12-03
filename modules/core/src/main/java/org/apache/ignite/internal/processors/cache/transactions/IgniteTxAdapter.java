@@ -32,6 +32,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import javax.cache.expiry.ExpiryPolicy;
+import javax.cache.processor.EntryProcessor;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
@@ -42,6 +43,7 @@ import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.binary.BinaryUtils;
 import org.apache.ignite.internal.managers.eventstorage.GridEventStorageManager;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
+import org.apache.ignite.internal.processors.cache.CacheInvokeEntry;
 import org.apache.ignite.internal.processors.cache.CacheLazyEntry;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.CacheOperationContext;
@@ -1631,6 +1633,12 @@ public abstract class IgniteTxAdapter extends GridMetadataAwareAdapter implement
                     keepBinary);
             }
 
+            boolean modified = false;
+
+            Object val = null;
+
+            Object key = null;
+
             GridCacheVersion ver;
 
             try {
@@ -1645,18 +1653,49 @@ public abstract class IgniteTxAdapter extends GridMetadataAwareAdapter implement
                 ver = null;
             }
 
-            TxEntryProcessorChain.Result chainRes = applyEntryProcessors(txEntry, cacheVal, ver);
+            // TODO: IGNITE-29376 Fix error-handling consistency for invoke
+            for (T2<EntryProcessor<Object, Object, Object>, Object[]> t : txEntry.entryProcessors()) {
+                CacheInvokeEntry<Object, Object> invokeEntry = new CacheInvokeEntry<>(
+                    txEntry.key(), key, cacheVal, val, ver, keepBinary, txEntry.cached());
 
-            if (ret != null) {
-                if (chainRes.error() != null || chainRes.result() != null)
-                    ret.addEntryProcessResult(cacheCtx, txEntry.key(), null, chainRes.result(), chainRes.error(), keepBinary);
-                else
-                    ret.invokeResult(true);
+                Object procRes = null;
+                Exception err = null;
+
+                IgniteThread.onEntryProcessorEntered(true);
+
+                try {
+                    EntryProcessor<Object, Object, Object> proc = t.get1();
+
+                    procRes = proc.process(invokeEntry, t.get2());
+
+                    val = invokeEntry.getValue();
+
+                    if (val == null && invokeEntry.modified())
+                        cacheVal = null;
+
+                    key = invokeEntry.key();
+                }
+                catch (Exception e) {
+                    err = e;
+                }
+                finally {
+                    IgniteThread.onEntryProcessorLeft();
+                }
+
+                if (ret != null) {
+                    if (err != null || procRes != null)
+                        ret.addEntryProcessResult(txEntry.context(), txEntry.key(), null, procRes, err, keepBinary);
+                    else
+                        ret.invokeResult(true);
+                }
+
+                modified |= invokeEntry.modified();
             }
 
-            cacheVal = chainRes.value();
+            if (modified)
+                cacheVal = cacheCtx.toCacheObject(cacheCtx.unwrapTemporary(val));
 
-            GridCacheOperation op = chainRes.modified() ? (cacheVal == null ? DELETE : UPDATE) : NOOP;
+            GridCacheOperation op = modified ? (cacheVal == null ? DELETE : UPDATE) : NOOP;
 
             txEntry.entryProcessorCalculatedValue(new T2<>(op, op == NOOP ? null : cacheVal));
 
@@ -1911,22 +1950,6 @@ public abstract class IgniteTxAdapter extends GridMetadataAwareAdapter implement
             long duration = ct - tx.startTime();
 
             return S.toString(TxFinishFuture.class, this, "duration", duration);
-        }
-    }
-
-    /** */
-    private static TxEntryProcessorChain.Result applyEntryProcessors(
-        IgniteTxEntry txEntry, @Nullable
-        CacheObject val,
-        @Nullable GridCacheVersion ver
-    ) {
-        IgniteThread.onEntryProcessorEntered(true);
-
-        try {
-            return TxEntryProcessorChain.execute(txEntry, val, ver);
-        }
-        finally {
-            IgniteThread.onEntryProcessorLeft();
         }
     }
 }

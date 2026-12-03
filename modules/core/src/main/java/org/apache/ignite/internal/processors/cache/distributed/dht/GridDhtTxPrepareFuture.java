@@ -45,6 +45,7 @@ import org.apache.ignite.internal.IgniteDiagnosticPrepareContext;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
+import org.apache.ignite.internal.processors.cache.CacheInvokeEntry;
 import org.apache.ignite.internal.processors.cache.CacheLockCandidates;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
@@ -70,7 +71,6 @@ import org.apache.ignite.internal.processors.cache.transactions.IgniteInternalTx
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxKey;
 import org.apache.ignite.internal.processors.cache.transactions.TxCounters;
-import org.apache.ignite.internal.processors.cache.transactions.TxEntryProcessorChain;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.dr.GridDrType;
 import org.apache.ignite.internal.processors.timeout.GridTimeoutObjectAdapter;
@@ -424,13 +424,52 @@ public final class GridDhtTxPrepareFuture extends GridCacheCompoundFuture<Ignite
 
                             KeyCacheObject key = txEntry.key();
 
+                            Object procRes = null;
+                            Exception err = null;
+
+                            boolean modified = false;
+
                             txEntry.oldValueOnPrimary(val != null);
 
-                            TxEntryProcessorChain.Result chainRes = applyEntryProcessors(txEntry, val, cached.version());
+                            // TODO: IGNITE-29376 Fix error-handling consistency for invoke
+                            for (T2<EntryProcessor<Object, Object, Object>, Object[]> t : txEntry.entryProcessors()) {
+                                CacheInvokeEntry<Object, Object> invokeEntry = new CacheInvokeEntry<>(key, val,
+                                    txEntry.cached().version(), keepBinary, txEntry.cached());
 
-                            val = chainRes.value();
+                                EntryProcessor<Object, Object, Object> proc = t.get1();
 
-                            GridCacheOperation op = chainRes.modified() ? (val == null ? DELETE : UPDATE) : NOOP;
+                                IgniteThread.onEntryProcessorEntered(false);
+
+                                if (cctx.kernalContext().deploy().enabled() &&
+                                    cctx.kernalContext().deploy().isGlobalLoader(proc.getClass().getClassLoader())) {
+                                    U.restoreDeploymentContext(cctx.kernalContext(), cctx.kernalContext()
+                                        .deploy().getClassLoaderId(proc.getClass().getClassLoader()));
+                                }
+
+                                try {
+                                    procRes = proc.process(invokeEntry, t.get2());
+
+                                    val = cacheCtx.toCacheObject(invokeEntry.getValue(true));
+
+                                    if (val != null) // no validation for remove case
+                                        cacheCtx.validateKeyAndValue(key, val);
+                                }
+                                catch (Exception e) {
+                                    err = e;
+
+                                    break;
+                                }
+                                finally {
+                                    IgniteThread.onEntryProcessorLeft();
+                                }
+
+                                modified |= invokeEntry.modified();
+                            }
+
+                            if (modified)
+                                val = cacheCtx.toCacheObject(cacheCtx.unwrapTemporary(val));
+
+                            GridCacheOperation op = modified ? (val == null ? DELETE : UPDATE) : NOOP;
 
                             if (op == NOOP) {
                                 GridCacheAdapter<?, ?> cache = writeEntry.context().cache();
@@ -452,8 +491,8 @@ public final class GridDhtTxPrepareFuture extends GridCacheCompoundFuture<Ignite
                             txEntry.noop(op == NOOP);
 
                             if (retVal) {
-                                if (chainRes.error() != null || chainRes.result() != null)
-                                    ret.addEntryProcessResult(cacheCtx, key, null, chainRes.result(), chainRes.error(), keepBinary);
+                                if (err != null || procRes != null)
+                                    ret.addEntryProcessResult(txEntry.context(), key, null, procRes, err, keepBinary);
                                 else
                                     ret.invokeResult(true);
                             }
@@ -1998,22 +2037,6 @@ public final class GridDhtTxPrepareFuture extends GridCacheCompoundFuture<Ignite
         /** {@inheritDoc} */
         @Override public String toString() {
             return S.toString(PrepareTimeoutObject.class, this);
-        }
-    }
-
-    /** */
-    private static TxEntryProcessorChain.Result applyEntryProcessors(
-        IgniteTxEntry txEntry, @Nullable
-        CacheObject val,
-        @Nullable GridCacheVersion ver
-    ) {
-        IgniteThread.onEntryProcessorEntered(false);
-
-        try {
-            return TxEntryProcessorChain.execute(txEntry, val, ver);
-        }
-        finally {
-            IgniteThread.onEntryProcessorLeft();
         }
     }
 }

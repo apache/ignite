@@ -392,25 +392,6 @@ public abstract class IgniteCacheInvokeAbstractTest extends IgniteCacheAbstractT
         }
     }
 
-    /** @throws Exception If failed. */
-    @Test
-    public void testReadAfterInvokeThrows() throws Exception {
-        IgniteCache<Integer, Integer> cache = jcache();
-
-        for (Integer key : keys()) {
-            cache.put(key, 10);
-
-            GridTestUtils.assertThrows(log, () -> cache.invoke(key, (entry, args) -> {
-                entry.setValue(20);
-
-                throw new EntryProcessorException("Test processor exception.");
-            }), EntryProcessorException.class, "Test processor exception.");
-
-            assertEquals(Integer.valueOf(10), cache.get(key));
-            checkValue(key, 10);
-        }
-    }
-
     /**
      * @param cache Cache.
      * @param txMode Not null transaction concurrency mode if explicit transaction should be started.
