@@ -22,6 +22,7 @@ import org.apache.ignite.compatibility.clients.JavaThinCompatibilityStoragePathT
 import org.apache.ignite.compatibility.clients.JavaThinCompatibilityTest;
 import org.apache.ignite.compatibility.clients.JdbcThinCompatibilityTest;
 import org.apache.ignite.compatibility.messages.DiscoveryMessagesCompatibilityTest;
+import org.apache.ignite.compatibility.messages.MessagesCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.CheckpointMapSnapshotCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.CompoundIndexCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.FoldersReuseCompatibilityTest;
@@ -60,7 +61,8 @@ import org.junit.runners.Suite;
     CheckpointMapSnapshotCompatibilityTest.class,
     CdcEventSerializationCompatibilityTest.class,
     TcpDiscoveryDifferentClusterVersionsTest.class,
-    DiscoveryMessagesCompatibilityTest.class
+    DiscoveryMessagesCompatibilityTest.class,
+    MessagesCompatibilityTest.class
 })
 public class IgniteCompatibilityBasicTestSuite {
 }
