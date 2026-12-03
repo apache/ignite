@@ -53,12 +53,15 @@ import org.apache.ignite.internal.processors.odbc.ClientListenerProcessor;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.mxbean.ClientProcessorMXBean;
+import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Ignite {@link BinaryObject} API system tests.
@@ -159,6 +162,33 @@ public class IgniteBinaryTest extends GridCommonAbstractTest {
             ArrayDeque<BinaryObject> res = parent.toBuilder().build().field("deque");
 
             assertEquals(Integer.valueOf(42), res.element().field("id"));
+        }
+    }
+
+    /** */
+    @Test
+    public void testReadOptimizedOnNode() throws Exception {
+        try (Ignite ignite = Ignition.start(Config.getServerConfiguration())) {
+            ArrayDeque<Integer> deque = new ArrayDeque<>();
+
+            deque.add(42);
+
+            BinaryObject parent = ignite.binary().builder("Parent").setField("deque", deque).build();
+
+            ThreadLocal<Object> ctxs = GridTestUtils.getFieldValue(GridBinaryMarshaller.class, "BINARY_CTX");
+            Object original = ctxs.get();
+            Object observed = spy(original);
+
+            ctxs.set(observed);
+
+            try {
+                assertEquals(Integer.valueOf(42), parent.<ArrayDeque<Integer>>field("deque").element());
+
+                verifyNoInteractions(observed);
+            }
+            finally {
+                ctxs.set(original);
+            }
         }
     }
 

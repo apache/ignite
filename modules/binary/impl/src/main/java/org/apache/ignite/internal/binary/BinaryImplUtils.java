@@ -370,7 +370,7 @@ public class BinaryImplUtils {
         ByteArrayInputStream input = new ByteArrayInputStream(in.array(), in.position(), len);
 
         BinaryMarshaller marsh = ctx.marshaller();
-        boolean bindCtx = marsh == null || !marsh.getContext().isNodeContext();
+        boolean bindCtx = marsh == null || marsh.binaryMarshaller() == null;
         BinaryContext oldCtx = bindCtx ? GridBinaryMarshaller.pushContext(ctx) : null;
 
         try {

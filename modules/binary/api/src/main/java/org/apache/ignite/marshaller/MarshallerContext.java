@@ -115,9 +115,4 @@ public interface MarshallerContext {
      * @return  JDK marshaller instance.
      */
     public JdkMarshaller jdkMarshaller();
-
-    /** @return {@code True} if the context is associated with a local Ignite node. */
-    public default boolean isNodeContext() {
-        return false;
-    }
 }
