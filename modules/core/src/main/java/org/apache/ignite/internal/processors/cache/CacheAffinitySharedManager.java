@@ -681,7 +681,8 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                         top.fullUpdateCounters(), Collections.emptySet(), null, null, null, top.lostPartitions());
 
                     // A resend built while the group had no topology left the group out.
-                    cctx.exchange().scheduleResendPartitions();
+                    if (!cctx.kernalContext().clientNode())
+                        cctx.exchange().scheduleResendPartitions();
                 }
             }
         }
