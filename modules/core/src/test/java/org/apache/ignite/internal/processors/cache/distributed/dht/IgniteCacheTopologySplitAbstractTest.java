@@ -22,6 +22,8 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.Collection;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cluster.ClusterNode;
@@ -35,11 +37,13 @@ import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.plugin.extensions.communication.Message;
+import org.apache.ignite.spi.IgniteSpiException;
 import org.apache.ignite.spi.IgniteSpiOperationTimeoutHelper;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoveryIoSession;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.messages.TcpDiscoveryAbstractMessage;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Abstract class for tests over split in two half topology.
@@ -47,6 +51,9 @@ import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 public abstract class IgniteCacheTopologySplitAbstractTest extends GridCommonAbstractTest {
     /** Segmentation state. */
     private volatile boolean segmented;
+
+    /** */
+    private final Map<Integer, Integer> portToIdx = new ConcurrentHashMap<>();
 
     /**
      * {@inheritDoc}
@@ -160,11 +167,11 @@ public abstract class IgniteCacheTopologySplitAbstractTest extends GridCommonAbs
     /**
      * Defines split matrix.
      *
-     * @param locPort Local port.
-     * @param rmtPort Rmt port.
+     * @param locIdx Index of the local node.
+     * @param rmtIdx Index of the remote node.
      * @return {@code true} is link is blocked.
      */
-    protected abstract boolean isBlocked(int locPort, int rmtPort);
+    protected abstract boolean isBlocked(int locIdx, int rmtIdx);
 
     /**
      * Defines instance segment: 0 or 1.
@@ -175,9 +182,25 @@ public abstract class IgniteCacheTopologySplitAbstractTest extends GridCommonAbs
     protected abstract int segment(ClusterNode node);
 
     /**
+     * @param discoPort Discovery port a node is bound to.
+     * @return Index of the node bound to the port, or {@code null} if no node is known to listen on it.
+     */
+    protected Integer nodeIndex(int discoPort) {
+        return portToIdx.get(discoPort);
+    }
+
+    /**
      * Discovery SPI which can simulate network split.
      */
     protected class SplitTcpDiscoverySpi extends TcpDiscoverySpi {
+        /** {@inheritDoc} */
+        @Override public void spiStart(@Nullable String igniteInstanceName) throws IgniteSpiException {
+            super.spiStart(igniteInstanceName);
+
+            if (getLocalPort() > 0)
+                portToIdx.put(getLocalPort(), getTestIgniteInstanceIndex(igniteInstanceName));
+        }
+
         /**
          * @param sockAddr Remote socket address.
          * @return Segmented status.
@@ -186,12 +209,13 @@ public abstract class IgniteCacheTopologySplitAbstractTest extends GridCommonAbs
             if (!segmented)
                 return false;
 
-            int rmtPort = sockAddr.getPort();
+            Integer locIdx = nodeIndex(getLocalPort());
+            Integer rmtIdx = nodeIndex(sockAddr.getPort());
 
-            boolean b = isBlocked(getLocalPort(), rmtPort);
+            boolean b = locIdx != null && rmtIdx != null && isBlocked(locIdx, rmtIdx);
 
             if (b && log.isDebugEnabled())
-                log.debug("Block cross-segment communication [locPort=" + getLocalPort() + ", rmtPort=" + rmtPort + ']');
+                log.debug("Block cross-segment communication [locNodeIdx=" + locIdx + ", rmtNodeIdx=" + rmtIdx + ']');
 
             return b;
         }
