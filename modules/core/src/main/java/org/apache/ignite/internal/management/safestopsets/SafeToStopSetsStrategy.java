@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.ignite.lang.IgniteExperimental;
+import org.jetbrains.annotations.NotNull;
 
 /**
  * Pluggable strategy that splits server nodes into groups which may be stopped simultaneously without losing
@@ -95,12 +96,16 @@ public interface SafeToStopSetsStrategy {
      * @param options Options of this run, as given on the command line and validated against
      *      {@link #supportedOptions()}.
      * @param groups Configurations of the groups in scope, ordered by group name.
-     * @return Group name to the reason why the group is excluded, empty to keep every group.
+     * @return Group name to the reason why the group is excluded, empty to keep every group. Never {@code null}:
+     *      a strategy that excludes nothing returns an empty map.
      * @throws IllegalArgumentException If the strategy refuses to answer for the given options; the message is
      *      reported to the user with exit code 1. Any other exception is reported as an internal error (exit
      *      code 4) and must be reserved for genuine faults.
      */
-    default Map<String, String> excludeGroups(Map<String, String> options, Map<String, CacheGroupInfo> groups) {
+    @NotNull default Map<String, String> excludeGroups(
+        Map<String, String> options,
+        Map<String, CacheGroupInfo> groups
+    ) {
         return Collections.emptyMap();
     }
 
