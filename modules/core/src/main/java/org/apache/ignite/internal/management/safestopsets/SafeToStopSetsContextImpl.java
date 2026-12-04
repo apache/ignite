@@ -51,12 +51,12 @@ import org.apache.ignite.lang.IgniteBiPredicate;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Read-only snapshot of the cluster state taken on a server node.
+ * Read-only snapshot of the cluster topology state taken on a server node.
  * <p>
- * The topology version is fixed once, in the constructor, and every later read (affinity, partition owners,
- * baseline) is performed for it. Nothing is modified in the cluster.
+ * The topology version is fixed once, in the constructor, and all subsequent reads (affinity, partition owners,
+ * baseline) are performed against it.
  * <p>
- * The snapshot fails closed: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
+ * The snapshot operates in fail-fast way: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
  * shutdown set and a partition without owners after the intersection with the snapshot nodes all make
  * {@link #partitionOwnersAvailable()} return {@code false} (or {@link #partitionOwners()} throw) instead of
  * producing a partial answer. {@link #notReadyReasons()} explains what exactly is not ready.
@@ -192,7 +192,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.grpCtxs = snap.grpCtxs;
         this.affByGrpId = snap.affByGrpId;
         this.affinityNodes = snap.affinityNodes;
-        this.configOnlyBlockers = snap.configOnlyBlockers;
+        this.configOnlyBlockers = snap.cfgCalculationBlockers;
         this.gracefulShutdownNodes = snap.gracefulShutdownNodes;
         this.excludedGroups = snap.excludedGroups;
         this.caveats = snap.caveats;
@@ -286,7 +286,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         for (CacheGroupContext grp : grpCtxs) {
             try {
-                if (untrustedStateReason(grp) != null)
+                if (checkForUntrastedConfiguration(grp) != null)
                     return false;
 
                 GridDhtPartitionTopology top = grp.topology();
@@ -377,8 +377,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * For a replicated group the affinity node set is the whole copy set; for a partitioned group
      * {@link GridDhtPartitionTopology#nodes(int, AffinityAssignment, List)} adds the current extra owners in the
      * {@code OWNING}, {@code MOVING} and {@code RENTING} states, which is exactly what is needed while the
-     * topology is changing. The owners of the current discovery cache are intersected with the nodes of the
-     * snapshot, so a node that has already left cannot keep a group safe.
+     * topology is changing.
      *
      * @return Owned partitions, ordered by group name and partition number.
      */
@@ -421,9 +420,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
                     GridDhtPartitionState state = top.partitionState(node.id(), p);
 
-                    // The affinity plan is not a proof that the node actually holds the partition: an affinity
-                    // owner may have its copy evicted or lost, and counting such a node as a live copy would
-                    // widen the owner set and let a group cover all the remaining copies unnoticed.
+                    // Filter out nodes where partition is in EVICTED or LOST state as these nodes
+                    // don't actually hold partition data.
                     if (state == GridDhtPartitionState.EVICTED || state == GridDhtPartitionState.LOST)
                         continue;
 
@@ -575,8 +573,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                 new CacheGroupInfo(grpName, ccfg.getCacheMode(), ccfg.getBackups(),
                     ccfg.getPartitionLossPolicy(), affBackupFilter));
 
-            // A pure function of the configuration, so it is evaluated for every group, ready or not:
-            // the configuration path is either legal or not, independent of the topology state.
+            // Extract configuration features that prevent
             String blocker = configOnlyBlocker(ccfg.getAffinity());
 
             if (blocker != null)
@@ -605,7 +602,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         Map<String, String> caveats = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
-            String caveat = untrustedStateReason(grp);
+            String caveat = checkForUntrastedConfiguration(grp);
 
             if (caveat != null)
                 caveats.put(grp.cacheOrGroupName(), caveat);
@@ -654,7 +651,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.grpCtxs = Collections.unmodifiableList(grps);
         snap.affByGrpId = Collections.unmodifiableMap(affs);
         snap.affinityNodes = Collections.unmodifiableMap(affNodes);
-        snap.configOnlyBlockers = Collections.unmodifiableMap(configOnlyBlockers);
+        snap.cfgCalculationBlockers = Collections.unmodifiableMap(configOnlyBlockers);
         snap.ownersAvailable = ownersAvailable;
 
         return snap;
@@ -773,13 +770,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * The answer reads the state the group reports about its copies, so a group that reports the affinity plan or
-     * hides the loss of a partition leaves the answer without a proof, whatever the rest of the state says.
+     * Checks the configuration of the group for the properties that make the {@code OWNING} state unreliable, i.e.
+     * an owned partition is not guaranteed to hold its data on the node: a group that does not rebalance on start
+     * and a group that ignores the partition loss.
      *
      * @param grp Cache group context.
      * @return The caveat text, or {@code null} if the state of the group describes its actual copies.
      */
-    private static String untrustedStateReason(CacheGroupContext grp) {
+    private static String checkForUntrastedConfiguration(CacheGroupContext grp) {
         // The partitions of the affinity plan are seeded as OWNING, so a copy looks live whatever it holds.
         if (!grp.rebalanceEnabled())
             return REBALANCE_NONE_CAVEAT;
@@ -792,15 +790,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * Checks the configuration-level conditions that make the number of copies of every partition equal to
-     * {@code backups + 1}: the affinity must be exactly {@link RendezvousAffinityFunction}, and the copy
-     * filters must not drop copies. A filter together with {@code excludeNeighbors} does not block: the
-     * fill-up pass of the affinity function reaches the full number of copies. The class is compared with
-     * {@code getClass()} rather than {@code instanceof}: a subclass may override the partition
-     * assignment, and the guarantee of the affinity function no longer applies.
+     * Checks the cache configuration for the features that block a configuration-only computation of the safe stop
+     * groups, i.e. one derived without reading the actual partition layout.
      *
      * @param aff Affinity function of the group, {@code null} for the default one.
-     * @return The blocking reason, or {@code null} if the configuration path is legal.
+     * @return The blocking reason, or {@code null} if the configuration alone is enough.
      */
     private static String configOnlyBlocker(AffinityFunction aff) {
         if (aff == null)
@@ -860,9 +854,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * Mutable holder of the state collected in one read: the topology of the fixed version, the configuration of
-     * the cache groups in scope and the diagnostics of the read. A slice of the topology, not a persistent
-     * cluster snapshot taken by the {@code snapshot} command of the control utility.
+     * Holder of the cluster topology state collected at fixed version.
      */
     private static class TopologySnapshot {
         /** Topology version of the snapshot. */
@@ -888,12 +880,12 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         /** Reasons why server groups cannot be calculated only by cache group configurations,
          * by cache group name. */
-        private Map<String, String> configOnlyBlockers = Collections.emptyMap();
+        private Map<String, String> cfgCalculationBlockers = Collections.emptyMap();
 
         /** Nodes that are already being stopped gracefully. */
         private List<UUID> gracefulShutdownNodes = Collections.emptyList();
 
-        /** Cache groups excluded from the snapshot, by group name, with the reason why. */
+        /** Cache groups excluded from the snapshot, by group name, with the exclusion reason. */
         private Map<String, String> excludedGroups = Collections.emptyMap();
 
         /** Cache groups whose topology state cannot be trusted, by group name, with the caveat text. */
