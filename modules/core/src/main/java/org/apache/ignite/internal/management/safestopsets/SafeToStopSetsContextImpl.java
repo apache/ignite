@@ -492,10 +492,6 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         snap.startTopVer = startTopVer;
 
-        // The affinity of a non-active cluster is not initialized: GridAffinityAssignmentV2 is created with a
-        // null assignment and the first get(part) fails. The activation guard is therefore placed before any
-        // affinity read.
-
         try {
             if (!ignite.context().state().publicApiActiveState(true)) {
                 snap.reasons.add("Cluster is not active");
@@ -550,10 +546,6 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         snap.nodes = Collections.unmodifiableList(srvNodes);
 
-        // The command is the group version of ShutdownPolicy.GRACEFUL, which skips the same groups. A system
-        // group holds service data (its default partition loss policy is IGNORE), and counting it would both
-        // forbid stopping the whole cluster and make the configuration-only proof unreachable.
-
         List<CacheGroupContext> grps = new ArrayList<>();
 
         for (CacheGroupContext grp : ignite.context().cache().cacheGroups()) {
@@ -563,17 +555,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         grps.sort(Comparator.comparing(CacheGroupContext::cacheOrGroupName));
 
-        // The groups are narrowed in two steps before the snapshot is used. The cluster-level rule comes first: a
-        // group without backups gives every partition a single copy, so it forbids stopping any node together
-        // with another one, and the user may exclude such groups. Then the strategy declares the groups its
-        // answer does not cover, because only it knows what its split protects.
-        //
-        // An exclusion removes the group from every view of the snapshot at once: the group infos, the group
-        // contexts, the affinity assignments and the configuration blockers. Neither the strategy nor the
-        // verification can then see an excluded group, and only its reason survives for the output.
+        // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
+        // the exclusions made by strategies. Each excluded group in mentioned in output with the exclusion reason.
 
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
-        Map<String, String> blockers = new LinkedHashMap<>();
+        Map<String, String> configOnlyBlockers = new LinkedHashMap<>();
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -594,24 +580,22 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             String blocker = configOnlyBlocker(ccfg.getAffinity());
 
             if (blocker != null)
-                blockers.put(grpName, blocker);
+                configOnlyBlockers.put(grpName, blocker);
         }
 
         Map<String, String> exclGrps = noBackup
             ? noBackupGroups(grps)
             : Collections.emptyMap();
 
-        grps = removeExcluded(grps, exclGrps, infos, blockers);
+        grps = removeExcluded(grps, exclGrps, infos, configOnlyBlockers);
 
-        // The strategy sees the groups the user left in scope, never the ones the cluster-level rule removed:
-        // a group without backups is already outside the answer, so the strategy must not report it.
         if (strategy != null) {
             Map<String, String> declared = SafeToStopSetsSupport.applyExclusions(strategy, strategyOptions, infos);
 
             if (!declared.isEmpty()) {
                 exclGrps = merge(exclGrps, declared);
 
-                grps = removeExcluded(grps, exclGrps, infos, blockers);
+                grps = removeExcluded(grps, exclGrps, infos, configOnlyBlockers);
             }
         }
 
@@ -632,7 +616,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         Map<Integer, AffinityAssignment> affs = new HashMap<>();
         Map<String, Integer> affNodes = new LinkedHashMap<>();
 
-        boolean available = true;
+        boolean ownersAvailable = true;
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -641,13 +625,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                 snap.reasons.add("Baseline topology is not set although persistence is enabled " +
                     "[group=" + grpName + ']');
 
-                available = false;
+                ownersAvailable = false;
 
                 continue;
             }
 
             if (!groupReady(grp, startTopVer, snap.reasons)) {
-                available = false;
+                ownersAvailable = false;
 
                 continue;
             }
@@ -662,7 +646,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                 snap.reasons.add("Affinity is not initialized for the topology version [group=" + grpName +
                     ", startTopVer=" + startTopVer + ']');
 
-                available = false;
+                ownersAvailable = false;
             }
         }
 
@@ -670,8 +654,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.grpCtxs = Collections.unmodifiableList(grps);
         snap.affByGrpId = Collections.unmodifiableMap(affs);
         snap.affinityNodes = Collections.unmodifiableMap(affNodes);
-        snap.configOnlyBlockers = Collections.unmodifiableMap(blockers);
-        snap.ownersAvailable = available;
+        snap.configOnlyBlockers = Collections.unmodifiableMap(configOnlyBlockers);
+        snap.ownersAvailable = ownersAvailable;
 
         return snap;
     }
@@ -692,10 +676,10 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * Removes the excluded groups from the views of the snapshot: the group contexts, the group infos and the
+     * Removes the excluded groups from the views of the topology snapshot: the group contexts, the group infos and the
      * configuration blockers.
      *
-     * @param grps Cache groups of the snapshot, ordered by name.
+     * @param grps Cache groups of the topology snapshot, ordered by name.
      * @param excluded Excluded groups mapped to the reason why.
      * @param infos Group infos to narrow in place.
      * @param blockers Configuration blockers to narrow in place.
@@ -902,7 +886,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         /** Size of the affinity node set per cache group, by group name. */
         private Map<String, Integer> affinityNodes = Collections.emptyMap();
 
-        /** Reasons why the configuration-only proof is not legal, by group name. */
+        /** Reasons why server groups cannot be calculated only by cache group configurations,
+         * by cache group name. */
         private Map<String, String> configOnlyBlockers = Collections.emptyMap();
 
         /** Nodes that are already being stopped gracefully. */

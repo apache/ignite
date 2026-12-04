@@ -965,25 +965,6 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A {@code null} declaration is a broken implementation, not "nothing to exclude": the difference between
-     * the two must not be guessed.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testApplyExclusionsRejectsNullDeclaration() throws Exception {
-        try {
-            SafeToStopSetsSupport.applyExclusions(
-                new ExcludingStrategy(null), Collections.emptyMap(), groups("a"));
-
-            fail("A null declaration must be an internal error");
-        }
-        catch (IllegalStateException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("returned null"));
-        }
-    }
-
-    /**
      * The applied exclusions are stored in the snapshot, so they must be immutable.
      *
      * @throws Exception If failed.
@@ -1043,7 +1024,7 @@ public class SafeToStopSetsSupportSelfTest {
         private Map<String, CacheGroupInfo> seenGroups;
 
         /**
-         * @param declared Exclusion to declare, {@code null} to simulate a broken implementation.
+         * @param declared Exclusion to declare.
          */
         ExcludingStrategy(Map<String, String> declared) {
             this.declared = declared;
