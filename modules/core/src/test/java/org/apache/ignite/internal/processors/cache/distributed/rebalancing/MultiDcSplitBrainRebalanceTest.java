@@ -20,8 +20,6 @@ package org.apache.ignite.internal.processors.cache.distributed.rebalancing;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCluster;
@@ -81,9 +79,6 @@ public class MultiDcSplitBrainRebalanceTest extends IgniteCacheTopologySplitAbst
     /** Base discovery port; each node takes base + idx. */
     private static final int DISCO_PORT_BASE = TcpDiscoverySpi.DFLT_PORT;
 
-    /** node index -> segment (0 = DC1, 1 = DC2). Filled on node start. */
-    private final Map<Integer, Integer> idxToSeg = new ConcurrentHashMap<>();
-
     /** */
     private boolean pds;
 
@@ -95,7 +90,6 @@ public class MultiDcSplitBrainRebalanceTest extends IgniteCacheTopologySplitAbst
 
         TcpDiscoverySpi discoSpi = (TcpDiscoverySpi)cfg.getDiscoverySpi();
         discoSpi.setLocalPort(DISCO_PORT_BASE + idx);
-        idxToSeg.put(idx, NODE_DC[idx] == 0 ? SEG_DC1 : SEG_DC2);
 
         List<String> discoAddrs = new ArrayList<>();
         for (int i = 0; i < NODE_DC.length; i++) {
@@ -126,17 +120,12 @@ public class MultiDcSplitBrainRebalanceTest extends IgniteCacheTopologySplitAbst
 
     /** {@inheritDoc} */
     @Override protected boolean isBlocked(int locIdx, int rmtIdx) {
-        Integer locSeg = idxToSeg.get(locIdx);
-        Integer rmtSeg = idxToSeg.get(rmtIdx);
-        if (locSeg == null || rmtSeg == null)
-            return false;
-        return !locSeg.equals(rmtSeg);
+        return NODE_DC[locIdx] != NODE_DC[rmtIdx];
     }
 
     /** {@inheritDoc} */
     @Override protected void beforeTest() throws Exception {
         super.beforeTest();
-        idxToSeg.clear();
         cleanPersistenceDir();
     }
 
