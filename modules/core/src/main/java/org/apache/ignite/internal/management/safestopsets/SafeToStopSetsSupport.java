@@ -341,10 +341,8 @@ public final class SafeToStopSetsSupport {
      * A configuration-only answer is accepted only within the group size bound the configuration guarantees
      * ({@link #maxSafeGroupSize(SafeToStopSetsContext)}): the copy count of a group is a property of the
      * configuration, so a group that respects the bound keeps at least one live copy of every partition
-     * whatever the layout is. The size bound is the only thing a configuration-only answer can prove: it says
-     * nothing about <em>where</em> the copies live, so a strategy whose constraint depends on the placement
-     * (a cell, a data center, an affinity filter) has to read the partition owners and accept the data safety
-     * level instead of relying on the configuration bound.
+     * whatever the layout is. The bound constrains the number of copies, not their placement, see
+     * {@link SafeToStopSetsStrategy}.
      *
      * @param grps Candidate partition of the snapshot nodes.
      * @param ctx Snapshot of the cluster state.
