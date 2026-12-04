@@ -1,11 +1,2 @@
 Apache Ignite Migration Guide
 ===========================
-
-Java thin client
-----------------
-When creating a cache with a sorted QueryIndex, the Java thin client now uses true for ascending
-fields and false for descending fields. If your application reversed these flags to work around
-the previous behavior, use the intended directions when creating caches with the updated client.
-
-Existing indexes keep their current order. ClientCache.getConfiguration() now reports the server's
-sort directions for configured indexes. To inspect an index, check the COLUMNS column of SYS.INDEXES.

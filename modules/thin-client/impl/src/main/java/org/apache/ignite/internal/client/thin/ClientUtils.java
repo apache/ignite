@@ -372,6 +372,7 @@ public final class ClientUtils {
                                 w.writeInt(i.getInlineSize());
                                 ClientUtils.collection(i.getFields().entrySet(), out, (unused5, f) -> {
                                         w.writeString(f.getKey());
+                                        // Wire flag is descending. QueryIndex value is ascending.
                                         w.writeBoolean(!f.getValue());
                                     }
                                 );
