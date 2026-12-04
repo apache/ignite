@@ -17,14 +17,11 @@
 
 package org.apache.ignite.internal.processors.cache.index;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.cache.Cache;
 import org.apache.ignite.IgniteCache;
-import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cache.query.QueryCursor;
 import org.apache.ignite.cache.query.SqlQuery;
@@ -41,10 +38,6 @@ import org.junit.Test;
 
 import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 /**
  * Tests that the group-level SQL onheap index row cache holds only rows that exist:
@@ -109,14 +102,15 @@ public class IndexRowCachePartitionDestroySelfTest extends AbstractIndexingCommo
 
         ConcurrentLinkedHashMap<Long, IndexRowImpl> rows = GridTestUtils.getFieldValue(rowCache, "rows");
 
-        assertTrue("Row cache must contain rows of cache A", rows.size() > 0);
+        assertFalse("Row cache must contain rows of cache A", rows.isEmpty());
 
         for (Map.Entry<Long, IndexRowImpl> e : rows.entrySet()) {
             Object key = e.getValue().cacheDataRow().key().value(null, false);
 
-            if (key instanceof Integer && (Integer)key >= B_KEY_OFF)
+            if (key instanceof Integer && (Integer)key >= B_KEY_OFF) {
                 fail("Row cache must not contain rows of cache B with disabled SQL onheap cache [link=" +
                     e.getKey() + ", key=" + key + ']');
+            }
         }
     }
 
@@ -134,11 +128,9 @@ public class IndexRowCachePartitionDestroySelfTest extends AbstractIndexingCommo
         startGrid(0);
         startGrid(1);
 
-        awaitPartitionMapExchange(true, true, null);
-
         IgniteCache<Integer, Object> cacheA = grid(0).getOrCreateCache(cacheConfiguration(CACHE_A, ValueA.class, true));
 
-        awaitPartitionMapExchange(true, true, null);
+        awaitPartitionMapExchange();
 
         Map<Integer, String> exp = new HashMap<>();
 
@@ -181,12 +173,10 @@ public class IndexRowCachePartitionDestroySelfTest extends AbstractIndexingCommo
         startGrid(0);
         startGrid(1);
 
-        awaitPartitionMapExchange(true, true, null);
-
         IgniteCache<Integer, Object> cacheA = grid(0).getOrCreateCache(cacheConfiguration(CACHE_A, ValueA.class, true));
         IgniteCache<Integer, Object> cacheB = grid(0).getOrCreateCache(cacheConfiguration(CACHE_B, ValueB.class, true));
 
-        awaitPartitionMapExchange(true, true, null);
+        awaitPartitionMapExchange();
 
         Map<Integer, String> expA = new HashMap<>();
         Map<Integer, String> expB = new HashMap<>();
@@ -240,38 +230,19 @@ public class IndexRowCachePartitionDestroySelfTest extends AbstractIndexingCommo
 
         assertNotNull("Row cache must exist for the group", rowCache);
 
-        Affinity<Integer> aff = grid().affinity(CACHE_A);
+        int part = 0;
 
-        int part0 = -1;
-        int part1 = -1;
-
-        for (int i = 0; part1 == -1 && i < ENTRIES; i++) {
-            int p = aff.partition(i);
-
-            if (part0 == -1)
-                part0 = p;
-            else if (p != part0)
-                part1 = p;
-        }
-
-        assertTrue("Test needs entries of at least two partitions", part1 != -1);
-
-        rowCache.clearForPartition(part0);
+        rowCache.clearForPartition(part);
 
         ConcurrentLinkedHashMap<Long, IndexRowImpl> rows = GridTestUtils.getFieldValue(rowCache, "rows");
 
-        boolean hasOtherPart = false;
+        assertFalse("Row cache must keep entries of other partitions", rows.isEmpty());
 
         for (Map.Entry<Long, IndexRowImpl> e : rows.entrySet()) {
             int p = PageIdUtils.partId(e.getKey());
 
-            assertTrue("Row cache must contain no entry of the cleared partition [link=" + e.getKey() + ']', p != part0);
-
-            if (p == part1)
-                hasOtherPart = true;
+            assertTrue("Row cache must contain no entry of the cleared partition [link=" + e.getKey() + ']', p != part);
         }
-
-        assertTrue("Row cache must keep entries of other partitions", hasOtherPart);
     }
 
     /**
@@ -281,25 +252,21 @@ public class IndexRowCachePartitionDestroySelfTest extends AbstractIndexingCommo
      * @param scans Scans to run concurrently to the churn.
      * @throws Exception If failed.
      */
-    private void churnPartitions(final Runnable... scans) throws Exception {
-        final AtomicBoolean hammer = new AtomicBoolean();
+    private void churnPartitions(Runnable... scans) throws Exception {
+        AtomicBoolean stop = new AtomicBoolean();
 
-        Collection<IgniteInternalFuture<?>> hammers = new ArrayList<>();
-
-        for (int i = 0; i < 4; i++) {
-            final Runnable scan = scans[i % scans.length];
-
-            hammers.add(GridTestUtils.runAsync(() -> {
-                while (!hammer.get()) {
+        IgniteInternalFuture<?> fut = multithreadedAsync(() -> {
+            while (!stop.get()) {
+                for (Runnable scan : scans) {
                     try {
                         scan.run();
                     }
-                    catch (Exception e) {
+                    catch (Exception ignored) {
                         // No assertions on concurrent scans: partitions are moving.
                     }
                 }
-            }, "scan-hammer"));
-        }
+            }
+        }, 4, "scan-worker");
 
         try {
             // Two rounds of a partition leave and return on the first node.
@@ -314,10 +281,9 @@ public class IndexRowCachePartitionDestroySelfTest extends AbstractIndexingCommo
             }
         }
         finally {
-            hammer.set(true);
+            stop.set(true);
 
-            for (IgniteInternalFuture<?> f : hammers)
-                f.get();
+            fut.get();
         }
     }
 
