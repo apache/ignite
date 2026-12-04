@@ -523,6 +523,11 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                             clientTop.lostPartitions());
 
                         excFut.validate(grp);
+
+                        // The coordinator's resend between beforeExchange() and this copy sent the group's map without
+                        // these rows.
+                        if (crd)
+                            cctx.exchange().scheduleResendPartitions();
                     }
 
                     assert grpHolder.affinity().lastVersion().equals(grp.affinity().lastVersion());
@@ -585,6 +590,9 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
                 Set<Integer> lostParts = clientTop == null ? null : clientTop.lostPartitions();
 
+                if (clientTop != null)
+                    keepNewerRows(partMap, clientTop.partitionMap(true));
+
                 grp.topology().update(topVer, partMap, null, Collections.emptySet(), null, null, null, lostParts);
 
                 if (clientTop == null)
@@ -619,13 +627,33 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
     }
 
     /**
+     * Puts into the fetched map the rows of the node's own map that are newer or missing there.
+     *
+     * @param fetched Map fetched from a server.
+     * @param kept Map the node kept without the cache, {@code null} if its topology is stopping.
+     */
+    private static void keepNewerRows(GridDhtPartitionFullMap fetched, @Nullable GridDhtPartitionFullMap kept) {
+        if (kept == null)
+            return;
+
+        for (GridDhtPartitionMap row : kept.values()) {
+            GridDhtPartitionMap cur = fetched.get(row.nodeId());
+
+            if (cur == null || row.compareTo(cur) > 0)
+                fetched.put(row.nodeId(), row);
+        }
+    }
+
+    /**
      * @param msg Change request.
      * @param topVer Current topology version.
+     * @param discoCache Discovery data cache.
      * @return Closed caches IDs.
      */
     private Set<Integer> processCacheCloseRequests(
         ClientCacheChangeDummyDiscoveryMessage msg,
-        AffinityTopologyVersion topVer
+        AffinityTopologyVersion topVer,
+        DiscoCache discoCache
     ) {
         Set<String> cachesToClose = msg.cachesToClose();
 
@@ -640,6 +668,8 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
                 assert grpHolder != null && !grpHolder.nonAffNode() : grpHolder;
 
+                GridDhtPartitionTopology top = grpHolder.topology(discoCache);
+
                 try {
                     grpHolder = CacheGroupNoAffOrFilteredHolder.create(
                         cctx,
@@ -652,6 +682,18 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
                 }
                 catch (IgniteCheckedException e) {
                     U.error(log, "Failed to initialize cache: " + e, e);
+                }
+
+                // The node keeps the stopped group's partition map, as before it started the cache.
+                GridDhtPartitionFullMap partMap = top.partitionMap(true);
+
+                if (partMap != null) {
+                    cctx.exchange().clientTopology(grpId, discoCache).update(top.readyTopologyVersion(), partMap,
+                        top.fullUpdateCounters(), Collections.emptySet(), null, null, null, top.lostPartitions());
+
+                    // A resend built while the group had no topology left the group out.
+                    if (!cctx.kernalContext().clientNode())
+                        cctx.exchange().scheduleResendPartitions();
                 }
             }
         }
@@ -686,7 +728,7 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
 
         // Check and close caches via dummy message.
         if (msg.cachesToClose() != null)
-            closedCaches = processCacheCloseRequests(msg, topVer);
+            closedCaches = processCacheCloseRequests(msg, topVer, discoCache);
 
         // Shedule change message.
         if (startedCaches != null || closedCaches != null)
