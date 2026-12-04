@@ -226,9 +226,12 @@ Ideally this size should be enough to store full indexed entry in serialized for
 When values are not fully included in the index, Ignite may need to perform additional data page reads during index lookup,
 which can impair performance if persistence is enabled.
 
-Use the link:monitoring-metrics/new-metrics#sorted-indexes-operations[FullRowSearchCount] metric to identify indexes
-whose inline size is insufficient. The metric counts full index row lookups caused by insufficient inline data during search.
-It is a logical lookup count: the counter can increase even when the row is returned from the index row cache without a physical data page read.
+Use the link:monitoring-metrics/new-metrics#sorted-indexes-io-statistics[FULL_ROW_READS] index metric to identify indexes
+that require cache row lookups during queries because inline data is insufficient. Increasing the inline size can reduce these lookups
+for supported types. Columns of some types (e.g. `DECIMAL`) and the columns after them are never inlined,
+and for `JAVA_OBJECT` columns only the hash code is inlined by default, so full row lookups can occur at any inline size.
+The metric counts logical lookups, including rows returned from the index row cache without a physical data page read.
+It is collected locally on each node, independently of cache statistics settings, and excludes index updates, rebuild and validation.
 
 //If a value type allows, Ignite includes indexed values in the index itself to optimize querying and data updates.
 

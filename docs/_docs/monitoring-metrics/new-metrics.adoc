@@ -342,9 +342,12 @@ Register name: `io.statistics.cacheGroups.{group_name}`
 
 Register name: `io.statistics.sortedIndexes.{cache_name}.{index_name}`
 
+These metrics are collected locally on each node, independently of cache statistics settings.
+
 [cols="2,1,3",opts="header"]
 |===
 |Name | Type | Description
+|FULL_ROW_READS | long | Number of cache row lookups by queries because index inline data was insufficient. Index updates, rebuild and validation are not counted.
 |LOGICAL_READS_INNER | long | Number of logical reads for inner tree node.
 |LOGICAL_READS_LEAF | long | Number of logical reads for leaf tree node.
 |PHYSICAL_READS_INNER | long | Number of physical reads for inner tree node.
@@ -365,7 +368,6 @@ Register name: `index.{schema_name}.{table_name}.{index_name}`
 |Name | Type | Description
 |{opType}Count | long | Count of {opType} operations.
 |{opType}Time | long | Total time of {opType} operations (nanoseconds).
-|FullRowSearchCount | long | Number of full index row lookups during search caused by insufficient inline data.
 |===
 
 == Hash Indexes I/O Statistics
