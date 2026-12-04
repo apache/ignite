@@ -56,18 +56,12 @@ public final class SafeToStopSetsSupport {
     /**
      * Parses the raw {@code --strategy-options} tokens into the mapping carried to the strategy.
      * <p>
-     * A token is either a name, which means the option is present with an empty value, or a
-     * {@code name=value} pair; the first {@code '='} divides the two, so a value may contain {@code '='}. The
-     * name and the value are trimmed, the case of the name is kept as given. The core never interprets the
-     * values: they are checked for syntax only and passed to the strategy as they are.
+     * A token is either a name or a {@code name=value} pair.
      * <p>
-     * Every broken token is an user error of the command line: an empty token, a missing or malformed name
-     * and a repeated name all fail with an {@link IllegalArgumentException}, which the command reports with
-     * exit code 1 before the cluster is read. The failure names the first offending token, so the user
-     * fixes one typo at a time.
+     * Every broken token is a user error of the command line, it fails with an {@link IllegalArgumentException}
+     * and is reported by the command with exit code 1.
      *
-     * @param options Raw tokens of {@code --strategy-options}, {@code null} or empty when the option was not
-     *      given.
+     * @param options Raw tokens of {@code --strategy-options} or {@code null} if the option was not given.
      * @return Name to value of the options, ordered by name; empty when no option was given.
      * @throws IllegalArgumentException If a token is empty, has no name, has a malformed name or repeats a name
      *      given earlier.
@@ -115,17 +109,11 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Checks that the strategy understands every option of this run. The values are not looked at: the core
-     * does not interpret them, so only the names are compared with
-     * {@link SafeToStopSetsStrategy#supportedOptions()}.
-     * <p>
-     * The check runs before the snapshot is taken, so an unsupported option fails with exit code 1 without any
-     * cluster read, whatever the state of the cluster is.
+     * Checks that the strategy understands every option of this run.
      *
      * @param strategy Strategy resolved for this run.
      * @param options Options parsed from the command line.
-     * @throws IllegalArgumentException If the strategy declares no option with that name; the message lists
-     *      the given and the supported names, both ordered by name.
+     * @throws IllegalArgumentException If the strategy declares no option with that name.
      */
     public static void checkOptions(SafeToStopSetsStrategy strategy, Map<String, String> options) {
         if (options.isEmpty())
@@ -189,10 +177,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Builds the owner hypergraph of the topology snapshot: one edge per distinct partition owner set, dominated
-     * edges removed. The hypergraph itself is not cached and is rebuilt on every call, but it reads the owners
-     * through {@link SafeToStopSetsContext#partitionOwners()}, so the expensive calculation is done once per
-     * snapshot.
+     * Builds the owner hypergraph of the topology snapshot. The hypergraph itself is not cached and
+     * is rebuilt on every call, but it reads the owners through {@link SafeToStopSetsContext#partitionOwners()},
+     * so the expensive calculation is done once per snapshot.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the owner sets, edges are bit sets over {@link SafeToStopSetsContext#nodes()}.
@@ -203,9 +190,7 @@ public final class SafeToStopSetsSupport {
 
     /**
      * One copy less than the smallest copy bound of the groups in scope, so a group of that size never holds all
-     * copies of a partition. The copy bound is {@link CacheGroupInfo#backups()} + 1 capped by
-     * {@link SafeToStopSetsContext#affinityNodesCount(String)}, summed in {@code long}: the
-     * {@link Integer#MAX_VALUE} of a replicated group would otherwise wrap and read as "no limit".
+     * copies of a partition.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
@@ -449,7 +434,7 @@ public final class SafeToStopSetsSupport {
      *
      * @param grps Candidate partition of the snapshot nodes, already verified for the split integrity.
      * @param maxGroupSize The largest group the configuration proves safe.
-     * @return Empty when every group respects the bound, otherwise one human readable reason per offending
+     * @return Empty when every group respects the bound, otherwise one human-readable reason per offending
      *      group.
      */
     private static List<String> oversizedGroups(List<List<UUID>> grps, int maxGroupSize) {
