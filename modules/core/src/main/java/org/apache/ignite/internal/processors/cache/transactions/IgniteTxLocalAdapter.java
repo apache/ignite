@@ -1281,6 +1281,7 @@ public abstract class IgniteTxLocalAdapter extends IgniteTxAdapter implements Ig
         try {
             Object res = null;
 
+            // TODO: IGNITE-29376 Fix error-handling consistency for invoke
             for (T2<EntryProcessor<Object, Object, Object>, Object[]> t : txEntry.entryProcessors()) {
                 CacheInvokeEntry<Object, Object> invokeEntry = new CacheInvokeEntry<>(txEntry.key(), key0, cacheVal,
                     val0, ver, txEntry.keepBinary(), txEntry.cached());
@@ -1290,6 +1291,9 @@ public abstract class IgniteTxLocalAdapter extends IgniteTxAdapter implements Ig
                 res = entryProc.process(invokeEntry, t.get2());
 
                 val0 = invokeEntry.getValue(txEntry.keepBinary());
+
+                if (val0 == null && invokeEntry.modified())
+                    cacheVal = null;
 
                 key0 = invokeEntry.key();
             }
