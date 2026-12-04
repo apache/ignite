@@ -18,27 +18,21 @@
 package org.apache.ignite.compatibility.testframework.util;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.InputStreamReader;
+import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.concurrent.Callable;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import com.google.common.base.Charsets;
 import com.google.common.io.CharStreams;
-import org.apache.ignite.internal.util.GridStringBuilder;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.X;
-import org.apache.ignite.internal.util.typedef.internal.SB;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.testframework.GridTestUtils;
+import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
-import org.apache.maven.model.RepositoryBase;
-import org.apache.maven.model.io.xpp3.MavenXpp3Reader;
+import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -53,68 +47,46 @@ public class MavenUtils {
     private static final String MAVEN_DEPENDENCY_PLUGIN = "org.apache.maven.plugins:maven-dependency-plugin:3.2.0";
 
     /**
-     * Gets a path to an artifact with given version and groupId=org.apache.ignite and artifactId={@code artifactId}.
+     * Gets a path to a JAR artifact with the given Maven coordinates.
      * <br>
      * At first, artifact is looked for in the Maven local repository, if it isn't exists there, it will be downloaded
      * and stored via Maven.
      * <br>
      *
      * @param groupId group name, e.g. 'org.apache.ignite'.
+     * @param artifactId Artifact id.
      * @param ver Version of ignite or 3rd party library artifact.
      * @param classifier Artifact classifier.
      * @return Path to the artifact.
      * @throws Exception In case of an error.
-     * @see #getPathToArtifact(String)
      */
-    public static String getPathToIgniteArtifact(@NotNull String groupId,
-        @NotNull String artifactId, @NotNull String ver,
-        @Nullable String classifier) throws Exception {
-        String artifact = groupId +
-            ":" + artifactId + ":" + ver;
+    public static String getPathToArtifact(
+        @NotNull String groupId,
+        @NotNull String artifactId,
+        @NotNull String ver,
+        @Nullable String classifier
+    ) throws Exception {
+        Dependency dep = new Dependency();
 
-        if (classifier != null)
-            artifact += ":jar:" + classifier;
+        dep.setGroupId(groupId);
+        dep.setArtifactId(artifactId);
+        dep.setVersion(ver);
+        dep.setClassifier(classifier);
 
-        return getPathToArtifact(artifact);
-    }
-
-    /**
-     * Gets a path to an artifact with given identifier.
-     *
-     * At first, artifact is looked for in the Maven local repository, if it isn't exists there, it will be downloaded
-     * and stored via Maven.
-     *
-     * @param artifact Artifact identifier, must match pattern [groupId:artifactId:version[:packaging[:classifier]]].
-     * @return Path to the artifact.
-     * @throws Exception In case of an error.
-     */
-    public static String getPathToArtifact(@NotNull String artifact) throws Exception {
-        String[] names = artifact.split(":");
-
-        assert names.length >= 3;
-
-        String grpId = names[0];
-        String artifactId = names[1];
-        String ver = names[2];
-        String packaging = names.length > 3 ? names[3] : null;
-        String classifier = names.length > 4 ? names[4] : null;
-
-        String jarFileName = String.format("%s-%s%s.%s",
-            artifactId,
-            ver,
-            (classifier == null ? "" : "-" + classifier),
-            (packaging == null ? "jar" : packaging)
+        String fileName = String.format("%s-%s%s.%s",
+            dep.getArtifactId(),
+            dep.getVersion(),
+            (dep.getClassifier() == null ? "" : "-" + dep.getClassifier()),
+            dep.getType()
         );
 
-        String pathToArtifact = getMavenLocalRepositoryPath() + File.separator +
-            grpId.replace(".", File.separator) + File.separator +
-            artifactId.replace(".", File.separator) + File.separator +
-            ver + File.separator + jarFileName;
+        Path pathToArtifact = Paths.get(getMavenLocalRepositoryPath(),
+            dep.getGroupId().replace('.', File.separatorChar), dep.getArtifactId(), dep.getVersion(), fileName);
 
-        if (Files.notExists(Paths.get(pathToArtifact)))
-            downloadArtifact(artifact);
+        if (Files.notExists(pathToArtifact))
+            downloadArtifact(dep);
 
-        return pathToArtifact;
+        return pathToArtifact.toString();
     }
 
     /**
@@ -146,47 +118,35 @@ public class MavenUtils {
         return output.substring(output.lastIndexOf('>', endTagPos) + 1, endTagPos);
     }
 
-    /** @return Collection of configured repositories for the Maven project. */
-    private static Collection<String> mavenProjectRepositories() throws Exception {
-        String workDir = System.getProperty("user.dir");
-
-        File prjPomFile = new File(workDir, "pom.xml");
-
-        if (!prjPomFile.exists())
-            return Collections.emptyList();
-
-        Path outPath = Files.createTempFile("effective-pom", "");
-
-        try {
-            exec(buildMvnCommand() + " -f " + workDir + " help:effective-pom -Doutput=" + outPath.toAbsolutePath());
-
-            Model model = new MavenXpp3Reader().read(new FileInputStream(outPath.toFile()));
-
-            return F.transform(model.getRepositories(), RepositoryBase::getUrl);
-        }
-        finally {
-            if (!U.isWindows())
-                Files.deleteIfExists(outPath);
-        }
-    }
-
     /**
-     * Downloads and stores in local repository an artifact with given identifier.
+     * Downloads and stores the given dependency in the local repository.
      *
-     * @param artifact Artifact identifier, must match pattern [groupId:artifactId:version].
+     * @param dep Dependency to download.
      * @throws Exception In case of an error.
      */
-    private static void downloadArtifact(String artifact) throws Exception {
-        X.println("Downloading artifact... Identifier: " + artifact);
+    private static void downloadArtifact(Dependency dep) throws Exception {
+        X.println("Downloading artifact... Identifier: " + dep.getManagementKey() + ':' + dep.getVersion());
 
-        GridStringBuilder mavenCmdArgs = new SB(" ").a(MAVEN_DEPENDENCY_PLUGIN).a(":get -Dartifact=" + artifact);
+        Model pom = new Model();
 
-        Collection<String> repos = mavenProjectRepositories();
+        pom.setModelVersion("4.0.0");
+        pom.setGroupId(dep.getGroupId());
+        pom.setArtifactId(dep.getArtifactId() + "-dependencies");
+        pom.setVersion(dep.getVersion());
+        pom.addDependency(dep);
 
-        if (!repos.isEmpty())
-            mavenCmdArgs.a(" -DremoteRepositories=").a(String.join(",", repos));
+        Path pomPath = Files.createTempFile("ignite-dependency-", ".pom");
 
-        exec(buildMvnCommand() + mavenCmdArgs.toString());
+        try {
+            try (Writer writer = Files.newBufferedWriter(pomPath, Charsets.UTF_8)) {
+                new MavenXpp3Writer().write(writer, pom);
+            }
+
+            exec(buildMvnCommand() + " -f \"" + pomPath + "\" " + MAVEN_DEPENDENCY_PLUGIN + ":resolve");
+        }
+        finally {
+            Files.deleteIfExists(pomPath);
+        }
 
         X.println("Download is finished");
     }
@@ -208,27 +168,23 @@ public class MavenUtils {
 
         final Process p = pb.start();
 
-        Future<String> fut = Executors.newSingleThreadExecutor().submit(new Callable<String>() {
-            @Override public String call() throws Exception {
-                String output = CharStreams.toString(new InputStreamReader(p.getInputStream(), Charsets.UTF_8));
+        StringBuffer output = new StringBuffer();
+
+        try {
+            GridTestUtils.runAsync(() -> {
+                CharStreams.copy(new InputStreamReader(p.getInputStream(), Charsets.UTF_8), output);
 
                 p.waitFor();
 
-                return output;
-            }
-        });
-
-        String output = null;
-
-        try {
-            output = fut.get(5, TimeUnit.MINUTES);
+                return null;
+            }).get(5, TimeUnit.MINUTES);
 
             int exitVal = p.exitValue();
 
             if (exitVal != 0)
                 throw new Exception(String.format("Abnormal exit value of %s for pid %s", exitVal, U.jvmPid()));
 
-            return output;
+            return output.toString();
         }
         catch (Exception e) {
             p.destroy();
@@ -281,21 +237,12 @@ public class MavenUtils {
         if (U.isWindows())
             mvnCmd = escapeSpaceCharsInPath(mvnCmd);
 
-        Path mvnSettingsFilePath = resolveMavenSettingsFilePath();
+        String settingsPath = System.getProperty("compatibility.maven.settings");
 
-        if (Files.exists(mvnSettingsFilePath))
-            mvnCmd += " -s " + mvnSettingsFilePath;
+        if (!F.isEmpty(settingsPath) && Files.exists(Paths.get(settingsPath)))
+            mvnCmd += " -s \"" + settingsPath + "\"";
 
         return mvnCmd;
-    }
-
-    /** */
-    private static Path resolveMavenSettingsFilePath() {
-        String settingsPathEnv = System.getenv("LOCAL_PROXY_MAVEN_SETTINGS");
-
-        return F.isEmpty(settingsPathEnv)
-            ? Paths.get(System.getProperty("user.home"), ".m2", "local-proxy.xml")
-            : Paths.get(settingsPathEnv);
     }
 
     /** */

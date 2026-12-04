@@ -57,7 +57,7 @@ public class TestCertificateAuthority {
     private long serial;
 
     /**
-     * Creates a CA with a self-signed certificate valid between the given dates.
+     * Creates a CA with a self-signed certificate valid between the given dates, in milliseconds since the epoch.
      * The name becomes the common name of the CA certificate.
      */
     public TestCertificateAuthority(String name, long notBefore, long notAfter) throws Exception {
@@ -67,7 +67,8 @@ public class TestCertificateAuthority {
 
     /**
      * Creates a key store with one private key and its chain under the given alias.
-     * The chain holds a leaf certificate with the given dates, signed by this CA, followed by the CA certificate.
+     * The chain holds a leaf certificate with the given dates in milliseconds since the epoch, signed by this CA,
+     * followed by the CA certificate.
      */
     public KeyStore keyStore(String alias, long notBefore, long notAfter) throws Exception {
         return keyStore(alias, notBefore, notAfter, PASSWORD);
