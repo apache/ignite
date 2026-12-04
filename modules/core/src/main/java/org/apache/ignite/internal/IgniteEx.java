@@ -27,7 +27,6 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.cluster.IgniteClusterEx;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
-import org.apache.ignite.internal.processors.cache.GridCacheUtilityKey;
 import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgnitePredicate;
@@ -37,13 +36,6 @@ import org.jetbrains.annotations.Nullable;
  * Extended Grid interface which provides some additional methods required for kernal and Visor.
  */
 public interface IgniteEx extends Ignite {
-    /**
-     * Gets utility cache.
-     *
-     * @return Utility cache.
-     */
-    public <K extends GridCacheUtilityKey, V> IgniteInternalCache<K, V> utilityCache();
-
     /**
      * Gets the cache instance for the given name if one is configured or
      * <tt>null</tt> otherwise returning even non-public caches.

@@ -30,6 +30,7 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.failure.StopNodeFailureHandler;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.processors.cache.GridCacheUtilityKey;
+import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.processors.cache.distributed.dht.IgniteClusterReadOnlyException;
 import org.apache.ignite.internal.processors.cache.persistence.IgniteCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetaStorage;
@@ -272,9 +273,11 @@ public class ClusterReadOnlyModeSelfTest extends GridCommonAbstractTest {
         HashSet<String> sysTypes = GridTestUtils.getFieldValue(grid.context().marshallerContext(), "sysTypesSet");
         sysTypes.add(key.getClass().getName());
 
-        grid.utilityCache().put(key, "test");
+        IgniteInternalCache<GridCacheUtilityKey<?>, String> cache = grid.context().cache().utilityCache();
 
-        assertEquals("test", grid.utilityCache().get(key));
+        cache.put(key, "test");
+
+        assertEquals("test", cache.get(key));
     }
 
     /** */
