@@ -17,6 +17,7 @@
 
 package org.apache.ignite.internal.client.thin;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
@@ -56,13 +57,27 @@ public class InvokeTest extends AbstractThinClientTest {
     private static ClientCache<Integer, Object> cache;
 
     /** */
+    private static final int REPEATS = 100;
+
+    /** */
     @Parameterized.Parameter
     public boolean atomic;
 
     /** */
-    @Parameterized.Parameters(name = "Atomic: {0}")
-    public static Collection<Object> params() {
-        return F.asList(true, false);
+    @Parameterized.Parameter(1)
+    public int idx;
+
+    /** */
+    @Parameterized.Parameters(name = "Atomic: {0}, idx: {1}")
+    public static Collection<Object[]> params() {
+        Collection<Object[]> res = new ArrayList<>(2 * REPEATS);
+
+        for (boolean atomic : F.asList(true, false)) {
+            for (int i = 0; i < REPEATS; i++)
+                res.add(new Object[] {atomic, i});
+        }
+
+        return res;
     }
 
     /** {@inheritDoc} */
