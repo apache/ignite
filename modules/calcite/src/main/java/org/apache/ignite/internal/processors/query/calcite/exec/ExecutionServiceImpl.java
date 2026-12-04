@@ -1370,6 +1370,8 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         assert nodeId != null && msg != null;
 
         try {
+            msg.afterReceive();
+
             Query<Row> qry = (Query<Row>)qryReg.register(
                 new Query<>(
                     msg.queryId(),
