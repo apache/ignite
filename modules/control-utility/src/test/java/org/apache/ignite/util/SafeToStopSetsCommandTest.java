@@ -130,7 +130,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     /**
      * Two nodes with a cache of {@code backups = 0} (no copies at all) and then a second cache of
      * {@code backups = 1}: in both cases no group of more than one node can be stopped together, the
-     * command rejects with the operator error (exit code 1) and lists every node.
+     * command rejects with the user error (exit code 1) and lists every node.
      *
      * @throws Exception If failed.
      */
@@ -149,7 +149,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A single-node cluster: the only node cannot be stopped together with any other node, the command
-     * rejects with the operator error (exit code 1) naming the reason.
+     * rejects with the user error (exit code 1) naming the reason.
      *
      * @throws Exception If failed.
      */
@@ -217,7 +217,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      * A cache with rebalance disabled cannot prove that the ownership matches the affinity, so the default
      * strategy reads the actual partition owners and the answer is verified against them: exact, exit code 0.
      * The group still carries the caveat: the state the answer reads reports the copies of the affinity plan,
-     * so the operator is warned that the stop needs his own check.
+     * so the user is warned that the stop needs his own check.
      *
      * @throws Exception If failed.
      */
@@ -360,7 +360,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A cache without backups forbids every group of more than one node, so a cluster that has one is rejected
-     * unless the operator excludes such caches with {@code --no-backup}. The excluded caches are then named in
+     * unless the user excludes such caches with {@code --no-backup}. The excluded caches are then named in
      * the answer with the reason why the answer does not cover them.
      *
      * @throws Exception If failed.
@@ -457,7 +457,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * Executes the command and checks the no-safe-group operator rejection: exit code 1 and the message
+     * Executes the command and checks the no-safe-group user rejection: exit code 1 and the message
      * that lists every node as a singleton.
      *
      * @throws Exception If failed.

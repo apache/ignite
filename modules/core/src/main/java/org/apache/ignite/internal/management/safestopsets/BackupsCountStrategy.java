@@ -24,16 +24,11 @@ import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
 
 /**
- * Default strategy that derives the answer from the cache group configuration: the number of copies of a
- * partition is bounded by {@code min(backups + 1, |affinityNodes|)}, so a group of no more than one copy less
- * cannot hold all copies of any partition at once.
- * <p>
- * The partition owners are read only when the actual ownership is not yet equal to the affinity assignment
- * (rebalance in flight, a node was drained, {@code rebalanceMode = NONE}, loss policy {@code IGNORE}): in
- * that state the answer is built from the actual layout and verified against it. When both the
- * configuration-level conditions and the state-level condition hold, the answer is derived from the
- * configuration only; the verification marks it {@code configuration-only} instead of claiming a proof against
- * the actual layout.
+ * Default strategy that derives the answer from the cache group configuration: the number of copies of a partition is
+ * bounded by {@code min(backups + 1, |affinityNodes|)}, so a group of no more than one copy less cannot hold all copies
+ * of any partition at once. The partition owners are read only when the actual ownership differs from the affinity
+ * assignment, and the answer is then verified against the layout; in the other state the answer is derived from the
+ * configuration only and marked {@code configuration-only}.
  */
 public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, the value of the {@code --strategy} command line option. */
@@ -52,7 +47,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
      *      group's copy bound, or singletons if no two nodes may be stopped together.
      * @throws IllegalArgumentException If the number of copies cannot be derived from the configuration at
      *      all: the affinity of a group is not {@code RendezvousAffinityFunction} or copy filters are set
-     *      without {@code excludeNeighbors}. Such a configuration is fixed by the operator, not by reading the
+     *      without {@code excludeNeighbors}. Such a configuration is fixed by the user, not by reading the
      *      layout, so the command fails closed and suggests a strategy that computes the actual layout.
      */
     @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {

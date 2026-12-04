@@ -71,10 +71,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     public static final String GRACEFUL_SHUTDOWN_NODES_KEY =
         DistributedMetaStorage.IGNITE_INTERNAL_KEY_PREFIX + "graceful.shutdown";
 
-    /** Maximum number of attempts to read a topology version together with the discovery cache of that version. */
-    private static final int SNAPSHOT_ATTEMPTS = 10;
-
-    /** Reason why a cache group without backups is excluded from the snapshot on the operator's request. */
+    /** Reason why a cache group without backups is excluded from the snapshot on the user's request. */
     static final String NO_BACKUP_REASON = "has no backups: every partition exists in a single copy";
 
     /** Caveat of a cache group whose topology reports the copies of the affinity plan instead of the actual ones. */
@@ -97,7 +94,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** Baseline node IDs of the snapshot. */
     private final List<UUID> baselineNodes;
 
-    /** Options of this run, ordered by key; empty when the operator gave none. */
+    /** Options of this run, ordered by key; empty when the user gave none. */
     private final Map<String, String> strategyOptions;
 
     /** Cache group configurations, ordered by group name. */
@@ -162,7 +159,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param ignite Ignite instance to take the snapshot from.
      * @param noBackup Whether the cache groups without backups leave the snapshot: they then leave every view of
      *      it, so neither the strategies nor the verification see them.
-     * @param strategyOptions Options of this run, ordered by key; empty when the operator gave none. The
+     * @param strategyOptions Options of this run, ordered by key; empty when the user gave none. The
      *      snapshot does not interpret them, it only carries them to
      *      {@link SafeToStopSetsContext#strategyOptions()}.
      * @param strategy Strategy that declares the cache groups it does not cover, {@code null} to cover every
@@ -483,24 +480,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     ) {
         TopologySnapshot snap = new TopologySnapshot();
 
-        AffinityTopologyVersion startTopVer = null;
-        DiscoCache disco = null;
+        DiscoCache disco = ignite.context().discovery().discoCache();
 
-        // The topology version and the discovery cache of that version are read as one pair: two
-        // topologyVersionEx() calls with the same value around the discoCache() call prove the cache belongs to
-        // the captured version.
-
-        for (int i = 0; i < SNAPSHOT_ATTEMPTS; i++) {
-            AffinityTopologyVersion ver0 = ignite.context().discovery().topologyVersionEx();
-            DiscoCache disco0 = ignite.context().discovery().discoCache();
-
-            if (ver0 != null && disco0 != null && ver0.equals(ignite.context().discovery().topologyVersionEx())) {
-                startTopVer = ver0;
-                disco = disco0;
-
-                break;
-            }
-        }
+        AffinityTopologyVersion startTopVer = disco == null ? null : disco.version();
 
         if (startTopVer == null || !startTopVer.initialized()) {
             snap.reasons.add("Failed to fix the topology version: the topology is changing");
@@ -583,7 +565,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         // The groups are narrowed in two steps before the snapshot is used. The cluster-level rule comes first: a
         // group without backups gives every partition a single copy, so it forbids stopping any node together
-        // with another one, and the operator may exclude such groups. Then the strategy declares the groups its
+        // with another one, and the user may exclude such groups. Then the strategy declares the groups its
         // answer does not cover, because only it knows what its split protects.
         //
         // An exclusion removes the group from every view of the snapshot at once: the group infos, the group
@@ -617,11 +599,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         Map<String, String> exclGrps = noBackup
             ? noBackupGroups(grps)
-            : Collections.<String, String>emptyMap();
+            : Collections.emptyMap();
 
         grps = removeExcluded(grps, exclGrps, infos, blockers);
 
-        // The strategy sees the groups the operator left in scope, never the ones the cluster-level rule removed:
+        // The strategy sees the groups the user left in scope, never the ones the cluster-level rule removed:
         // a group without backups is already outside the answer, so the strategy must not report it.
         if (strategy != null) {
             Map<String, String> declared = SafeToStopSetsSupport.applyExclusions(strategy, strategyOptions, infos);

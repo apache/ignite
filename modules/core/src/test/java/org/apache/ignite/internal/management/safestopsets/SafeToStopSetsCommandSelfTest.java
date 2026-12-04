@@ -38,7 +38,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Tests the operator-facing output of {@link SafeToStopSetsCommand}: the diagnostics header (topology
+ * Tests the user-facing output of {@link SafeToStopSetsCommand}: the diagnostics header (topology
  * version, strategy identity, verification mode with its reasons), the group listing with singletons
  * separated and the graceful-shutdown block; and the executor selection:
  * the job is mapped to the coordinator, the server node with the lowest order.
@@ -131,7 +131,7 @@ public class SafeToStopSetsCommandSelfTest {
 
     /**
      * The cache groups the answer does not cover are listed with the reason why, in the group name order: the
-     * operator must see both which data is outside the answer and why, whatever caused the exclusion.
+     * user must see both which data is outside the answer and why, whatever caused the exclusion.
      *
      * @throws Exception If failed.
      */

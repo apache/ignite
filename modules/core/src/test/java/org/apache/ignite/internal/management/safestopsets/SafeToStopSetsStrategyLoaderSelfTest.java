@@ -130,7 +130,7 @@ public class SafeToStopSetsStrategyLoaderSelfTest {
     /**
      * Two providers sharing a name must fail deterministically, regardless of the requested name (the
      * duplicate is detected while scanning the registry, not when matching the name), with both
-     * implementations named in the message, and as a usage error: the operator has to see the conflicting
+     * implementations named in the message, and as a usage error: the user has to see the conflicting
      * classes, not an internal error.
      *
      * @throws Exception If failed.
