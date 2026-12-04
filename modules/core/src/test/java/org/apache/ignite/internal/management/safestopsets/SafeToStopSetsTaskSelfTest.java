@@ -43,7 +43,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Tests the safe-to-stop-sets task job: the success path on the coordinator, the operator rejections that fail
+ * Tests the safe-to-stop-sets task job: the success path on the coordinator, the user rejections that fail
  * with exit code 1, and the internal errors that fail with exit code 4.
  */
 public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
@@ -92,7 +92,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A 2-node cluster with backups = 1 has no safe group of size > 1: the job fails with an operator
+     * A 2-node cluster with backups = 1 has no safe group of size > 1: the job fails with an user
      * rejection listing every node as a singleton.
      *
      * @throws Exception If failed.
@@ -108,7 +108,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask();
 
-            fail("Expected an operator rejection");
+            fail("Expected an user rejection");
         }
         catch (Exception e) {
             assertTrue("Expected IAE in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
@@ -275,7 +275,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask(arg);
 
-            fail("Expected an operator rejection");
+            fail("Expected an user rejection");
         }
         catch (Exception e) {
             assertTrue("Expected IAE in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
@@ -289,7 +289,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A broken option of the command line is an operator error found before the snapshot is taken: the job
+     * A broken option of the command line is an user error found before the snapshot is taken: the job
      * fails with the usage-level marker instead of reading the cluster, so the answer does not depend on the
      * state of the cluster.
      *
@@ -306,7 +306,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask(arg);
 
-            fail("A malformed option must be an operator error");
+            fail("A malformed option must be an user error");
         }
         catch (Exception e) {
             assertTrue("Expected IAE in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
@@ -335,7 +335,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask(arg);
 
-            fail("An undeclared option must be an operator error");
+            fail("An undeclared option must be an user error");
         }
         catch (Exception e) {
             assertTrue("Expected IAE in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));

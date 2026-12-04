@@ -25,7 +25,7 @@ import org.apache.ignite.lang.IgniteExperimental;
 /**
  * Outcome of the verification performed by {@code SafeToStopSetsSupport.verify}. Immutable.
  * <p>
- * The {@link #mode()} tells the operator what was actually checked: {@code EXACT} — the group list was
+ * The {@link #mode()} tells the user what was actually checked: {@code EXACT} — the group list was
  * verified against the actual partition owners; {@code CONFIG_ONLY} — the group list was checked for the
  * split integrity (coverage, no duplicates, no empty groups) and for the group size bound the
  * configuration guarantees, without reading the partition owners (the strategy did not read them, and the
@@ -100,7 +100,7 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return {@code true} when the group list can be printed to the operator.
+     * @return {@code true} when the group list can be printed to the user.
      */
     public boolean valid() {
         return valid;

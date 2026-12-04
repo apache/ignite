@@ -61,9 +61,9 @@ public final class SafeToStopSetsSupport {
      * name and the value are trimmed, the case of the name is kept as given. The core never interprets the
      * values: they are checked for syntax only and passed to the strategy as they are.
      * <p>
-     * Every broken token is an operator error of the command line: an empty token, a missing or malformed name
+     * Every broken token is an user error of the command line: an empty token, a missing or malformed name
      * and a repeated name all fail with an {@link IllegalArgumentException}, which the command reports with
-     * exit code 1 before the cluster is read. The failure names the first offending token, so the operator
+     * exit code 1 before the cluster is read. The failure names the first offending token, so the user
      * fixes one typo at a time.
      *
      * @param options Raw tokens of {@code --strategy-options}, {@code null} or empty when the option was not
@@ -145,7 +145,7 @@ public final class SafeToStopSetsSupport {
 
     /**
      * Validates the exclusions declared by the strategy and turns them into the mapping the snapshot builder
-     * merges with the exclusions of the operator.
+     * merges with the exclusions of the user.
      * <p>
      * The declaration is only a declaration: the collections of the snapshot are unmodifiable and reachable
      * only through getters, so a strategy cannot remove a group itself. The core applies the declaration before
