@@ -40,9 +40,7 @@ import org.apache.ignite.lang.IgniteExperimental;
  * the size bound the configuration proves, or the list breaks the split integrity or holds a whole owner set.
  * <p>
  * The size bound is the whole of what {@code CONFIG_ONLY} can prove: it constrains the number of copies a
- * group may take, not their placement. A strategy whose safety argument depends on the layout (a cell, a data
- * center, an affinity filter) must therefore read the partition owners and accept {@code EXACT} instead of
- * relying on the configuration bound.
+ * group may take, not their placement, see {@link SafeToStopSetsStrategy}.
  */
 @IgniteExperimental
 public final class SafeToStopSetsVerification {
