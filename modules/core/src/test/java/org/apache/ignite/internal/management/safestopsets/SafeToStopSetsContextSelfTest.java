@@ -330,7 +330,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     /**
      * A cache group without backups leaves the snapshot entirely when the exclusion is requested: it is absent
      * from the group configuration, from the affinity view, from the configuration-level blockers and from the
-     * partition owners; its name is reported so the operator can be told what the answer does not cover. The
+     * partition owners; its name is reported so the user can be told what the answer does not cover. The
      * exclusion is opt-in: {@code false} keeps every group.
      *
      * @throws Exception If failed.

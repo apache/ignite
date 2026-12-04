@@ -732,7 +732,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * An empty token comes from a stray comma: the message names the whole raw list, so the operator sees
+     * An empty token comes from a stray comma: the message names the whole raw list, so the user sees
      * where the comma is wrong.
      *
      * @throws Exception If failed.
@@ -742,7 +742,7 @@ public class SafeToStopSetsSupportSelfTest {
         try {
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a", "", "b"});
 
-            fail("An empty option must be an operator error");
+            fail("An empty option must be an user error");
         }
         catch (IllegalArgumentException expected) {
             String msg = expected.getMessage();
@@ -753,7 +753,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A token without a name is a typo of the operator: the message shows the option form.
+     * A token without a name is a typo of the user: the message shows the option form.
      *
      * @throws Exception If failed.
      */
@@ -762,7 +762,7 @@ public class SafeToStopSetsSupportSelfTest {
         try {
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"=1"});
 
-            fail("An option without a name must be an operator error");
+            fail("An option without a name must be an user error");
         }
         catch (IllegalArgumentException expected) {
             String msg = expected.getMessage();
@@ -783,7 +783,7 @@ public class SafeToStopSetsSupportSelfTest {
         try {
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"bad name=1"});
 
-            fail("A malformed option name must be an operator error");
+            fail("A malformed option name must be an user error");
         }
         catch (IllegalArgumentException expected) {
             String msg = expected.getMessage();
@@ -794,7 +794,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * The same name twice is ambiguous: the operator must not guess which value the strategy received.
+     * The same name twice is ambiguous: the user must not guess which value the strategy received.
      *
      * @throws Exception If failed.
      */
@@ -803,7 +803,7 @@ public class SafeToStopSetsSupportSelfTest {
         try {
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a=1", "a=2"});
 
-            fail("A repeated option must be an operator error");
+            fail("A repeated option must be an user error");
         }
         catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("Duplicate strategy option [name='a']"));
@@ -828,7 +828,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * An undeclared option is an operator error reported before the cluster is read: the message lists the
+     * An undeclared option is an user error reported before the cluster is read: the message lists the
      * given and the supported names, both ordered by name.
      *
      * @throws Exception If failed.
@@ -843,7 +843,7 @@ public class SafeToStopSetsSupportSelfTest {
         try {
             SafeToStopSetsSupport.checkOptions(new OptionsStrategy("baz", "bar"), options);
 
-            fail("An undeclared option must be an operator error");
+            fail("An undeclared option must be an user error");
         }
         catch (IllegalArgumentException expected) {
             String msg = expected.getMessage();
@@ -925,7 +925,7 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * A group outside the snapshot scope means that the strategy and the core disagree about the scope, which is
-     * a bug of the implementation: an internal error, not a usage error of the operator.
+     * a bug of the implementation: an internal error, not a usage error of the user.
      *
      * @throws Exception If failed.
      */
