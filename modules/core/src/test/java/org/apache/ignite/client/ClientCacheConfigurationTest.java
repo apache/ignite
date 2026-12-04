@@ -49,6 +49,13 @@ import org.junit.Test;
  * {@link ClientConfiguration} unit tests.
  */
 public class ClientCacheConfigurationTest extends AbstractThinClientTest {
+    /** {@inheritDoc} */
+    @Override protected void afterTest() throws Exception {
+        super.afterTest();
+
+        stopAllGrids();
+    }
+
     /** Java serialization/deserialization. */
     @Test
     public void testSerialization() throws IOException, ClassNotFoundException {
@@ -99,6 +106,65 @@ public class ClientCacheConfigurationTest extends AbstractThinClientTest {
         Object desTarget = in.readObject();
 
         assertTrue(Comparers.equal(target, desTarget));
+    }
+
+    /** Index field directions must be preserved when reading cache configuration through a thin client. */
+    @Test
+    public void testIndexDirectionsFromServer() throws Exception {
+        LinkedHashMap<String, Boolean> fields = indexFields();
+
+        QueryEntity entity = queryEntity(fields);
+
+        startGrid(0).createCache(new CacheConfiguration<>("index-read").setQueryEntities(Collections.singleton(entity)));
+
+        try (IgniteClient client = startClient(0)) {
+            QueryIndex idx = client.cache("index-read").getConfiguration().getQueryEntities()[0].getIndexes().iterator().next();
+
+            assertEquals(fields, idx.getFields());
+            assertEquals(new ArrayList<>(fields.keySet()), new ArrayList<>(idx.getFields().keySet()));
+        }
+    }
+
+    /** Index field directions must be preserved when creating a cache through a thin client. */
+    @Test
+    public void testIndexDirectionsToServer() throws Exception {
+        LinkedHashMap<String, Boolean> fields = indexFields();
+
+        QueryEntity entity = queryEntity(fields);
+
+        startGrid(0);
+
+        try (IgniteClient client = startClient(0)) {
+            client.createCache(new ClientCacheConfiguration().setName("index-write").setQueryEntities(entity));
+
+            CacheConfiguration<?, ?> cfg = grid(0).cache("index-write").getConfiguration(CacheConfiguration.class);
+
+            QueryIndex idx = cfg.getQueryEntities().iterator().next().getIndexes().iterator().next();
+
+            assertEquals(fields, idx.getFields());
+            assertEquals(new ArrayList<>(fields.keySet()), new ArrayList<>(idx.getFields().keySet()));
+        }
+    }
+
+    /** @return Mixed ascending and descending index fields. */
+    private static LinkedHashMap<String, Boolean> indexFields() {
+        LinkedHashMap<String, Boolean> fields = new LinkedHashMap<>();
+
+        fields.put("age", true);
+        fields.put("city", false);
+
+        return fields;
+    }
+
+    /** @param fields Index fields. @return Query entity with the specified index. */
+    private static QueryEntity queryEntity(LinkedHashMap<String, Boolean> fields) {
+        LinkedHashMap<String, String> types = new LinkedHashMap<>();
+
+        types.put("age", Integer.class.getName());
+        types.put("city", String.class.getName());
+
+        return new QueryEntity(Integer.class.getName(), "IndexDirectionValue").setFields(types)
+            .setIndexes(Collections.singleton(new QueryIndex(fields, org.apache.ignite.cache.QueryIndexType.SORTED)));
     }
 
     /** Ignite serialization/deserialization of cache configurations with different sizes. */
