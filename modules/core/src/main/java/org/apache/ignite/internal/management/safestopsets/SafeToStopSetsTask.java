@@ -123,7 +123,7 @@ public class SafeToStopSetsTask
 
         /** {@inheritDoc} */
         @Override protected SafeToStopSetsTaskResult run(SafeToStopSetsCommandArg arg) {
-            // The syntax of the options and their names are operator errors of the command line: both are
+            // The syntax of the options and their names are user errors of the command line: both are
             // reported before the cluster is read, whatever the state of the cluster is.
             Map<String, String> opts = SafeToStopSetsSupport.parseStrategyOptions(arg.strategyOptions());
 
@@ -155,7 +155,7 @@ public class SafeToStopSetsTask
 
             SafeToStopSetsVerification verification = SafeToStopSetsSupport.verify(grps, ctx);
 
-            // A failed verification is a fault of the strategy, not a usage error of the operator: the
+            // A failed verification is a fault of the strategy, not a usage error of the user: the
             // command must not claim the arguments are wrong and must report an unexpected error instead.
             if (verification.failed())
                 throw new IgniteException("verification failed [" + verification.mode() + "]: "
@@ -191,12 +191,12 @@ public class SafeToStopSetsTask
         }
 
         /**
-         * Operator rejection for the case when every cache group was excluded from the computation: there is no
-         * layout left to protect, and printing the whole cluster as one group would invite the operator to stop
+         * User rejection for the case when every cache group was excluded from the computation: there is no
+         * layout left to protect, and printing the whole cluster as one group would invite the user to stop
          * every node that holds the only copy of its data.
          *
          * @param ctx Snapshot with no groups in scope.
-         * @return The operator rejection, exit code 1.
+         * @return The user rejection, exit code 1.
          */
         private static IllegalArgumentException nothingToCompute(SafeToStopSetsContextImpl ctx) {
             String excluded = ctx.excludedCacheGroups().entrySet().stream()
@@ -222,11 +222,11 @@ public class SafeToStopSetsTask
         }
 
         /**
-         * Operator rejection for the case when no two nodes may be stopped together: the message carries every
+         * User rejection for the case when no two nodes may be stopped together: the message carries every
          * node as a singleton and the reason.
          *
          * @param ctx Snapshot whose nodes cannot be grouped.
-         * @return The operator rejection, exit code 1.
+         * @return The user rejection, exit code 1.
          */
         private static IllegalArgumentException noSafeGroup(SafeToStopSetsContextImpl ctx) {
             List<String> singletons = new ArrayList<>(ctx.nodes().size());

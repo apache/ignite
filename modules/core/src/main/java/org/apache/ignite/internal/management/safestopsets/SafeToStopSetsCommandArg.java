@@ -38,7 +38,7 @@ public class SafeToStopSetsCommandArg extends IgniteDataTransferObject {
 
     /**
      * Whether the cache groups that have no backups leave the computation; they leave every view of the snapshot
-     * and are reported with the reason, so the operator sees which data the answer does not cover.
+     * and are reported with the reason, so the user sees which data the answer does not cover.
      */
     @Order(1)
     @Argument(optional = true,

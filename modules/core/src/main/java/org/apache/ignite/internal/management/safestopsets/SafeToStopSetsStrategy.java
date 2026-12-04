@@ -62,7 +62,7 @@ public interface SafeToStopSetsStrategy {
     }
 
     /**
-     * Options the strategy understands, passed by the operator via {@code --strategy-options}. The core checks
+     * Options the strategy understands, passed by the user via {@code --strategy-options}. The core checks
      * the given options against this set before the snapshot is taken, so an option that is not declared here
      * is rejected with an {@link IllegalArgumentException} and exit code 1 without any cluster read.
      * <p>
@@ -88,7 +88,7 @@ public interface SafeToStopSetsStrategy {
      * this point, and an exclusion that could only be justified by the layout would be a guess.
      * <p>
      * An excluded group is no longer protected by this run: the answer does not cover it, the verification does
-     * not check it, and every exclusion is printed to the operator with the reason given here. Excluding a group
+     * not check it, and every exclusion is printed to the user with the reason given here. Excluding a group
      * can therefore turn a rejected answer into an accepted one, which is exactly why the reason must be
      * specific.
      *
@@ -97,7 +97,7 @@ public interface SafeToStopSetsStrategy {
      * @param groups Configurations of the groups in scope, ordered by group name.
      * @return Group name to the reason why the group is excluded, empty to keep every group.
      * @throws IllegalArgumentException If the strategy refuses to answer for the given options; the message is
-     *      reported to the operator with exit code 1. Any other exception is reported as an internal error (exit
+     *      reported to the user with exit code 1. Any other exception is reported as an internal error (exit
      *      code 4) and must be reserved for genuine faults.
      */
     default Map<String, String> excludeGroups(Map<String, String> options, Map<String, CacheGroupInfo> groups) {
