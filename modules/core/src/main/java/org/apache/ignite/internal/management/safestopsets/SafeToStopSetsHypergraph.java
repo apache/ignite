@@ -34,18 +34,21 @@ import org.apache.ignite.lang.IgniteExperimental;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Hypergraph of the safety constraints of a snapshot: a group of nodes is safe when it does not contain any
- * edge in its entirety, an edge being a set of nodes that may not be stopped all at once. The default edge set
- * is the partition owner sets {@code H(c, p)} of the snapshot, see {@link #of(SafeToStopSetsContext)}; a
- * strategy whose own constraint is expressed by another set of edges on the same nodes builds the hypergraph
- * with {@link #of(List, Collection)}.
+ * Hypergraph that models the safe-to-stop groups of server nodes. The nodes of the hypergraph are the server
+ * nodes of the cluster, an edge is the set of servers that own one partition. If a group of nodes contains
+ * an edge entirely, this group is not safe to stop, because stopping it would make all the copies of the edge offline.
  * <p>
- * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}. Duplicate edges are
- * collapsed into a single edge, and every edge that strictly contains another edge is dropped: the constraint
- * of the smaller edge implies the constraint of the larger one, so the larger one is redundant.
+ * The default edge set is the partition owner sets {@code H(c, p)} of the snapshot, see
+ * {@link #of(SafeToStopSetsContext)}; a strategy may imply additional constraints on edges.
  * <p>
- * The class is deterministic: the same nodes and the same set of edges always produce the same edge list, byte
- * for byte, regardless of the iteration order of the input.
+ * Two kinds of edges are dropped while the hypergraph is built:
+ * <ul>
+ * <li>Duplicate edges: two partitions placed on the same set of servers yield one edge.</li>
+ * <li>Dominated edges: an edge that strictly contains another one is dropped, because it states a weaker
+ * constraint. A group that contains the larger edge contains the smaller one as well, so the smaller edge
+ * rejects that group already.</li>
+ * </ul>
+ * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}.
  */
 @IgniteExperimental
 public final class SafeToStopSetsHypergraph {
@@ -98,8 +101,7 @@ public final class SafeToStopSetsHypergraph {
     }
 
     /**
-     * Builds the hypergraph from the snapshot partition owners: one edge per distinct owner set, dominated
-     * edges removed. The owner sets of the snapshot are already restricted to the snapshot nodes.
+     * Builds the hypergraph from the snapshot partition owners only.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the owner sets.
@@ -109,37 +111,33 @@ public final class SafeToStopSetsHypergraph {
      *      it less restrictive, so both must fail.
      */
     public static SafeToStopSetsHypergraph of(SafeToStopSetsContext ctx) {
-        List<PartitionOwners> owned = ctx.partitionOwners();
+        List<PartitionOwners> owners = ctx.partitionOwners();
 
         // A view over the owner lists, not a copy of them: the edges are consumed by a single sequential pass,
         // and a copy of one reference per partition of every group is the only thing a snapshot of a large
         // cluster cannot afford. No random access: only the iteration and the indexed lookup by edge are used.
-        List<List<UUID>> edges = new AbstractList<List<UUID>>() {
+        List<List<UUID>> edges = new AbstractList<>() {
             @Override public List<UUID> get(int idx) {
-                return owned.get(idx).owners();
+                return owners.get(idx).owners();
             }
 
             @Override public int size() {
-                return owned.size();
+                return owners.size();
             }
         };
 
-        return of(ctx.nodes(), edges, owned);
+        return of(ctx.nodes(), edges, owners);
     }
 
     /**
-     * Builds the hypergraph from an arbitrary set of edges over the snapshot nodes, normalized exactly as
-     * {@link #of(SafeToStopSetsContext)} does: duplicates collapsed, dominated edges dropped, the rest sorted by
-     * size and then by bits.
+     * Builds the hypergraph from an arbitrary set of edges. The hypergraph is then normalized in the same way:
+     * duplicates collapsed, dominated edges dropped.
      * <p>
-     * This is the extension point for a strategy whose safety constraint is another set of edges on the same
-     * nodes, for example the copies of a partition inside a single data center. The edges are the responsibility
-     * of the strategy: the class only guarantees that the group-wise constraint ("no edge is contained in a
-     * group") is normalized and checked in one place. An edge weaker than an owner set {@code H(c, p)} of the
-     * snapshot does not prove the default invariant, so a strategy that feeds the result to
-     * {@link SafeToStopSetsSupport#greedy} must build its edges as a partition of every owner set into non-empty
-     * parts (plus whatever additional edges its own domain requires), see
-     * {@link AbstractSafeToStopSetsStrategy#hypergraph(SafeToStopSetsContext)}.
+     * This is the extension point for a strategy which can bring additional constraints on partitions placement,
+     * for example an "at least one copy of partition in each DC" constraint. Every owner set {@code H(c, p)}
+     * must contain a non-empty edge: {@link SafeToStopSetsSupport#greedy} sees the edges alone, so a group that
+     * holds all the owners of a set with no edge inside it is never rejected, and the verification fails the
+     * answer, see {@link AbstractSafeToStopSetsStrategy#hypergraph(SafeToStopSetsContext)}.
      *
      * @param nodes Snapshot nodes, an edge is a set of IDs of these nodes.
      * @param edges Edges over {@code nodes}: each edge is a set of nodes that may not be stopped all at once.
@@ -256,9 +254,7 @@ public final class SafeToStopSetsHypergraph {
     }
 
     /**
-     * Coordinates of the partition the edge came from. A snapshot of a large cluster has millions of partitions,
-     * so the coordinates are formatted on demand, on the failure path only, instead of being materialized for
-     * every partition up front.
+     * Information about which cache group and partition created that edge. Used only on a faulty path.
      *
      * @param origins Partitions the edges came from.
      * @param edgeIdx Index of the edge in the input.

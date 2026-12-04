@@ -90,15 +90,14 @@ public interface SafeToStopSetsStrategy {
     }
 
     /**
-     * Called only when the snapshot is usable: {@code ctx.partitionOwnersAvailable()} is true. The result is
+     * Called only when the topology snapshot is usable: {@code ctx.partitionOwnersAvailable()} is true. The result is
      * used only if no topology changes happen afterward.
      * <p>
      * A result produced without the partition owner read must respect the copy bound of the configuration, see
      * the class description.
      *
      * @param ctx Immutable read-only snapshot of the cluster state at a fixed topology version.
-     * @return Exact split of {@code ctx.nodes()} into groups: every node appears exactly once, no empty
-     *      groups.
+     * @return Exact split of {@code ctx.nodes()} into groups: every node appears exactly once, no empty groups.
      * @throws IllegalArgumentException If the strategy refuses to answer for configuration reasons; the
      *      message is recommended to list the groups in question and suggest an alternative strategy.
      */
