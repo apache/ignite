@@ -35,6 +35,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.binary.BinaryObjectBuilder;
+import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.query.IgniteSQLException;
 import org.apache.ignite.internal.processors.query.calcite.CalciteQueryProcessorTest;
@@ -585,13 +586,32 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
                 "Failed to INSERT some keys because they are already in cache");
     }
 
+    @Test
+    public void testPureInsertWithPartitions() {
+        sql("CREATE TABLE T1 (id int primary key, val varchar) WITH " + atomicity());
+
+        String kvNodeName = IgniteKeyValueModify.class.getSimpleName();
+
+        IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T1");
+
+        // Cross through plan cache.
+        String res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(1))
+            .getAll().getFirst().getFirst();
+
+        assertTrue(res.contains(kvNodeName));
+
+        res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(2)
+                .setPartitions(1)).getAll().getFirst().getFirst();
+
+        assertFalse(res.contains(kvNodeName));
+    }
+
     /**
      * Test checks that a single row INSERT is executed as a simple key-value operation.
      */
     @Test
     public void testInsertAsKeyValueOperation() {
         sql("CREATE TABLE test (id int primary key, val varchar, val2 int default 5) WITH " + atomicity());
-        sql("CREATE TABLE ts (id int primary key, val2 int default 5) WITH " + atomicity());
 
         String kvNodeName = IgniteKeyValueModify.class.getSimpleName();
 

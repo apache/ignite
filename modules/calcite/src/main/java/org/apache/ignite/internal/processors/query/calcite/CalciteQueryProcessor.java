@@ -669,8 +669,8 @@ public class CalciteQueryProcessor extends GridProcessorAdapter implements Query
         SqlFieldsQuery sqlFieldsQry = qryCtx.unwrap(SqlFieldsQuery.class);
 
         return sqlFieldsQry != null
-            ? F.asList(sqlFieldsQry.isLocal(), sqlFieldsQry.isEnforceJoinOrder(), queryTransactionVersion(qryCtx) == null)
-            : null;
+            ? F.asList(sqlFieldsQry.isLocal(), sqlFieldsQry.isEnforceJoinOrder(), queryTransactionVersion(qryCtx) == null,
+            sqlFieldsQry.getPartitions()) : null;
     }
 
     /** */
