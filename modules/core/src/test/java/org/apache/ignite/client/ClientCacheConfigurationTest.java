@@ -116,6 +116,7 @@ public class ClientCacheConfigurationTest extends AbstractThinClientTest {
             QueryIndex idx = client.cache("index-read").getConfiguration().getQueryEntities()[0].getIndexes().iterator().next();
 
             assertEquals(fields, idx.getFields());
+            assertEquals(new ArrayList<>(fields.keySet()), new ArrayList<>(idx.getFields().keySet()));
         }
     }
 
@@ -138,6 +139,7 @@ public class ClientCacheConfigurationTest extends AbstractThinClientTest {
             QueryIndex idx = cfg.getQueryEntities().iterator().next().getIndexes().iterator().next();
 
             assertEquals(fields, idx.getFields());
+            assertEquals(new ArrayList<>(fields.keySet()), new ArrayList<>(idx.getFields().keySet()));
         }
     }
 
