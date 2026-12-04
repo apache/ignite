@@ -479,7 +479,7 @@ public class GridBinaryMarshaller {
      * @param ctx Binary context.
      * @return Old binary context.
      */
-    @Nullable private static BinaryContext pushContext(BinaryContext ctx) {
+    @Nullable static BinaryContext pushContext(BinaryContext ctx) {
         return BINARY_CTX.get().set(ctx);
     }
 
