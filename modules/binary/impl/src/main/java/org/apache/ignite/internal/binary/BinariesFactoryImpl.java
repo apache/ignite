@@ -71,6 +71,21 @@ public class BinariesFactoryImpl implements BinariesFactory {
     }
 
     /** {@inheritDoc} */
+    @Override public Object readDirectly(BinaryInputStream in, byte flag) {
+        return BinaryDirectReader.read(in, flag);
+    }
+
+    /** {@inheritDoc} */
+    @Override public byte[] marshalDirectly(Object obj, byte flag) {
+        return BinaryDirectWriter.marshal(obj, flag);
+    }
+
+    /** {@inheritDoc} */
+    @Override public void writeDirectly(Object obj, byte flag, BinaryOutputStream out) {
+        BinaryDirectWriter.write(obj, flag, out);
+    }
+
+    /** {@inheritDoc} */
     @Override public BinaryWriterEx writer(BinaryContext ctx, boolean failIfUnregistered) {
         return newWriter(ctx, failIfUnregistered, GridBinaryMarshaller.UNREGISTERED_TYPE_ID);
     }

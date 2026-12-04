@@ -735,6 +735,17 @@ public class BinaryUtils {
         return HashMap.class.equals(cls) || LinkedHashMap.class.equals(cls);
     }
 
+    /** */
+    static boolean canUseDirectCodec(@Nullable BinaryClassDescriptor desc) {
+        return desc != null && desc.registered() && canUseDirectCodec(desc.mode.typeId());
+    }
+
+    /** Supports boxed primitives, strings, UUIDs, and arrays of primitives, strings, or UUIDs. */
+    static boolean canUseDirectCodec(int flag) {
+        return (flag >= GridBinaryMarshaller.BYTE && flag <= GridBinaryMarshaller.UUID) ||
+            (flag >= GridBinaryMarshaller.BYTE_ARR && flag <= GridBinaryMarshaller.UUID_ARR);
+    }
+
     /**
      * @return Value.
      */

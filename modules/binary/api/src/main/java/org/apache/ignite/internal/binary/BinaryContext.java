@@ -658,6 +658,14 @@ public class BinaryContext {
     }
 
     /**
+     * @param cls Class.
+     * @return Cached descriptor, or {@code null} if there is none.
+     */
+    @Nullable BinaryClassDescriptor cachedDescriptor(Class<?> cls) {
+        return descByCls.get(cls);
+    }
+
+    /**
      * @param cls Class to create a descriptor for.
      * @return A descriptor for the given class. The descriptor needs to be registered in order to be used.
      */
