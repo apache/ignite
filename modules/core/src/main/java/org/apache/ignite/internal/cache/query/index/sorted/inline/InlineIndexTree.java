@@ -254,7 +254,7 @@ public class InlineIndexTree extends BPlusTree<IndexRow, IndexRow> {
         throws IgniteCheckedException {
 
         if (inlineSize == 0) {
-            IndexRow currRow = getRow(io, pageAddr, idx);
+            IndexRow currRow = getRowForComparison(io, pageAddr, idx, row);
 
             return compareFullRows(currRow, row, 0, rowHandler(), def.rowComparator());
         }
@@ -263,8 +263,6 @@ public class InlineIndexTree extends BPlusTree<IndexRow, IndexRow> {
 
         // Use it when can't compare values (variable length, for example).
         int keyIdx;
-
-        IndexRow currRow = null;
 
         int off = io.offset(idx);
 
@@ -303,8 +301,7 @@ public class InlineIndexTree extends BPlusTree<IndexRow, IndexRow> {
         if (keyIdx < keyDefs.size()) {
             recommender.recommend(row, inlineSize, pageSize());
 
-            if (currRow == null)
-                currRow = getRow(io, pageAddr, idx);
+            IndexRow currRow = getRowForComparison(io, pageAddr, idx, row);
 
             return compareFullRows(currRow, row, keyIdx, rowHandler(), def.rowComparator());
         }
@@ -377,6 +374,21 @@ public class InlineIndexTree extends BPlusTree<IndexRow, IndexRow> {
         throws IgniteCheckedException {
 
         return io.getLookupRow(this, pageAddr, idx);
+    }
+
+    /**
+     * Gets a cache row for a query after index inline data was insufficient.
+     */
+    public IndexRow getRowForSearch(BPlusIO<IndexRow> io, long pageAddr, int idx) throws IgniteCheckedException {
+        statisticsHolder().trackFullRowRead();
+
+        return getRow(io, pageAddr, idx);
+    }
+
+    /** Counts query lookups, excluding comparisons performed by index updates, rebuild and validation. */
+    private IndexRow getRowForComparison(BPlusIO<IndexRow> io, long pageAddr, int idx, IndexRow row)
+        throws IgniteCheckedException {
+        return row.indexPlainRow() ? getRowForSearch(io, pageAddr, idx) : getRow(io, pageAddr, idx);
     }
 
     /** */
