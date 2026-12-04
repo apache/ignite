@@ -19,6 +19,8 @@
 package org.apache.ignite.internal.processors.query.calcite.integration;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.ignite.IgniteCache;
@@ -34,6 +36,7 @@ import org.apache.ignite.configuration.ClientConnectorConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.metric.MetricRegistryImpl;
 import org.apache.ignite.internal.processors.query.DistributedSqlConfiguration;
 import org.apache.ignite.internal.processors.query.calcite.CalciteQueryProcessor;
@@ -43,11 +46,18 @@ import org.apache.ignite.internal.processors.query.calcite.schema.CacheTableImpl
 import org.apache.ignite.internal.processors.query.calcite.schema.IgniteCacheTable;
 import org.apache.ignite.internal.util.lang.IgniteClosureX;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.X;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.spi.metric.LongMetric;
 import org.apache.ignite.testframework.GridTestUtils;
+import org.apache.ignite.transactions.Transaction;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+
+import static org.apache.ignite.internal.processors.query.calcite.exec.rel.AbstractNode.QRY_TIMEOUT_MSG;
 import static org.apache.ignite.internal.processors.query.running.RunningQueryManager.SQL_USER_QUERIES_REG_NAME;
+import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
+import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED;
 
 /**
  * Test queries timeout.
@@ -131,6 +141,54 @@ public class TimeoutIntegrationTest extends AbstractBasicIntegrationTest {
     }
 
     /** */
+    @Test
+    public void testTimeoutDuringConcWritesWithKVPlan() throws Exception {
+        final CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+
+        int timeToWait = 2000;
+
+        IgniteInternalFuture<Object> fut = GridTestUtils.runAsync(() -> {
+            sql("CREATE TABLE T1 (id int primary key, val varchar) WITH atomicity=TRANSACTIONAL");
+
+            Transaction tx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED);
+
+            sql("INSERT INTO T1 VALUES (1, '');");
+
+            chain.thenApplyAsync(ignored -> {
+                Transaction txInner = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED);
+
+                try {
+                    IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T1");
+
+                    try {
+                        cache.query(new SqlFieldsQuery("INSERT INTO T1 VALUES (1, '');").setTimeout(timeToWait / 4, TimeUnit.MILLISECONDS)).getAll();
+
+                        fail("Exception expected.");
+                    }
+                    catch (Exception e) {
+                        assertTrue(X.hasCause(e, QRY_TIMEOUT_MSG, QueryCancelledException.class));
+                    }
+
+                }
+                finally {
+                    txInner.rollback();
+                }
+
+                return null;
+            }, Executors.newSingleThreadExecutor());
+
+            chain.get(getTestTimeout(), TimeUnit.MILLISECONDS);
+
+            U.sleep(timeToWait);
+
+            tx.commit();
+        });
+
+        fut.get(getTestTimeout());
+        chain.get(getTestTimeout(), TimeUnit.MILLISECONDS);
+    }
+
+    /** */
     private void checkTimeoutSetByDistributedProperty(IgniteEx node) {
         checkTimeout(node, new IgniteClosureX<String, List<List<?>>>() {
             @Override public List<List<?>> applyx(String sql) throws IgniteCheckedException {
@@ -181,7 +239,7 @@ public class TimeoutIntegrationTest extends AbstractBasicIntegrationTest {
                 sql("INSERT INTO person (id, val) VALUES (?, ?)", i, "val" + i);
 
             GridTestUtils.assertThrowsAnyCause(log, () -> qryExecutor.apply(qry),
-                QueryCancelledException.class, "The query was timed out.");
+                QueryCancelledException.class, QRY_TIMEOUT_MSG);
         }
         finally {
             sql("DROP TABLE person");

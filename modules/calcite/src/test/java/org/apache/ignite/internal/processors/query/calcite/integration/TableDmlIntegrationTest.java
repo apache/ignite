@@ -586,6 +586,7 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
                 "Failed to INSERT some keys because they are already in cache");
     }
 
+    /** Check that plan cache aware about partitions. */
     @Test
     public void testPureInsertWithPartitions() {
         sql("CREATE TABLE T1 (id int primary key, val varchar) WITH " + atomicity());

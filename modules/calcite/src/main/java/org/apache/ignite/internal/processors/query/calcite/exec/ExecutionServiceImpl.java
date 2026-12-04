@@ -52,6 +52,8 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.events.CacheQueryReadEvent;
 import org.apache.ignite.events.EventType;
 import org.apache.ignite.internal.GridKernalContext;
+import org.apache.ignite.internal.IgniteFutureTimeoutCheckedException;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cache.context.SessionContextImpl;
 import org.apache.ignite.internal.managers.eventstorage.DiscoveryEventListener;
 import org.apache.ignite.internal.managers.eventstorage.GridEventStorageManager;
@@ -151,6 +153,7 @@ import org.jetbrains.annotations.Nullable;
 import static java.util.Collections.singletonList;
 import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_OBJECT_READ;
 import static org.apache.ignite.internal.processors.query.QueryUtils.cacheForDML;
+import static org.apache.ignite.internal.processors.query.calcite.exec.rel.AbstractNode.QRY_TIMEOUT_MSG;
 import static org.apache.ignite.internal.processors.query.calcite.exec.rel.RootNode.EXECUTING_ERR_PREFIX;
 import static org.apache.ignite.internal.processors.query.calcite.externalize.RelJsonReader.fromJson;
 
@@ -600,12 +603,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         if (ctx.security().enabled())
             tbl.authorize(IgniteTable.Operation.PUT);
 
-        long timeout = qry.remainingTime();
-
-        if (timeout == 0) {
-            throw new IgniteSQLException("The query was cancelled due to timeout", IgniteQueryErrorCode.QUERY_CANCELED,
-                new QueryCancelledException());
-        }
+        long timeout = checkAndReturnTimeout(qry);
 
         tbl.ensureCacheStarted();
 
@@ -664,22 +662,39 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
         cache = cacheForDML(cache);
 
-        boolean inserted;
+        timeout = checkAndReturnTimeout(qry);
+
+        IgniteInternalFuture<Boolean> inserted;
 
         try {
             GridNearTxLocal userTx = Commons.queryTransaction(qry.context(), ctx.cache().context());
 
             if (userTx == null)
-                inserted = cache.putIfAbsent(tuple.getKey(), tuple.getValue());
+                inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
             else {
                 userTx.resume();
 
                 try {
-                    inserted = cache.putIfAbsent(tuple.getKey(), tuple.getValue());
+                    inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
                 }
                 finally {
                     userTx.suspend();
                 }
+            }
+
+            try {
+                Boolean res = timeout > 0 ? inserted.get(timeout) : inserted.get();
+
+                if (!res) {
+                    throw new IgniteSQLException("Failed to INSERT some keys because they are already in cache. " +
+                        "[cache=" + cctx.name() + ", keys=" + singletonList(tuple.getKey()) + ']',
+                        IgniteQueryErrorCode.DUPLICATE_KEY);
+                }
+            }
+            catch (IgniteFutureTimeoutCheckedException ex) {
+                inserted.cancel();
+
+                throw new QueryCancelledException(QRY_TIMEOUT_MSG);
             }
         }
         catch (IgniteCheckedException e) {
@@ -688,12 +703,6 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
         perfStatQueryPlan(qry, plan.textPlan());
         historyTrackerQueryPlan(qry, plan.textPlan());
-
-        if (!inserted) {
-            throw new IgniteSQLException("Failed to INSERT some keys because they are already in cache. " +
-                "[cache=" + cctx.name() + ", keys=" + singletonList(tuple.getKey()) + ']',
-                IgniteQueryErrorCode.DUPLICATE_KEY);
-        }
 
         QueryCursorImpl<List<?>> resCur = new QueryCursorImpl<>(List.of(List.of(1L)), null, false);
 
@@ -1631,5 +1640,17 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 CalciteQueryEngineConfiguration.ENGINE_NAME
             );
         }
+    }
+
+    /** */
+    private long checkAndReturnTimeout(RootQuery<Row> qry) {
+        long timeout = qry.remainingTime();
+
+        if (timeout == 0) {
+            throw new IgniteSQLException("The query was cancelled due to timeout", IgniteQueryErrorCode.QUERY_CANCELED,
+                new QueryCancelledException());
+        }
+
+        return timeout;
     }
 }
