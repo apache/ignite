@@ -669,8 +669,22 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         try {
             GridNearTxLocal userTx = Commons.queryTransaction(qry.context(), ctx.cache().context());
 
-            if (userTx == null)
-                inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
+            if (userTx == null) {
+                // Transaction aware queries are disabled, but the caller's transaction can still be attached to the
+                // current thread. Suspend it, otherwise the cache operation will be enlisted to this transaction.
+                GridNearTxLocal ambientTx = ctx.cache().context().tm().userTx();
+
+                if (ambientTx != null)
+                    ambientTx.suspend();
+
+                try {
+                    inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
+                }
+                finally {
+                    if (ambientTx != null)
+                        ambientTx.resume();
+                }
+            }
             else {
                 userTx.resume();
 

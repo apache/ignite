@@ -597,12 +597,12 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
 
         // Cross through plan cache.
         String res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(1))
-            .getAll().getFirst().getFirst();
+            .getAll().get(0).get(0);
 
         assertTrue(res.contains(kvNodeName));
 
         res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(2)
-                .setPartitions(1)).getAll().getFirst().getFirst();
+                .setPartitions(1)).getAll().get(0).get(0);
 
         assertFalse(res.contains(kvNodeName));
     }
