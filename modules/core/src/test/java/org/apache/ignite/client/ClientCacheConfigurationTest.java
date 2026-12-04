@@ -49,6 +49,13 @@ import org.junit.Test;
  * {@link ClientConfiguration} unit tests.
  */
 public class ClientCacheConfigurationTest extends AbstractThinClientTest {
+    /** {@inheritDoc} */
+    @Override protected void afterTest() throws Exception {
+        super.afterTest();
+
+        stopAllGrids();
+    }
+
     /** Java serialization/deserialization. */
     @Test
     public void testSerialization() throws IOException, ClassNotFoundException {
@@ -104,8 +111,6 @@ public class ClientCacheConfigurationTest extends AbstractThinClientTest {
     /** Index field directions must be preserved when reading cache configuration through a thin client. */
     @Test
     public void testIndexDirectionsFromServer() throws Exception {
-        stopAllGrids();
-
         LinkedHashMap<String, Boolean> fields = indexFields();
 
         QueryEntity entity = queryEntity(fields);
@@ -123,8 +128,6 @@ public class ClientCacheConfigurationTest extends AbstractThinClientTest {
     /** Index field directions must be preserved when creating a cache through a thin client. */
     @Test
     public void testIndexDirectionsToServer() throws Exception {
-        stopAllGrids();
-
         LinkedHashMap<String, Boolean> fields = indexFields();
 
         QueryEntity entity = queryEntity(fields);
