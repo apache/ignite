@@ -648,7 +648,8 @@ public class BinaryObjectBuilderAdditionalSelfTest extends AbstractBinaryArraysT
     public void testArrayListWriteUnmodifiable() {
         GridBinaryTestClasses.TestObjectContainer obj = new GridBinaryTestClasses.TestObjectContainer();
 
-        ArrayList<Object> src = Lists.newArrayList(obj, "a", "b", "c");
+        ArrayList<Object> src = Lists.newArrayList(obj, "a", "b", "c", BigInteger.ONE,
+            new BigInteger("-18446744073709551616"));
 
         obj.foo = src;
 
@@ -955,7 +956,8 @@ public class BinaryObjectBuilderAdditionalSelfTest extends AbstractBinaryArraysT
             Lists.newLinkedList(Arrays.asList(1, 2)),
             Sets.newHashSet("a", "b"),
             Sets.newLinkedHashSet(Arrays.asList("a", "b")),
-            Maps.newHashMap(ImmutableMap.of(1, "a", 2, "b")));
+            Maps.newHashMap(ImmutableMap.of(1, "a", 2, "b", BigInteger.ONE,
+                new BigInteger("-18446744073709551616"))));
 
         GridBinaryTestClasses.TestObjectContainer deserialized = wrap(obj).build().deserialize();
 
