@@ -77,7 +77,7 @@ public final class SafeToStopSetsHypergraph {
         for (int i = 0; i < nodes.size(); i++)
             nodeIdx.put(nodes.get(i).id(), i);
 
-        this.nodeIndex = Collections.unmodifiableMap(nodeIdx);
+        nodeIndex = Collections.unmodifiableMap(nodeIdx);
 
         int min = 0;
         int max = 0;
@@ -93,8 +93,8 @@ public final class SafeToStopSetsHypergraph {
             max = Math.max(max, size);
         }
 
-        this.minEdgeSize = min;
-        this.maxEdgeSize = max;
+        minEdgeSize = min;
+        maxEdgeSize = max;
     }
 
     /**

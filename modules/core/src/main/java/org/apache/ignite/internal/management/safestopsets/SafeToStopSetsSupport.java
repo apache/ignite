@@ -144,24 +144,12 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Validates the exclusions declared by the strategy and turns them into the mapping the snapshot builder
-     * merges with the exclusions of the user.
-     * <p>
-     * The declaration is only a declaration: the collections of the snapshot are unmodifiable and reachable
-     * only through getters, so a strategy cannot remove a group itself. The core applies the declaration before
-     * the snapshot is built, therefore an excluded group is absent from every view of the snapshot and is
-     * neither split nor verified.
-     * <p>
-     * The declaration is checked strictly, because a broken one silently changes the scope of the answer: a
-     * group that is not in {@code groupInfos} means that the strategy and the core disagree about the scope, and an
-     * empty reason would hide the exclusion from the report. Both are bugs of the implementation, so the
-     * failure is an {@link IllegalStateException} — an internal error, not a wrong command line.
+     * Asks the strategy which cache groups must be excluded additionally.
      *
      * @param strategy Strategy that declares the exclusions.
-     * @param options Options of this run, as given on the command line.
-     * @param groupInfos Configurations of the groupInfos in scope, ordered by group name.
-     * @return Group name to the declared reason, a subset of {@code groupInfos}, ordered by group name; empty when
-     *      the strategy excludes nothing.
+     * @param options Exclusion options for the strategy.
+     * @param groupInfos Configurations of the groups in scope of the command, ordered by group name.
+     * @return Group name and the reason why it is excluded, empty when the strategy excludes nothing.
      * @throws IllegalStateException If the declaration names an unknown group or omits the reason.
      */
     public static Map<String, String> applyExclusions(
@@ -188,9 +176,6 @@ public final class SafeToStopSetsSupport {
             }
         }
 
-        // The declaration is re-projected onto the groupInfos, so neither the order nor the map type chosen by the
-        // strategy can leak into the snapshot or into the report.
-
         Map<String, String> res = new LinkedHashMap<>();
 
         for (String grpName : groupInfos.keySet()) {
@@ -204,9 +189,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Builds the owner hypergraph of the snapshot: one edge per distinct partition owner set, dominated
+     * Builds the owner hypergraph of the topology snapshot: one edge per distinct partition owner set, dominated
      * edges removed. The hypergraph itself is not cached and is rebuilt on every call, but it reads the owners
-     * through {@link SafeToStopSetsContext#partitionOwners()}, so the expensive material is read once per
+     * through {@link SafeToStopSetsContext#partitionOwners()}, so the expensive calculation is done once per
      * snapshot.
      *
      * @param ctx Snapshot of the cluster state.
@@ -217,27 +202,10 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Computes the group bound the configuration guarantees: one copy less than the smallest copy bound of the
-     * cache groups in scope, so a group of that size never holds all copies of a partition.
-     * <p>
-     * The copy bound of a group is {@code |affinityNodes(group)|}, not the number of server nodes: with
-     * persistence the affinity node set is restricted by the baseline, and for a {@code REPLICATED} group it is
-     * the copy set itself. A group may report {@code backups == Integer#MAX_VALUE}: every {@code REPLICATED}
-     * group, a group without an explicit affinity, and a {@code PARTITIONED} group whose configuration sets that
-     * value explicitly (the setter does not validate it). Rendezvous affinity reads that value as "every
-     * affinity node", so the copy count is {@code |affinityNodes(group)|} and the sum is computed in
-     * {@code long}: {@code MAX_VALUE + 1} wraps into {@code MIN_VALUE}, and the bound of the group would
-     * silently read as "no limit".
-     * <p>
-     * This is the single definition of the two edge cases the strategies share, so no strategy has to repeat
-     * the arithmetic: {@link Integer#MAX_VALUE} when the snapshot has no cache group in scope (there is no copy
-     * to lose, the whole cluster may be stopped at once), and {@code 1} when the smallest group has a single
-     * copy (no two nodes may be stopped together, every node is a group of its own). There is no other sentinel:
-     * a group of one node is always safe.
-     * <p>
-     * This is also the bound the verification enforces on a configuration-only answer: a strategy that did not read
-     * the partition owners may not produce a group larger than this, because the copy count of the
-     * configuration is the only safety argument available without the layout.
+     * One copy less than the smallest copy bound of the groups in scope, so a group of that size never holds all
+     * copies of a partition. The copy bound is {@link CacheGroupInfo#backups()} + 1 capped by
+     * {@link SafeToStopSetsContext#affinityNodesCount(String)}, summed in {@code long}: the
+     * {@link Integer#MAX_VALUE} of a replicated group would otherwise wrap and read as "no limit".
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
