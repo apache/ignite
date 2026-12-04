@@ -24,9 +24,27 @@ Internally, SQL tables have the same data structure as link:data-modeling/data-m
 
 Ignite's default SQL engine is link:SQL/sql-calcite[based on Apache Calcite, window=_blank]. The H2-based engine is still available for individual queries and connections, see link:SQL/sql-calcite#legacy-h2-engine[Legacy H2 Engine, window=_blank].
 
+== How Ignite Chooses a Query Plan
+
+A query plan describes how the SQL engine will read and combine data to produce a result.
+For example, to find events in a date range, the engine can scan the table or look up the range in an index on the event date.
+The optimizer compares the estimated cost of these alternatives. An index lookup can be cheaper for a single day,
+while a table scan can be cheaper when most rows fall within the range.
+
+One input to the cost estimate is _selectivity_, the fraction of rows expected to match a condition.
+The optimizer can use link:SQL/sql-statistics[column statistics] to estimate this fraction.
+With a date literal in the query, it can compare the date with the recorded minimum and maximum.
+For a dynamic parameter (`?`), it may use a general estimate instead. The estimated cost and the chosen index can
+therefore differ even if the application binds the same date. Use
+link:perf-and-troubleshooting/sql-tuning#comparing-plans-with-dynamic-parameters[EXPLAIN PLAN FOR] to inspect both forms.
+
 == Distributed Queries
 
-Queries against link:data-modeling/data-partitioning#partitioned[partitioned] tables are executed in a distributed manner:
+A distributed plan also determines where each part of the query runs and which rows move between nodes.
+For example, the Calcite-based engine can add an exchange to bring matching rows together for a
+link:SQL/distributed-joins[distributed join].
+
+The H2-based engine executes a distributed query against link:data-modeling/data-partitioning#partitioned[partitioned] tables in map and reduce stages.
 
 - The query is parsed and split into multiple “map” queries and a single “reduce” query.
 - All the map queries are executed on all the nodes where required data resides.
