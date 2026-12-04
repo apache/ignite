@@ -37,7 +37,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * The common building blocks of the safe-to-stop-sets calculation: the exclusions declared by a strategy, the
  * owner hypergraph, the greedy pass, the local search and the verification. Static methods, no state,
- * deterministic: the same snapshot always produces the same result, on any node of the cluster, byte for byte.
+ * deterministic: the same snapshot always produces the same result.
  * <p>
  * Safety is not a property of any single block: the greedy pass and the local search only ever return safe
  * groups (they never create a group that contains an edge), and the verification re-checks the final result
