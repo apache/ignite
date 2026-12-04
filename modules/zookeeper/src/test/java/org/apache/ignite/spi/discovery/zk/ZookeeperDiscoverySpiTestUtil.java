@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.PrimitiveIterator;
+import java.util.stream.IntStream;
 import org.apache.curator.test.InstanceSpec;
 import org.apache.curator.test.TestingCluster;
 import org.apache.ignite.IgniteException;
@@ -57,6 +59,7 @@ public class ZookeeperDiscoverySpiTestUtil {
             ? System.getenv("TMPFS_ROOT") : System.getProperty("java.io.tmpdir");
 
         List<InstanceSpec> specs = new ArrayList<>();
+        PrimitiveIterator.OfInt ports = IntStream.generate(InstanceSpec::getRandomPort).distinct().iterator();
 
         for (int i = 0; i < instances; i++) {
             File file = new File(tmpDir, "apacheIgniteTestZk-" + i);
@@ -68,7 +71,7 @@ public class ZookeeperDiscoverySpiTestUtil {
                     throw new IgniteException("Failed to create directory for test Zookeeper server: " + file.getAbsolutePath());
             }
 
-            specs.add(new InstanceSpec(file, -1, -1, -1, true, -1, -1, 500,
+            specs.add(new InstanceSpec(file, ports.nextInt(), ports.nextInt(), ports.nextInt(), true, -1, -1, 500,
                 optimizeProperties(customProps, i)));
         }
 
