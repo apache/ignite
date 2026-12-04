@@ -45,7 +45,7 @@ import org.jetbrains.annotations.Nullable;
  * node.
  *
  * @see #prepareToSend()
- * @see #afterReceive()
+ * @see #unpackPartitionMapping(UUID)
  */
 public class ColocationGroup extends AbstractMessage {
     /** */
@@ -138,10 +138,19 @@ public class ColocationGroup extends AbstractMessage {
     }
 
     /**
-     * @return List of partitions (index) and nodes (items) having an appropriate partition in
-     * {@link GridDhtPartitionState#OWNING} state, calculated for distributed tables, involved in query execution.
+     * Returns the complete partition-to-node mapping, used when calculating hash/affinity destinations.
+     *
+     * <p>For a received compact mapping this expands all partitions into lists. Use {@link #partitions(UUID)} when a
+     * scan only needs the partition IDs for one node.
+     *
+     * @return List indexed by partition, containing IDs of nodes holding the partition in
+     * {@link GridDhtPartitionState#OWNING} state. If there is no explicit assignment, returns one singleton list per
+     * candidate node.
      */
-    public List<List<UUID>> assignments() {
+    public List<List<UUID>> allAssignments() {
+        if (assignments == null && marshalledAssignments != null)
+            unpackPartitionMapping(null);
+
         if (assignments != null)
             return assignments;
 
@@ -247,7 +256,7 @@ public class ColocationGroup extends AbstractMessage {
         if (assignments == null)
             return this;
 
-        /** Protects {@link #afterReceive()}: assignments must not be marshaled yet. */
+        /** Protects {@link #unpackPartitionMapping(UUID)}: assignments must not be marshaled yet. */
         assert marshalledAssignments == null : "Marshalled assignments are already set.";
 
         List<List<UUID>> assignments = new ArrayList<>(this.assignments.size());
@@ -336,12 +345,18 @@ public class ColocationGroup extends AbstractMessage {
     }
 
     /**
-     * Returns List of partitions to scan on the given node.
+     * Returns partition IDs assigned to the given node, for a local table/index scan.
+     *
+     * <p>For a compact received mapping, extracts only this node's partition IDs and leaves the full mapping packed.
      *
      * @param nodeId Cluster node ID.
-     * @return Partitions to scan on the given node.
+     * @return Partition IDs, an empty array if none are assigned to this node, or {@code null} when there is no
+     * explicit assignment and the scan should use the default partition handling.
      */
-    public int[] partitions(UUID nodeId) {
+    public @Nullable int[] partitions(UUID nodeId) {
+        if (assignments == null && marshalledAssignments != null)
+            return unpackPartitionMapping(nodeId);
+
         // All primary partitions: the scan reserves them as a group.
         if (F.isEmpty(assignments) || primaryAssignment)
             return null;
@@ -402,26 +417,53 @@ public class ColocationGroup extends AbstractMessage {
         marshalledAssignments = builder.build().buffer();
     }
 
-    /** Properly unwraps the assigments after receiving from another node. */
-    public void afterReceive() {
+    /**
+     * Decodes the compact partition-to-node mapping. With a node ID, selects only that node's partitions; with
+     * {@code null}, expands assignments for all partitions.
+     *
+     * @param nodeId Node whose partitions are requested, or {@code null} when the complete mapping is needed.
+     * @return Selected partition IDs, or {@code null} when the complete mapping is expanded or no explicit mapping
+     * applies.
+     */
+    private @Nullable int[] unpackPartitionMapping(@Nullable UUID nodeId) {
         /** {@link #assignments} are set in constructors or are updated when {@link #marshalledAssignments} is {@code null}. */
         if (marshalledAssignments == null || assignments != null)
-            return;
+            return null;
 
         int bitsPerPart = Integer.SIZE - Integer.numberOfLeadingZeros(nodeIds.size());
 
         CompactedIntArray compactedArr = CompactedIntArray.of(bitsPerPart, marshalledAssignments);
 
-        assignments = new ArrayList<>(compactedArr.size());
+        if (nodeId != null && compactedArr.size() == 0)
+            return null;
 
-        for (GridIntIterator iter = compactedArr.iterator(); iter.hasNext(); ) {
-            int nodeIdx = iter.next();
+        GridIntList parts = nodeId == null ? null : new GridIntList();
 
-            assignments.add(nodeIdx >= nodeIds.size() ? Collections.emptyList() :
-                Collections.singletonList(nodeIds.get(nodeIdx)));
+        int nodeIdx = nodeId == null ? -1 : nodeIds.indexOf(nodeId);
+
+        if (nodeId == null)
+            assignments = new ArrayList<>(compactedArr.size());
+
+        int part = 0;
+
+        for (GridIntIterator iter = compactedArr.iterator(); iter.hasNext(); part++) {
+            int assignmentNodeIdx = iter.next();
+
+            if (nodeId == null) {
+                assignments.add(assignmentNodeIdx >= nodeIds.size()
+                    ? Collections.emptyList()
+                    : Collections.singletonList(nodeIds.get(assignmentNodeIdx)));
+            }
+            else if (assignmentNodeIdx == nodeIdx)
+                parts.add(part);
         }
 
+        if (nodeId != null)
+            return parts.arrayCopy();
+
         marshalledAssignments = null;
+
+        return null;
     }
 
     /** */
