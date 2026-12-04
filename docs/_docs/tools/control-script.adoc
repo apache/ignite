@@ -1210,6 +1210,42 @@ control.bat --cache indexes_rebuild_status [--node-id nodeId]
 ----
 --
 
+To see whether a rebalance is in progress and which partitions are moving between nodes, use the command below. The command is read-only.
+
+[tabs]
+--
+tab:Unix[]
+[source,shell]
+----
+control.sh --cache rebalance_status [--node-id nodeId]
+----
+tab:Window[]
+[source,shell]
+----
+control.bat --cache rebalance_status [--node-id nodeId]
+----
+--
+
+If `--node-id` is omitted, the report covers all server nodes. With `--node-id`, only transfers observed on that node are printed.
+
+A rebalance that is still waiting for the rebalance delay is not in progress.
+
+Output when no partition is being transferred:
+
+[source,text]
+----
+There is no rebalance in progress.
+----
+
+Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is uploaded from. `demander` is the node it is uploaded to. Lines are ordered by cache group, then partition id, then supplier node id.
+
+[source,text]
+----
+Rebalance is in progress.
+
+grp=<cacheGroup>, part=<partitionId>, supplier=<consistentId> (<nodeId>), demander=<consistentId> (<nodeId>)
+grp=<cacheGroup>, part=<partitionId>, supplier=<consistentId> (<nodeId>), demander=<consistentId> (<nodeId>)
+----
 
 To trigger the rebuild process of all indexes for the specified caches or the cache groups, use the command:
 
