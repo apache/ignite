@@ -17,6 +17,7 @@
 
 package org.apache.ignite.internal.processors.cache.persistence.defragmentation.maintenance;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
@@ -33,7 +34,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Action which allows to start the defragmentation process.
  */
-class ExecuteDefragmentationAction implements MaintenanceAction<Boolean> {
+class ExecuteDefragmentationAction implements MaintenanceAction<CompletableFuture<Boolean>> {
     /** Logger. */
     private final IgniteLogger log;
 
@@ -65,22 +66,30 @@ class ExecuteDefragmentationAction implements MaintenanceAction<Boolean> {
     }
 
     /** {@inheritDoc} */
-    @Override public Boolean execute() {
+    @Override public CompletableFuture<Boolean> execute() {
+        CompletableFuture<Boolean> fut = new CompletableFuture<>();
+
         try {
             defrgMgr.beforeDefragmentation();
         }
         catch (IgniteCheckedException | IgniteException e) {
             log.error("Checkpoint before defragmentation failed", e);
 
-            return false;
+            fut.completeExceptionally(e);
+
+            return fut;
         }
 
         Thread defrgThread = new IgniteThread(igniteInstanceName, "defragmentation-thread", () -> {
             try {
                 defrgMgr.executeDefragmentation();
+
+                fut.complete(!defrgMgr.isCanceled());
             }
             catch (Throwable e) {
                 log.error("Defragmentation failed", e);
+
+                fut.completeExceptionally(e);
 
                 // TODO Check other options.
                 failureProc.process(new FailureContext(FailureType.CRITICAL_ERROR, e));
@@ -91,7 +100,7 @@ class ExecuteDefragmentationAction implements MaintenanceAction<Boolean> {
 
         defrgThread.start();
 
-        return true;
+        return fut;
     }
 
     /** {@inheritDoc} */

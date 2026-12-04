@@ -18,9 +18,13 @@
 package org.apache.ignite.internal.maintenance;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -37,6 +41,8 @@ import org.apache.ignite.maintenance.MaintenanceWorkflowCallback;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import static org.apache.ignite.internal.maintenance.MaintenanceTaskState.State;
+
 /** */
 public class MaintenanceProcessor extends GridProcessorAdapter implements MaintenanceRegistry {
     /** */
@@ -46,6 +52,11 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
      * Active {@link MaintenanceTask}s are the ones that were read from disk when node entered Maintenance Mode.
      */
     private final Map<String, MaintenanceTask> activeTasks = new ConcurrentHashMap<>();
+
+    /**
+     * {@link MaintenanceTaskState}s that are logged in acknowledge Node Basic Metrics when the node is in Maintenance Mode.
+     */
+    private final Map<String, MaintenanceTaskState> tasksStates = new ConcurrentHashMap<>();
 
     /**
      * Requested {@link MaintenanceTask}s are collection of tasks requested by user
@@ -184,12 +195,17 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
             activeTasks.putAll(fileStorage.getAllTasks());
 
             maintenanceMode = !activeTasks.isEmpty();
+
+            if (maintenanceMode)
+                activeTasks.values().forEach(task -> tasksStates.put(task.name(), new MaintenanceTaskState(task)));
         }
         catch (Throwable t) {
             log.warning("Caught exception when starting MaintenanceProcessor," +
                 " maintenance mode won't be entered", t);
 
             activeTasks.clear();
+
+            tasksStates.clear();
 
             fileStorage.clear();
         }
@@ -243,7 +259,7 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
 
             if (mntcAct != null) {
                 try {
-                    mntcAct.execute();
+                    trackedAction(cbE.getKey(), mntcAct).execute();
                 }
                 catch (Throwable t) {
                     log.warning("Failed to execute automatic action for maintenance task: " +
@@ -272,8 +288,12 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
 
         boolean deleted;
 
-        if (isMaintenanceMode())
+        if (isMaintenanceMode()) {
             deleted = activeTasks.remove(maintenanceTaskName) != null;
+
+            if (deleted && tasksStates.containsKey(maintenanceTaskName))
+                tasksStates.get(maintenanceTaskName).unregistered();
+        }
         else
             deleted = requestedTasks.remove(maintenanceTaskName) != null;
 
@@ -332,11 +352,78 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
             throw new IgniteException("Maintenance workflow callback for given task name not found, " +
                 "cannot retrieve maintenance actions for it: " + maintenanceTaskName);
 
-        return workflowCallbacks.get(maintenanceTaskName).allActions();
+        List<MaintenanceAction<?>> actions = new ArrayList<>();
+
+        for (MaintenanceAction<?> action : workflowCallbacks.get(maintenanceTaskName).allActions()) {
+            actions.add(trackedAction(maintenanceTaskName, action));
+        }
+
+        return actions;
     }
 
     /** {@inheritDoc} */
     @Nullable @Override public MaintenanceTask requestedTask(String maintenanceTaskName) {
         return requestedTasks.get(maintenanceTaskName);
+    }
+
+    /** @return List of the current states of {@link MaintenanceTask maintenance tasks} pending logging. */
+    public List<MaintenanceTaskState> tasksStates() {
+        return tasksStates.values().stream()
+            .sorted(Comparator.comparing(s -> s.task().name())).collect(Collectors.toList());
+    }
+
+    /** */
+    private <T> MaintenanceAction<T> trackedAction(String taskName, MaintenanceAction<T> action) {
+        if (!tasksStates.containsKey(taskName))
+            return action;
+
+        MaintenanceTaskState state = tasksStates.get(taskName);
+
+        MaintenanceTaskState.ActionLifecycle lifecycle = new MaintenanceTaskState.ActionLifecycle(action.name());
+
+        return new MaintenanceAction<>() {
+            @Override public String name() {
+                return action.name();
+            }
+
+            @Override public String description() {
+                return action.description();
+            }
+
+            @Override public T execute() {
+                try {
+                    state.addActionLifecycle(lifecycle);
+
+                    lifecycle.state(State.ACTIVE);
+
+                    T res = action.execute();
+
+                    if (res instanceof CompletableFuture<?>) {
+                        ((CompletionStage<?>)res).whenComplete((result, error) -> {
+                            if (error != null)
+                                lifecycle.state(State.FAILED);
+                            else if (Boolean.FALSE.equals(result))
+                                lifecycle.state(State.CANCELLED);
+                            else
+                                lifecycle.state(State.COMPLETED);
+                        });
+                    }
+                    else {
+                        if (res instanceof Boolean)
+                            lifecycle.state((Boolean)res
+                                ? State.COMPLETED : action.name().toLowerCase().contains("stop")
+                                    ? State.SKIPPED : State.FAILED);
+                        else
+                            lifecycle.state(State.COMPLETED);
+                    }
+
+                    return res;
+                }
+                catch (Throwable e) {
+                    lifecycle.state(State.FAILED);
+
+                    throw e;
+                }
+            } };
     }
 }
