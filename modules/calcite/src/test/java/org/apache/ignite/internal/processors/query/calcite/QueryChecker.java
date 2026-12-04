@@ -46,6 +46,7 @@ import org.apache.ignite.internal.processors.query.schema.management.SchemaManag
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.X;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.transactions.Transaction;
 import org.hamcrest.CoreMatchers;
@@ -221,7 +222,7 @@ public abstract class QueryChecker {
         return new SubstringMatcher("contains", false, substring) {
             /** {@inheritDoc} */
             @Override protected boolean evalSubstringOf(String sIn) {
-                sIn = sIn.replace(System.lineSeparator(), "");
+                sIn = sIn.replace(U.nl(), "");
 
                 return sIn.matches(substring);
             }
