@@ -71,6 +71,7 @@ import org.apache.ignite.internal.processors.query.calcite.rule.TableFunctionSca
 import org.apache.ignite.internal.processors.query.calcite.rule.TableFunctionScanScalarSubQueryRule;
 import org.apache.ignite.internal.processors.query.calcite.rule.TableModifyDistributedConverterRule;
 import org.apache.ignite.internal.processors.query.calcite.rule.TableModifySingleNodeConverterRule;
+import org.apache.ignite.internal.processors.query.calcite.rule.TableModifyToKeyValuePutRule;
 import org.apache.ignite.internal.processors.query.calcite.rule.UncollectConverterRule;
 import org.apache.ignite.internal.processors.query.calcite.rule.UnionConverterRule;
 import org.apache.ignite.internal.processors.query.calcite.rule.ValuesConverterRule;
@@ -168,6 +169,24 @@ public enum PlannerPhase {
                     CoreRules.PROJECT_REMOVE,
                     CoreRules.PROJECT_FILTER_TRANSPOSE,
                     CoreRules.PROJECT_WINDOW_TRANSPOSE
+                )
+            );
+        }
+
+        /** {@inheritDoc} */
+        @Override public Program getProgram(PlanningContext ctx) {
+            return hep(getRules(ctx));
+        }
+    },
+
+    /** */
+    HEP_TO_SIMPLE_KEY_VALUE_OPERATION("Heuristic phase to convert relational tree to simple key-value operation") {
+        /** {@inheritDoc} */
+        @Override public RuleSet getRules(PlanningContext ctx) {
+            return ctx.rules(
+                RuleSets.ofList(
+                    TableModifyToKeyValuePutRule.PROJECT,
+                    TableModifyToKeyValuePutRule.VALUES
                 )
             );
         }

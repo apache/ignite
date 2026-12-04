@@ -52,6 +52,7 @@ import org.apache.ignite.internal.processors.query.calcite.integration.IndexSpoo
 import org.apache.ignite.internal.processors.query.calcite.integration.IntervalTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.JoinIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.KeepBinaryIntegrationTest;
+import org.apache.ignite.internal.processors.query.calcite.integration.KeyValueInsertAmbientTransactionTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.KillCommandDdlIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.KillQueryCommandDdlIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.LimitOffsetIntegrationTest;
@@ -134,6 +135,7 @@ import org.junit.platform.suite.api.Suite;
     FunctionsTest.class,
     StdSqlOperatorsTest.class,
     TableDmlIntegrationTest.class,
+    KeyValueInsertAmbientTransactionTest.class,
     DataTypesTest.class,
     NestedResultTypesIntegrationTest.class,
     RowKeyEqualityIntegrationTest.class,

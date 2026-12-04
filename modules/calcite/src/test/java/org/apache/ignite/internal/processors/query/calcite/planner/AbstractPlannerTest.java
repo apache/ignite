@@ -273,12 +273,12 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
             assertNotNull(planner);
             assertNotNull(ctx.query());
 
-            return physicalPlan(planner, ctx.query());
+            return physicalPlan(planner, ctx.query(), ctx);
         }
     }
 
     /** */
-    protected IgniteRel physicalPlan(IgnitePlanner planner, String qry) throws Exception {
+    protected IgniteRel physicalPlan(IgnitePlanner planner, String qry, PlanningContext ctx) throws Exception {
         // Parse
         SqlNode sqlNode = planner.parse(qry);
 
@@ -286,7 +286,7 @@ public abstract class AbstractPlannerTest extends GridCommonAbstractWrapperTest 
         sqlNode = planner.validate(sqlNode);
 
         try {
-            return PlannerHelper.optimize(sqlNode, planner, log);
+            return PlannerHelper.optimize(sqlNode, planner, log, ctx);
         }
         catch (Throwable ex) {
             System.err.println(planner.dump());

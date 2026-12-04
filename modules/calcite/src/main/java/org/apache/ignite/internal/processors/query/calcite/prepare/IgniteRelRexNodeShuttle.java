@@ -22,6 +22,7 @@ import org.apache.ignite.internal.processors.query.calcite.rel.IgniteCorrelatedN
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteFilter;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteHashIndexSpool;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexScan;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteKeyValueModify;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteLimit;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteMergeJoin;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteNestedLoopJoin;
@@ -112,6 +113,13 @@ public class IgniteRelRexNodeShuttle extends IgniteRelShuttle {
     /** {@inheritDoc} */
     @Override public IgniteRel visit(IgniteTableModify rel) {
         rexShuttle.apply(rel.getSourceExpressionList());
+
+        return super.visit(rel);
+    }
+
+    /** {@inheritDoc} */
+    @Override public IgniteRel visit(IgniteKeyValueModify rel) {
+        rexShuttle.apply(rel.expressions());
 
         return super.visit(rel);
     }

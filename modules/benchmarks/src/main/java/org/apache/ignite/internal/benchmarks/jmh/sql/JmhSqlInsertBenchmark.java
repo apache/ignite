@@ -40,7 +40,7 @@ import static java.util.stream.Collectors.joining;
 @State(Scope.Benchmark)
 @Fork(1)
 @Threads(1)
-@Warmup(iterations = 10, time = 2)
+@Warmup(iterations = 5, time = 2)
 @Measurement(iterations = 10, time = 2)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
@@ -95,7 +95,7 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
     /**
      * Benchmark for batch SQL insert via embedded client.
      */
-    @Benchmark
+    //@Benchmark
     public void sqlBatchInsert() {
         executeSql(multiInsertStr, id, id + 1);
 

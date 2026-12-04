@@ -34,6 +34,10 @@ import org.apache.calcite.plan.Context;
 import org.apache.calcite.plan.Contexts;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.core.TableModify;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rex.RexLiteral;
+import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.sql.SqlInsert;
 import org.apache.calcite.sql.SqlKind;
@@ -48,6 +52,8 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.events.CacheQueryReadEvent;
 import org.apache.ignite.events.EventType;
 import org.apache.ignite.internal.GridKernalContext;
+import org.apache.ignite.internal.IgniteFutureTimeoutCheckedException;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cache.context.SessionContextImpl;
 import org.apache.ignite.internal.managers.eventstorage.DiscoveryEventListener;
 import org.apache.ignite.internal.managers.eventstorage.GridEventStorageManager;
@@ -108,6 +114,7 @@ import org.apache.ignite.internal.processors.query.calcite.prepare.FieldsMetadat
 import org.apache.ignite.internal.processors.query.calcite.prepare.Fragment;
 import org.apache.ignite.internal.processors.query.calcite.prepare.FragmentPlan;
 import org.apache.ignite.internal.processors.query.calcite.prepare.IgniteRelShuttle;
+import org.apache.ignite.internal.processors.query.calcite.prepare.KeyValueModifyPlan;
 import org.apache.ignite.internal.processors.query.calcite.prepare.MappingQueryContext;
 import org.apache.ignite.internal.processors.query.calcite.prepare.MultiStepPlan;
 import org.apache.ignite.internal.processors.query.calcite.prepare.PrepareServiceImpl;
@@ -119,11 +126,14 @@ import org.apache.ignite.internal.processors.query.calcite.prepare.ddl.CreateTab
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexBound;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexCount;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexScan;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteKeyValueModify;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteRel;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteTableModify;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteTableScan;
 import org.apache.ignite.internal.processors.query.calcite.schema.CacheTableDescriptor;
+import org.apache.ignite.internal.processors.query.calcite.schema.IgniteCacheTable;
 import org.apache.ignite.internal.processors.query.calcite.schema.IgniteTable;
+import org.apache.ignite.internal.processors.query.calcite.schema.ModifyTuple;
 import org.apache.ignite.internal.processors.query.calcite.schema.SchemaHolder;
 import org.apache.ignite.internal.processors.query.calcite.type.IgniteTypeFactory;
 import org.apache.ignite.internal.processors.query.calcite.util.AbstractService;
@@ -142,13 +152,18 @@ import org.jetbrains.annotations.Nullable;
 
 import static java.util.Collections.singletonList;
 import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_OBJECT_READ;
+import static org.apache.ignite.internal.processors.query.QueryUtils.cacheForDML;
+import static org.apache.ignite.internal.processors.query.calcite.exec.rel.AbstractNode.QRY_TIMEOUT_MSG;
+import static org.apache.ignite.internal.processors.query.calcite.exec.rel.RootNode.EXECUTING_ERR_PREFIX;
 import static org.apache.ignite.internal.processors.query.calcite.externalize.RelJsonReader.fromJson;
 
 /**
  *
  */
-@SuppressWarnings("TypeMayBeWeakened")
 public class ExecutionServiceImpl<Row> extends AbstractService implements ExecutionService<Row> {
+    /** Fragment description for operations executed without fragments mapping. */
+    private static final FragmentDescription KEY_VALUE_FRAGMENT_DESC = new FragmentDescription(0, null, null, null);
+
     /** */
     private final DiscoveryEventListener discoLsnr;
 
@@ -540,6 +555,9 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
     ) {
         switch (plan.type()) {
             case DML:
+                if (plan instanceof KeyValueModifyPlan kvPlan)
+                    return executeKeyValueModify(qry, kvPlan);
+
                 ListFieldsQueryCursor<?> cur = mapAndExecutePlan(
                     qry,
                     (MultiStepPlan)plan
@@ -569,6 +587,144 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         }
     }
 
+    /**
+     * Executes a simple modify operation (single row INSERT) by a single key-value cache operation on the initiator
+     * node, bypassing fragments mapping and execution nodes tree building.
+     */
+    private FieldsQueryCursor<List<?>> executeKeyValueModify(RootQuery<Row> qry, KeyValueModifyPlan plan) {
+        IgniteKeyValueModify rel = plan.modifyNode();
+
+        IgniteCacheTable tbl = rel.getTable().unwrap(IgniteCacheTable.class);
+        CacheTableDescriptor desc = rel.getTable().unwrap(CacheTableDescriptor.class);
+
+        if (tbl == null || desc == null)
+            throw new IllegalArgumentException("Unexpected: table=" + tbl + ", descriptor=" + desc);
+
+        if (ctx.security().enabled())
+            tbl.authorize(IgniteTable.Operation.PUT);
+
+        long timeout = checkAndReturnTimeout(qry);
+
+        tbl.ensureCacheStarted();
+
+        ExecutionContext<Row> ectx = new ExecutionContext<>(
+            qry.context(),
+            taskExecutor(),
+            injectSvc,
+            qry.id(),
+            locNodeId,
+            locNodeId,
+            topologyVersion(),
+            KEY_VALUE_FRAGMENT_DESC,
+            handler,
+            NoOpMemoryTracker.INSTANCE,
+            NoOpIoTracker.INSTANCE,
+            timeout,
+            Commons.parametersMap(qry.parameters()),
+            null);
+
+        List<RexNode> expressions = rel.expressions();
+
+        Row row;
+        ModifyTuple tuple;
+
+        try {
+            if (expressions.stream().allMatch(e -> e instanceof RexLiteral)) {
+                // Literals don't require expressions compilation.
+                RelDataType rowType = RexUtil.createStructType(ectx.getTypeFactory(), expressions);
+
+                row = F.first(ectx.expressionFactory().values(Commons.cast(expressions), rowType));
+            }
+            else
+                row = ectx.expressionFactory().rowSource(expressions).get();
+
+            tuple = desc.toTuple(ectx, row, TableModify.Operation.INSERT, null);
+        }
+        catch (IgniteSQLException e) {
+            throw e;
+        }
+        catch (Exception e) {
+            throw new IgniteSQLException(EXECUTING_ERR_PREFIX + e.getMessage(), IgniteQueryErrorCode.UNKNOWN, e);
+        }
+
+        GridCacheContext<?, ?> cctx = desc.cacheContext();
+        IgniteInternalCache<Object, Object> cache = cctx.cache().keepBinary();
+
+        QueryProperties props = qry.context().unwrap(QueryProperties.class);
+
+        if (props == null || props.keepBinary())
+            cache = cache.withKeepBinaryInInterceptor();
+
+        SessionContextImpl sesCtx = qry.context().unwrap(SessionContextImpl.class);
+
+        if (sesCtx != null && sesCtx.attributes() != null)
+            cache = cache.withApplicationAttributes(sesCtx.attributes());
+
+        cache = cacheForDML(cache);
+
+        timeout = checkAndReturnTimeout(qry);
+
+        IgniteInternalFuture<Boolean> inserted;
+
+        try {
+            GridNearTxLocal userTx = Commons.queryTransaction(qry.context(), ctx.cache().context());
+
+            if (userTx == null) {
+                // Transaction aware queries are disabled, but the caller's transaction can still be attached to the
+                // current thread. Suspend it, otherwise the cache operation will be enlisted to this transaction.
+                GridNearTxLocal ambientTx = ctx.cache().context().tm().userTx();
+
+                if (ambientTx != null)
+                    ambientTx.suspend();
+
+                try {
+                    inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
+                }
+                finally {
+                    if (ambientTx != null)
+                        ambientTx.resume();
+                }
+            }
+            else {
+                userTx.resume();
+
+                try {
+                    inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
+                }
+                finally {
+                    userTx.suspend();
+                }
+            }
+
+            try {
+                Boolean res = timeout > 0 ? inserted.get(timeout) : inserted.get();
+
+                if (!res) {
+                    throw new IgniteSQLException("Failed to INSERT some keys because they are already in cache. " +
+                        "[cache=" + cctx.name() + ", keys=" + singletonList(tuple.getKey()) + ']',
+                        IgniteQueryErrorCode.DUPLICATE_KEY);
+                }
+            }
+            catch (IgniteFutureTimeoutCheckedException ex) {
+                inserted.cancel();
+
+                throw new QueryCancelledException(QRY_TIMEOUT_MSG);
+            }
+        }
+        catch (IgniteCheckedException e) {
+            throw new IgniteSQLException(EXECUTING_ERR_PREFIX + e.getMessage(), IgniteQueryErrorCode.UNKNOWN, e);
+        }
+
+        perfStatQueryPlan(qry, plan.textPlan());
+        historyTrackerQueryPlan(qry, plan.textPlan());
+
+        QueryCursorImpl<List<?>> resCur = new QueryCursorImpl<>(List.of(List.of(1L)), null, false);
+
+        resCur.fieldsMeta(() -> plan.fieldsMetadata().queryFieldsMetadata(qry.context().typeFactory()));
+
+        return resCur;
+    }
+
     /** */
     private FieldsQueryCursor<List<?>> executeDdl(RootQuery<Row> qry, DdlPlan plan) {
         try {
@@ -589,7 +745,23 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
             QueryPlan dmlPlan = prepareSvc.prepareSingle(insertStmt, insQry.planningContext());
 
-            return executePlan(insQry, dmlPlan);
+            FieldsQueryCursor<List<?>> cur;
+
+            try {
+                cur = executePlan(insQry, dmlPlan);
+            }
+            catch (Throwable e) {
+                // Queries without iterator are not closed by the execution flow, unregister them explicitly.
+                if (insQry.iterator() == null)
+                    qryReg.unregister(insQry.id(), e);
+
+                throw e;
+            }
+
+            if (insQry.iterator() == null)
+                qryReg.unregister(insQry.id(), null);
+
+            return cur;
         }
         else {
             QueryCursorImpl<List<?>> resCur = new QueryCursorImpl<>(Collections.singletonList(
@@ -1191,25 +1363,8 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 }
             }
 
-            if (perfStatProc.enabled()) {
-                perfStatProc.queryProperty(
-                    GridCacheQueryType.SQL_FIELDS,
-                    qry.initiatorNodeId(),
-                    qry.localQueryId(),
-                    "Query plan",
-                    plan.textPlan()
-                );
-            }
-
-            if (ctx.query().runningQueryManager().planHistoryTracker().enabled()) {
-                ctx.query().runningQueryManager().planHistoryTracker().addPlan(
-                    plan.textPlan(),
-                    qry.sql(),
-                    qry.context().schemaName(),
-                    qry.context().isLocal(),
-                    CalciteQueryEngineConfiguration.ENGINE_NAME
-                );
-            }
+            perfStatQueryPlan(qry, plan.textPlan());
+            historyTrackerQueryPlan(qry, plan.textPlan());
 
             Function<Object, Object> fieldConverter = keepBinary ? null :
                 o -> CacheObjectUtils.unwrapBinaryIfNeeded(objValCtx, o, false, true, null);
@@ -1358,9 +1513,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 messageService().send(origNodeId, new QueryStartResponse(qry.id(), ectx.fragmentId(), null));
             }
             catch (IgniteCheckedException e) {
-                IgniteException wrpEx = new IgniteException("Failed to send reply. [nodeId=" + origNodeId + ']', e);
-
-                throw wrpEx;
+                throw new IgniteException("Failed to send reply. [nodeId=" + origNodeId + ']', e);
             }
         }
     }
@@ -1482,5 +1635,36 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         return perfStatProc.enabled() ?
             new PerformanceStatisticsIoTracker(perfStatProc, originatingNodeId, originatingQryId) :
             NoOpIoTracker.INSTANCE;
+    }
+
+    /** */
+    private void perfStatQueryPlan(RootQuery<Row> qry, String plan) {
+        if (perfStatProc.enabled())
+            perfStatProc.queryProperty(GridCacheQueryType.SQL_FIELDS, qry.initiatorNodeId(), qry.localQueryId(), "Query plan", plan);
+    }
+
+    /** */
+    private void historyTrackerQueryPlan(RootQuery<Row> qry, String plan) {
+        if (ctx.query().runningQueryManager().planHistoryTracker().enabled()) {
+            ctx.query().runningQueryManager().planHistoryTracker().addPlan(
+                plan,
+                qry.sql(),
+                qry.context().schemaName(),
+                qry.context().isLocal(),
+                CalciteQueryEngineConfiguration.ENGINE_NAME
+            );
+        }
+    }
+
+    /** */
+    private long checkAndReturnTimeout(RootQuery<Row> qry) {
+        long timeout = qry.remainingTime();
+
+        if (timeout == 0) {
+            throw new IgniteSQLException("The query was cancelled due to timeout", IgniteQueryErrorCode.QUERY_CANCELED,
+                new QueryCancelledException());
+        }
+
+        return timeout;
     }
 }
