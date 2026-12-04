@@ -888,15 +888,7 @@ public class IgniteIndexReaderTest extends GridCommandHandlerAbstractTest {
         checkQryCacheGroup();
     }
 
-    /**
-     * Test checks that the page lists scan counts each {@link PagesListNodeIO} page once.
-     * <p>
-     * Steps:
-     * 1) Run {@link IgniteIndexReader} for {@link #CACHE_GROUP_NAME};
-     * 2) Check that the page lists scan found as many {@link PagesListNodeIO} pages as the sequential scan of index.bin.
-     *
-     * @throws IgniteCheckedException If failed.
-     */
+    /** Test checks that the page lists scan counts each {@link PagesListNodeIO} page once. */
     @Test
     public void testPageListNodesCountedOnce() throws IgniteCheckedException {
         String output = runIndexReader(CACHE_GROUP_NAME, null, false);
@@ -904,11 +896,7 @@ public class IgniteIndexReaderTest extends GridCommandHandlerAbstractTest {
         assertEquals(output, pageListNodesCount(output, ""), pageListNodesCount(output, "<PAGE_LIST> "));
     }
 
-    /**
-     * @param output Index reader output.
-     * @param prefix Prefix of the page stat table.
-     * @return Count of {@link PagesListNodeIO} pages in the page stat table with the given prefix.
-     */
+    /** @return Count of {@link PagesListNodeIO} pages in the page stat table with the given prefix. */
     private static long pageListNodesCount(String output, String prefix) {
         Matcher m = compile("(?m)^" + prefix + PagesListNodeIO.class.getSimpleName() + "\\s+(\\d+)\\s").matcher(output);
 
