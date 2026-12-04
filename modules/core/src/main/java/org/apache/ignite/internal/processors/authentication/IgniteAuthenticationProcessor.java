@@ -99,6 +99,9 @@ public class IgniteAuthenticationProcessor extends GridProcessorAdapter implemen
     /** Store user prefix. */
     private static final String STORE_USER_PREFIX = "user.";
 
+    /** Erroneous credentials message. */
+    public static final String INCORRECT_USER_OR_PASS = "The user name or password is incorrect [userName=%s]";
+
     /** Discovery event types. */
     private static final int[] DISCO_EVT_TYPES = new int[] {EVT_NODE_LEFT, EVT_NODE_FAILED, EVT_NODE_JOINED};
 
@@ -281,7 +284,7 @@ public class IgniteAuthenticationProcessor extends GridProcessorAdapter implemen
         String login = (String)creds.getLogin();
 
         if (F.isEmpty(login))
-            throw new IgniteAccessControlException("The user name or password is incorrect [userName=" + login + ']');
+            throw new IgniteAccessControlException(INCORRECT_USER_OR_PASS.formatted(login));
 
         String passwd = (String)creds.getPassword();
 
@@ -480,7 +483,7 @@ public class IgniteAuthenticationProcessor extends GridProcessorAdapter implemen
         User usr = findUser(subjId, login);
 
         if (usr == null || !usr.authorize(passwd))
-            throw new IgniteAccessControlException("The user name or password is incorrect [userName=" + login + ']');
+            throw new IgniteAccessControlException(INCORRECT_USER_OR_PASS.formatted(login));
 
         return subjId;
     }
