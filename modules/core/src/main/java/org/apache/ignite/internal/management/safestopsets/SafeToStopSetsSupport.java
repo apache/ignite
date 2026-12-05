@@ -1,0 +1,699 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.ignite.internal.management.safestopsets;
+
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.apache.ignite.cache.CacheMode;
+import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.lang.IgniteExperimental;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * The common building blocks of the safe-to-stop-sets calculation: the exclusions declared by a strategy, the
+ * owner hypergraph, the greedy pass, the local search and the verification. Static methods, no state,
+ * deterministic: the same snapshot always produces the same result.
+ * <p>
+ * Safety is not a property of any single block: the greedy pass and the local search only ever return safe
+ * groups (they never create a group that contains an edge), and the verification re-checks the final result
+ * against the actual layout. A strategy can only affect the quality of the answer, never its safety.
+ */
+@IgniteExperimental
+public final class SafeToStopSetsSupport {
+    /** Characters of an option name: letters, digits, {@code '.'}, {@code '_'} and {@code '-'}. */
+    private static final Pattern OPTION_NAME = Pattern.compile("[A-Za-z0-9._-]+");
+
+    /** */
+    private SafeToStopSetsSupport() {
+        // No instances.
+    }
+
+    /**
+     * Parses the raw {@code --strategy-options} tokens into the mapping carried to the strategy.
+     * <p>
+     * A token is either a name or a {@code name=value} pair.
+     * <p>
+     * Every broken token is a user error of the command line, it fails with an {@link IllegalArgumentException}
+     * and is reported to the user with exit code 1.
+     *
+     * @param options Raw tokens of {@code --strategy-options} or {@code null} if the option was not given.
+     * @return Name to value mapping of the options; empty when no option was given.
+     * @throws IllegalArgumentException If a token is empty, has no name, has a malformed name or repeats a name
+     *      given earlier.
+     */
+    public static Map<String, String> parseStrategyOptions(@Nullable String[] options) {
+        if (options == null || options.length == 0)
+            return Collections.emptyMap();
+
+        String raw = String.join(",", options);
+
+        Map<String, String> res = new TreeMap<>();
+
+        for (String opt : options) {
+            String token = opt == null ? "" : opt.trim();
+
+            if (token.isEmpty()) {
+                throw new IllegalArgumentException("Empty strategy option in '--strategy-options " + raw
+                    + "': drop the empty element or the extra comma");
+            }
+
+            int eq = token.indexOf('=');
+
+            String name = (eq < 0 ? token : token.substring(0, eq)).trim();
+            String val = eq < 0 ? "" : token.substring(eq + 1).trim();
+
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException("Strategy option has no name in '--strategy-options " + raw
+                    + "': the option is 'name' or 'name=value'");
+            }
+
+            if (!OPTION_NAME.matcher(name).matches()) {
+                throw new IllegalArgumentException("Invalid strategy option name [name='" + name
+                    + "']: only letters, digits, '.', '_' and '-' are allowed");
+            }
+
+            if (res.containsKey(name)) {
+                throw new IllegalArgumentException("Duplicate strategy option [name='" + name
+                    + "']: every option must be given once");
+            }
+
+            res.put(name, val);
+        }
+
+        return Collections.unmodifiableMap(res);
+    }
+
+    /**
+     * Checks that the strategy understands every option passed to it.
+     *
+     * @param strategy Resolved strategy.
+     * @param options Options parsed from the command line.
+     * @throws IllegalArgumentException If the strategy declares no option with that name.
+     */
+    public static void checkOptions(SafeToStopSetsStrategy strategy, Map<String, String> options) {
+        if (options.isEmpty())
+            return;
+
+        Set<String> supported = strategy.supportedOptions();
+
+        Set<String> unknown = new TreeSet<>(options.keySet());
+
+        unknown.removeAll(supported);
+
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException("Option(s) " + unknown + " are not supported by strategy \""
+                + strategy.name() + "\", supported: " + new TreeSet<>(supported));
+        }
+    }
+
+    /**
+     * Asks the strategy which cache groups must be excluded additionally.
+     *
+     * @param strategy Strategy that declares the exclusions.
+     * @param options Exclusion options for the strategy.
+     * @param groupInfos Configurations of the groups in scope of the command.
+     * @return Group name and the reason why it is excluded, empty when the strategy excludes nothing.
+     * @throws IllegalStateException If the declaration names an unknown group or omits the reason.
+     */
+    public static Map<String, String> applyExclusions(
+        SafeToStopSetsStrategy strategy,
+        Map<String, String> options,
+        Map<String, CacheGroupInfo> groupInfos
+    ) {
+        Map<String, String> grpsExcludedByStrategy = strategy.excludeGroups(options, groupInfos);
+
+        if (grpsExcludedByStrategy.isEmpty())
+            return Collections.emptyMap();
+
+        for (Map.Entry<String, String> entry : grpsExcludedByStrategy.entrySet()) {
+            String grpName = entry.getKey();
+
+            if (grpName == null || !groupInfos.containsKey(grpName)) {
+                throw new IllegalStateException("Strategy \"" + strategy.name() + "\" excluded an unknown cache group " +
+                    "[group=" + grpName + ", known=" + groupInfos.keySet() + ']');
+            }
+
+            if (entry.getValue() == null || entry.getValue().trim().isEmpty()) {
+                throw new IllegalStateException("Strategy \"" + strategy.name() + "\" excluded a cache group " +
+                    "without a reason [group=" + grpName + ']');
+            }
+        }
+
+        Map<String, String> res = new LinkedHashMap<>();
+
+        for (String grpName : groupInfos.keySet()) {
+            String reason = grpsExcludedByStrategy.get(grpName);
+
+            if (reason != null)
+                res.put(grpName, reason);
+        }
+
+        return Collections.unmodifiableMap(res);
+    }
+
+    /**
+     * Builds the owner hypergraph of the topology snapshot.
+     *
+     * @param ctx Snapshot of the cluster state.
+     * @return Hypergraph of the owner sets, edges are bit sets over {@link SafeToStopSetsContext#nodes()}.
+     */
+    public static SafeToStopSetsHypergraph hypergraph(SafeToStopSetsContext ctx) {
+        return SafeToStopSetsHypergraph.of(ctx);
+    }
+
+    /**
+     * Maximum size of safe-to-stop group calculated as the minimum of backup copies over all cache groups minus one.
+     *
+     * @param ctx Snapshot of the cluster state.
+     * @return Maximum size of a safe group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
+     */
+    public static int maxSafeGroupSize(SafeToStopSetsContext ctx) {
+        if (ctx.cacheGroups().isEmpty())
+            return Integer.MAX_VALUE;
+
+        long smallest = Long.MAX_VALUE;
+
+        for (CacheGroupInfo grp : ctx.cacheGroups().values()) {
+            int affNodes = ctx.affinityNodesCount(grp.name());
+
+            long copies = grp.mode() == CacheMode.REPLICATED
+                ? affNodes
+                : Math.min((long)grp.backups() + 1L, affNodes);
+
+            smallest = Math.min(smallest, copies);
+        }
+
+        return (int)Math.max(1L, smallest - 1L);
+    }
+
+    /**
+     * Greedy packing of the nodes into groups: each node joins the smallest group that has room left and does not
+     * contain a whole edge after the addition, otherwise a new group is opened. No group of more than one node then
+     * holds an edge. A node whose own owner set is that node alone never shares a group with another node.
+     *
+     * @param hg Owner hypergraph.
+     * @param nodes Nodes to split.
+     * @param maxGroupSize Maximum size of a group, at least {@code 1}; groups are never larger.
+     * @return Partition of the given nodes into groups, each of size no more than {@code maxGroupSize}; every group
+     *      of more than one node is safe.
+     * @throws IllegalArgumentException If {@code maxGroupSize} is less than {@code 1}.
+     * @throws IllegalStateException If a node from the given list is not in {@code hg}.
+     */
+    public static List<List<UUID>> greedy(
+        SafeToStopSetsHypergraph hg,
+        List<ClusterNode> nodes,
+        int maxGroupSize
+    ) {
+        if (maxGroupSize < 1)
+            throw new IllegalArgumentException("maxGroupSize must be >= 1, got " + maxGroupSize);
+
+        List<BitSet> requireds = new ArrayList<>();
+        List<List<Integer>> grps = new ArrayList<>();
+        List<BitSet> grpBits = new ArrayList<>();
+        BitSet closed = new BitSet();
+
+        for (ClusterNode node : nodes) {
+            int idx = hg.indexOf(node.id());
+
+            requireds.clear();
+
+            boolean alone = false;
+
+            for (BitSet edge : hg.edges()) {
+                if (!edge.get(idx))
+                    continue;
+
+                BitSet required = (BitSet)edge.clone();
+
+                required.clear(idx);
+                requireds.add(required);
+
+                alone |= required.isEmpty();
+            }
+
+            int best = -1;
+            int bestSize = Integer.MAX_VALUE;
+
+            for (int i = 0; i < grps.size(); i++) {
+                if (closed.get(i) || grpBits.get(i).cardinality() >= maxGroupSize)
+                    continue;
+
+                if (conflicts(requireds, grpBits.get(i)))
+                    continue;
+
+                if (grpBits.get(i).cardinality() < bestSize) {
+                    bestSize = grpBits.get(i).cardinality();
+                    best = i;
+                }
+            }
+
+            if (best >= 0) {
+                grpBits.get(best).set(idx);
+            }
+            else {
+                BitSet bits = new BitSet(hg.nodes().size());
+
+                bits.set(idx);
+                grpBits.add(bits);
+                grps.add(new ArrayList<>());
+
+                if (alone)
+                    closed.set(grps.size() - 1);
+            }
+
+            grps.get(best >= 0 ? best : grps.size() - 1).add(idx);
+        }
+
+        List<List<UUID>> res = new ArrayList<>(grps.size());
+
+        for (List<Integer> grp : grps) {
+            List<UUID> ids = new ArrayList<>(grp.size());
+
+            for (int idx : grp)
+                ids.add(hg.nodes().get(idx).id());
+
+            res.add(ids);
+        }
+
+        return res;
+    }
+
+    /**
+     * Verifies a candidate split. The split is considered as failed if there is a single violation.
+     * Splits produced by strategies are subject to verification too.
+     * <p>
+     * If actual partition owners were read, the resulting split ends up in "EXACT" (successful) or "UNPROVABLE"
+     * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
+     * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual layout
+     * to count its copies, the actual ownership matches the affinity and every group fits into
+     * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "UNPROVABLE" as well.
+     * <p>
+     * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
+     * during the verification) states are failures too.
+     * "UNPROVABLE" is a strategy fault and not a consequence of the state of the cluster.
+     *
+     * @param grps Candidate split of the snapshot nodes.
+     * @param ctx Snapshot of the cluster state.
+     * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the command must
+     *      fail instead of printing the groups.
+     */
+    public static SafeToStopSetsVerification verify(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
+        if (!ctx.partitionOwnersAvailable())
+            return new SafeToStopSetsVerification(
+                false,
+                SafeToStopSetsVerification.Mode.NOT_READY,
+                Collections.singletonList(
+                    "The partition owners are not available: the cluster topology or the affinity is not "
+                        + "ready, no answer can be formed"),
+                Collections.emptyList());
+
+        if (!ctx.topologyStable())
+            return new SafeToStopSetsVerification(
+                false,
+                SafeToStopSetsVerification.Mode.UNSTABLE,
+                Collections.singletonList(
+                    "The topology changed between the snapshot (" + ctx.topologyVersion()
+                        + ") and the verification (" + ctx.currentTopologyVersion()
+                        + "), the answer is void, retry after the topology stabilizes"),
+                Collections.emptyList());
+
+        List<String> violations = splitIntegrityViolations(grps, ctx);
+
+        if (!violations.isEmpty())
+            return new SafeToStopSetsVerification(
+                false,
+                SafeToStopSetsVerification.Mode.UNPROVABLE,
+                violations,
+                Collections.emptyList());
+
+        if (!ctx.ownersRead()) {
+            Map<String, String> blockers = ctx.configOnlyBlockers();
+
+            if (blockers.isEmpty() && ctx.ownershipMatchesAffinity()) {
+                List<String> oversized = oversizedGroups(grps, maxSafeGroupSize(ctx));
+
+                if (oversized.isEmpty())
+                    return new SafeToStopSetsVerification(
+                        true,
+                        SafeToStopSetsVerification.Mode.CONFIG_ONLY,
+                        Collections.emptyList(),
+                        Collections.singletonList(
+                            "The partition owners were not read: the answer is derived from the configuration "
+                                + "only (rendezvous affinity, no copy filters, ownership matches the affinity, "
+                                + "every group within the safe size bound)"));
+
+                return new SafeToStopSetsVerification(
+                    false,
+                    SafeToStopSetsVerification.Mode.UNPROVABLE,
+                    oversized,
+                    Collections.emptyList());
+            }
+
+            List<String> reasons = new ArrayList<>();
+
+            for (Map.Entry<String, String> blocker : blockers.entrySet())
+                reasons.add(
+                    "The configuration does not allow a configuration-only answer for group ["
+                        + blocker.getKey() + "]: " + blocker.getValue());
+
+            if (!ctx.ownershipMatchesAffinity())
+                reasons.add(
+                    "The actual ownership does not match the affinity assignment, the answer must be "
+                        + "checked against the actual layout");
+
+            reasons.add("The strategy must read the partition owners, the groups produced without the read: "
+                + grps);
+
+            return new SafeToStopSetsVerification(
+                false,
+                SafeToStopSetsVerification.Mode.UNPROVABLE,
+                reasons,
+                Collections.emptyList());
+        }
+
+        violations = dataSafetyViolations(grps, ctx);
+
+        if (!violations.isEmpty())
+            return new SafeToStopSetsVerification(
+                false,
+                SafeToStopSetsVerification.Mode.UNPROVABLE,
+                violations,
+                Collections.emptyList());
+
+        return new SafeToStopSetsVerification(
+            true,
+            SafeToStopSetsVerification.Mode.EXACT,
+            Collections.emptyList(),
+            Collections.emptyList());
+    }
+
+    /**
+     * Checks a configuration-only split against the largest group size the configuration proves safe: a bigger
+     * group may hold all copies of a partition, which is exactly what the answer claims cannot happen.
+     *
+     * @param grps Candidate split of the snapshot nodes, already verified for the split integrity.
+     * @param maxGroupSize The largest group the configuration proves safe.
+     * @return Empty when every group fits the bound, otherwise one human-readable reason per offending group.
+     */
+    private static List<String> oversizedGroups(List<List<UUID>> grps, int maxGroupSize) {
+        if (maxGroupSize == Integer.MAX_VALUE)
+            return Collections.emptyList();
+
+        List<String> res = new ArrayList<>();
+
+        for (int i = 0; i < grps.size(); i++) {
+            int size = grps.get(i).size();
+
+            if (size > maxGroupSize)
+                res.add("Group #" + i + " of " + size + " node(s) exceeds the largest group the configuration "
+                    + "proves safe (" + maxGroupSize + "): the answer was not checked against the actual "
+                    + "layout, so the strategy must read the partition owners instead of assuming the copy "
+                    + "count of the configuration");
+        }
+
+        return res;
+    }
+
+    /**
+     * The split integrity level: the group list must be a partition of the snapshot nodes — every snapshot node
+     * in exactly one group, no empty groups, no unknown nodes.
+     */
+    private static List<String> splitIntegrityViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
+        List<String> res = new ArrayList<>();
+        Set<UUID> snapshot = new HashSet<>();
+
+        for (ClusterNode node : ctx.nodes())
+            snapshot.add(node.id());
+
+        Set<UUID> seen = new HashSet<>();
+
+        for (int i = 0; i < grps.size(); i++) {
+            List<UUID> grp = grps.get(i);
+
+            if (grp.isEmpty()) {
+                res.add("Group #" + i + " is empty");
+
+                continue;
+            }
+
+            for (UUID node : grp) {
+                if (!seen.add(node))
+                    res.add("Node [" + node + "] belongs to more than one group");
+
+                if (!snapshot.contains(node))
+                    res.add("Group #" + i + " contains a node outside the snapshot: [" + node + "]");
+            }
+        }
+
+        for (ClusterNode node : ctx.nodes()) {
+            if (!seen.contains(node.id()))
+                res.add("Node [" + node.id() + "] is not in any group");
+        }
+
+        return res;
+    }
+
+    /**
+     * The data safety level: no group of more than one node may contain every owner of a partition. Singletons are
+     * not stop candidates (they are printed as "cannot be stopped together with any other node without data
+     * loss"), and the task rejects an all-singletons result as "no safe group" instead.
+     */
+    private static List<String> dataSafetyViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
+        List<String> res = new ArrayList<>();
+
+        for (PartitionOwners owners : ctx.partitionOwners()) {
+            Set<UUID> set = new HashSet<>(owners.owners());
+
+            for (List<UUID> grp : grps) {
+                if (grp.size() > 1 && grp.containsAll(set)) {
+                    res.add("Group " + grp + " fully contains the owners of partition ["
+                        + owners.cacheGroupName() + '/' + owners.partition() + "]: " + owners.owners());
+
+                    break;
+                }
+            }
+        }
+
+        return res;
+    }
+
+    /**
+     * Local search that merges singleton nodes into the groups of a safe split. A node either joins a group or
+     * replaces a node that then joins another group; a move is made only if no group holds a whole edge after it,
+     * so the result is safe whenever the input is.
+     *
+     * @param grps Initial split (typically from {@link #greedy}), all groups safe.
+     * @param hg Owner hypergraph.
+     * @param order Unused, kept for the uniform call from the strategies.
+     * @param maxGroupSize Maximum group size, at least {@code 1}.
+     * @return Split with fewer singletons, or the input itself when no move is possible; all groups remain safe.
+     */
+    public static List<List<UUID>> repair(
+        List<List<UUID>> grps,
+        SafeToStopSetsHypergraph hg,
+        List<ClusterNode> order,
+        int maxGroupSize
+    ) {
+        int n = hg.nodes().size();
+        int maxIterations = 10 * n * n;
+        int iterations = 0;
+
+        List<BitSet> bits = new ArrayList<>(grps.size());
+
+        for (List<UUID> grp : grps) {
+            BitSet b = new BitSet(n);
+
+            for (UUID id : grp)
+                b.set(hg.indexOf(id));
+
+            bits.add(b);
+        }
+
+        boolean improved;
+
+        do {
+            improved = false;
+
+            for (int si = 0; si < bits.size(); si++) {
+                if (iterations >= maxIterations)
+                    break;
+
+                BitSet singleton = bits.get(si);
+
+                if (singleton.cardinality() != 1)
+                    continue;
+
+                int v = singleton.nextSetBit(0);
+
+                // Direct merge: try each group (smallest first, then by index)
+                int bestDirect = -1;
+                int bestDirectSize = Integer.MAX_VALUE;
+
+                for (int gi = 0; gi < bits.size(); gi++) {
+                    if (gi == si)
+                        continue;
+
+                    BitSet target = bits.get(gi);
+
+                    if (target.cardinality() >= maxGroupSize)
+                        continue;
+
+                    BitSet candidate = (BitSet)target.clone();
+                    candidate.set(v);
+
+                    if (hg.violations(candidate) == 0 && target.cardinality() < bestDirectSize) {
+                        bestDirectSize = target.cardinality();
+                        bestDirect = gi;
+                    }
+                }
+
+                if (bestDirect >= 0) {
+                    bits.get(bestDirect).set(v);
+                    bits.remove(si);
+                    improved = true;
+                    break;
+                }
+
+                // Swap-merge: v goes to g (replacing u), u must fit in another group
+                boolean swapped = false;
+
+                for (int gi = 0; gi < bits.size() && !swapped; gi++) {
+                    if (gi == si)
+                        continue;
+
+                    BitSet target = bits.get(gi);
+
+                    if (target.cardinality() == 1)
+                        continue;
+
+                    for (int u = target.nextSetBit(0); u >= 0; u = target.nextSetBit(u + 1)) {
+                        if (iterations >= maxIterations)
+                            break;
+
+                        iterations++;
+
+                        BitSet newTarget = (BitSet)target.clone();
+                        newTarget.clear(u);
+                        newTarget.set(v);
+
+                        if (hg.violations(newTarget) != 0)
+                            continue;
+
+                        // u is now a singleton: check it is safe alone (no size-1 edge at u)
+                        BitSet uAlone = new BitSet(n);
+                        uAlone.set(u);
+
+                        if (hg.violations(uAlone) != 0)
+                            continue;
+
+                        // Try to merge u into another group
+                        int mergeTo = -1;
+                        int mergeToSize = Integer.MAX_VALUE;
+
+                        for (int mi = 0; mi < bits.size(); mi++) {
+                            if (mi == gi || mi == si)
+                                continue;
+
+                            BitSet other = bits.get(mi);
+
+                            if (other.cardinality() >= maxGroupSize)
+                                continue;
+
+                            BitSet cand = (BitSet)other.clone();
+                            cand.set(u);
+
+                            if (hg.violations(cand) == 0 && other.cardinality() < mergeToSize) {
+                                mergeToSize = other.cardinality();
+                                mergeTo = mi;
+                            }
+                        }
+
+                        if (mergeTo >= 0) {
+                            bits.set(gi, newTarget);
+                            bits.get(mergeTo).set(u);
+                            bits.remove(si);
+                            improved = true;
+                            swapped = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } while (improved && iterations < maxIterations);
+
+        List<List<UUID>> res = new ArrayList<>(bits.size());
+
+        for (BitSet b : bits) {
+            List<UUID> ids = new ArrayList<>(b.cardinality());
+
+            for (int i = 0; i < n; i++) {
+                if (b.get(i))
+                    ids.add(hg.nodes().get(i).id());
+            }
+
+            res.add(ids);
+        }
+
+        return res;
+    }
+
+    /**
+     * Tells whether a node can join a group: it cannot if the group already holds the other owners of some edge, as
+     * the group would then hold the whole edge.
+     *
+     * @param requireds Edges that contain the node, each without the node itself; an empty one is an edge made of
+     *      the node alone, which no group can take.
+     * @param grp The group, as a bit set over the hypergraph nodes.
+     * @return {@code true} if the node cannot join the group.
+     */
+    private static boolean conflicts(List<BitSet> requireds, BitSet grp) {
+        for (BitSet required : requireds) {
+            BitSet rest = (BitSet)required.clone();
+
+            rest.andNot(grp);
+
+            if (rest.isEmpty())
+                return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param nodes Snapshot nodes, ordered by consistent ID.
+     * @return A group of one node per snapshot node: no two nodes may be stopped together.
+     */
+    public static List<List<UUID>> singletons(List<ClusterNode> nodes) {
+        List<List<UUID>> res = new ArrayList<>(nodes.size());
+
+        for (ClusterNode node : nodes)
+            res.add(Collections.singletonList(node.id()));
+
+        return res;
+    }
+}
