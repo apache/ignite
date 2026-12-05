@@ -54,7 +54,7 @@ import org.jetbrains.annotations.Nullable;
  * Read-only snapshot of the cluster topology state taken on a server node.
  * <p>
  * The topology version is fixed once, in the constructor, and all subsequent reads (affinity, partition owners,
- * baseline) are performed against it.
+ * baseline) are executed against it.
  * <p>
  * The snapshot operates in fail-fast way: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
  * shutdown set and a partition without owners after the intersection with the snapshot nodes all make
@@ -106,28 +106,27 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** Ready affinity assignment of every cache group. */
     private final Map<Integer, AffinityAssignment> affByGrpId;
 
-    /** Size of the affinity node set of every cache group, by group name. */
+    /** Size of the affinity node set of every cache group. */
     private final Map<String, Integer> affinityNodes;
 
-    /** Reasons why the configuration-only proof is not legal, by group name. */
+    /** Reasons why the safe groups cannot be calculated by configuration only, by group name. */
     private final Map<String, String> configOnlyBlockers;
 
     /** Nodes that are already being stopped gracefully and are therefore excluded from {@link #nodes}. */
     private final List<UUID> gracefulShutdownNodes;
 
     /**
-     * Cache groups that were excluded from the snapshot, mapped to the reason why, ordered by name; empty when
-     * nothing was excluded. The answer does not cover these groups.
+     * Cache groups that were excluded from the snapshot, mapped to the exclusion reason.
      */
     private final Map<String, String> excludedGroups;
 
-    /** Cache groups whose topology state cannot be trusted, by name, with the caveat text. */
+    /** Cache groups whose topology state is unreliable, with the caveat text. */
     private final Map<String, String> caveats;
 
     /** Whether the actual partition owners can be read. */
     private final boolean ownersAvailable;
 
-    /** Diagnostics of the snapshot, including the reasons why it is not usable. */
+    /** Diagnostics of the snapshot, including the reasons why it cannot be used. */
     private final List<String> reasons;
 
     /** Materialized partition owners, {@code null} until read. */
@@ -355,7 +354,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * @return Reasons why the snapshot is not usable, with the coordinates of the affected groups; empty if the
+     * @return Reasons why the snapshot cannot be used, with the coordinates of the affected groups; empty if the
      *      snapshot is usable.
      */
     public List<String> notReadyReasons() {
@@ -376,8 +375,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * <p>
      * For a replicated group the affinity node set is the whole copy set; for a partitioned group
      * {@link GridDhtPartitionTopology#nodes(int, AffinityAssignment, List)} adds the current extra owners in the
-     * {@code OWNING}, {@code MOVING} and {@code RENTING} states, which is exactly what is needed while the
-     * topology is changing.
+     * {@code OWNING}, {@code MOVING} and {@code RENTING} states.
      *
      * @return Owned partitions, ordered by group name and partition number.
      */
@@ -555,7 +553,6 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
         // the exclusions made by strategies. Each excluded group in mentioned in output with the exclusion reason.
-
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
         Map<String, String> configOnlyBlockers = new LinkedHashMap<>();
 
@@ -724,9 +721,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * Checks that the DHT topology of a cache group is ready for the given topology version. The check is
-     * assertion safe: {@link GridDhtPartitionTopology#readyTopologyVersion()} is called only after
-     * {@link GridDhtPartitionTopology#initialized()} returned {@code true}.
+     * Checks that the DHT topology of a cache group is ready for the given topology version.
      *
      * @param grp Cache group context.
      * @param startTopVer Topology version of the snapshot.
