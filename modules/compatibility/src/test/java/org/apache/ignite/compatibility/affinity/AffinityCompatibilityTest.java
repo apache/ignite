@@ -21,7 +21,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
-import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.net.URL;
@@ -41,9 +40,9 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.IntFunction;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import com.google.common.base.Defaults;
 import com.google.common.reflect.ClassPath;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.binary.BinaryObject;
@@ -85,10 +84,10 @@ import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_MACS;
  * for persistence: the data of a key is kept in the file of its partition, so after a cold upgrade the new version must look
  * for the key in the same file.
  * <p>
- * Each case has the version from which it gives its current distribution, and a release older than that version skips the case.
- * A new class or setting gets a case with the version of the next release. A changed distribution of an existing case fails
- * the test for all releases. Then add the new behavior as a new setting, or raise the version of the case to break
- * compatibility on purpose.
+ * Cases sit in blocks by the version from which they give their current distribution, and a release older than that version
+ * skips the block. A case for a new class or setting goes to the block of the next release. A changed distribution of an existing
+ * case fails the test for all releases. Then add the new behavior as a new setting, or move the case to the block of a newer
+ * version to break compatibility on purpose.
  */
 @RunWith(Parameterized.class)
 public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
@@ -201,50 +200,8 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
                 notChecked.addAll(defaultSettings(cls, objs));
         }
 
-        assertTrue("Add a case for each class or setting, with the first version that has it: " + notChecked, notChecked.isEmpty());
-    }
-
-    /**
-     * @param cls Class.
-     * @return Jar or directory of the class. Tests of the affinity package are in the same package, but in another location.
-     */
-    private static URL location(Class<?> cls) {
-        return cls.getProtectionDomain().getCodeSource().getLocation();
-    }
-
-    /**
-     * @param cls Class.
-     * @param objs Objects of the class.
-     * @return Settings of the class that have the default value in all objects. The default value is the value of a new object
-     *      if the class has a public constructor without parameters, and {@code null}, 0 or {@code false} otherwise.
-     */
-    private static List<String> defaultSettings(Class<?> cls, List<Object> objs) throws Exception {
-        Object dflt = Arrays.stream(cls.getConstructors()).anyMatch(c -> c.getParameterCount() == 0)
-            ? cls.getConstructor().newInstance()
-            : null;
-
-        List<String> res = new ArrayList<>();
-
-        for (Class<?> c = cls; c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers()) || Modifier.isTransient(f.getModifiers()))
-                    continue;
-
-                f.setAccessible(true);
-
-                Object dfltVal = dflt != null ? f.get(dflt) : Array.get(Array.newInstance(f.getType(), 1), 0);
-
-                boolean changed = false;
-
-                for (Object obj : objs)
-                    changed |= !Objects.deepEquals(f.get(obj), dfltVal);
-
-                if (!changed)
-                    res.add(cls.getSimpleName() + "." + f.getName());
-            }
-        }
-
-        return res;
+        assertTrue("Add a case for each class or setting to the block of the first version that has it: " + notChecked,
+            notChecked.isEmpty());
     }
 
     /**
@@ -276,7 +233,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
             }
         }
 
-        if (has(ver, "2.18.0"))
+        if (atLeast(ver, "2.18.0"))
             addAssignment(res, "replicated", new RendezvousAffinityFunction(), nodes, Integer.MAX_VALUE);
 
         return res;
@@ -290,16 +247,18 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     private static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
         Map<String, IntFunction<Object>> types = new LinkedHashMap<>();
 
-        add(types, ver, "2.18.0", "Integer", () -> i -> i);
-        add(types, ver, "2.18.0", "Long", () -> random(Random::nextLong));
-        add(types, ver, "2.18.0", "String", () -> i -> "key-" + i);
-        add(types, ver, "2.18.0", "UUID", () -> random(rnd -> new UUID(rnd.nextLong(), rnd.nextLong())));
-        add(types, ver, "2.18.0", "AffinityKey", () -> i -> new AffinityKey<>(i, "affinity-" + i));
-        add(types, ver, "2.18.0", "AffinityUuid", () -> i -> new AffinityUuid("affinity-" + i));
-        add(types, ver, "2.18.0", "POJO", () -> i -> new TestKey(i, "key-" + i));
-        add(types, ver, "2.18.0", "POJO with affinity field", () -> i -> new TestAffinityKey(i, "affinity-" + i));
-        add(types, ver, "2.18.0", "BinaryObject", () -> i -> binaryKey(ign, "TestBinaryKey", i));
-        add(types, ver, "2.18.0", "BinaryObject with configured affinity field", () -> i -> binaryKey(ign, CONFIGURED_KEY_TYPE, i));
+        if (atLeast(ver, "2.18.0")) {
+            types.put("Integer", i -> i);
+            types.put("Long", random(Random::nextLong));
+            types.put("String", i -> "key-" + i);
+            types.put("UUID", random(rnd -> new UUID(rnd.nextLong(), rnd.nextLong())));
+            types.put("AffinityKey", i -> new AffinityKey<>(i, "affinity-" + i));
+            types.put("AffinityUuid", i -> new AffinityUuid("affinity-" + i));
+            types.put("POJO", i -> new TestKey(i, "key-" + i));
+            types.put("POJO with affinity field", i -> new TestAffinityKey(i, "affinity-" + i));
+            types.put("BinaryObject", i -> binaryKey(ign, "TestBinaryKey", i));
+            types.put("BinaryObject with configured affinity field", i -> binaryKey(ign, CONFIGURED_KEY_TYPE, i));
+        }
 
         Map<String, Object> keys = new LinkedHashMap<>();
 
@@ -358,11 +317,13 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes, IgniteProductVersion ver) {
         Map<String, List<ClusterNode>> res = new LinkedHashMap<>();
 
-        add(res, ver, "2.18.0", "all nodes", () -> nodes);
-        add(res, ver, "2.18.0", "dc-1 left",
-            () -> nodes.stream().filter(n -> !"dc-1".equals(n.attribute(ATTR_DATA_CENTER_ID))).collect(Collectors.toList()));
-        add(res, ver, "2.18.0", "node filter by cell",
-            () -> nodes.stream().filter(new AttributeNodeFilter(CELL, "cell-0")::apply).collect(Collectors.toList()));
+        if (atLeast(ver, "2.18.0")) {
+            res.put("all nodes", nodes);
+            res.put("dc-1 left",
+                nodes.stream().filter(n -> !"dc-1".equals(n.attribute(ATTR_DATA_CENTER_ID))).collect(Collectors.toList()));
+            res.put("node filter by cell",
+                nodes.stream().filter(new AttributeNodeFilter(CELL, "cell-0")::apply).collect(Collectors.toList()));
+        }
 
         return res;
     }
@@ -375,40 +336,29 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     private static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
         Map<String, RendezvousAffinityFunction> res = new LinkedHashMap<>();
 
-        add(res, ver, "2.18.0", "default", RendezvousAffinityFunction::new);
-        add(res, ver, "2.18.0", "partitions=" + PARTITIONS[1], () -> new RendezvousAffinityFunction(false, PARTITIONS[1]));
-        add(res, ver, "2.18.0", "excludeNeighbors", () -> new RendezvousAffinityFunction(true));
-        add(res, ver, "2.18.0", "legacy zone filter", () -> new RendezvousAffinityFunction()
-            .setBackupFilter((primary, node) -> !Objects.equals(primary.attribute(ZONE), node.attribute(ZONE))));
-        add(res, ver, "2.18.0", "zones", () -> withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
-        add(res, ver, "2.18.0", "data center zones",
-            () -> withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
-        add(res, ver, "2.18.0", "cells", () -> withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
-        add(res, ver, "2.18.0", "MDC", () -> withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
+        if (atLeast(ver, "2.18.0")) {
+            res.put("default", new RendezvousAffinityFunction());
+            res.put("partitions=" + PARTITIONS[1], new RendezvousAffinityFunction(false, PARTITIONS[1]));
+            res.put("excludeNeighbors", new RendezvousAffinityFunction(true));
+            res.put("legacy zone filter", new RendezvousAffinityFunction()
+                .setBackupFilter((primary, node) -> !Objects.equals(primary.attribute(ZONE), node.attribute(ZONE))));
+            res.put("zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
+            res.put("data center zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
+            res.put("cells", withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
+            res.put("MDC", withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
+        }
 
         return res;
     }
 
     /**
-     * Adds the case if the node version has it.
+     * A released node does not have the classes added after the release, so it must not create the cases of later versions.
      *
-     * @param res Cases by their description.
      * @param ver Version of the node that calculates the distribution.
-     * @param since Version from which the case gives its current distribution.
-     * @param name Description of the case.
-     * @param val Creates the case. A released node does not have classes added after the release and fails to create such a case.
+     * @param since Version from which the cases of a block give their current distribution.
+     * @return {@code true} if the node version is {@code since} or later.
      */
-    private static <T> void add(Map<String, T> res, IgniteProductVersion ver, String since, String name, Supplier<T> val) {
-        if (has(ver, since))
-            res.put(name, val.get());
-    }
-
-    /**
-     * @param ver Version of the node that calculates the distribution.
-     * @param since Version from which a case gives its current distribution.
-     * @return {@code true} if the node version has the case.
-     */
-    private static boolean has(IgniteProductVersion ver, String since) {
+    private static boolean atLeast(IgniteProductVersion ver, String since) {
         return ver.compareToIgnoreTimestamp(IgniteProductVersion.fromString(since)) >= 0;
     }
 
@@ -449,6 +399,49 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file.toPath()))) {
             return (Map<String, Object>)in.readObject();
         }
+    }
+
+    /**
+     * @param cls Class.
+     * @return Jar or directory of the class. Tests of the affinity package are in the same package, but in another location.
+     */
+    private static URL location(Class<?> cls) {
+        return cls.getProtectionDomain().getCodeSource().getLocation();
+    }
+
+    /**
+     * @param cls Class.
+     * @param objs Objects of the class.
+     * @return Settings of the class that have the default value in all objects. The default value is the value of a new object
+     *      if the class has a public constructor without parameters, and {@code null}, 0 or {@code false} otherwise.
+     */
+    private static List<String> defaultSettings(Class<?> cls, List<Object> objs) throws Exception {
+        Object dflt = Arrays.stream(cls.getConstructors()).anyMatch(c -> c.getParameterCount() == 0)
+            ? cls.getConstructor().newInstance()
+            : null;
+
+        List<String> res = new ArrayList<>();
+
+        for (Class<?> c = cls; c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || Modifier.isTransient(f.getModifiers()))
+                    continue;
+
+                f.setAccessible(true);
+
+                Object dfltVal = dflt != null ? f.get(dflt) : Defaults.defaultValue(f.getType());
+
+                boolean changed = false;
+
+                for (Object obj : objs)
+                    changed |= !Objects.deepEquals(f.get(obj), dfltVal);
+
+                if (!changed)
+                    res.add(cls.getSimpleName() + "." + f.getName());
+            }
+        }
+
+        return res;
     }
 
     /** Key of a user class. */
