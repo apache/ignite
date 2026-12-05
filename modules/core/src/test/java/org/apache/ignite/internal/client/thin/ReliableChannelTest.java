@@ -38,6 +38,7 @@ import org.apache.ignite.client.ClientAddressFinder;
 import org.apache.ignite.client.ClientAuthorizationException;
 import org.apache.ignite.client.ClientConnectionException;
 import org.apache.ignite.client.ClientException;
+import org.apache.ignite.client.ClientRetryNonePolicy;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.ClientConnectorConfiguration;
 import org.apache.ignite.internal.client.thin.io.ClientConnectionMultiplexer;
@@ -351,6 +352,35 @@ public class ReliableChannelTest {
     }
 
     /**
+     * An async request whose channel fails, and that the retry policy does not retry, must not leave the failed
+     * channel in its holder: the next request has to connect again.
+     */
+    @Test
+    public void testAsyncFailureNotRetriedByPolicyDropsChannel() throws Exception {
+        ClientConfiguration ccfg = new ClientConfiguration()
+            .setAddresses("127.0.0.1:10800")
+            .setRetryPolicy(new ClientRetryNonePolicy());
+
+        AtomicInteger created = new AtomicInteger();
+
+        ReliableChannelImpl rc = new ReliableChannelImpl((cfg, hnd) -> {
+            if (created.getAndIncrement() == 0)
+                return new TestAsyncServiceFailureClientChannel();
+            else
+                return new TestAsyncServiceSuccessClientChannel();
+        }, ccfg, null);
+
+        rc.channelsInit();
+
+        GridTestUtils.assertThrowsWithCause(
+            () -> rc.serviceAsync(ClientOperation.CACHE_GET, null, in -> "value").get(),
+            ClientConnectionException.class);
+
+        assertEquals("value", rc.serviceAsync(ClientOperation.CACHE_GET, null, in -> "value").get());
+        assertEquals(2, created.get());
+    }
+
+    /**
      * Checks that channels' count remains the same in static configuration after reinitialization.
      */
     @Test
@@ -501,6 +531,18 @@ public class ReliableChannelTest {
             fut.completeExceptionally(new ClientConnectionException(null));
 
             return fut;
+        }
+    }
+
+    /**
+     * Mock client channel that answers every async request.
+     */
+    private static class TestAsyncServiceSuccessClientChannel extends TestClientChannel {
+        /** {@inheritDoc} */
+        @Override public <T> CompletableFuture<T> serviceAsync(ClientOperation op,
+                                                               Consumer<PayloadOutputChannel> payloadWriter,
+                                                               Function<PayloadInputChannel, T> payloadReader) {
+            return CompletableFuture.completedFuture(payloadReader.apply(null));
         }
     }
 
