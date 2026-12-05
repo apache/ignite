@@ -304,23 +304,18 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Verification of the split integrity and of the data safety of a group list, in a short-circuiting order:
-     * ready, stable, split integrity, data safety. The guards cannot be waived by a strategy: they run for
-     * every strategy, including ones that implement the SPI directly. The data safety level runs whenever the
-     * context has read the owners; a result that was not checked against the actual layout is marked
-     * {@code CONFIG_ONLY} with the reason, never printed silently, and is rejected when the context does not
-     * allow a configuration-only answer.
+     * Verifies a candidate split. The split is considered as failed if there is a single violation.
+     * Splits produced by strategies are subject of verification too.
      * <p>
-     * A configuration-only answer is accepted only within the group size bound the configuration guarantees
-     * ({@link #maxSafeGroupSize(SafeToStopSetsContext)}): the copy count of a group is a property of the
-     * configuration, so a group that respects the bound keeps at least one live copy of every partition
-     * whatever the layout is. The bound constrains the number of copies, not their placement, see
-     * {@link SafeToStopSetsStrategy}.
+     * If actual partition owners were read, the resulted split could end up in "EXACT" (successful)
+     * or "UNPROVABLE" (failed) state.
+     * Otherwise, the split is deduced from cache groups' configurations only,
+     * successful outcome is called "CONFIG_ONLY" in this case.
      *
-     * @param grps Candidate partition of the snapshot nodes.
+     * @param grps Candidate split of the snapshot nodes.
      * @param ctx Snapshot of the cluster state.
-     * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the
-     *      command must fail instead of printing the groups.
+     * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the command must
+     *      fail instead of printing the groups.
      */
     public static SafeToStopSetsVerification verify(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
         if (!ctx.partitionOwnersAvailable())
