@@ -48,7 +48,7 @@ import static org.apache.ignite.internal.thread.context.OperationContextSnapshot
  */
 public class DistributedOperationContext {
     /** */
-    private static final OperationContextAttribute<List<RawField>> RAW_VALS_HOLDER_ATTR = OperationContextAttribute.newInstance();
+    private static final OperationContextAttribute<List<RawField>> RAW_VALS_ATTR = OperationContextAttribute.newInstance();
 
     /** Registered distributed attributes by their cluster-wide id. */
     private volatile DistributedAttribute[] distrAttrs = new DistributedAttribute[0];
@@ -64,6 +64,10 @@ public class DistributedOperationContext {
      * <p>Registered attribute value is automatically captured and propagated between cluster nodes
      * during the messages transmission.</p>
      *
+     * <p>The attribute must be registered consistently on all cluster nodes. If any node may send it, every node must
+     * register it, since a node that receives a distributed attribute it has not registered fails to process the
+     * message.</p>
+     *
      * @see DistributedAttributeKey
      */
     public synchronized <T extends Message> void register(DistributedAttributeKey key, OperationContextAttribute<T> attr) {
@@ -72,7 +76,7 @@ public class DistributedOperationContext {
 
         byte id = key.id();
 
-        if (key.equals(key(id)))
+        if (key(id) != null)
             throw new IgniteException("Duplicated distributed attribute id [id=" + id + ']');
 
         DistributedAttribute[] locDistrAttrs = distrAttrs;
@@ -85,7 +89,7 @@ public class DistributedOperationContext {
     }
 
     /** @return Key of the attribute registered under the id, or {@code null} if none is. */
-    public @Nullable DistributedAttributeKey key(int id) {
+    @Nullable DistributedAttributeKey key(int id) {
         DistributedAttribute[] attrs = distrAttrs;
 
         if (id < 0 || id >= attrs.length)
@@ -128,7 +132,7 @@ public class DistributedOperationContext {
             idBitmap = set(idBitmap, id);
         }
 
-        List<RawField> rawAttrs = OperationContext.get(RAW_VALS_HOLDER_ATTR);
+        List<RawField> rawAttrs = OperationContext.get(RAW_VALS_ATTR);
 
         if (attrs == null && rawAttrs == null)
             return null;
@@ -157,7 +161,7 @@ public class DistributedOperationContext {
         }
 
         if (snp.rawFields() != null)
-            ctxRestorer.add(RAW_VALS_HOLDER_ATTR, snp.rawFields());
+            ctxRestorer.add(RAW_VALS_ATTR, snp.rawFields());
 
         return ctxRestorer.restore();
     }

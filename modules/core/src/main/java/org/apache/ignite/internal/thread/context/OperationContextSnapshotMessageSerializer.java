@@ -18,7 +18,6 @@
 package org.apache.ignite.internal.thread.context;
 
 import java.util.List;
-import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.MessageSerializationContext;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.plugin.extensions.communication.MessageArrayType;
@@ -28,28 +27,20 @@ import org.apache.ignite.plugin.extensions.communication.MessageReader;
 import org.apache.ignite.plugin.extensions.communication.MessageSerializer;
 import org.apache.ignite.plugin.extensions.communication.MessageWriter;
 import org.apache.ignite.plugin.extensions.communication.RawField;
+import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.RU_AWARE_DISTRIBUTED_OP_CTX_FEATURE;
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.attributesCount;
-import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.contains;
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.nextAttributeId;
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.set;
 
 /** */
-public final class OperationContextSnapshotMessageSerializer implements MessageSerializer<OperationContextSnapshotMessage> {
+public class OperationContextSnapshotMessageSerializer implements MessageSerializer<OperationContextSnapshotMessage> {
     /** */
     private static final MessageArrayType ATTRS_TYPE = new MessageArrayType(
         new MessageItemType(MessageCollectionItemType.MSG),
         Message.class
     );
-
-    /** */
-    private final DistributedOperationContext distrOpCtx;
-
-    /** */
-    public OperationContextSnapshotMessageSerializer(GridKernalContext ctx) {
-        distrOpCtx = ctx.distributedOperationContext();
-    }
 
     /** {@inheritDoc} */
     @Override public boolean writeTo(OperationContextSnapshotMessage msg, MessageWriter writer, MessageSerializationContext ctx) {
@@ -60,7 +51,7 @@ public final class OperationContextSnapshotMessageSerializer implements MessageS
             writer.onHeaderWritten();
         }
 
-        byte idBitmap = attributesToInclude(msg.idBitmap, ctx);
+        byte idBitmap = keysToInclude(msg.idBitmap, ctx);
 
         Message[] attrs = idBitmap == msg.idBitmap ? msg.attrs : valuesToInclude(msg, idBitmap);
 
@@ -227,7 +218,7 @@ public final class OperationContextSnapshotMessageSerializer implements MessageS
     ) {
         int attrId = f.tag();
 
-        if (distrOpCtx.key(attrId) == null || contains(msg.idBitmap, attrId))
+        if (resolveAttributeKey(attrId) == null)
             return false;
 
         msg.setValue(attrId, reader.deserializeRawField(f, in -> in.readMessage(ctx)));
@@ -255,13 +246,18 @@ public final class OperationContextSnapshotMessageSerializer implements MessageS
     }
 
     /** */
-    private byte attributesToInclude(byte idBitmap, MessageSerializationContext ctx) {
+    protected @Nullable DistributedAttributeKey resolveAttributeKey(int attrId) {
+        return DistributedAttributeKey.valueForKeyId(attrId);
+    }
+
+    /** */
+    private byte keysToInclude(byte idBitmap, MessageSerializationContext ctx) {
         byte res = 0;
 
         for (int attrId = nextAttributeId(idBitmap, -1); attrId >= 0; attrId = nextAttributeId(idBitmap, attrId)) {
-            DistributedAttributeKey key = distrOpCtx.key(attrId);
+            DistributedAttributeKey key = resolveAttributeKey(attrId);
 
-            assert key != null : "Distributed attribute is not registered [id=" + attrId + ']';
+            assert key != null : "Unknown distributed attribute [id=" + attrId + ']';
 
             if (key.introducedBy() == null || ctx.includeFieldIntroducedBy(key.introducedBy()))
                 res = set(res, attrId);

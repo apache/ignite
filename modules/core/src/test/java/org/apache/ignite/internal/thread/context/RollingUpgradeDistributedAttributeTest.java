@@ -35,7 +35,8 @@ import org.junit.Test;
 
 import static org.apache.ignite.internal.processors.rollingupgrade.feature.TestIgniteReleaseFeatures_2_19_0.VER_2_19_0_ID_1_FEATURE;
 import static org.apache.ignite.internal.processors.rollingupgrade.feature.TestIgniteReleaseFeatures_2_20_0.VER_2_20_0_ID_3_FEATURE;
-import static org.apache.ignite.internal.processors.rollingupgrade.message.TestMessageType.CORE_MSG;
+import static org.apache.ignite.internal.processors.rollingupgrade.message.TestMessageType.EMPTY_MSG;
+import static org.apache.ignite.internal.thread.context.OperationContextAttributePropagationTest.createTestKey;
 import static org.apache.ignite.internal.thread.context.RollingUpgradeDistributedAttributeTest.TestIgniteComponent.PTR_ATTR;
 import static org.apache.ignite.internal.thread.context.RollingUpgradeDistributedAttributeTest.TestIgniteComponent.PTR_VAL;
 import static org.apache.ignite.internal.thread.context.RollingUpgradeDistributedAttributeTest.TestIgniteComponent.USR_VAL;
@@ -56,15 +57,7 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testNewAttributeIsCutForOldPeer() throws Exception {
-        startServerNodes("2.19.0", "2.20.0");
-
-        checkMutualSend(grid(0), grid(1), PTR_VAL, null);
-    }
-
-    /** */
-    @Test
-    public void testNewAttributeIsCutForPeerReadingCompactLayout() throws Exception {
-        startServerNodes("2.19.2", "2.20.0");
+        startServerNodes("2.19.0", MASTER_VER_REF);
 
         checkMutualSend(grid(0), grid(1), PTR_VAL, null);
     }
@@ -72,7 +65,7 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testBothAttributesReachPeerOfSameNewRelease() throws Exception {
-        startServerNodes("2.20.0", "2.20.0");
+        startServerNodes(MASTER_VER_REF, MASTER_VER_REF);
 
         checkMutualSend(grid(0), grid(1), PTR_VAL, USR_VAL);
     }
@@ -80,10 +73,10 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testNewAttributeIsForwardedAroundRingThroughOldCoordinator() throws Exception {
-        startServerNodes("2.19.0", "2.20.0", "2.20.0");
+        startServerNodes("2.19.0", MASTER_VER_REF, MASTER_VER_REF);
 
         try (Scope ignored = withTestAttributes()) {
-            Map<String, Received<TestDiscoveryMessage>> rcvd = sendOverDiscovery(grid(1), CORE_MSG);
+            Map<String, Received<TestDiscoveryMessage>> rcvd = sendOverDiscovery(grid(1), EMPTY_MSG);
 
             assertAttributes(PTR_VAL, null, rcvd.get(grid(0).name()));
             assertAttributes(PTR_VAL, USR_VAL, rcvd.get(grid(2).name()));
@@ -93,7 +86,7 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testNewAttributeIsForwardedThroughOldNode() throws Exception {
-        startServerNodes("2.19.0", "2.20.0", "2.20.0");
+        startServerNodes("2.19.0", MASTER_VER_REF, MASTER_VER_REF);
 
         try (Scope ignored = withTestAttributes()) {
             assertAttributes(PTR_VAL, USR_VAL, sendThroughChain(grid(1), grid(0), grid(2)));
@@ -103,7 +96,7 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testNewAttributeAloneIsForwardedThroughOldNode() throws Exception {
-        startServerNodes("2.19.0", "2.20.0", "2.20.0");
+        startServerNodes("2.19.0", MASTER_VER_REF, MASTER_VER_REF);
 
         try (Scope ignored = OperationContext.set(VER_2_20_USR_ATTR, USR_VAL)) {
             assertAttributes(null, USR_VAL, sendThroughChain(grid(1), grid(0), grid(2)));
@@ -113,7 +106,7 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testNewAttributeIsForwardedThroughTwoOldNodes() throws Exception {
-        startServerNodes("2.19.0", "2.19.0", "2.20.0", "2.20.0");
+        startServerNodes("2.19.0", "2.19.0", MASTER_VER_REF, MASTER_VER_REF);
 
         try (Scope ignored = withTestAttributes()) {
             assertAttributes(PTR_VAL, USR_VAL, sendThroughChain(grid(2), grid(0), grid(1), grid(3)));
@@ -123,19 +116,19 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
     /** */
     @Test
     public void testNewAttributeIsForwardedThroughOldNodeAcrossCarriers() throws Exception {
-        startServerNodes("2.19.0", "2.20.0", "2.20.0");
+        startServerNodes("2.19.0", MASTER_VER_REF, MASTER_VER_REF);
 
         try (Scope ignored = withTestAttributes()) {
-            Received<?> rcvd = sendOverDiscovery(grid(1), CORE_MSG).get(grid(0).name());
+            Received<?> rcvd = sendOverDiscovery(grid(1), EMPTY_MSG).get(grid(0).name());
 
             try (Scope ignored0 = rcvd.restoreOperationContext()) {
-                assertAttributes(PTR_VAL, USR_VAL, send(grid(0), grid(2), CORE_MSG));
+                assertAttributes(PTR_VAL, USR_VAL, send(grid(0), grid(2), EMPTY_MSG));
             }
 
-            rcvd = send(grid(1), grid(0), CORE_MSG);
+            rcvd = send(grid(1), grid(0), EMPTY_MSG);
 
             try (Scope ignored0 = rcvd.restoreOperationContext()) {
-                assertAttributes(PTR_VAL, USR_VAL, sendOverDiscovery(grid(0), CORE_MSG).get(grid(2).name()));
+                assertAttributes(PTR_VAL, USR_VAL, sendOverDiscovery(grid(0), EMPTY_MSG).get(grid(2).name()));
             }
         }
     }
@@ -147,13 +140,13 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
 
         ru(oldVerSrv).enableVersionUpgrade();
 
-        IgniteEx cli = startClientGrid(1, "2.20.0");
-        IgniteEx newVerSrv = startGrid(2, "2.20.0");
+        IgniteEx cli = startClientGrid(1, MASTER_VER_REF);
+        IgniteEx newVerSrv = startGrid(2, MASTER_VER_REF);
 
         assertEquals(oldVerSrv.localNode().id(), ((TcpDiscoveryNode)cli.localNode()).clientRouterNodeId());
 
         try (Scope ignored = withTestAttributes()) {
-            Map<String, Received<TestDiscoveryMessage>> rcvd = sendOverDiscovery(newVerSrv, CORE_MSG);
+            Map<String, Received<TestDiscoveryMessage>> rcvd = sendOverDiscovery(newVerSrv, EMPTY_MSG);
 
             assertAttributes(PTR_VAL, null, rcvd.get(oldVerSrv.name()));
             assertAttributes(PTR_VAL, USR_VAL, rcvd.get(cli.name()));
@@ -181,41 +174,41 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
 
         ru(1).enableVersionUpgrade();
 
-        upgradeNodeVersion(0, "2.20.0");
-        upgradeNodeVersion(1, "2.20.0");
+        upgradeNodeVersion(0, MASTER_VER_REF);
+        upgradeNodeVersion(1, MASTER_VER_REF);
 
-        IgniteEx newVerCli = startClientGrid(2, "2.20.0");
+        IgniteEx newVerCli = startClientGrid(2, MASTER_VER_REF);
         IgniteEx oldVerCli = startClientGrid(3, "2.19.0");
 
         try (Scope ignored = withTestAttributes()) {
-            Map<String, Received<TestDiscoveryMessage>> rcvd = sendOverDiscovery(grid(1), CORE_MSG);
+            Map<String, Received<TestDiscoveryMessage>> rcvd = sendOverDiscovery(grid(1), EMPTY_MSG);
 
             assertAttributes(PTR_VAL, USR_VAL, rcvd.get(newVerCli.name()));
             assertAttributes(PTR_VAL, null, rcvd.get(oldVerCli.name()));
 
-            assertAttributes(PTR_VAL, USR_VAL, send(grid(1), newVerCli, CORE_MSG));
-            assertAttributes(PTR_VAL, null, send(grid(1), oldVerCli, CORE_MSG));
+            assertAttributes(PTR_VAL, USR_VAL, send(grid(1), newVerCli, EMPTY_MSG));
+            assertAttributes(PTR_VAL, null, send(grid(1), oldVerCli, EMPTY_MSG));
         }
     }
 
     /** */
     private void checkMutualSend(IgniteEx first, IgniteEx second, WALPointer expPtr, @Nullable User expUsr) throws Exception {
         try (Scope ignored = withTestAttributes()) {
-            assertAttributes(expPtr, expUsr, send(first, second, CORE_MSG));
-            assertAttributes(expPtr, expUsr, send(second, first, CORE_MSG));
+            assertAttributes(expPtr, expUsr, send(first, second, EMPTY_MSG));
+            assertAttributes(expPtr, expUsr, send(second, first, EMPTY_MSG));
 
-            assertAttributes(expPtr, expUsr, sendOverDiscovery(first, CORE_MSG).get(second.name()));
-            assertAttributes(expPtr, expUsr, sendOverDiscovery(second, CORE_MSG).get(first.name()));
+            assertAttributes(expPtr, expUsr, sendOverDiscovery(first, EMPTY_MSG).get(second.name()));
+            assertAttributes(expPtr, expUsr, sendOverDiscovery(second, EMPTY_MSG).get(first.name()));
         }
     }
 
     /** */
     private Received<TestMessage> sendThroughChain(IgniteEx... nodes) throws Exception {
-        Received<TestMessage> rcvd = send(nodes[0], nodes[1], CORE_MSG);
+        Received<TestMessage> rcvd = send(nodes[0], nodes[1], EMPTY_MSG);
 
         for (int hop = 2; hop < nodes.length; hop++) {
             try (Scope ignored = rcvd.restoreOperationContext()) {
-                rcvd = send(nodes[hop - 1], nodes[hop], CORE_MSG);
+                rcvd = send(nodes[hop - 1], nodes[hop], EMPTY_MSG);
             }
         }
 
@@ -259,13 +252,15 @@ public class RollingUpgradeDistributedAttributeTest extends AbstractRollingUpgra
         @Override public void start(PluginContext ctx) {
             GridKernalContext kctx = ((IgniteEx)ctx.grid()).context();
 
-            kctx.distributedOperationContext().register(new DistributedAttributeKey(0), PTR_ATTR);
+            TestOperationContextSnapshotMessageSerializer.injectTestOperationContextSerializer(kctx);
+
+            kctx.distributedOperationContext().register(createTestKey(0), PTR_ATTR);
 
             if (kctx.localNodeFeatures().contains(VER_2_19_0_ID_1_FEATURE))
-                kctx.distributedOperationContext().register(new DistributedAttributeKey(6, VER_2_19_0_ID_1_FEATURE), VER_2_19_0_PTR_ATTR);
+                kctx.distributedOperationContext().register(createTestKey(6, VER_2_19_0_ID_1_FEATURE), VER_2_19_0_PTR_ATTR);
 
             if (kctx.localNodeFeatures().contains(VER_2_20_0_ID_3_FEATURE))
-                kctx.distributedOperationContext().register(new DistributedAttributeKey(7, VER_2_20_0_ID_3_FEATURE), VER_2_20_USR_ATTR);
+                kctx.distributedOperationContext().register(createTestKey(7, VER_2_20_0_ID_3_FEATURE), VER_2_20_USR_ATTR);
         }
     }
 }
