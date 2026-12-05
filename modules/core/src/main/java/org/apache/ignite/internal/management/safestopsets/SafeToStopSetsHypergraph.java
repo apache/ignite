@@ -281,15 +281,16 @@ public final class SafeToStopSetsHypergraph {
     }
 
     /**
-     * @param nodeId A snapshot node ID.
-     * @return Index of the node in the edge bit sets.
-     * @throws IllegalStateException If the node is not in the snapshot.
+     * @param nodeId ID of a node from {@link #nodes()}.
+     * @return Bit position of the node in every edge: {@code edges().get(k).get(result)} is {@code true} exactly
+     *      when edge {@code k} contains the node, and {@code nodes().get(result)} is the node itself.
+     * @throws IllegalStateException If the node is not among {@link #nodes()}.
      */
     public int indexOf(UUID nodeId) {
         Integer idx = nodeIndex.get(nodeId);
 
         if (idx == null)
-            throw new IllegalStateException("Node is not in the snapshot: " + nodeId);
+            throw new IllegalStateException("Node is not in the hypergraph: " + nodeId);
 
         return idx;
     }

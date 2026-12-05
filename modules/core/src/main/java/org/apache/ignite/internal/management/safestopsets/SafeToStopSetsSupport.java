@@ -59,10 +59,10 @@ public final class SafeToStopSetsSupport {
      * A token is either a name or a {@code name=value} pair.
      * <p>
      * Every broken token is a user error of the command line, it fails with an {@link IllegalArgumentException}
-     * and is reported by the command with exit code 1.
+     * and is reported to the user with exit code 1.
      *
      * @param options Raw tokens of {@code --strategy-options} or {@code null} if the option was not given.
-     * @return Name to value of the options, ordered by name; empty when no option was given.
+     * @return Name to value mapping of the options; empty when no option was given.
      * @throws IllegalArgumentException If a token is empty, has no name, has a malformed name or repeats a name
      *      given earlier.
      */
@@ -109,9 +109,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Checks that the strategy understands every option of this run.
+     * Checks that the strategy understands every option passed to it.
      *
-     * @param strategy Strategy resolved for this run.
+     * @param strategy Resolved strategy.
      * @param options Options parsed from the command line.
      * @throws IllegalArgumentException If the strategy declares no option with that name.
      */
@@ -136,7 +136,7 @@ public final class SafeToStopSetsSupport {
      *
      * @param strategy Strategy that declares the exclusions.
      * @param options Exclusion options for the strategy.
-     * @param groupInfos Configurations of the groups in scope of the command, ordered by group name.
+     * @param groupInfos Configurations of the groups in scope of the command.
      * @return Group name and the reason why it is excluded, empty when the strategy excludes nothing.
      * @throws IllegalStateException If the declaration names an unknown group or omits the reason.
      */
@@ -145,12 +145,12 @@ public final class SafeToStopSetsSupport {
         Map<String, String> options,
         Map<String, CacheGroupInfo> groupInfos
     ) {
-        Map<String, String> declared = strategy.excludeGroups(options, groupInfos);
+        Map<String, String> grpsExcludedByStrategy = strategy.excludeGroups(options, groupInfos);
 
-        if (declared.isEmpty())
+        if (grpsExcludedByStrategy.isEmpty())
             return Collections.emptyMap();
 
-        for (Map.Entry<String, String> entry : declared.entrySet()) {
+        for (Map.Entry<String, String> entry : grpsExcludedByStrategy.entrySet()) {
             String grpName = entry.getKey();
 
             if (grpName == null || !groupInfos.containsKey(grpName)) {
@@ -167,7 +167,7 @@ public final class SafeToStopSetsSupport {
         Map<String, String> res = new LinkedHashMap<>();
 
         for (String grpName : groupInfos.keySet()) {
-            String reason = declared.get(grpName);
+            String reason = grpsExcludedByStrategy.get(grpName);
 
             if (reason != null)
                 res.put(grpName, reason);
@@ -177,9 +177,7 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Builds the owner hypergraph of the topology snapshot. The hypergraph itself is not cached and
-     * is rebuilt on every call, but it reads the owners through {@link SafeToStopSetsContext#partitionOwners()},
-     * so the expensive calculation is done once per snapshot.
+     * Builds the owner hypergraph of the topology snapshot.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the owner sets, edges are bit sets over {@link SafeToStopSetsContext#nodes()}.
@@ -189,8 +187,7 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * One copy less than the smallest copy bound of the groups in scope, so a group of that size never holds all
-     * copies of a partition.
+     * Maximum size of safe-to-stop group calculated as the minimum of backup copies over all cache groups minus one.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
@@ -215,30 +212,21 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Greedy construction of the maximal safe sets, in the given node order. A node is added to a group only
-     * when the group contains no edge (owner set) in its entirety after the addition, so the pass never makes
-     * a group of more than one node unsafe. The order of the nodes affects the quality of the packing (group
-     * sizes, number of singletons), never the safety.
-     * <p>
-     * The only group that may hold an edge is a group of one node whose owner set is that node alone: such a
-     * node cannot be stopped together with any other one, so its group is opened and immediately closed, and
-     * no node is ever added to it. Closing the group is what keeps the invariant the packing relies on: the
-     * node gets an empty set of requirements (the edge minus the node itself), which reads as "fits
-     * everywhere", and only the closed flag stops the next node from joining it.
-     * <p>
-     * A node is added to the smallest group it fits; when no existing group fits, a new group is opened.
-     * The groups are returned in creation order, the node IDs inside a group in processing order.
+     * Greedy packing of the nodes into groups: each node joins the smallest group that has room left and does not
+     * contain a whole edge after the addition, otherwise a new group is opened. No group of more than one node then
+     * holds an edge. A node whose own owner set is that node alone never shares a group with another node.
      *
      * @param hg Owner hypergraph.
-     * @param order Nodes to split, in the order the strategy wants them processed.
+     * @param nodes Nodes to split.
      * @param maxGroupSize Maximum size of a group, at least {@code 1}; groups are never larger.
-     * @return Partition of the nodes into groups, each of size no more than {@code maxGroupSize}; every group
+     * @return Partition of the given nodes into groups, each of size no more than {@code maxGroupSize}; every group
      *      of more than one node is safe.
      * @throws IllegalArgumentException If {@code maxGroupSize} is less than {@code 1}.
+     * @throws IllegalStateException If a node from the given list is not in {@code hg}.
      */
     public static List<List<UUID>> greedy(
         SafeToStopSetsHypergraph hg,
-        List<ClusterNode> order,
+        List<ClusterNode> nodes,
         int maxGroupSize
     ) {
         if (maxGroupSize < 1)
@@ -249,7 +237,7 @@ public final class SafeToStopSetsSupport {
         List<BitSet> grpBits = new ArrayList<>();
         BitSet closed = new BitSet();
 
-        for (ClusterNode node : order) {
+        for (ClusterNode node : nodes) {
             int idx = hg.indexOf(node.id());
 
             requireds.clear();
