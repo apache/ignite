@@ -305,12 +305,17 @@ public final class SafeToStopSetsSupport {
 
     /**
      * Verifies a candidate split. The split is considered as failed if there is a single violation.
-     * Splits produced by strategies are subject of verification too.
+     * Splits produced by strategies are subject to verification too.
      * <p>
-     * If actual partition owners were read, the resulted split could end up in "EXACT" (successful)
-     * or "UNPROVABLE" (failed) state.
-     * Otherwise, the split is deduced from cache groups' configurations only,
-     * successful outcome is called "CONFIG_ONLY" in this case.
+     * If actual partition owners were read, the resulting split ends up in "EXACT" (successful) or "UNPROVABLE"
+     * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
+     * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual layout
+     * to count its copies, the actual ownership matches the affinity and every group fits into
+     * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "UNPROVABLE" as well.
+     * <p>
+     * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
+     * during the verification) states are failures too.
+     * "UNPROVABLE" is a strategy fault and not a consequence of the state of the cluster.
      *
      * @param grps Candidate split of the snapshot nodes.
      * @param ctx Snapshot of the cluster state.
@@ -408,17 +413,12 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * The size level of a configuration-only answer: without the partition owners the only safety argument left is
-     * the copy count of the configuration, so every group must fit into
-     * {@link #maxSafeGroupSize(SafeToStopSetsContext)}. A group that does not fit may hold a whole owner set of
-     * a partition with fewer copies than the bound assumes, which is exactly the loss the answer claims to
-     * prevent. The check is {@code O(#groups)}: it reads the configuration only, so the configuration-only fast
-     * path stays free of the layout read.
+     * Checks a configuration-only split against the largest group size the configuration proves safe: a bigger
+     * group may hold all copies of a partition, which is exactly what the answer claims cannot happen.
      *
-     * @param grps Candidate partition of the snapshot nodes, already verified for the split integrity.
+     * @param grps Candidate split of the snapshot nodes, already verified for the split integrity.
      * @param maxGroupSize The largest group the configuration proves safe.
-     * @return Empty when every group respects the bound, otherwise one human-readable reason per offending
-     *      group.
+     * @return Empty when every group fits the bound, otherwise one human-readable reason per offending group.
      */
     private static List<String> oversizedGroups(List<List<UUID>> grps, int maxGroupSize) {
         if (maxGroupSize == Integer.MAX_VALUE)
@@ -479,11 +479,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * The data safety level: no stop candidate may hold a whole set of partition owners. Singletons are not
-     * stop candidates — they are printed as "cannot be stopped together with any other node" — so the
-     * invariant only applies to groups of more than one node; the all-singletons result is rejected by the
-     * task as "no safe group" instead. The owner sets of the snapshot are already restricted to the
-     * snapshot nodes, so a node outside the snapshot can neither form nor satisfy a constraint.
+     * The data safety level: no group of more than one node may contain every owner of a partition. Singletons are
+     * not stop candidates (they are printed as "cannot be stopped together with any other node without data
+     * loss"), and the task rejects an all-singletons result as "no safe group" instead.
      */
     private static List<String> dataSafetyViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
         List<String> res = new ArrayList<>();
@@ -505,27 +503,15 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Anytime local search that merges singleton nodes into existing groups, without violating the safety
-     * invariant. The result is always safe: a node is only added to a group when the group does not contain
-     * any edge after the addition.
-     * <p>
-     * Two types of moves are tried in each pass:
-     * <ol>
-     *   <li>Direct merge: a singleton {@code v} is added to the smallest group {@code g} where the result
-     *       is safe and {@code |g| < maxGroupSize}.</li>
-     *   <li>Swap-merge: a node {@code u} is moved out of group {@code g} to make room for singleton
-     *       {@code v}; the swap is kept only if {@code (g - u) ∪ {v}} is safe <em>and</em> {@code u} can
-     *       then be merged into another group (otherwise the swap is reverted).</li>
-     * </ol>
-     * The search is deterministic (fixed sweep order by group index and node bit position), and stops when
-     * no improvement is possible or the iteration budget is exhausted.
+     * Local search that merges singleton nodes into the groups of a safe split. A node either joins a group or
+     * replaces a node that then joins another group; a move is made only if no group holds a whole edge after it,
+     * so the result is safe whenever the input is.
      *
-     * @param grps Initial partition (typically from {@link #greedy}), all groups safe.
+     * @param grps Initial split (typically from {@link #greedy}), all groups safe.
      * @param hg Owner hypergraph.
-     * @param order Canonical node order (unused in the current implementation, kept for SPI compatibility).
+     * @param order Unused, kept for the uniform call from the strategies.
      * @param maxGroupSize Maximum group size, at least {@code 1}.
-     * @return Improved partition with fewer singletons (or identical to input if no improvement is possible);
-     *      all groups remain safe.
+     * @return Split with fewer singletons, or the input itself when no move is possible; all groups remain safe.
      */
     public static List<List<UUID>> repair(
         List<List<UUID>> grps,
@@ -677,11 +663,13 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * @param requireds Bit sets of the edges containing the candidate node, each without the node itself;
-     *      an empty required set means an edge consisting of the candidate node alone, which conflicts with
-     *      any group.
-     * @param grp Current group as a bit set over the hypergraph nodes.
-     * @return {@code true} if adding the candidate node to the group would contain a whole edge.
+     * Tells whether a node can join a group: it cannot if the group already holds the other owners of some edge, as
+     * the group would then hold the whole edge.
+     *
+     * @param requireds Edges that contain the node, each without the node itself; an empty one is an edge made of
+     *      the node alone, which no group can take.
+     * @param grp The group, as a bit set over the hypergraph nodes.
+     * @return {@code true} if the node cannot join the group.
      */
     private static boolean conflicts(List<BitSet> requireds, BitSet grp) {
         for (BitSet required : requireds) {
