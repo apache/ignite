@@ -233,7 +233,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
     /**
      * Edges built as the intersections of the owner sets with a partition of the nodes (the copies of a partition
-     * inside one domain) cover every owner set, so the verification proves the answer {@code EXACT}, while the
+     * inside one domain) cover every owner set, so the verification proves the answer {@code OWNERSHIP}, while the
      * domain invariant itself is checked by the test only: the core does not know the domains.
      *
      * @throws Exception If failed.
@@ -263,7 +263,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         assertTrue(ver.toString(), ver.valid());
         assertFalse(ver.toString(), ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
     }
 
     /**

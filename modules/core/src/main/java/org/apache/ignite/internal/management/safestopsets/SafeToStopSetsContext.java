@@ -39,7 +39,8 @@ public interface SafeToStopSetsContext {
 
     /**
      * Current live topology version, read from the discovery of the executing node — the coordinator, the first to
-     * observe topology changes. The job compares it with {@link #topologyVersion()}: a mismatch voids the answer.
+     * observe topology changes. The verification compares it with {@link #topologyVersion()}: a mismatch voids the
+     * answer.
      *
      * @return Current topology version, {@code null} if it cannot be read.
      */
