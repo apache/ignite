@@ -554,7 +554,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
         // the exclusions made by strategies. Each excluded group in mentioned in output with the exclusion reason.
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
-        Map<String, String> configOnlyBlockers = new LinkedHashMap<>();
+        Map<String, String> cfgOnlyBlockers = new LinkedHashMap<>();
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -574,14 +574,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             String blocker = configOnlyBlocker(ccfg.getAffinity());
 
             if (blocker != null)
-                configOnlyBlockers.put(grpName, blocker);
+                cfgOnlyBlockers.put(grpName, blocker);
         }
 
         Map<String, String> exclGrps = noBackup
             ? noBackupGroups(grps)
             : Collections.emptyMap();
 
-        grps = removeExcluded(grps, exclGrps, infos, configOnlyBlockers);
+        grps = removeExcluded(grps, exclGrps, infos, cfgOnlyBlockers);
 
         if (strategy != null) {
             Map<String, String> declared = SafeToStopSetsSupport.applyExclusions(strategy, strategyOptions, infos);
@@ -589,7 +589,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             if (!declared.isEmpty()) {
                 exclGrps = merge(exclGrps, declared);
 
-                grps = removeExcluded(grps, exclGrps, infos, configOnlyBlockers);
+                grps = removeExcluded(grps, exclGrps, infos, cfgOnlyBlockers);
             }
         }
 
@@ -648,7 +648,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.grpCtxs = Collections.unmodifiableList(grps);
         snap.affByGrpId = Collections.unmodifiableMap(affs);
         snap.affinityNodes = Collections.unmodifiableMap(affNodes);
-        snap.cfgCalculationBlockers = Collections.unmodifiableMap(configOnlyBlockers);
+        snap.cfgCalculationBlockers = Collections.unmodifiableMap(cfgOnlyBlockers);
         snap.ownersAvailable = ownersAvailable;
 
         return snap;
