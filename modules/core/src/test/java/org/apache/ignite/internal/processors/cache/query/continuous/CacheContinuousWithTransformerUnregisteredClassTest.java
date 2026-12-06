@@ -25,6 +25,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.cache.configuration.FactoryBuilder;
 import javax.cache.event.CacheEntryEvent;
+import javax.cache.event.EventType;
+import javax.cache.expiry.CreatedExpiryPolicy;
+import javax.cache.expiry.Duration;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheAtomicityMode;
@@ -254,6 +257,89 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
     }
 
     /**
+     * Checks that while an expired event waits for the registration of its result class, the next event of its key
+     * does not overtake it. An expired event has no update counter, so the ordering step does not hold the next one.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testLocalExpiredEventOrderWhenResultClassIsUnregistered() throws Exception {
+        String cacheName = "expiredCache";
+
+        CacheConfiguration<Integer, Object> ccfg = new CacheConfiguration<>(cacheName);
+
+        ccfg.setAtomicityMode(CacheAtomicityMode.ATOMIC);
+        ccfg.setBackups(1);
+
+        // The entry stays until the next update finds it expired and fires the expired event in the update thread.
+        ccfg.setEagerTtl(false);
+
+        IgniteCache<Integer, Object> cache = grid(0).createCache(ccfg);
+
+        try {
+            List<Object> received = Collections.synchronizedList(new ArrayList<>());
+
+            ContinuousQueryWithTransformer<Integer, Object, Object> qry = new ContinuousQueryWithTransformer<>();
+
+            qry.setRemoteTransformerFactory(FactoryBuilder.factoryOf(new ToExpiredPersonOrValue()));
+
+            qry.setIncludeExpired(true);
+
+            qry.setLocalListener(evts -> {
+                for (Object e : evts)
+                    received.add(e);
+            });
+
+            // Primary on node 0, where the query runs: its results are converted to binary there, under the topology
+            // lock.
+            int locKey = primaryKey(cache);
+
+            try (QueryCursor<?> ignored = cache.withKeepBinary().query(qry)) {
+                cache.withExpiryPolicy(new CreatedExpiryPolicy(new Duration(TimeUnit.MILLISECONDS, 100)))
+                    .put(locKey, 1);
+
+                boolean firstReceived = GridTestUtils.waitForCondition(() -> received.size() == 1, 5_000);
+
+                assertTrue("Received: " + received, firstReceived);
+
+                // Let the entry expire.
+                doSleep(500);
+
+                regLatch = new CountDownLatch(1);
+
+                try {
+                    // Fires the expired event, whose result has an unregistered class, and then the created event,
+                    // whose result is an Integer that needs no registration.
+                    cache.put(locKey, 2);
+
+                    // Give the created event time to overtake the expired one, then let the registration go.
+                    GridTestUtils.waitForCondition(() -> received.contains(2), 1_000);
+
+                    regLatch.countDown();
+
+                    boolean allReceived = GridTestUtils.waitForCondition(() -> received.size() == 3, 5_000);
+
+                    assertTrue("Received: " + received, allReceived);
+
+                    assertEquals(1, received.get(0));
+                    assertTrue("Unexpected events: " + received, received.get(1) instanceof BinaryObject);
+                    assertEquals(2, received.get(2));
+                }
+                finally {
+                    // Released before the cursor closes: closing it needs discovery, which a held back registration
+                    // blocks.
+                    regLatch.countDown();
+
+                    regLatch = null;
+                }
+            }
+        }
+        finally {
+            grid(0).destroyCache(cacheName);
+        }
+    }
+
+    /**
      * Checks that a local event, whose result class is registered in the async callback pool, is not overtaken by the
      * next events of its key: neither while it waits for the registration nor while the listener gets it.
      *
@@ -445,6 +531,26 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
             int val = (Integer)evt.getValue();
 
             return val == 1 ? new LocalOnlyKeyPerson(val) : val;
+        }
+    }
+
+    /** Result class only for the expired event test, so that it is not registered by the other tests. */
+    private static class ExpiredPerson {
+        /** */
+        final int id;
+
+        /** */
+        ExpiredPerson(int id) {
+            this.id = id;
+        }
+    }
+
+    /** Returns an {@link ExpiredPerson} for an expired event and the new value otherwise. */
+    private static class ToExpiredPersonOrValue
+        implements IgniteClosure<CacheEntryEvent<? extends Integer, ?>, Object> {
+        /** {@inheritDoc} */
+        @Override public Object apply(CacheEntryEvent<? extends Integer, ?> evt) {
+            return evt.getEventType() == EventType.EXPIRED ? new ExpiredPerson(evt.getKey()) : evt.getValue();
         }
     }
 }

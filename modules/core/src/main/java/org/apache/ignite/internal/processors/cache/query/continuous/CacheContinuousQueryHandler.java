@@ -252,8 +252,8 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
     /** */
     private CacheContinuousQueryAcknowledgeBuffer ackBuf;
 
-    /** Keys of a local-only query with events that wait in the async callback pool, and the number of these events. */
-    private final ConcurrentMap<KeyCacheObject, Integer> locOnlyQueued = new ConcurrentHashMap<>();
+    /** Keys with local events that wait in the async callback pool, and the number of these events. */
+    private final ConcurrentMap<KeyCacheObject, Integer> locQueued = new ConcurrentHashMap<>();
 
     /** Partitions of a normal query with local events that wait in the async callback pool, and their numbers. */
     private final ConcurrentMap<Integer, Integer> locRetries = new ConcurrentHashMap<>();
@@ -1306,25 +1306,44 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
      * The later events of the partition do not wait for the retry: the ordering step holds them back until the retried
      * event arrives, as it does on the node of a remote listener.
      * <p>
+     * The later events of the retried key are queued behind it in the same pool stripe, as for a local-only query.
+     * Events with no update counter, such as expired ones, skip the ordering step, so only this queue keeps them in
+     * order with the other events of the key.
+     * <p>
      * The retried event gets the events of the partition that waited for it and delivers them all. While a retry
      * of the partition is pending, the listener calls of the partition are made under a lock, so that the update
      * threads do not deliver later events of the same keys before them. Otherwise the listener is called with no lock.
      *
      * @param evt Event.
      * @param transVal Transformer result.
-     * @param retry {@code True} if the event is retried in the async callback pool.
+     * @param queued {@code True} if the event is delivered from the async callback pool.
      */
     private void notifyLocalTransformedListener(
         CacheContinuousQueryEvent<K, V> evt,
         @Nullable Object transVal,
-        boolean retry
+        boolean queued
     ) {
         int part = evt.partitionId();
 
-        // True while this call holds one of the pending retries of the partition.
-        boolean holdsRetry = retry;
+        KeyCacheObject key = evt.entry().key();
+
+        // True while this call holds a count of the key in locQueued and of the partition in locRetries.
+        boolean holdsRetry = queued;
 
         try {
+            // Counted in one step, so that the pool thread cannot remove the key between the check and the count.
+            if (!holdsRetry && locQueued.computeIfPresent(key, (k, cnt) -> cnt + 1) != null) {
+                locRetries.merge(part, 1, Integer::sum);
+
+                holdsRetry = true;
+
+                queueLocalTransformedEvent(evt, transVal);
+
+                holdsRetry = false; // Passed to the queued call.
+
+                return;
+            }
+
             CacheContinuousQueryEntry entry = evt.entry();
 
             if (!entry.isFiltered()) {
@@ -1333,14 +1352,14 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                 }
                 catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
                     if (!holdsRetry) {
+                        locQueued.merge(key, 1, Integer::sum);
                         locRetries.merge(part, 1, Integer::sum);
 
                         holdsRetry = true;
                     }
 
                     // Registration is not allowed under the topology lock, so retry in the async callback pool.
-                    ctx.pools().asyncCallbackPool().execute(
-                        () -> notifyLocalTransformedListener(evt, transVal, true), part);
+                    queueLocalTransformedEvent(evt, transVal);
 
                     holdsRetry = false; // Passed to the retry.
 
@@ -1363,9 +1382,24 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
             U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
         }
         finally {
-            if (holdsRetry)
+            if (holdsRetry) {
+                onLocalEventDone(key);
+
                 locRetries.computeIfPresent(part, (p, cnt) -> cnt == 1 ? null : cnt - 1);
+            }
         }
+    }
+
+    /**
+     * Delivers a local event of a normal query from the async callback pool, after the events of its partition that
+     * were queued before it.
+     *
+     * @param evt Event.
+     * @param transVal Transformer result.
+     */
+    private void queueLocalTransformedEvent(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
+        ctx.pools().asyncCallbackPool().execute(
+            () -> notifyLocalTransformedListener(evt, transVal, true), evt.partitionId());
     }
 
     /**
@@ -1380,7 +1414,7 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
         KeyCacheObject key = evt.entry().key();
 
         // Counted in one step, so that the pool thread cannot remove the key between the check and the count.
-        if (locOnlyQueued.computeIfPresent(key, (k, cnt) -> cnt + 1) == null) {
+        if (locQueued.computeIfPresent(key, (k, cnt) -> cnt + 1) == null) {
             try {
                 notifyLocalListener(F.asList(transformedEvent(evt, transVal)), returnValTrans);
 
@@ -1395,7 +1429,7 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                 return;
             }
 
-            locOnlyQueued.merge(key, 1, Integer::sum);
+            locQueued.merge(key, 1, Integer::sum);
         }
 
         try {
@@ -1407,24 +1441,24 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                     U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
                 }
                 finally {
-                    onLocalOnlyEventDone(key);
+                    onLocalEventDone(key);
                 }
             }, evt.partitionId());
         }
         catch (Exception ex) {
-            onLocalOnlyEventDone(key);
+            onLocalEventDone(key);
 
             U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
         }
     }
 
     /**
-     * Uncounts a queued event of a local-only query and forgets the key after its last one.
+     * Uncounts a queued local event and forgets the key after its last one.
      *
      * @param key Key.
      */
-    private void onLocalOnlyEventDone(KeyCacheObject key) {
-        locOnlyQueued.computeIfPresent(key, (k, cnt) -> cnt == 1 ? null : cnt - 1);
+    private void onLocalEventDone(KeyCacheObject key) {
+        locQueued.computeIfPresent(key, (k, cnt) -> cnt == 1 ? null : cnt - 1);
     }
 
     /**
