@@ -162,7 +162,7 @@ public class SafeToStopSetsSupportSelfTest {
      * The regression this test guards: {@code requireds} is collected only from the edges that contain the
      * candidate node, so for {@code H(p) = {A}} the set is empty, {@code conflicts} finds no conflict and
      * every following node joins the group of A. The edge {@code {A}} is then contained in a group of size
-     * 2, which the verification rejects with {@code UNPROVABLE}: the engine produces an answer it has to
+     * 2, which the verification rejects with {@code SPLIT_REJECTED}: the engine produces an answer it has to
      * fail.
      *
      * @throws Exception If failed.
@@ -370,7 +370,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
         assertFalse(ver.violations().isEmpty());
     }
 
@@ -391,7 +391,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(0), nodes.get(2))), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
     }
 
     /**
@@ -409,7 +409,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)), Collections.emptyList()), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
     }
 
     // ---------------------------------------------------------------------
@@ -437,7 +437,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(2), nodes.get(3))), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
         assertFalse(ver.violations().isEmpty());
     }
 
@@ -518,14 +518,14 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * A group that exceeds the size bound the configuration guarantees cannot be proved safe without reading
-     * the partition owners: the verification must refuse with {@code UNPROVABLE} instead of returning a
+     * the partition owners: the verification must refuse with {@code SPLIT_REJECTED} instead of returning a
      * valid configuration-only answer. This is the regression for the C3 defect (a trivial strategy returning
      * the whole cluster as one group must not be accepted).
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyConfigOnlyOversizedGroupIsUnprovable() throws Exception {
+    public void testVerifyConfigOnlyOversizedGroupIsSplitRejected() throws Exception {
         List<UUID> nodes = ids(4);
 
         // backups = 1: copies = 2, maxSafeGroupSize = 1; a group of 4 nodes exceeds the bound.
@@ -536,7 +536,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse("A group that exceeds the configuration bound must be refused", ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
         assertFalse("The refusal must carry a readable reason", ver.violations().isEmpty());
         assertTrue(ver.violations().toString(),
             ver.violations().get(0).contains("Group #0"));
@@ -594,7 +594,7 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * When the owners were not read and the ownership does not match the affinity, the answer is rejected
-     * with {@code UNPROVABLE}: a configuration-only derivation is not sound in that state.
+     * with {@code SPLIT_REJECTED}: a configuration-only derivation is not sound in that state.
      *
      * @throws Exception If failed.
      */
@@ -611,11 +611,11 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse(ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
     }
 
     // ---------------------------------------------------------------------
-    // Verification: UNPROVABLE via a faulty test strategy
+    // Verification: SPLIT_REJECTED via a faulty test strategy
     // ---------------------------------------------------------------------
 
     /**
@@ -625,7 +625,7 @@ public class SafeToStopSetsSupportSelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testUnprovableWithBlocker() throws Exception {
+    public void testSplitRejectedWithBlocker() throws Exception {
         List<UUID> nodes = ids(4);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
@@ -640,7 +640,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse(ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
     }
 
     /**
@@ -650,7 +650,7 @@ public class SafeToStopSetsSupportSelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testUnprovableWithOwnershipMismatch() throws Exception {
+    public void testSplitRejectedWithOwnershipMismatch() throws Exception {
         List<UUID> nodes = ids(4);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
@@ -665,7 +665,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse(ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
     }
 
     // ---------------------------------------------------------------------
