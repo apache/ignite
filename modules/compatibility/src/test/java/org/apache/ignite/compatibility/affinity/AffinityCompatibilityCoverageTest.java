@@ -40,13 +40,6 @@ import org.junit.Test;
  * has the default value in all cases. Either way, {@link AffinityCompatibilityTest} does not compare the class or the setting.
  */
 public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
-    /** {@inheritDoc} */
-    @Override protected void afterTest() throws Exception {
-        stopAllGrids();
-
-        super.afterTest();
-    }
-
     /** The current version creates every case, including one that no release has yet. */
     @Test
     public void testAllClassesAndSettingsChecked() throws Exception {
