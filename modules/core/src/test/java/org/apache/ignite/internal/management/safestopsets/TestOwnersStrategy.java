@@ -27,9 +27,9 @@ import org.apache.ignite.cluster.ClusterNode;
 /**
  * Test-only strategy that produces a group list without reading the partition owners. It is a
  * deliberately faulty SPI implementation: the verification must reject its result with
- * {@link SafeToStopSetsVerification.Mode#UNPROVABLE} when the context does not allow a configuration-only
+ * {@link SafeToStopSetsVerification.Mode#SPLIT_REJECTED} when the context does not allow a configuration-only
  * answer, and no OSS strategy can rely on its output. It exists so the verification's
- * {@code UNPROVABLE} branch is covered by a test without a live cluster.
+ * {@code SPLIT_REJECTED} branch is covered by a test without a live cluster.
  */
 public class TestOwnersStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, test-only. */

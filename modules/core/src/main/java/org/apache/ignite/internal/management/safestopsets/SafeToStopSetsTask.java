@@ -157,7 +157,7 @@ public class SafeToStopSetsTask
 
             // A failed verification is never a usage error of the user: the command must not claim the arguments
             // are wrong and must report an unexpected error instead. The cause is either the state of the cluster
-            // (UNSTABLE) or a faulty strategy (UNPROVABLE), and the violations name it.
+            // (UNSTABLE) or a faulty strategy (SPLIT_REJECTED), and the violations name it.
             if (verification.failed())
                 throw new IgniteException("The split computed by strategy " + strategy.name() + " was rejected: "
                     + String.join("; ", verification.violations()));

@@ -26,11 +26,11 @@ import org.apache.ignite.lang.IgniteExperimental;
  * Result of {@link SafeToStopSetsSupport#verify}. Immutable.
  * <p>
  * {@link #mode()} tells what was actually checked: if the partition owners were read, the split is "OWNERSHIP"
- * (successful, verified against the actual layout) or "UNPROVABLE" (failed). Otherwise the split is deduced from the
- * configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
+ * (successful, verified against the actual layout) or "SPLIT_REJECTED" (failed). Otherwise the split is deduced from
+ * the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
  * <p>
- * "NOT_READY", "UNSTABLE" and "UNPROVABLE" are failures, the command must not print any groups. "NOT_READY" and
- * "UNSTABLE" are cluster faults, "UNPROVABLE" is a strategy fault.
+ * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any groups. "NOT_READY" and
+ * "UNSTABLE" are cluster faults, "SPLIT_REJECTED" is a strategy fault.
  */
 @IgniteExperimental
 public final class SafeToStopSetsVerification {
@@ -55,11 +55,14 @@ public final class SafeToStopSetsVerification {
          */
         UNSTABLE,
         /**
-         * The core cannot accept the split: a group holds all owners of a partition, or the split is not a split of
-         * the snapshot nodes, or the strategy did not read the partition owners while the configuration does not
-         * allow a configuration-only answer. A strategy fault, not a cluster fault, see {@link #violations()}.
+         * The core cannot accept the split produced by the strategy. Any of these reasons rejects it: the split is
+         * not a split of the snapshot nodes; a group holds all owners of a partition; a group is larger than the
+         * configuration proves safe; the strategy did not read the partition owners while the configuration does not
+         * allow a configuration-only answer. Only the first reason concerns the split integrity level, the others are
+         * separate levels, so the name of this constant means "the split was rejected", not "the split integrity was
+         * violated". A strategy fault, not a cluster fault, see {@link #violations()}.
          */
-        UNPROVABLE
+        SPLIT_REJECTED
     }
 
     /** Whether the split is safe (or safe by construction) and may be printed. */
@@ -121,10 +124,10 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return {@code true} for {@link Mode#NOT_READY}, {@link Mode#UNSTABLE} and {@link Mode#UNPROVABLE}.
+     * @return {@code true} for {@link Mode#NOT_READY}, {@link Mode#UNSTABLE} and {@link Mode#SPLIT_REJECTED}.
      */
     public boolean failed() {
-        return mode == Mode.NOT_READY || mode == Mode.UNSTABLE || mode == Mode.UNPROVABLE;
+        return mode == Mode.NOT_READY || mode == Mode.UNSTABLE || mode == Mode.SPLIT_REJECTED;
     }
 
     /** {@inheritDoc} */
