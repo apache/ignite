@@ -192,14 +192,14 @@ public class SafeToStopSetsCommandSelfTest {
 
         List<String> out = print(res);
 
-        int header = out.indexOf("State caveats (the answer relies on the topology state, verify before stopping):");
+        int hdr = out.indexOf("State caveats (the answer relies on the topology state, verify before stopping):");
 
-        assertTrue(out.toString(), header >= 0);
+        assertTrue(out.toString(), hdr >= 0);
 
         int first = out.indexOf("  cache-a - loss-policy: ignore - loss is not tracked");
         int second = out.indexOf("  cache-b - rebalance: none - no data");
 
-        assertTrue("The caveats are printed in the group name order: " + out, first > header && first < second);
+        assertTrue("The caveats are printed in the group name order: " + out, first > hdr && first < second);
     }
 
     /**
