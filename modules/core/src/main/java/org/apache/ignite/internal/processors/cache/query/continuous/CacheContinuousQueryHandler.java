@@ -255,7 +255,10 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
     /** Keys of a local-only query with events that wait in the async callback pool, and the number of these events. */
     private final ConcurrentMap<KeyCacheObject, Integer> locOnlyQueued = new ConcurrentHashMap<>();
 
-    /** Locks that serialize the local listener calls of a normal query, by partition. */
+    /** Partitions of a normal query with local events that wait in the async callback pool, and their numbers. */
+    private final ConcurrentMap<Integer, Integer> locRetries = new ConcurrentHashMap<>();
+
+    /** Locks of the local listener calls of a normal query, by partition. Taken only while a retry is pending. */
     private final ConcurrentMap<Integer, Object> locDeliveryLocks = new ConcurrentHashMap<>();
 
     /** */
@@ -1178,7 +1181,7 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
             if (loc) {
                 if (!locOnly) {
                     if (trans != null)
-                        notifyLocalTransformedListener(evt, entry.isFiltered() ? null : transform(trans, evt));
+                        notifyLocalTransformedListener(evt, entry.isFiltered() ? null : transform(trans, evt), false);
                     else {
                         Collection<CacheEntryEvent<? extends K, ? extends V>> evts = handleEvent(ctx, entry);
 
@@ -1302,11 +1305,25 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
      * If the class of the transformer result is not registered yet, the event is retried in the async callback pool.
      * The later events of the partition do not wait for the retry: the ordering step holds them back until the retried
      * event arrives, as it does on the node of a remote listener.
+     * <p>
+     * The retried event gets the events of the partition that waited for it and delivers them all. While a retry
+     * of the partition is pending, the listener calls of the partition are made under a lock, so that the update
+     * threads do not deliver later events of the same keys before them. Otherwise the listener is called with no lock.
      *
      * @param evt Event.
      * @param transVal Transformer result.
+     * @param retry {@code True} if the event is retried in the async callback pool.
      */
-    private void notifyLocalTransformedListener(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
+    private void notifyLocalTransformedListener(
+        CacheContinuousQueryEvent<K, V> evt,
+        @Nullable Object transVal,
+        boolean retry
+    ) {
+        int part = evt.partitionId();
+
+        // True while this call holds one of the pending retries of the partition.
+        boolean holdsRetry = retry;
+
         try {
             CacheContinuousQueryEntry entry = evt.entry();
 
@@ -1315,24 +1332,39 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                     entry = transformToEntry(transVal, evt, true);
                 }
                 catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
+                    if (!holdsRetry) {
+                        locRetries.merge(part, 1, Integer::sum);
+
+                        holdsRetry = true;
+                    }
+
                     // Registration is not allowed under the topology lock, so retry in the async callback pool.
                     ctx.pools().asyncCallbackPool().execute(
-                        () -> notifyLocalTransformedListener(evt, transVal),
-                        evt.partitionId());
+                        () -> notifyLocalTransformedListener(evt, transVal, true), part);
+
+                    holdsRetry = false; // Passed to the retry.
 
                     return;
                 }
             }
 
-            // A retried event is delivered by a pool thread and the others by the update threads. One delivery at a
-            // time per partition keeps the order of the ordering step, as the one receiving thread of a remote
-            // listener does. The lock is taken after the conversion, so no thread waits for a registration under it.
-            synchronized (locDeliveryLocks.computeIfAbsent(entry.partition(), p -> new Object())) {
+            if (!holdsRetry && !locRetries.containsKey(part)) {
+                notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
+
+                return;
+            }
+
+            // The lock is taken after the conversion, so no thread waits for a registration under it.
+            synchronized (locDeliveryLocks.computeIfAbsent(part, p -> new Object())) {
                 notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
             }
         }
         catch (Exception ex) {
             U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
+        }
+        finally {
+            if (holdsRetry)
+                locRetries.computeIfPresent(part, (p, cnt) -> cnt == 1 ? null : cnt - 1);
         }
     }
 
