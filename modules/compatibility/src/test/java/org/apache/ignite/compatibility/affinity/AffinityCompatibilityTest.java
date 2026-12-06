@@ -21,12 +21,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
-import java.net.URL;
 import java.nio.file.Files;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -35,15 +30,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
-import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import com.google.common.base.Defaults;
-import com.google.common.reflect.ClassPath;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheKeyConfiguration;
@@ -63,7 +54,6 @@ import org.apache.ignite.compatibility.IgniteReleasedVersion;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.events.DiscoveryEvent;
-import org.apache.ignite.internal.IgniteVersionUtils;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
@@ -85,9 +75,10 @@ import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_MACS;
  * for the key in the same file.
  * <p>
  * Cases sit in blocks by the version from which they give their current distribution, and a release older than that version
- * skips the block. A case for a new class or setting goes to the block of the next release. A changed distribution of an existing
- * case fails the test for all releases. Then add the new behavior as a new setting, or move the case to the block of a newer
- * version to break compatibility on purpose.
+ * skips the block. A case for a new class or setting goes to the block of the next release, and
+ * {@link AffinityCompatibilityCoverageTest} fails until it is there. A changed distribution of an existing case fails the test
+ * for all releases. Then add the new behavior as a new setting, or move the case to the block of a newer version to break
+ * compatibility on purpose.
  */
 @RunWith(Parameterized.class)
 public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
@@ -116,7 +107,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     private static final int NODES_PER_HOST = 2;
 
     /** The number of copies must be divisible by {@link #DATA_CENTERS} for {@link MdcAffinityBackupFilter}. */
-    private static final int[] BACKUPS = {1, 3};
+    static final int[] BACKUPS = {1, 3};
 
     /** A key is mapped to a partition by different formulas for a power of two and for other numbers of partitions. */
     private static final int[] PARTITIONS = {1024, 1000};
@@ -165,46 +156,6 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * Fails when no case uses a class of the affinity package, or when a setting of such a class has the default value in all cases.
-     * Either way, the test does not compare the class or the setting.
-     * The current version creates every case, including one that no release has yet.
-     */
-    @Test
-    public void testAllClassesAndSettingsChecked() throws Exception {
-        List<Object> used = new ArrayList<>(keys(startGrid(0), IgniteVersionUtils.VER).values());
-
-        for (int backups : BACKUPS) {
-            for (RendezvousAffinityFunction aff : functions(backups, IgniteVersionUtils.VER).values()) {
-                used.add(aff);
-
-                if (aff.getAffinityBackupFilter() != null)
-                    used.add(aff.getAffinityBackupFilter());
-            }
-        }
-
-        URL productClasses = location(AffinityFunction.class);
-        Set<String> notChecked = new TreeSet<>();
-
-        for (ClassPath.ClassInfo info : ClassPath.from(AffinityFunction.class.getClassLoader())
-            .getTopLevelClassesRecursive(AffinityFunction.class.getPackage().getName())) {
-            Class<?> cls = info.load();
-
-            if (cls.isInterface() || Modifier.isAbstract(cls.getModifiers()) || !productClasses.equals(location(cls)))
-                continue;
-
-            List<Object> objs = used.stream().filter(o -> o.getClass() == cls).collect(Collectors.toList());
-
-            if (objs.isEmpty())
-                notChecked.add(cls.getSimpleName());
-            else
-                notChecked.addAll(defaultSettings(cls, objs));
-        }
-
-        assertTrue("Add a case for each class or setting to the block of the first version that has it: " + notChecked,
-            notChecked.isEmpty());
-    }
-
-    /**
      * @param ign Node to calculate partitions of keys on.
      * @param ver Version of the node that calculates the distribution.
      * @return Partitions of keys and nodes of partitions by their description.
@@ -244,7 +195,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * @param ver Version of the node that calculates the distribution.
      * @return Keys by their description.
      */
-    private static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
+    static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
         Map<String, IntFunction<Object>> types = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
@@ -333,7 +284,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * @param ver Version of the node that creates the functions.
      * @return Affinity functions by their description.
      */
-    private static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
+    static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
         Map<String, RendezvousAffinityFunction> res = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
@@ -399,49 +350,6 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file.toPath()))) {
             return (Map<String, Object>)in.readObject();
         }
-    }
-
-    /**
-     * @param cls Class.
-     * @return Jar or directory of the class. Tests of the affinity package are in the same package, but in another location.
-     */
-    private static URL location(Class<?> cls) {
-        return cls.getProtectionDomain().getCodeSource().getLocation();
-    }
-
-    /**
-     * @param cls Class.
-     * @param objs Objects of the class.
-     * @return Settings of the class that have the default value in all objects. The default value is the value of a new object
-     *      if the class has a public constructor without parameters, and {@code null}, 0 or {@code false} otherwise.
-     */
-    private static List<String> defaultSettings(Class<?> cls, List<Object> objs) throws Exception {
-        Object dflt = Arrays.stream(cls.getConstructors()).anyMatch(c -> c.getParameterCount() == 0)
-            ? cls.getConstructor().newInstance()
-            : null;
-
-        List<String> res = new ArrayList<>();
-
-        for (Class<?> c = cls; c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers()) || Modifier.isTransient(f.getModifiers()))
-                    continue;
-
-                f.setAccessible(true);
-
-                Object dfltVal = dflt != null ? f.get(dflt) : Defaults.defaultValue(f.getType());
-
-                boolean changed = false;
-
-                for (Object obj : objs)
-                    changed |= !Objects.deepEquals(f.get(obj), dfltVal);
-
-                if (!changed)
-                    res.add(cls.getSimpleName() + "." + f.getName());
-            }
-        }
-
-        return res;
     }
 
     /** Key of a user class. */

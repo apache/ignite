@@ -17,6 +17,7 @@
 
 package org.apache.ignite.compatibility.testsuites;
 
+import org.apache.ignite.compatibility.affinity.AffinityCompatibilityCoverageTest;
 import org.apache.ignite.compatibility.affinity.AffinityCompatibilityTest;
 import org.apache.ignite.compatibility.cdc.CdcEventSerializationCompatibilityTest;
 import org.apache.ignite.compatibility.clients.JavaThinCompatibilityStoragePathTest;
@@ -60,7 +61,8 @@ import org.junit.runners.Suite;
     CheckpointMapSnapshotCompatibilityTest.class,
     CdcEventSerializationCompatibilityTest.class,
     TcpDiscoveryDifferentClusterVersionsTest.class,
-    AffinityCompatibilityTest.class
+    AffinityCompatibilityTest.class,
+    AffinityCompatibilityCoverageTest.class
 })
 public class IgniteCompatibilityBasicTestSuite {
 }
