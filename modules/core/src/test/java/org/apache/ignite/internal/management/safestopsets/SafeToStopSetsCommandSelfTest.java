@@ -48,23 +48,23 @@ public class SafeToStopSetsCommandSelfTest {
     private final SafeToStopSetsCommand cmd = new SafeToStopSetsCommand();
 
     /**
-     * An {@code exact} result prints the topology version, the strategy identity, the groups in a
+     * An {@code ownership} result prints the topology version, the strategy identity, the groups in a
      * stable order and the singletons in a separate block; nothing about the graceful shutdown when
      * the kill set is empty.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testPrintResultExact() {
+    public void testPrintResultOwnership() {
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b"), singleton("c")),
-            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.emptyList());
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
 
         List<String> out = print(res);
 
         assertTrue(out.toString(), out.contains("Topology version: 7"));
         assertTrue(out.toString(), out.contains(
             "Strategy: backups-count [class=" + BackupsCountStrategy.class.getName() + "]"));
-        assertTrue(out.toString(), out.contains("Verified: exact"));
+        assertTrue(out.toString(), out.contains("Verified: ownership"));
         assertTrue(out.toString(), out.contains("Groups (stop the nodes of one group at a time, then re-run this command):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
         assertTrue(out.toString(), out.contains("Singletons (cannot be stopped together with any other node without data loss):"));
@@ -101,7 +101,7 @@ public class SafeToStopSetsCommandSelfTest {
     public void testPrintResultGroupsAreOrdered() {
         // The first group holds the nodes with the larger consistent IDs.
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("c", "d"), Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.emptyList());
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
 
         List<String> out = print(res);
 
@@ -121,7 +121,7 @@ public class SafeToStopSetsCommandSelfTest {
         UUID killSet = UUID.randomUUID();
 
         SafeToStopSetsTaskResult res = result(Arrays.asList(singleton("a")),
-            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.singletonList(killSet));
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.singletonList(killSet));
 
         List<String> out = print(res);
 
@@ -143,7 +143,7 @@ public class SafeToStopSetsCommandSelfTest {
         excluded.put("cache-a", "not covered by the strategy");
 
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.emptyList(), excluded);
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(), excluded);
 
         List<String> out = print(res);
 
@@ -164,7 +164,7 @@ public class SafeToStopSetsCommandSelfTest {
     @Test
     public void testPrintResultWithoutExcludedGroups() {
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.emptyList());
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
 
         List<String> out = print(res);
 
@@ -187,7 +187,7 @@ public class SafeToStopSetsCommandSelfTest {
         caveats.put("cache-a", "loss-policy: ignore - loss is not tracked");
 
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.EXACT.name(), Collections.emptyList(), Collections.emptyList(),
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(),
             Collections.emptyMap(), caveats);
 
         List<String> out = print(res);
