@@ -205,14 +205,14 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * A strategy that forms the groups without reading the partition owners is rejected by the verification
-     * with {@code UNPROVABLE} when the configuration alone does not prove the number of copies: the job fails
+     * with {@code SPLIT_REJECTED} when the configuration alone does not prove the number of copies: the job fails
      * with an internal error, not with the usage-level marker, so the command handler reports an unexpected
      * error instead of blaming the command line arguments.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testUnprovableStrategyIsInternalError() throws Exception {
+    public void testSplitRejectedStrategyIsInternalError() throws Exception {
         startGridsMultiThreaded(3);
 
         grid(0).createCache(new CacheConfiguration<>(CACHE_NAME)

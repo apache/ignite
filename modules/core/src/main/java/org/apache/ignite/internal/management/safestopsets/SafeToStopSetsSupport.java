@@ -307,15 +307,15 @@ public final class SafeToStopSetsSupport {
      * Verifies a candidate split. The split is considered as failed if there is a single violation.
      * Splits produced by strategies are subject to verification too.
      * <p>
-     * If actual partition owners were read, the resulting split ends up in "OWNERSHIP" (successful) or "UNPROVABLE"
+     * If actual partition owners were read, the resulting split ends up in "OWNERSHIP" (successful) or "SPLIT_REJECTED"
      * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
      * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual layout
      * to count its copies, the actual ownership matches the affinity and every group fits into
-     * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "UNPROVABLE" as well.
+     * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
      * <p>
      * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
      * during the verification) states are failures too.
-     * "UNPROVABLE" is a strategy fault and not a consequence of the state of the cluster.
+     * "SPLIT_REJECTED" is a strategy fault and not a consequence of the state of the cluster.
      *
      * @param grps Candidate split of the snapshot nodes.
      * @param ctx Snapshot of the cluster state.
@@ -347,7 +347,7 @@ public final class SafeToStopSetsSupport {
         if (!violations.isEmpty())
             return new SafeToStopSetsVerification(
                 false,
-                SafeToStopSetsVerification.Mode.UNPROVABLE,
+                SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
                 violations,
                 Collections.emptyList());
 
@@ -369,7 +369,7 @@ public final class SafeToStopSetsSupport {
 
                 return new SafeToStopSetsVerification(
                     false,
-                    SafeToStopSetsVerification.Mode.UNPROVABLE,
+                    SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
                     oversized,
                     Collections.emptyList());
             }
@@ -391,7 +391,7 @@ public final class SafeToStopSetsSupport {
 
             return new SafeToStopSetsVerification(
                 false,
-                SafeToStopSetsVerification.Mode.UNPROVABLE,
+                SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
                 reasons,
                 Collections.emptyList());
         }
@@ -401,7 +401,7 @@ public final class SafeToStopSetsSupport {
         if (!violations.isEmpty())
             return new SafeToStopSetsVerification(
                 false,
-                SafeToStopSetsVerification.Mode.UNPROVABLE,
+                SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
                 violations,
                 Collections.emptyList());
 

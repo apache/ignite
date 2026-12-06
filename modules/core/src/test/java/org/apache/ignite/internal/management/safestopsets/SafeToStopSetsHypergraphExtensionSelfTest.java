@@ -291,7 +291,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         assertFalse("The answer must not be printed: " + ver, ver.valid());
         assertTrue(ver.toString(), ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.UNPROVABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
         assertFalse(ver.violations().isEmpty());
     }
 
