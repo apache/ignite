@@ -42,7 +42,7 @@ import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
 /**
  * Integration test of the hypergraph extension point on a real cluster: an out-of-tree strategy with a domain
  * constraint is resolved through the service file, runs the full task path on the coordinator and produces an
- * answer verified as {@link SafeToStopSetsVerification.Mode#EXACT}.
+ * answer verified as {@link SafeToStopSetsVerification.Mode#OWNERSHIP}.
  * <p>
  * The test cluster has four server nodes, that is two domains of two nodes (see
  * {@link TestDomainResilienceStrategy}), and every partition of the test cache is replicated to
@@ -71,13 +71,13 @@ public class SafeToStopSetsDomainResilienceSelfTest extends GridCommonAbstractTe
     }
 
     /**
-     * The answer of the domain-resilience strategy is {@code exact}: the strategy reads the partition owners, the
-     * groups respect its edges, and every group keeps a copy of every partition in every domain.
+     * The answer of the domain-resilience strategy is {@code ownership}: the strategy reads the partition owners,
+     * the groups respect its edges, and every group keeps a copy of every partition in every domain.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testDomainResilienceAnswerIsExact() throws Exception {
+    public void testDomainResilienceAnswerIsOwnership() throws Exception {
         startGridsMultiThreaded(NODES);
 
         createCache();
@@ -94,11 +94,11 @@ public class SafeToStopSetsDomainResilienceSelfTest extends GridCommonAbstractTe
 
         SafeToStopSetsTaskResult res = executeTask(TestDomainResilienceStrategy.NAME);
 
-        assertEquals("The answer of a strategy with a domain constraint must be verified exactly",
-            SafeToStopSetsVerification.Mode.EXACT.name(), res.mode());
+        assertEquals("The answer of a strategy with a domain constraint must be verified against the ownership",
+            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), res.mode());
         assertEquals(TestDomainResilienceStrategy.NAME, res.strategyName());
         assertEquals(TestDomainResilienceStrategy.class.getName(), res.strategyClass());
-        assertTrue("An exact answer must carry no reasons: " + res.notVerified(), res.notVerified().isEmpty());
+        assertTrue("An ownership answer must carry no reasons: " + res.notVerified(), res.notVerified().isEmpty());
         assertEquals(NODES, res.nodes().size());
 
         Map<UUID, Integer> domains = TestDomainResilienceStrategy.domains(snapshot.nodes());

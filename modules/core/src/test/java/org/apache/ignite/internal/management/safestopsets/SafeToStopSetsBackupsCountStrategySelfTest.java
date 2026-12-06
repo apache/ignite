@@ -259,7 +259,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
     }
 
     /**

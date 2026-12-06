@@ -37,7 +37,7 @@ import org.apache.ignite.cluster.ClusterNode;
  * The strategy is registered in {@code src/test/java/META-INF/services} and is resolved by name
  * ({@value #NAME}) exactly as an out-of-tree provider would be: the integration test runs the full task path on a
  * real cluster and checks that an answer with a domain constraint over the extension point is verified as
- * {@link SafeToStopSetsVerification.Mode#EXACT}.
+ * {@link SafeToStopSetsVerification.Mode#OWNERSHIP}.
  */
 public class TestDomainResilienceStrategy extends AbstractSafeToStopSetsStrategy {
     /** Strategy name, test-only. */

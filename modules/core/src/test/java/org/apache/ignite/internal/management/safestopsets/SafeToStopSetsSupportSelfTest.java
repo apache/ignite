@@ -152,7 +152,7 @@ public class SafeToStopSetsSupportSelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
     }
 
     /**
@@ -189,7 +189,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertTrue("greedy must never return a group the verification rejects: " + ver.violations(),
             ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
 
         // The local search must not merge the node into a group either: it already checks the full edge set.
         List<List<UUID>> rep = SafeToStopSetsSupport.repair(res, hg, ctx.nodes(), 3);
@@ -227,7 +227,7 @@ public class SafeToStopSetsSupportSelfTest {
             SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
             assertTrue("A group of the answer is unsafe: " + ver.violations(), ver.valid());
-            assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+            assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
         }
     }
 
@@ -237,7 +237,7 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * The local search merges singletons into existing groups and never creates an unsafe group: after the
-     * repair the verification is still exact and valid.
+     * repair the verification still relies on the ownership and the result is valid.
      *
      * @throws Exception If failed.
      */
@@ -266,7 +266,7 @@ public class SafeToStopSetsSupportSelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
     }
 
     /**
@@ -303,7 +303,7 @@ public class SafeToStopSetsSupportSelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
     }
 
     // ---------------------------------------------------------------------
@@ -462,12 +462,13 @@ public class SafeToStopSetsSupportSelfTest {
                 Collections.singletonList(nodes.get(1))), ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
         assertTrue(ver.violations().isEmpty());
     }
 
     /**
-     * A group that does not fully contain any owner set is safe: the verification is exact and valid.
+     * A group that does not fully contain any owner set is safe: the verification relies on the ownership and the
+     * result is valid.
      *
      * @throws Exception If failed.
      */
@@ -484,7 +485,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(1), nodes.get(3))), ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.EXACT, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
         assertTrue(ver.violations().isEmpty());
     }
 

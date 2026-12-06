@@ -210,26 +210,26 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Reason: The partition owners were not read");
         GridTestUtils.assertContains(log, out,
             "Groups (stop the nodes of one group at a time, then re-run this command):");
-        assertFalse("exact must be absent, output:\n" + out, out.contains("Verified: exact"));
+        assertFalse("ownership must be absent, output:\n" + out, out.contains("Verified: ownership"));
     }
 
     /**
      * A cache with rebalance disabled cannot prove that the ownership matches the affinity, so the default
-     * strategy reads the actual partition owners and the answer is verified against them: exact, exit code 0.
+     * strategy reads the actual partition owners and the answer is verified against them: ownership, exit code 0.
      * The group still carries the caveat: the state the answer reads reports the copies of the affinity plan,
      * so the user is warned that the stop needs his own check.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testExactWhenOwnersAreRead() throws Exception {
+    public void testOwnershipWhenOwnersAreRead() throws Exception {
         startGrids(4);
 
         createCache(CACHE_NAME, 2, CacheRebalanceMode.NONE);
 
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Verified: exact");
+        GridTestUtils.assertContains(log, out, "Verified: ownership");
         GridTestUtils.assertContains(log, out,
             "Groups (stop the nodes of one group at a time, then re-run this command):");
         GridTestUtils.assertContains(log, out,

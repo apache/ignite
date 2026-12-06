@@ -245,7 +245,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
             String msg = chain.toString();
 
-            assertTrue(msg, msg.contains("verification failed [UNPROVABLE]"));
+            assertTrue(msg, msg.contains("The split computed by strategy " + TestOwnersStrategy.NAME + " was rejected"));
             assertTrue(msg, msg.contains("The strategy must read the partition owners"));
         }
     }

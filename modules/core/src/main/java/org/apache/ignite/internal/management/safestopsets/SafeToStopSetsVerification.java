@@ -25,7 +25,7 @@ import org.apache.ignite.lang.IgniteExperimental;
 /**
  * Result of {@link SafeToStopSetsSupport#verify}. Immutable.
  * <p>
- * {@link #mode()} tells what was actually checked: if the partition owners were read, the split is "EXACT"
+ * {@link #mode()} tells what was actually checked: if the partition owners were read, the split is "OWNERSHIP"
  * (successful, verified against the actual layout) or "UNPROVABLE" (failed). Otherwise the split is deduced from the
  * configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
  * <p>
@@ -36,8 +36,8 @@ import org.apache.ignite.lang.IgniteExperimental;
 public final class SafeToStopSetsVerification {
     /** What was actually checked. */
     public enum Mode {
-        /** The split was verified against the actual partition owners. */
-        EXACT,
+        /** The split was verified against the ownership: the actual owners of every partition, read from the cluster. */
+        OWNERSHIP,
         /**
          * The split was deduced from the configurations of the cache groups only, without reading the partition
          * owners. The answer is safe by construction but not verified against the actual layout; the caveat is in
@@ -71,14 +71,14 @@ public final class SafeToStopSetsVerification {
     /** Reasons of a failure; empty when the result is not a failure. */
     private final List<String> violations;
 
-    /** Reasons why the answer is "CONFIG_ONLY" instead of "EXACT"; empty otherwise. */
+    /** Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty otherwise. */
     private final List<String> notVerified;
 
     /**
      * @param valid Whether the split is safe (or safe by construction) and can be printed.
      * @param mode What was actually checked.
      * @param violations Reasons of a failure; empty when the result is not a failure.
-     * @param notVerified Reasons why the answer is "CONFIG_ONLY" instead of "EXACT"; empty otherwise.
+     * @param notVerified Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty otherwise.
      */
     public SafeToStopSetsVerification(
         boolean valid,
@@ -114,7 +114,7 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return Reasons why the answer is "CONFIG_ONLY" instead of "EXACT"; empty otherwise.
+     * @return Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty otherwise.
      */
     public List<String> notVerified() {
         return notVerified;

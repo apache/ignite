@@ -155,19 +155,12 @@ public class SafeToStopSetsTask
 
             SafeToStopSetsVerification verification = SafeToStopSetsSupport.verify(grps, ctx);
 
-            // A failed verification is a fault of the strategy, not a usage error of the user: the
-            // command must not claim the arguments are wrong and must report an unexpected error instead.
+            // A failed verification is never a usage error of the user: the command must not claim the arguments
+            // are wrong and must report an unexpected error instead. The cause is either the state of the cluster
+            // (UNSTABLE) or a faulty strategy (UNPROVABLE), and the violations name it.
             if (verification.failed())
-                throw new IgniteException("verification failed [" + verification.mode() + "]: "
+                throw new IgniteException("The split computed by strategy " + strategy.name() + " was rejected: "
                     + String.join("; ", verification.violations()));
-
-            String start = ctx.topologyVersion();
-            String cur = ctx.currentTopologyVersion();
-
-            // A topology that changed during the computation is the state of the cluster, not a usage error.
-            if (!start.equals(cur))
-                throw new IgniteException("unstable: topology changed during computation: "
-                    + start + " -> " + cur + ", retry");
 
             if (grps.stream().noneMatch(grp -> grp.size() > 1))
                 throw noSafeGroup(ctx);
