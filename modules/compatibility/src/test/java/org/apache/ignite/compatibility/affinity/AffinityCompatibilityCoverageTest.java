@@ -79,8 +79,8 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
                 notChecked.addAll(defaultSettings(cls, objs));
         }
 
-        assertTrue("Add a case for each class or setting to the block of the first version that has it: " + notChecked,
-            notChecked.isEmpty());
+        assertTrue("Add a case to AffinityCompatibilityTest in the block of the first version that has the class or setting: " +
+            notChecked, notChecked.isEmpty());
     }
 
     /**
