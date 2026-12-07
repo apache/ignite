@@ -64,7 +64,6 @@ import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
 import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeploymentManager;
-import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtLocalPartition;
 import org.apache.ignite.internal.processors.cache.query.CacheQueryType;
@@ -251,15 +250,6 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
 
     /** */
     private CacheContinuousQueryAcknowledgeBuffer ackBuf;
-
-    /** Keys with local events that wait in the async callback pool, and the number of these events. */
-    private final ConcurrentMap<KeyCacheObject, Integer> locQueued = new ConcurrentHashMap<>();
-
-    /** Partitions of a normal query with local events that wait in the async callback pool, and their numbers. */
-    private final ConcurrentMap<Integer, Integer> locRetries = new ConcurrentHashMap<>();
-
-    /** Locks of the local listener calls of a normal query, by partition. Taken only while a retry is pending. */
-    private final ConcurrentMap<Integer, Object> locDeliveryLocks = new ConcurrentHashMap<>();
 
     /** */
     private int cacheId;
@@ -732,11 +722,18 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                     if (!evts.isEmpty()) {
                         // The released events already hold the transformer result, as remote events do.
                         if (asyncCb) {
-                            ctx.pools().asyncCallbackPool().execute(
-                                () -> notifyLocalListener(evts, returnValTrans), part);
+                            ctx.pools().asyncCallbackPool().execute(new Runnable() {
+                                @Override public void run() {
+                                    notifyLocalListener(evts, returnValTrans);
+                                }
+                            }, part);
                         }
                         else
-                            skipCtx.addProcessClosure(() -> notifyLocalListener(evts, returnValTrans));
+                            skipCtx.addProcessClosure(new Runnable() {
+                                @Override public void run() {
+                                    notifyLocalListener(evts, returnValTrans);
+                                }
+                            });
                     }
 
                     return skipCtx;
@@ -1181,11 +1178,11 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
             if (loc) {
                 if (!locOnly) {
                     if (trans != null)
-                        notifyLocalTransformedListener(evt, entry.isFiltered() ? null : transform(trans, evt), false);
+                        notifyLocalTransformedListener(evt, entry.isFiltered() ? null : transform(trans, evt));
                     else {
                         Collection<CacheEntryEvent<? extends K, ? extends V>> evts = handleEvent(ctx, entry);
 
-                        notifyLocalListener(evts, null);
+                        notifyLocalListener(evts, trans);
                     }
 
                     if (!internal && !skipPrimaryCheck)
@@ -1195,7 +1192,7 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                     if (trans != null)
                         notifyLocalOnlyTransformedListener(evt, transform(trans, evt));
                     else
-                        notifyLocalListener(F.asList(evt), null);
+                        notifyLocalListener(F.asList(evt), trans);
                 }
             }
             else {
@@ -1302,175 +1299,63 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
 
     /**
      * Converts a local event the same way as an event from another node and passes it through the same ordering step.
+     * If the class of the transformer result is not registered yet, the event is retried in the async callback pool,
+     * as notifyRemoteListener does. If the conversion fails for another reason, the event is passed on as filtered,
+     * so that the later events of the partition do not wait for its update counter.
+     *
+     * @param evt Event.
+     * @param transVal Transformer result.
+     */
+    private void notifyLocalTransformedListener(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
+        CacheContinuousQueryEntry entry = evt.entry();
+
+        if (!entry.isFiltered()) {
+            try {
+                entry = transformToEntry(transVal, evt, true);
+            }
+            catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
+                // Registration is not allowed under the topology lock, so retry in the async callback pool.
+                ctx.pools().asyncCallbackPool().execute(
+                    () -> notifyLocalTransformedListener(evt, transVal),
+                    evt.partitionId());
+
+                return;
+            }
+            catch (Exception ex) {
+                U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY),
+                    "Failed to convert the transformer result, the event is skipped.", ex);
+
+                entry.markFiltered();
+            }
+        }
+
+        notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
+    }
+
+    /**
+     * Delivers an event of a local-only query. Such a query has no ordering step, so the event is delivered at once.
      * If the class of the transformer result is not registered yet, the event is retried in the async callback pool.
-     * The later events of the partition do not wait for the retry: the ordering step holds them back until the retried
-     * event arrives, as it does on the node of a remote listener.
-     * <p>
-     * The later events of the retried key are queued behind it in the same pool stripe, as for a local-only query.
-     * Events with no update counter, such as expired ones, skip the ordering step, so only this queue keeps them in
-     * order with the other events of the key.
-     * <p>
-     * The retried event gets the events of the partition that waited for it and delivers them all. While a retry
-     * of the partition is pending, the listener calls of the partition are made under a lock, so that the update
-     * threads do not deliver later events of the same keys before them. Otherwise the listener is called with no lock.
-     *
-     * @param evt Event.
-     * @param transVal Transformer result.
-     * @param queued {@code True} if the event is delivered from the async callback pool.
-     */
-    private void notifyLocalTransformedListener(
-        CacheContinuousQueryEvent<K, V> evt,
-        @Nullable Object transVal,
-        boolean queued
-    ) {
-        int part = evt.partitionId();
-
-        KeyCacheObject key = evt.entry().key();
-
-        // True while this call holds a count of the key in locQueued and of the partition in locRetries.
-        boolean holdsRetry = queued;
-
-        try {
-            // Counted in one step, so that the pool thread cannot remove the key between the check and the count.
-            if (!holdsRetry && locQueued.computeIfPresent(key, (k, cnt) -> cnt + 1) != null) {
-                locRetries.merge(part, 1, Integer::sum);
-
-                holdsRetry = true;
-
-                queueLocalTransformedEvent(evt, transVal);
-
-                holdsRetry = false; // Passed to the queued call.
-
-                return;
-            }
-
-            CacheContinuousQueryEntry entry = evt.entry();
-
-            if (!entry.isFiltered()) {
-                try {
-                    entry = transformToEntry(transVal, evt, true);
-                }
-                catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
-                    if (!holdsRetry) {
-                        locQueued.merge(key, 1, Integer::sum);
-                        locRetries.merge(part, 1, Integer::sum);
-
-                        holdsRetry = true;
-                    }
-
-                    // Registration is not allowed under the topology lock, so retry in the async callback pool.
-                    queueLocalTransformedEvent(evt, transVal);
-
-                    holdsRetry = false; // Passed to the retry.
-
-                    return;
-                }
-            }
-
-            if (!holdsRetry && !locRetries.containsKey(part)) {
-                notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
-
-                return;
-            }
-
-            // The lock is taken after the conversion, so no thread waits for a registration under it.
-            synchronized (locDeliveryLocks.computeIfAbsent(part, p -> new Object())) {
-                notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
-            }
-        }
-        catch (Exception ex) {
-            U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
-        }
-        finally {
-            if (holdsRetry) {
-                onLocalEventDone(key);
-
-                locRetries.computeIfPresent(part, (p, cnt) -> cnt == 1 ? null : cnt - 1);
-            }
-        }
-    }
-
-    /**
-     * Delivers a local event of a normal query from the async callback pool, after the events of its partition that
-     * were queued before it.
-     *
-     * @param evt Event.
-     * @param transVal Transformer result.
-     */
-    private void queueLocalTransformedEvent(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
-        ctx.pools().asyncCallbackPool().execute(
-            () -> notifyLocalTransformedListener(evt, transVal, true), evt.partitionId());
-    }
-
-    /**
-     * Delivers an event of a local-only query. Such a query has no ordering step: the events of a key keep their order
-     * because the listener is called under the entry lock. While earlier events of the key wait in the async callback
-     * pool for their class registration, the event is queued behind them. Events of other keys are delivered at once.
      *
      * @param evt Event.
      * @param transVal Transformer result.
      */
     private void notifyLocalOnlyTransformedListener(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
-        KeyCacheObject key = evt.entry().key();
-
-        // Counted in one step, so that the pool thread cannot remove the key between the check and the count.
-        if (locQueued.computeIfPresent(key, (k, cnt) -> cnt + 1) == null) {
-            try {
-                notifyLocalListener(F.asList(transformedEvent(evt, transVal)), returnValTrans);
-
-                return;
-            }
-            catch (UnregisteredClassException | UnregisteredBinaryTypeException ignored) {
-                // Registration is not allowed under the topology lock, so retry in the async callback pool.
-            }
-            catch (Exception ex) {
-                U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
-
-                return;
-            }
-
-            locQueued.merge(key, 1, Integer::sum);
-        }
-
         try {
-            ctx.pools().asyncCallbackPool().execute(() -> {
-                try {
-                    notifyLocalListener(F.asList(transformedEvent(evt, transVal)), returnValTrans);
-                }
-                catch (Exception ex) {
-                    U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
-                }
-                finally {
-                    onLocalEventDone(key);
-                }
-            }, evt.partitionId());
+            CacheContinuousQueryEntry entry = transformToEntry(transVal, evt, true);
+
+            notifyLocalListener(F.asList(new CacheContinuousQueryEvent<>(evt.getSource(), cacheContext(ctx), entry)),
+                returnValTrans);
+        }
+        catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
+            // Registration is not allowed under the topology lock, so retry in the async callback pool.
+            ctx.pools().asyncCallbackPool().execute(
+                () -> notifyLocalOnlyTransformedListener(evt, transVal),
+                evt.partitionId());
         }
         catch (Exception ex) {
-            onLocalEventDone(key);
-
-            U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to notify local listener.", ex);
+            U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY),
+                "Failed to convert the transformer result, the event is skipped.", ex);
         }
-    }
-
-    /**
-     * Uncounts a queued local event and forgets the key after its last one.
-     *
-     * @param key Key.
-     */
-    private void onLocalEventDone(KeyCacheObject key) {
-        locQueued.computeIfPresent(key, (k, cnt) -> cnt == 1 ? null : cnt - 1);
-    }
-
-    /**
-     * @param evt Event.
-     * @param transVal Transformer result.
-     * @return Event that holds the transformer result, as an event from another node does.
-     */
-    private CacheContinuousQueryEvent<K, V> transformedEvent(CacheContinuousQueryEvent<K, V> evt,
-        @Nullable Object transVal) {
-        CacheContinuousQueryEntry entry = transformToEntry(transVal, evt, true);
-
-        return new CacheContinuousQueryEvent<>(evt.getSource(), cacheContext(ctx), entry);
     }
 
     /**
@@ -1931,7 +1816,18 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
      */
     private CacheContinuousQueryEntry transformToEntry(@Nullable Object transVal,
         CacheContinuousQueryEvent<? extends K, ? extends V> evt, boolean loc) {
-        CacheObject cacheObj = transformedCacheObject(transVal, evt, loc);
+        CacheObject cacheObj = null;
+
+        if (transVal != null) {
+            // Serialized only when the event goes to another node or the query keeps binary, so a local listener of
+            // other queries gets the result without a copy. A BinaryObject result is a cache object already.
+            if (!loc || evt.entry().isKeepBinary())
+                cacheObj = cacheContext(ctx).toCacheObject(transVal);
+            else if (transVal instanceof CacheObject)
+                cacheObj = (CacheObject)transVal;
+            else
+                cacheObj = new CacheObjectImpl(transVal, null);
+        }
 
         EventType type = evt.entry().eventType();
 
@@ -1957,27 +1853,6 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
             evt.entry().updateCounter(),
             evt.entry().topologyVersion(),
             evt.entry().flags());
-    }
-
-    /**
-     * Wraps the transformer result into a cache object. It is serialized only when the event goes to another node or
-     * the query keeps binary, so a local listener of other queries gets the result without a copy.
-     *
-     * @param transVal Transformer result.
-     * @param evt Event to transform.
-     * @param loc Whether the listener is on this node.
-     * @return Cache object with the transformer result.
-     */
-    @Nullable private CacheObject transformedCacheObject(@Nullable Object transVal,
-        CacheContinuousQueryEvent<? extends K, ? extends V> evt, boolean loc) {
-        if (transVal == null)
-            return null;
-
-        if (!loc || evt.entry().isKeepBinary())
-            return cacheContext(ctx).toCacheObject(transVal);
-
-        // A BinaryObject result is a cache object already, and the listener gets it deserialized.
-        return transVal instanceof CacheObject ? (CacheObject)transVal : new CacheObjectImpl(transVal, null);
     }
 
     /**
