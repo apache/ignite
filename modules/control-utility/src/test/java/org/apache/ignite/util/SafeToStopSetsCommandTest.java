@@ -82,6 +82,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     @Override public void beforeTest() throws Exception {
         super.beforeTest();
 
+        cleanPersistenceDir();
+
         injectTestSystemOut();
 
         persistenceEnable(false);
@@ -94,6 +96,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         inactiveOnStart = false;
 
         stopAllGrids();
+
+        cleanPersistenceDir();
     }
 
     /**
@@ -188,7 +192,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      * A stable cluster: the ownership matches the affinity assignment, so the default strategy does not read
      * the partition owners and the answer is derived from the configuration only. The verification is marked
      * configuration-only with the reason, exit code 0. The cache uses a non-{@code IGNORE} loss policy: with the
-     * default policy the topology does not track partition loss and the configuration-only proof is not legal.
+     * default policy the topology does not track partition loss and the configuration-only proof is not safe.
      *
      * @throws Exception If failed.
      */
@@ -214,10 +218,10 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * A cache with rebalance disabled cannot prove that the ownership matches the affinity, so the default
-     * strategy reads the actual partition owners and the answer is verified against them: ownership, exit code 0.
-     * The group still carries the caveat: the state the answer reads reports the copies of the affinity plan,
-     * so the user is warned that the stop needs his own check.
+     * When a cache has rebalance disabled one cannot make sure that the ownership matches the affinity.
+     * As a result, the default strategy reads the actual partition owners
+     * and the answer is verified against them: ownership, exit code 0.
+     * Command output warns the user that the stop needs his own check.
      *
      * @throws Exception If failed.
      */
@@ -239,8 +243,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * A non-activated cluster: the snapshot is not usable, the command fails closed with the not-ready
-     * internal error, exit code 4, no answer is printed, and the command line is not blamed.
+     * A non-activated cluster: the command fails with exit code 4.
      *
      * @throws Exception If failed.
      */
@@ -260,8 +263,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A client node lives in the topology alongside the servers: it holds no partitions, so the command
-     * succeeds, prints the server groups, and the client is absent both from the snapshot and from every
-     * group.
+     * succeeds, prints the groups consisting of servers only.
      *
      * @throws Exception If failed.
      */
@@ -283,7 +285,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         UUID clientId = grid(CLIENT_NODE_NAME_PREFIX).localNode().id();
 
         for (NodeInfo node : res.nodes())
-            assertFalse("The client node must not be part of the snapshot", clientId.equals(node.id()));
+            assertFalse("The client node must not be part of the topology snapshot", clientId.equals(node.id()));
 
         for (List<UUID> grp : res.groups())
             assertFalse("The client node must not belong to any group", grp.contains(clientId));
@@ -298,11 +300,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      */
     @Test
     public void testIdempotentOnPersistentCluster() throws Exception {
-        // The consistent ids are stable across the parameterized runs, so remove the per-node data left
-        // by the previous run: otherwise the nodes would restore the cache created there.
-        for (int i = 0; i < PERSISTENT_NODES; i++)
-            cleanPersistenceDir(getTestIgniteInstanceName(i));
-
         persistenceEnable(true);
 
         IgniteEx crd = startGrids(PERSISTENT_NODES);
@@ -430,9 +427,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * Extracts the command answer from the output: the block between the argument banner and the
-     * "finished" line. The banner itself carries the start timestamp, the completion time and the
-     * execution time, which differ on every run and are not part of the answer.
+     * Extracts the command answer from the output.
      *
      * @param out Full command output.
      * @return The answer block.
