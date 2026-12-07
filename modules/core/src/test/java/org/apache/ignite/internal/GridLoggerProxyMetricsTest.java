@@ -28,6 +28,7 @@ import org.junit.Test;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_GRID_NAME;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_INSTANCE_NAME;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -38,7 +39,7 @@ public class GridLoggerProxyMetricsTest {
     /** */
     @Test
     public void testLogMessagesMetrics() {
-        GridLoggerProxy log = logger(true);
+        GridLoggerProxy log = logger();
 
         log.trace("trace");
         log.trace("marker", "trace");
@@ -54,70 +55,45 @@ public class GridLoggerProxyMetricsTest {
         log.error("error", new Exception());
         log.error("marker", "error", null);
 
-        MetricRegistryImpl mreg = new MetricRegistryImpl(GridLoggerProxy.LOG_COUNT_METRICS, null, null, null, null);
+        MetricRegistryImpl mreg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
 
         log.registerMetrics(metricManager(mreg));
 
-        assertEquals(2, metricValue(mreg, "trace"));
-        assertEquals(2, metricValue(mreg, "debug"));
-        assertEquals(3, metricValue(mreg, "info"));
-        assertEquals(3, metricValue(mreg, "warning"));
-        assertEquals(3, metricValue(mreg, "error"));
-    }
-
-    /** */
-    @Test
-    public void testDisabledLevelsAreNotCounted() {
-        GridLoggerProxy log = logger(false);
-
-        log.trace("trace");
-        log.trace("marker", "trace");
-        log.debug("debug");
-        log.debug("marker", "debug");
-        log.info("info");
-        log.info("marker", "info");
-        log.warning("warning");
-        log.error("error");
-
-        MetricRegistryImpl mreg = new MetricRegistryImpl(GridLoggerProxy.LOG_COUNT_METRICS, null, null, null, null);
-
-        log.registerMetrics(metricManager(mreg));
-
-        assertEquals(0, metricValue(mreg, "trace"));
-        assertEquals(0, metricValue(mreg, "debug"));
-        assertEquals(0, metricValue(mreg, "info"));
-        assertEquals(1, metricValue(mreg, "warning"));
-        assertEquals(1, metricValue(mreg, "error"));
+        assertNull(mreg.findMetric("trace"));
+        assertNull(mreg.findMetric("debug"));
+        assertNull(mreg.findMetric("info"));
+        assertEquals(3, metricValue(mreg, "WarningCount"));
+        assertEquals(3, metricValue(mreg, "ErrorCount"));
     }
 
     /** Categories share their root's counters, while independent roots have separate counters. */
     @Test
     public void testSharedCategoriesAndIndependentRoots() {
-        GridLoggerProxy first = logger(true);
-        GridLoggerProxy second = logger(true);
+        GridLoggerProxy first = logger();
+        GridLoggerProxy second = logger();
 
         IgniteLogger category = first.getLogger("first category");
         IgniteLogger nestedCategory = category.getLogger("nested category");
         IgniteLogger anotherCategory = first.getLogger("another category");
 
-        MetricRegistryImpl firstReg = new MetricRegistryImpl(GridLoggerProxy.LOG_COUNT_METRICS, null, null, null, null);
-        MetricRegistryImpl secondReg = new MetricRegistryImpl(GridLoggerProxy.LOG_COUNT_METRICS, null, null, null, null);
+        MetricRegistryImpl firstReg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
+        MetricRegistryImpl secondReg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
 
         ((GridLoggerProxy)nestedCategory).registerMetrics(metricManager(firstReg));
         second.registerMetrics(metricManager(secondReg));
 
-        first.info("root");
-        category.info("category");
-        nestedCategory.info("nested category");
-        anotherCategory.info("another category");
+        first.error("root");
+        category.error("category");
+        nestedCategory.error("nested category");
+        anotherCategory.error("another category");
 
-        assertEquals(4, metricValue(firstReg, "info"));
-        assertEquals(0, metricValue(secondReg, "info"));
+        assertEquals(4, metricValue(firstReg, "ErrorCount"));
+        assertEquals(0, metricValue(secondReg, "ErrorCount"));
 
-        second.info("independent root");
+        second.error("independent root");
 
-        assertEquals(4, metricValue(firstReg, "info"));
-        assertEquals(1, metricValue(secondReg, "info"));
+        assertEquals(4, metricValue(firstReg, "ErrorCount"));
+        assertEquals(1, metricValue(secondReg, "ErrorCount"));
     }
 
     /** CDC prefixes omit an absent node ID for both supported instance-name properties. */
@@ -177,15 +153,11 @@ public class GridLoggerProxyMetricsTest {
     }
 
     /**
-     * @param enabled Whether TRACE, DEBUG and INFO are enabled.
-     * @return Logger with a backend whose levels are controlled by the test.
+     * @return Logger with a mocked backend.
      */
-    private GridLoggerProxy logger(boolean enabled) {
+    private GridLoggerProxy logger() {
         IgniteLogger impl = mock(IgniteLogger.class);
 
-        when(impl.isTraceEnabled()).thenReturn(enabled);
-        when(impl.isDebugEnabled()).thenReturn(enabled);
-        when(impl.isInfoEnabled()).thenReturn(enabled);
         when(impl.getLogger(any())).thenReturn(impl);
 
         return new GridLoggerProxy(impl, null, null, "node-id");
@@ -198,7 +170,7 @@ public class GridLoggerProxyMetricsTest {
     private GridMetricManager metricManager(MetricRegistryImpl mreg) {
         GridMetricManager metricMgr = mock(GridMetricManager.class);
 
-        when(metricMgr.registry(GridLoggerProxy.LOG_COUNT_METRICS)).thenReturn(mreg);
+        when(metricMgr.registry(GridLoggerProxy.LOGGING_METRICS)).thenReturn(mreg);
 
         return metricMgr;
     }

@@ -147,15 +147,15 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
                 getTestTimeout()));
             assertTrue("CDC failed to start", Boolean.TRUE.equals(getFieldValue(cdc, "started")));
 
-            DynamicMBean nodeBean = metricRegistry(ignite.name(), "log", "count");
-            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(cfg.getIgniteInstanceName()), "log", "count");
+            DynamicMBean nodeBean = metricRegistry(ignite.name(), null, "logging");
+            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(cfg.getIgniteInstanceName()), null, "logging");
 
-            for (String level : new String[] {"trace", "debug", "info", "warning", "error"})
+            for (String level : new String[] {"WarningCount", "ErrorCount"})
                 assertTrue(level, cdcBean.getAttribute(level) instanceof Long);
 
             StandaloneGridKernalContext cdcCtx = getFieldValue(cdc, "kctx");
-            LongMetric nodeError = ignite.context().metric().registry("log.count").findMetric("error");
-            LongMetric cdcError = cdcCtx.metric().registry("log.count").findMetric("error");
+            LongMetric nodeError = ignite.context().metric().registry("logging").findMetric("ErrorCount");
+            LongMetric cdcError = cdcCtx.metric().registry("logging").findMetric("ErrorCount");
 
             long nodeBefore = nodeError.value();
             long cdcBefore = cdcError.value();
@@ -166,13 +166,13 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
 
             assertEquals(cdcBefore + 1, cdcError.value());
             assertEquals(nodeBefore, nodeError.value());
-            assertEquals(cdcError.value(), cdcBean.getAttribute("error"));
+            assertEquals(cdcError.value(), cdcBean.getAttribute("ErrorCount"));
 
             ignite.log().error("Test Ignite log counter");
 
             assertEquals(nodeBefore + 1, nodeError.value());
             assertEquals(cdcBefore + 1, cdcError.value());
-            assertEquals(nodeError.value(), nodeBean.getAttribute("error"));
+            assertEquals(nodeError.value(), nodeBean.getAttribute("ErrorCount"));
         }
         finally {
             cdc.stop();

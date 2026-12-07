@@ -120,7 +120,7 @@ The consumer of change events.  It should be implemented by the user.
 They are configured by the `metricExporterSpi` property of `CdcConfiguration`, the JMX exporter is used by default.
 The application registers its metrics in the `cdc` register and also exports the link:monitoring-metrics/new-metrics#binary-metadata[`binary.metadata`] register.
 The `cdc.consumer` register is passed to `CdcConsumer.start(MetricRegistry)` and is reserved for the consumer-specific metrics.
-The `log.count` register contains the application's log message counters, grouped by logging level.
+The `logging` register contains the application's ERROR and WARN log message counters, `ErrorCount` and `WarningCount`.
 
 Register name: `cdc`
 

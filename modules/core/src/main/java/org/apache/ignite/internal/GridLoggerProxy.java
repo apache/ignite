@@ -47,7 +47,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     private static final long serialVersionUID = 0L;
 
     /** Log messages count metrics registry name. */
-    static final String LOG_COUNT_METRICS = metricName("log", "count");
+    static final String LOGGING_METRICS = "logging";
 
     /** */
     private static ThreadLocal<IgniteBiTuple<String, Object>> stash = new ThreadLocal<IgniteBiTuple<String, Object>>() {
@@ -143,49 +143,31 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
 
     /** {@inheritDoc} */
     @Override public void trace(String msg) {
-        if (impl.isTraceEnabled())
-            metrics.trace.increment();
-
         impl.trace(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void trace(@Nullable String marker, String msg) {
-        if (impl.isTraceEnabled())
-            metrics.trace.increment();
-
         impl.trace(marker, enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void debug(String msg) {
-        if (impl.isDebugEnabled())
-            metrics.debug.increment();
-
         impl.debug(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void debug(@Nullable String marker, String msg) {
-        if (impl.isDebugEnabled())
-            metrics.debug.increment();
-
         impl.debug(marker, enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void info(String msg) {
-        if (impl.isInfoEnabled())
-            metrics.info.increment();
-
         impl.info(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void info(@Nullable String marker, String msg) {
-        if (impl.isInfoEnabled())
-            metrics.info.increment();
-
         impl.info(marker, enrich(msg));
     }
 
@@ -237,7 +219,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @param metricMgr Metric manager.
      */
     public void registerMetrics(GridMetricManager metricMgr) {
-        metrics.register(metricMgr.registry(LOG_COUNT_METRICS));
+        metrics.register(metricMgr.registry(LOGGING_METRICS));
     }
 
     /** {@inheritDoc} */
@@ -328,20 +310,11 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
 
     /** Shared log message metrics for all logger categories of a node. */
     private static class LogMetrics {
-        /** Trace messages count. */
-        private final LongAdderMetric trace = metric("trace", "Total number of TRACE log messages.");
-
-        /** Debug messages count. */
-        private final LongAdderMetric debug = metric("debug", "Total number of DEBUG log messages.");
-
-        /** Info messages count. */
-        private final LongAdderMetric info = metric("info", "Total number of INFO log messages.");
-
         /** Warning messages count. */
-        private final LongAdderMetric warning = metric("warning", "Total number of WARN log messages.");
+        private final LongAdderMetric warning = metric("WarningCount", "Total number of WARN log messages.");
 
         /** Error messages count. */
-        private final LongAdderMetric error = metric("error", "Total number of ERROR log messages.");
+        private final LongAdderMetric error = metric("ErrorCount", "Total number of ERROR log messages.");
 
         /**
          * @param name Metric name.
@@ -349,16 +322,13 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
          * @return Metric.
          */
         private static LongAdderMetric metric(String name, String desc) {
-            return new LongAdderMetric(metricName(LOG_COUNT_METRICS, name), desc);
+            return new LongAdderMetric(metricName(LOGGING_METRICS, name), desc);
         }
 
         /**
          * @param mreg Metrics registry.
          */
         private void register(MetricRegistryImpl mreg) {
-            mreg.register(trace);
-            mreg.register(debug);
-            mreg.register(info);
             mreg.register(warning);
             mreg.register(error);
         }
