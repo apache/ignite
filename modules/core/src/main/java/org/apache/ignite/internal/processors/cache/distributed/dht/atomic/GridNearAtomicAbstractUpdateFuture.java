@@ -778,7 +778,7 @@ public abstract class GridNearAtomicAbstractUpdateFuture extends GridCacheFuture
 
             if (nodeRes != null) {
                 if (nodeRes.rcvd)
-                    return false;
+                    return finished();
 
                 nodeRes.rcvd = true;
 
