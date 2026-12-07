@@ -107,7 +107,7 @@ public final class SafeToStopSetsHypergraph {
      * @return Hypergraph of the owner sets.
      * @throws IllegalStateException If an owner set is empty after the restriction to the snapshot nodes, or an
      *      owner is not a snapshot node: both are snapshot contract violations, and a silently shrunken edge
-     *      would make the answer more restrictive than the layout, while a silently dropped owner would make
+     *      would make the answer more restrictive than the actual owners, while a silently dropped owner would make
      *      it less restrictive, so both must fail.
      */
     public static SafeToStopSetsHypergraph of(SafeToStopSetsContext ctx) {

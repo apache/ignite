@@ -222,13 +222,13 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         assertEquals(1, res.size());
         assertEquals(nodes, res.get(0));
-        assertFalse("There is no layout to read without cache groups", ctx.ownersRead());
+        assertFalse("There are no partition owners to read without cache groups", ctx.ownersRead());
     }
 
     /**
      * The state guard is not a refusal: when the ownership is not yet equal to the affinity assignment the
-     * strategy reads the partition owners and computes from the actual layout. The engine itself is wired by
-     * the next stage, so the read is observed here and the layout computation is not.
+     * strategy reads the partition owners and computes from them. The engine itself is wired by
+     * the next stage, so the read is observed here and the computation is not.
      *
      * @throws Exception If failed.
      */
@@ -263,8 +263,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     }
 
     /**
-     * The state guard cannot read the layout of a non-ready snapshot: the read fails and the strategy does
-     * not hide it behind its own failure.
+     * The state guard cannot read the partition owners of a non-ready snapshot: the read fails and the strategy
+     * does not hide it behind its own failure.
      *
      * @throws Exception If failed.
      */
@@ -280,7 +280,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         try {
             new BackupsCountStrategy().split(ctx);
 
-            fail("The layout must not be computed from a non-ready snapshot");
+            fail("The answer must not be computed from a non-ready snapshot");
         }
         catch (IgniteException expected) {
             // Expected: the read itself fails closed.

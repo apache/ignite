@@ -26,8 +26,8 @@ import org.apache.ignite.lang.IgniteExperimental;
  * Result of {@link SafeToStopSetsSupport#verify}. Immutable.
  * <p>
  * {@link #mode()} tells what was actually checked: if the partition owners were read, the split is "OWNERSHIP"
- * (successful, verified against the actual layout) or "SPLIT_REJECTED" (failed). Otherwise, the split is deduced from
- * the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
+ * (successful, verified against the actual partition owners) or "SPLIT_REJECTED" (failed). Otherwise, the split is
+ * deduced from the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
  * <p>
  * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any groups. "NOT_READY" and
  * "UNSTABLE" are cluster faults, "SPLIT_REJECTED" is a strategy fault.
@@ -40,8 +40,8 @@ public final class SafeToStopSetsVerification {
         OWNERSHIP,
         /**
          * The split was deduced from the configurations of the cache groups only, without reading the partition
-         * owners. The answer is safe by construction but not verified against the actual layout; the caveat is in
-         * {@link SafeToStopSetsVerification#notVerified()}.
+         * owners. The answer is safe by construction but not verified against the actual partition owners; the caveat
+         * is in {@link SafeToStopSetsVerification#notVerified()}.
          */
         CONFIG_ONLY,
         /**
