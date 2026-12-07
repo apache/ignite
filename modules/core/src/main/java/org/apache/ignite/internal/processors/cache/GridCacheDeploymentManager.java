@@ -631,20 +631,14 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
             String name,
             CachedDeploymentInfo<K, V> deploymentInfo
         ) {
-            UUID sndId = deploymentInfo.senderId();
-            IgniteUuid ldrId = deploymentInfo.loaderId();
-            String userVer = deploymentInfo.userVersion();
-            DeploymentMode mode = deploymentInfo.mode();
-            Map<UUID, IgniteUuid> participants = deploymentInfo.participants();
-
             GridDeployment d = cctx.gridDeploy().getGlobalDeployment(
-                mode,
+                deploymentInfo.mode(),
                 name,
                 name,
-                userVer,
-                sndId,
-                ldrId,
-                participants);
+                deploymentInfo.userVersion(),
+                deploymentInfo.senderId(),
+                deploymentInfo.loaderId(),
+                deploymentInfo.participants());
 
             return d != null ? d.deployedClass(name) : null;
         }
