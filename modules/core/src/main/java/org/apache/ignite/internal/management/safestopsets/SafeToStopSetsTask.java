@@ -184,8 +184,8 @@ public class SafeToStopSetsTask
         }
 
         /**
-         * User rejection for the case when every cache group was excluded from the computation: there is no
-         * layout left to protect, and printing the whole cluster as one group would invite the user to stop
+         * User rejection for the case when every cache group was excluded from the computation: there are no
+         * owners left to protect, and printing the whole cluster as one group would invite the user to stop
          * every node that holds the only copy of its data.
          *
          * @param ctx Snapshot with no groups in scope.

@@ -251,7 +251,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * When every cache group is excluded, there is no layout left to protect: the task fails closed instead of
+     * When every cache group is excluded, there are no owners left to protect: the task fails closed instead of
      * printing the whole cluster as one group.
      *
      * @throws Exception If failed.

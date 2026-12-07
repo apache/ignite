@@ -786,7 +786,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
     /**
      * Checks the cache configuration for the features that block a configuration-only computation of the safe stop
-     * groups, i.e. one derived without reading the actual partition layout.
+     * groups, i.e. one derived without reading the actual partition owners.
      *
      * @param aff Affinity function of the group, {@code null} for the default one.
      * @return The blocking reason, or {@code null} if the configuration alone is enough.
