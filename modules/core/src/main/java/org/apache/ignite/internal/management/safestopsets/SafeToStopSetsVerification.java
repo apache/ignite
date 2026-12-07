@@ -19,13 +19,14 @@ package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.Collections;
 import java.util.List;
+import org.apache.ignite.internal.util.typedef.internal.A;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.lang.IgniteExperimental;
 
 /**
  * Result of {@link SafeToStopSetsSupport#verify}. Immutable.
  * <p>
- * {@link #mode()} tells what was actually checked: if the partition owners were read, the split is "OWNERSHIP"
+ * {@link #outcome()} tells how the verification ended: if the partition owners were read, the split is "OWNERSHIP"
  * (successful, verified against the actual partition owners) or "SPLIT_REJECTED" (failed). Otherwise, the split is
  * deduced from the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
  * <p>
@@ -34,8 +35,11 @@ import org.apache.ignite.lang.IgniteExperimental;
  */
 @IgniteExperimental
 public final class SafeToStopSetsVerification {
-    /** What was actually checked. */
-    public enum Mode {
+    /**
+     * How the verification ended: the basis of a successful answer, or the reason why the answer was refused. Only
+     * {@link #OWNERSHIP} and {@link #CONFIG_ONLY} describe what was checked; the other constants describe a failure.
+     */
+    public enum Outcome {
         /** The split was verified against the ownership: the actual owners of every partition, read from the cluster. */
         OWNERSHIP,
         /**
@@ -65,11 +69,8 @@ public final class SafeToStopSetsVerification {
         SPLIT_REJECTED
     }
 
-    /** Whether the split is safe (or safe by construction) and may be printed. */
-    private final boolean valid;
-
-    /** What was actually checked. */
-    private final Mode mode;
+    /** How the verification ended. */
+    private final Outcome outcome;
 
     /** Reasons of a failure; empty when the result is not a failure. */
     private final List<String> violations;
@@ -78,35 +79,36 @@ public final class SafeToStopSetsVerification {
     private final List<String> notVerified;
 
     /**
-     * @param valid Whether the split is safe (or safe by construction) and can be printed.
-     * @param mode What was actually checked.
-     * @param violations Reasons of a failure; empty when the result is not a failure.
-     * @param notVerified Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty otherwise.
+     * @param outcome How the verification ended.
+     * @param violations Reasons of a failure; empty when the outcome is not a failure.
+     * @param notVerified Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty for any other outcome.
      */
-    public SafeToStopSetsVerification(
-        boolean valid,
-        Mode mode,
-        List<String> violations,
-        List<String> notVerified
-    ) {
-        this.valid = valid;
-        this.mode = mode;
+    public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> notVerified) {
+        A.notNull(outcome, "outcome", violations, "violations", notVerified, "notVerified");
+
+        A.ensure(isFailure(outcome) == !violations.isEmpty(), "violations must be empty exactly when the outcome is "
+            + "not a failure [outcome=" + outcome + ", violations=" + violations + ']');
+
+        A.ensure(notVerified.isEmpty() == (outcome != Outcome.CONFIG_ONLY), "notVerified must be present exactly for "
+            + Outcome.CONFIG_ONLY + " [outcome=" + outcome + ", notVerified=" + notVerified + ']');
+
+        this.outcome = outcome;
         this.violations = Collections.unmodifiableList(violations);
         this.notVerified = Collections.unmodifiableList(notVerified);
     }
 
     /**
-     * @return {@code true} when the split can be printed to the user.
+     * @return {@code true} when the split can be printed to the user: the outcome is not a failure.
      */
     public boolean valid() {
-        return valid;
+        return !failed();
     }
 
     /**
-     * @return What was actually checked.
+     * @return How the verification ended.
      */
-    public Mode mode() {
-        return mode;
+    public Outcome outcome() {
+        return outcome;
     }
 
     /**
@@ -124,10 +126,18 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return {@code true} for {@link Mode#NOT_READY}, {@link Mode#UNSTABLE} and {@link Mode#SPLIT_REJECTED}.
+     * @return {@code true} for {@link Outcome#NOT_READY}, {@link Outcome#UNSTABLE} and {@link Outcome#SPLIT_REJECTED}.
      */
     public boolean failed() {
-        return mode == Mode.NOT_READY || mode == Mode.UNSTABLE || mode == Mode.SPLIT_REJECTED;
+        return isFailure(outcome);
+    }
+
+    /**
+     * @param outcome How the verification ended.
+     * @return {@code true} when the outcome describes a failure, never when it describes what was checked.
+     */
+    private static boolean isFailure(Outcome outcome) {
+        return outcome == Outcome.NOT_READY || outcome == Outcome.UNSTABLE || outcome == Outcome.SPLIT_REJECTED;
     }
 
     /** {@inheritDoc} */

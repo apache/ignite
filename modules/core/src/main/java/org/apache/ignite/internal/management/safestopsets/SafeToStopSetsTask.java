@@ -173,7 +173,7 @@ public class SafeToStopSetsTask
                 nodes,
                 ctx.affinityTopologyVersion().topologyVersion(),
                 grps,
-                verification.mode().name(),
+                verification.outcome().name(),
                 verification.notVerified(),
                 strategy.name(),
                 strategy.getClass().getName(),

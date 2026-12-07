@@ -325,8 +325,7 @@ public final class SafeToStopSetsSupport {
     public static SafeToStopSetsVerification verify(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
         if (!ctx.partitionOwnersAvailable())
             return new SafeToStopSetsVerification(
-                false,
-                SafeToStopSetsVerification.Mode.NOT_READY,
+                SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList(
                     "The partition owners are not available: the cluster topology or the affinity is not "
                         + "ready, no answer can be formed"),
@@ -334,8 +333,7 @@ public final class SafeToStopSetsSupport {
 
         if (!ctx.topologyStable())
             return new SafeToStopSetsVerification(
-                false,
-                SafeToStopSetsVerification.Mode.UNSTABLE,
+                SafeToStopSetsVerification.Outcome.UNSTABLE,
                 Collections.singletonList(
                     "The topology changed between the snapshot (" + ctx.topologyVersion()
                         + ") and the verification (" + ctx.currentTopologyVersion()
@@ -346,8 +344,7 @@ public final class SafeToStopSetsSupport {
 
         if (!violations.isEmpty())
             return new SafeToStopSetsVerification(
-                false,
-                SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
+                SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
                 violations,
                 Collections.emptyList());
 
@@ -359,8 +356,7 @@ public final class SafeToStopSetsSupport {
 
                 if (oversized.isEmpty())
                     return new SafeToStopSetsVerification(
-                        true,
-                        SafeToStopSetsVerification.Mode.CONFIG_ONLY,
+                        SafeToStopSetsVerification.Outcome.CONFIG_ONLY,
                         Collections.emptyList(),
                         Collections.singletonList(
                             "The partition owners were not read: the answer is derived from the configuration "
@@ -368,8 +364,7 @@ public final class SafeToStopSetsSupport {
                                 + "every group within the safe size bound)"));
 
                 return new SafeToStopSetsVerification(
-                    false,
-                    SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
+                    SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
                     oversized,
                     Collections.emptyList());
             }
@@ -390,8 +385,7 @@ public final class SafeToStopSetsSupport {
                 + grps);
 
             return new SafeToStopSetsVerification(
-                false,
-                SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
+                SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
                 reasons,
                 Collections.emptyList());
         }
@@ -400,14 +394,12 @@ public final class SafeToStopSetsSupport {
 
         if (!violations.isEmpty())
             return new SafeToStopSetsVerification(
-                false,
-                SafeToStopSetsVerification.Mode.SPLIT_REJECTED,
+                SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
                 violations,
                 Collections.emptyList());
 
         return new SafeToStopSetsVerification(
-            true,
-            SafeToStopSetsVerification.Mode.OWNERSHIP,
+            SafeToStopSetsVerification.Outcome.OWNERSHIP,
             Collections.emptyList(),
             Collections.emptyList());
     }
