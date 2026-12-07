@@ -2372,6 +2372,7 @@ public class GridCommandHandlerClusterByClassTest extends GridCommandHandlerClus
             new String[] {"status"},
             new String[] {"finalize"}));
         cmdArgs.put("--cdc", singletonList(new String[] {DELETE_LOST_SEGMENT_LINKS, NODE_ID, UUID.randomUUID().toString()}));
+        cmdArgs.put("--safe-to-stop-sets", singletonList(new String[0]));
 
         String warning = String.format(
             "To use experimental command add --enable-experimental parameter for %s",

@@ -26,7 +26,7 @@ import org.apache.ignite.lang.IgniteExperimental;
  * Result of {@link SafeToStopSetsSupport#verify}. Immutable.
  * <p>
  * {@link #mode()} tells what was actually checked: if the partition owners were read, the split is "OWNERSHIP"
- * (successful, verified against the actual layout) or "SPLIT_REJECTED" (failed). Otherwise the split is deduced from
+ * (successful, verified against the actual layout) or "SPLIT_REJECTED" (failed). Otherwise, the split is deduced from
  * the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
  * <p>
  * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any groups. "NOT_READY" and
