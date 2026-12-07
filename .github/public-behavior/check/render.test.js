@@ -1,0 +1,66 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+'use strict';
+
+const assert = require('assert');
+const { test } = require('node:test');
+const { render } = require('./render.js');
+const { CONTRACT, DEPRECATED } = require('./test-fixtures.js');
+
+test('PR data cannot escape code formatting', () => {
+    const res = {
+        outcome: 'rfc-missing', rfcs: [], invalidNames: [],
+        findings: [{ ...CONTRACT, key: 'x ``` @someone [link](https://evil)', after: '````' }],
+        badLinks: [{ path: 'rfcs/`@someone`.md', reason: 'name' }],
+    };
+    const md = render(res, {});
+
+    assert.ok(md.includes('`rfcs/@someone.md`'), md);
+    assert.ok(md.includes('`````diff\n+ x ``` @someone [link](https://evil): ```` (A.java:1)\n`````'), md);
+});
+
+test('a changed declaration shows its old and new values and, once, its location in the PR', () => {
+    const changed = { ...CONTRACT, before: 'Boolean, default true', after: 'Boolean, default false' };
+    const md = render({ outcome: 'rfc-missing', findings: [changed], rfcs: [], invalidNames: [], badLinks: [] }, {});
+
+    assert.ok(md.includes('- system property IGNITE_NEW: Boolean, default true\n+ system property IGNITE_NEW: Boolean, default false (A.java:1)'),
+        md);
+});
+
+test('a linked RFC is shown on the target repository and branch', () => {
+    const rfcs = [{ path: 'rfcs/IGNITE-7-y.md', source: 'link' }];
+    const res = { outcome: 'rfc-found', findings: [CONTRACT], rfcs, invalidNames: [], badLinks: [] };
+    const md = render(res, { baseRepoUrl: 'https://github.com/owner/stand', baseRef: 'release/docs' });
+
+    assert.ok(md.includes('(https://github.com/owner/stand/blob/release/docs/rfcs/IGNITE-7-y.md)'), md);
+});
+
+test('a failed description says who fixes it: the PR for its merge, the target branch for itself', () => {
+    const merge = render({ outcome: 'error', step: 'merge' }, {});
+    const base = render({ outcome: 'error', step: 'base' }, {});
+
+    assert.ok(merge.includes('If the PR does not compile, fix it.') && merge.includes('`.github/public-behavior/describe`'), merge);
+    assert.ok(base.includes('the check needs a fix on the target branch'), base);
+});
+
+test('a removed deprecated declaration is marked, and the review warning explains it', () => {
+    const md = render({ outcome: 'review', findings: [DEPRECATED], rfcs: [], invalidNames: [], badLinks: [] }, {});
+
+    assert.ok(md.includes('- system property IGNITE_EVICTION_PERMITS: Integer, deprecated [deprecated] (A.java:1)'), md);
+    assert.ok(md.includes('when each declaration was deprecated'), md);
+});

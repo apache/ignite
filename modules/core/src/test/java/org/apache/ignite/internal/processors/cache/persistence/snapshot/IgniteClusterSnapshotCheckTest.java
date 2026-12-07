@@ -36,6 +36,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -61,11 +62,14 @@ import org.apache.ignite.internal.NodeStoppingException;
 import org.apache.ignite.internal.binary.BinaryContext;
 import org.apache.ignite.internal.binary.BinaryUtils;
 import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
+import org.apache.ignite.internal.management.api.NoArg;
 import org.apache.ignite.internal.management.cache.CacheFilterEnum;
 import org.apache.ignite.internal.management.cache.CacheIdleVerifyCommandArg;
 import org.apache.ignite.internal.management.cache.IdleVerifyResult;
 import org.apache.ignite.internal.management.cache.PartitionKey;
 import org.apache.ignite.internal.management.cache.VerifyBackupPartitionsTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperationStatus;
 import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheGroupContext;
@@ -97,6 +101,7 @@ import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.metric.MetricRegistry;
 import org.apache.ignite.spi.metric.BooleanMetric;
@@ -110,6 +115,7 @@ import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.configuration.IgniteConfiguration.DFLT_SNAPSHOT_THREAD_POOL_SIZE;
+import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
 import static org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion.NONE;
 import static org.apache.ignite.internal.processors.cache.GridCacheUtils.TTL_ETERNAL;
 import static org.apache.ignite.internal.processors.cache.persistence.partstate.GroupPartitionId.getTypeByPartId;
@@ -180,6 +186,67 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
     /** {@inheritDoc} */
     @Override protected <K, V> CacheConfiguration<K, V> txCacheConfig(CacheConfiguration<K, V> ccfg) {
         return super.txCacheConfig(ccfg).setAffinity(new RendezvousAffinityFunction(false, CACHE_PARTS_CNT));
+    }
+
+    /** Tests snapshot check statuses are sorted by start time and then by snapshot name. */
+    @Test
+    public void testSnapshotCheckStatusesOrder() throws Exception {
+        IgniteEx ignite = startGridsWithCache(3, dfltCacheCfg, CACHE_KEYS_RANGE);
+
+        List<String> snapshotNames = List.of("a_snapshot", "b_snapshot", "c_snapshot");
+
+        for (String snapshotName : snapshotNames)
+            snp(ignite).createSnapshot(snapshotName).get(getTestTimeout());
+
+        for (int i = 0; i < 3; i++) {
+            spi(grid(i)).blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm &&
+                snm.type() == CHECK_SNAPSHOT_METAS.ordinal());
+        }
+
+        List<IgniteInternalFuture<SnapshotPartitionsVerifyResult>> checkFuts = new ArrayList<>();
+
+        Collection<UUID> nodes = ignite.cluster().nodes().stream().map(ClusterNode::id).toList();
+
+        VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(nodes, new NoArg(), false);
+
+        try {
+            for (int i = 0; i < snapshotNames.size(); i++)
+                checkFuts.add(snp(ignite).checkSnapshot(snapshotNames.get(i), null));
+
+            AtomicReference<Collection<SnapshotOperationStatus>> resultsHldr = new AtomicReference<>();
+
+            assertTrue(waitForCondition(() -> {
+                try {
+                    resultsHldr.set((Collection<SnapshotOperationStatus>)ignite.compute()
+                        .execute(SnapshotStatusTask.class, arg).result());
+
+                    return resultsHldr.get().size() == snapshotNames.size();
+                }
+                catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }, getTestTimeout()));
+
+            SnapshotOperationStatus prev = null;
+
+            for (SnapshotOperationStatus status : resultsHldr.get()) {
+                if (prev != null) {
+                    assertTrue(prev.startTime() >= status.startTime());
+
+                    if (prev.startTime() == status.startTime())
+                        assertTrue(prev.name().compareTo(status.name()) <= 0);
+                }
+
+                prev = status;
+            }
+        }
+        finally {
+            for (int i = 0; i < 3; i++)
+                spi(grid(i)).stopBlock();
+
+            for (IgniteInternalFuture<SnapshotPartitionsVerifyResult> checkFut : checkFuts)
+                checkFut.get(getTestTimeout());
+        }
     }
 
     /** @throws Exception If fails. */

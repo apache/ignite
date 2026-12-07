@@ -917,6 +917,7 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
         Object val = null;
         Object keyVal = null;
 
+        // TODO: IGNITE-29376 Fix error-handling consistency for invoke
         for (T2<EntryProcessor<Object, Object, Object>, Object[]> t : entryProcessors()) {
             IgniteThread.onEntryProcessorEntered(true);
 
@@ -929,6 +930,9 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
                 proc.process(invokeEntry, t.get2());
 
                 val = invokeEntry.getValue();
+
+                if (val == null && invokeEntry.modified())
+                    cacheVal = null;
 
                 keyVal = invokeEntry.key();
             }

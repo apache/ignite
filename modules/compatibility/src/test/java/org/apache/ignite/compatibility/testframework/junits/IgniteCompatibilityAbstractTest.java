@@ -223,7 +223,7 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
 
         for (Dependency dependency : dependencies) {
             // dependency.version() == null means the default Ignite classpath is used.
-            String pathToArtifact = MavenUtils.getPathToIgniteArtifact(
+            String pathToArtifact = MavenUtils.getPathToArtifact(
                 dependency.version() == null ? APACHE_IGNITE_GROUP_ID : dependency.groupId(),
                 dependency.artifactId(),
                 dependency.version() == null ? ver : dependency.version(),

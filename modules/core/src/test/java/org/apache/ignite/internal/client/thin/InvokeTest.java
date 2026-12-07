@@ -82,6 +82,8 @@ public class InvokeTest extends AbstractThinClientTest {
             .setName(DEFAULT_CACHE_NAME)
             .setAtomicityMode(atomic ? CacheAtomicityMode.ATOMIC : CacheAtomicityMode.TRANSACTIONAL)
         );
+
+        awaitPartitionMapExchange();
     }
 
     /** {@inheritDoc} */
@@ -89,6 +91,8 @@ public class InvokeTest extends AbstractThinClientTest {
         super.afterTest();
 
         client.destroyCache(DEFAULT_CACHE_NAME);
+
+        awaitPartitionMapExchange();
     }
 
     /**

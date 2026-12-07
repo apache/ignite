@@ -34,6 +34,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Binary objects marshaller.
+ * <p>
+ * When adding a type flag, check its handling in {@code BinaryBuilderReader}, including {@code skipValue()}.
  */
 public class GridBinaryMarshaller {
     /** Binary context in TLS store. */
@@ -477,7 +479,7 @@ public class GridBinaryMarshaller {
      * @param ctx Binary context.
      * @return Old binary context.
      */
-    @Nullable private static BinaryContext pushContext(BinaryContext ctx) {
+    @Nullable static BinaryContext pushContext(BinaryContext ctx) {
         return BINARY_CTX.get().set(ctx);
     }
 

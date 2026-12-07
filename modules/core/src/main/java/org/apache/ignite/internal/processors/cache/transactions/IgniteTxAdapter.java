@@ -1653,6 +1653,7 @@ public abstract class IgniteTxAdapter extends GridMetadataAwareAdapter implement
                 ver = null;
             }
 
+            // TODO: IGNITE-29376 Fix error-handling consistency for invoke
             for (T2<EntryProcessor<Object, Object, Object>, Object[]> t : txEntry.entryProcessors()) {
                 CacheInvokeEntry<Object, Object> invokeEntry = new CacheInvokeEntry<>(
                     txEntry.key(), key, cacheVal, val, ver, keepBinary, txEntry.cached());
@@ -1668,6 +1669,9 @@ public abstract class IgniteTxAdapter extends GridMetadataAwareAdapter implement
                     procRes = proc.process(invokeEntry, t.get2());
 
                     val = invokeEntry.getValue();
+
+                    if (val == null && invokeEntry.modified())
+                        cacheVal = null;
 
                     key = invokeEntry.key();
                 }

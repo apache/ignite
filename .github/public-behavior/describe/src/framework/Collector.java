@@ -15,25 +15,13 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache.distributed.dht.atomic;
-
-import org.junit.Ignore;
-import org.junit.Test;
+package framework;
 
 /**
- *
+ * Describes one kind of public declarations of a built tree. A collector names the Ignite classes and files it reads at its
+ * start, so a PR that changes them shows where to update the check.
  */
-public class GridCacheAtomicClientInvalidPartitionHandlingSelfTest
-    extends GridCacheAtomicInvalidPartitionHandlingSelfTest {
-    /** {@inheritDoc} */
-    @Override protected boolean testClientNode() {
-        return true;
-    }
-
-    /** {@inheritDoc} */
-    @Test
-    @Ignore("https://issues.apache.org/jira/browse/IGNITE-12332")
-    @Override public void testPrimaryFullAsync() throws Exception {
-        super.testPrimaryFullAsync();
-    }
+public interface Collector {
+    /** Adds the declarations of the tree to {@code out}. */
+    void describe(BuiltTree tree, Declarations out) throws Exception;
 }

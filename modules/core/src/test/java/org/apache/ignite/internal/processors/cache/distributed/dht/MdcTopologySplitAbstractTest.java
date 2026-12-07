@@ -427,7 +427,7 @@ public abstract class MdcTopologySplitAbstractTest extends IgniteCacheTopologySp
     }
 
     /** {@inheritDoc} */
-    @Override protected boolean isBlocked(int locPort, int rmtPort) {
+    @Override protected boolean isBlocked(int locIdx, int rmtIdx) {
         // Not used: the discovery SPI here decides by the local node's DC, since a client has no port of its own.
         throw new UnsupportedOperationException();
     }
@@ -528,9 +528,9 @@ public abstract class MdcTopologySplitAbstractTest extends IgniteCacheTopologySp
      * @return DC of the server listening on the discovery port, or {@code null} if it is not a server's port.
      */
     @Nullable private String dataCenterOfPort(int port) {
-        int idx = port - TcpDiscoverySpi.DFLT_PORT;
+        Integer idx = nodeIndex(port);
 
-        return idx >= 0 && isServer(idx) ? dataCenterOf(idx) : null;
+        return idx != null && isServer(idx) ? dataCenterOf(idx) : null;
     }
 
     /**

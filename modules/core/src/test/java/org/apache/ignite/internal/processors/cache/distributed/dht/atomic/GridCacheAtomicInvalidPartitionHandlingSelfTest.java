@@ -18,94 +18,92 @@
 package org.apache.ignite.internal.processors.cache.distributed.dht.atomic;
 
 import java.util.Collection;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.Random;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.UUID;
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
-import org.apache.ignite.IgniteDataStreamer;
-import org.apache.ignite.cache.CachePartialUpdateException;
 import org.apache.ignite.cache.CacheWriteSynchronizationMode;
-import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteKernal;
-import org.apache.ignite.internal.TestDelayingCommunicationSpi;
-import org.apache.ignite.internal.managers.communication.GridIoMessage;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryEx;
+import org.apache.ignite.internal.processors.cache.distributed.GridCacheModuloAffinityFunction;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtInvalidPartitionException;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtLocalPartition;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
-import org.apache.ignite.internal.util.lang.GridAbsPredicate;
+import org.apache.ignite.internal.thread.pool.IgniteThreadPoolExecutor;
+import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.CU;
-import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.plugin.extensions.communication.Message;
+import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
-import static org.apache.ignite.cache.CacheRebalanceMode.SYNC;
-import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_ASYNC;
-import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
-import static org.apache.ignite.cache.CacheWriteSynchronizationMode.PRIMARY_SYNC;
+import static org.apache.ignite.internal.processors.cache.distributed.GridCacheModuloAffinityFunction.IDX_ATTR;
+import static org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState.EVICTED;
+import static org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState.RENTING;
+import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 
-/**
- * Test GridDhtInvalidPartitionException handling in ATOMIC cache during restarts.
- */
-@SuppressWarnings("ErrorNotRethrown")
+/** Test GridDhtInvalidPartitionException handling in ATOMIC cache. */
+@RunWith(Parameterized.class)
 public class GridCacheAtomicInvalidPartitionHandlingSelfTest extends GridCommonAbstractTest {
     /** */
-    private static final int GRID_CNT = 6;
+    private static final int PARTITIONS = 4;
 
-    /** Delay flag. */
-    private static volatile boolean delay;
+    /** */
+    private static final Integer KEY = 3;
 
-    /** Write sync. */
-    private CacheWriteSynchronizationMode writeSync;
+    /** */
+    private static final Integer VAL = 42;
+
+    /** */
+    @Parameterized.Parameter(0)
+    public CacheWriteSynchronizationMode writeSync;
+
+    /** */
+    @Parameterized.Parameter(1)
+    public boolean clientWriter;
+
+    /** */
+    @Parameterized.Parameter(2)
+    public int backups;
+
+    /** */
+    @Parameterized.Parameters(name = "writeSync={0}, clientWriter={1}, backups={2}")
+    public static Collection<Object[]> parameters() {
+        return cartesianProduct(
+            List.of(CacheWriteSynchronizationMode.values()),
+            List.of(true, false),
+            List.of(0, 1)
+        );
+    }
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
-        CacheConfiguration ccfg = cacheConfiguration();
+        cfg.setUserAttributes(Map.of(IDX_ATTR, getTestIgniteInstanceIndex(igniteInstanceName)));
 
-        cfg.setCacheConfiguration(ccfg);
-        cfg.setCommunicationSpi(new DelayCommunicationSpi());
+        cfg.setCommunicationSpi(new TestRecordingCommunicationSpi());
 
-        if (testClientNode() && getTestIgniteInstanceName(GRID_CNT).equals(igniteInstanceName))
-            cfg.setClientMode(true);
+        cfg.setRebalanceThreadPoolSize(1);
+
+        cfg.setCacheConfiguration(new CacheConfiguration<Integer, Integer>(DEFAULT_CACHE_NAME)
+            .setCacheMode(PARTITIONED)
+            .setAffinity(new GridCacheModuloAffinityFunction(PARTITIONS, backups))
+            .setBackups(backups)
+            .setWriteSynchronizationMode(writeSync));
 
         return cfg;
-    }
-
-    /** */
-    protected CacheConfiguration cacheConfiguration() {
-        CacheConfiguration ccfg = new CacheConfiguration(DEFAULT_CACHE_NAME);
-
-        ccfg.setCacheMode(PARTITIONED);
-
-        ccfg.setBackups(1);
-        ccfg.setWriteSynchronizationMode(writeSync);
-
-        ccfg.setRebalanceMode(SYNC);
-
-        return ccfg;
-    }
-
-    /** {@inheritDoc} */
-    @Override protected void beforeTest() throws Exception {
-        super.beforeTest();
-
-        delay = false;
     }
 
     /** {@inheritDoc} */
@@ -114,258 +112,135 @@ public class GridCacheAtomicInvalidPartitionHandlingSelfTest extends GridCommonA
     }
 
     /**
-     * @return {@code True} if test updates from client node.
-     */
-    protected boolean testClientNode() {
-        return false;
-    }
-
-    /**
+     * An update request is sent to the primary of a partition, but the primary of the partition changes before the
+     * request is processed, because the partition moves to the joined nodes. The old primary, which is evicting the
+     * partition as a result, must reject the request, so that it is applied by the new primary.
+     *
      * @throws Exception If failed.
      */
     @Test
-    public void testPrimaryFullSync() throws Exception {
-        checkRestarts(FULL_SYNC);
-    }
+    public void testUpdateRequestToOldPrimaryAfterPrimaryChange() throws Exception {
+        IgniteEx oldPrimary = startGrid(0);
 
-    /**
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testPrimaryPrimarySync() throws Exception {
-        checkRestarts(PRIMARY_SYNC);
-    }
+        startGrid(1);
 
-    /**
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testPrimaryFullAsync() throws Exception {
-        checkRestarts(FULL_ASYNC);
-    }
+        IgniteEx writer = clientWriter ? startClientGrid(2) : startGrid(2);
 
-    /**
-     * @param writeSync Write synchronization mode to check.
-     * @throws Exception If failed.
-     */
-    private void checkRestarts(CacheWriteSynchronizationMode writeSync)
-        throws Exception {
-        this.writeSync = writeSync;
+        int part = oldPrimary.affinity(DEFAULT_CACHE_NAME).partition(KEY);
 
-        // Extra node for a client.
-        startGrids(GRID_CNT + 1);
+        GridDhtLocalPartition oldPrimaryPart = partition(oldPrimary, part);
+
+        CountDownLatch rebalanceUnblockedLatch = blockRebalance(oldPrimary);
+
+        try {
+            TestRecordingCommunicationSpi writerSpi = TestRecordingCommunicationSpi.spi(writer);
+
+            writerSpi.blockMessages(GridNearAtomicSingleUpdateRequest.class, oldPrimary.name());
+
+            IgniteFuture<?> putFut = writer.cache(DEFAULT_CACHE_NAME).putAsync(KEY, VAL);
+
+            writerSpi.waitForBlocked(GridNearAtomicSingleUpdateRequest.class, oldPrimary.name());
+
+            startGrid(3);
+            startGrid(4);
+
+            assertTrue(GridTestUtils.waitForCondition(() -> oldPrimaryPart.state() == RENTING, getTestTimeout()));
+
+            writerSpi.stopBlock();
+
+            putFut.get(getTestTimeout());
+
+            awaitCacheOperationAppliedOnAllNodes(writer);
+        }
+        finally {
+            rebalanceUnblockedLatch.countDown();
+        }
+
+        assertTrue(GridTestUtils.waitForCondition(() -> oldPrimaryPart.state() == EVICTED, getTestTimeout()));
 
         awaitPartitionMapExchange();
 
-        try {
-            assertEquals(testClientNode(), (boolean)defaultNode().configuration().isClientMode());
+        checkCacheValueAcrossAllOwners(writer);
+    }
 
-            final IgniteCache<Object, Object> cache = defaultNode().cache(DEFAULT_CACHE_NAME);
+    /** */
+    private void awaitCacheOperationAppliedOnAllNodes(Ignite writer) throws Exception {
+        assertTrue(GridTestUtils.waitForCondition(() -> {
+            for (ClusterNode owner : writer.affinity(DEFAULT_CACHE_NAME).mapKeyToPrimaryAndBackups(KEY)) {
+                IgniteCache<Integer, Integer> cache = grid(owner).cache(DEFAULT_CACHE_NAME);
 
-            final int range = 10_000;
-
-            final Set<Integer> keys = new LinkedHashSet<>();
-
-            try (IgniteDataStreamer<Integer, Integer> streamer = defaultNode().dataStreamer(DEFAULT_CACHE_NAME)) {
-                streamer.allowOverwrite(true);
-
-                for (int i = 0; i < range; i++) {
-                    streamer.addData(i, 0);
-
-                    keys.add(i);
-
-                    if (i > 0 && i % 10_000 == 0)
-                        System.err.println("Put: " + i);
-                }
+                if (!VAL.equals(cache.localPeek(KEY)))
+                    return false;
             }
 
-            final Affinity<Integer> aff = defaultNode().affinity(DEFAULT_CACHE_NAME);
+            return true;
+        }, getTestTimeout()));
+    }
 
-            boolean putDone = GridTestUtils.waitForCondition(new GridAbsPredicate() {
-                @Override public boolean apply() {
-                    Iterator<Integer> it = keys.iterator();
+    /** */
+    private void checkCacheValueAcrossAllOwners(Ignite writer) throws Exception {
+        Collection<ClusterNode> owners = writer.affinity(DEFAULT_CACHE_NAME).mapKeyToPrimaryAndBackups(KEY);
 
-                    while (it.hasNext()) {
-                        Integer key = it.next();
+        GridCacheVersion expVer = null;
 
-                        Collection<ClusterNode> affNodes = aff.mapKeyToPrimaryAndBackups(key);
+        for (Ignite ignite : G.allGrids()) {
+            if (ignite.configuration().isClientMode())
+                continue;
 
-                        for (int i = 0; i < GRID_CNT; i++) {
-                            ClusterNode locNode = grid(i).localNode();
+            ClusterNode node = ignite.cluster().localNode();
 
-                            IgniteCache<Object, Object> cache = grid(i).cache(DEFAULT_CACHE_NAME);
+            GridCacheAdapter<Object, Object> cache = ((IgniteKernal)ignite).internalCache(DEFAULT_CACHE_NAME);
 
-                            Object val = cache.localPeek(key);
+            GridCacheEntryEx entry = null;
 
-                            if (affNodes.contains(locNode)) {
-                                if (val == null)
-                                    return false;
-                            }
-                            else
-                                assertNull(val);
-                        }
+            try {
+                entry = cache.entryEx(KEY);
 
-                        it.remove();
-                    }
-
-                    return true;
-                }
-            }, 30_000);
-
-            assertTrue(putDone);
-            assertTrue(keys.isEmpty());
-
-            final AtomicBoolean done = new AtomicBoolean();
-
-            delay = true;
-
-            System.err.println("FINISHED PUTS");
-
-            // Start put threads.
-            IgniteInternalFuture<?> fut = multithreadedAsync(new Callable<Object>() {
-                @Override public Object call() throws Exception {
-                    Random rnd = new Random();
-
-                    while (!done.get()) {
-                        try {
-                            int cnt = rnd.nextInt(5);
-
-                            if (cnt < 2) {
-                                int key = rnd.nextInt(range);
-
-                                int val = rnd.nextInt();
-
-                                cache.put(key, val);
-                            }
-                            else {
-                                Map<Integer, Integer> upd = new TreeMap<>();
-
-                                for (int i = 0; i < cnt; i++)
-                                    upd.put(rnd.nextInt(range), rnd.nextInt());
-
-                                cache.putAll(upd);
-                            }
-                        }
-                        catch (CachePartialUpdateException ignored) {
-                            // No-op.
-                        }
-                    }
-
-                    return null;
-                }
-            }, 4, "putAll-thread");
-
-            Random rnd = new Random();
-
-            // Restart random nodes.
-            for (int r = 0; r < 10; r++) {
-                int idx0 = rnd.nextInt(GRID_CNT - 1) + 1;
-
-                stopGrid(idx0);
-
-                U.sleep(200);
-
-                startGrid(idx0);
+                entry.unswap();
+            }
+            catch (GridDhtInvalidPartitionException ignored) {
+                // The node does not own the partition.
             }
 
-            done.set(true);
+            if (owners.contains(node)) {
+                assertNotNull(entry);
 
-            awaitPartitionMapExchange();
+                assertEquals(VAL, CU.value(entry.rawGet(), entry.context(), false));
 
-            fut.get();
-
-            for (int k = 0; k < range; k++) {
-                Collection<ClusterNode> affNodes = affinity(cache).mapKeyToPrimaryAndBackups(k);
-
-                // Test is valid with at least one backup.
-                assert affNodes.size() >= 2;
-
-                Object val = null;
-                GridCacheVersion ver = null;
-                UUID nodeId = null;
-
-                for (int i = 0; i < GRID_CNT + 1; i++) {
-                    ClusterNode locNode = grid(i).localNode();
-
-                    GridCacheAdapter<Object, Object> c = ((IgniteKernal)grid(i)).internalCache(DEFAULT_CACHE_NAME);
-
-                    GridCacheEntryEx entry = null;
-
-                    try {
-                        entry = c.entryEx(k);
-
-                        entry.unswap();
-                    }
-                    catch (GridDhtInvalidPartitionException ignored) {
-                        // Skip key.
-                    }
-
-                    for (int r = 0; r < 10; r++) {
-                        try {
-                            if (affNodes.contains(locNode)) {
-                                assert c.affinity().isPrimaryOrBackup(locNode, k);
-
-                                boolean primary = c.affinity().isPrimary(locNode, k);
-
-                                assertNotNull("Failed to find entry on node for key [locNode=" + locNode.id() +
-                                    ", key=" + k + ']', entry);
-
-                                if (val == null) {
-                                    assertNull(ver);
-
-                                    val = CU.value(entry.rawGet(), entry.context(), false);
-                                    ver = entry.version();
-                                    nodeId = locNode.id();
-                                }
-                                else {
-                                    assertNotNull(ver);
-
-                                    assertEquals("Failed to check value for key [key=" + k + ", node=" +
-                                        locNode.id() + ", primary=" + primary + ", recNodeId=" + nodeId + ']',
-                                        val, CU.value(entry.rawGet(), entry.context(), false));
-
-                                    assertEquals("Failed to check version for key [key=" + k + ", node=" +
-                                        locNode.id() + ", primary=" + primary + ", recNodeId=" + nodeId + ']',
-                                        ver, entry.version());
-                                }
-                            }
-                            else
-                                assertTrue("Invalid entry: " + entry, entry == null || !entry.partitionValid());
-                        }
-                        catch (AssertionError e) {
-                            if (r == 9) {
-                                info("Failed to verify cache contents: " + e.getMessage());
-
-                                throw e;
-                            }
-
-                            info("Failed to verify cache contents, will retry: " + e.getMessage());
-
-                            // Give some time to finish async updates.
-                            U.sleep(1000);
-                        }
-                    }
-                }
+                if (expVer == null)
+                    expVer = entry.version();
+                else
+                    assertEquals(expVer, entry.version());
             }
-        }
-        finally {
-            stopAllGrids();
+            else
+                assertTrue(entry == null || !entry.partitionValid());
         }
     }
 
     /** */
-    private IgniteEx defaultNode() {
-        return grid(GRID_CNT);
+    private CountDownLatch blockRebalance(IgniteEx node) throws Exception {
+        IgniteThreadPoolExecutor exec = node.context().pools().getRebalanceExecutorService();
+
+        assertEquals(1, exec.getMaximumPoolSize());
+
+        CountDownLatch blockedLatch = new CountDownLatch(1);
+        CountDownLatch unblockedLatch = new CountDownLatch(1);
+
+        exec.submit(() -> {
+            blockedLatch.countDown();
+
+            unblockedLatch.await();
+
+            return null;
+        });
+
+        assertTrue(blockedLatch.await(getTestTimeout(), MILLISECONDS));
+
+        return unblockedLatch;
     }
 
-    /**
-     *
-     */
-    private static class DelayCommunicationSpi extends TestDelayingCommunicationSpi {
-        /** {@inheritDoc} */
-        @Override protected boolean delayMessage(Message msg, GridIoMessage ioMsg) {
-            return delay && ((msg instanceof GridNearAtomicAbstractUpdateRequest) ||
-                (msg instanceof GridDhtAtomicAbstractUpdateRequest));
-        }
+    /** */
+    private static GridDhtLocalPartition partition(IgniteEx node, int part) {
+        return node.cachex(DEFAULT_CACHE_NAME).context().topology().localPartition(part);
     }
 }
