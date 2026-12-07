@@ -79,7 +79,7 @@ public interface SafeToStopSetsContext {
 
     /**
      * Size of the affinity node set of the group, {@code |affinityNodes(group)|}: the upper bound of the number of
-     * copies of any partition of that group, not an observation of the layout. For a {@code REPLICATED} group it is
+     * copies of any partition of that group, not an observation of the actual ownership. For a {@code REPLICATED} group it is
      * the copy count itself, so {@code backups + 1} of {@link CacheGroupInfo#backups()} must not be computed for
      * it; a group outside {@link #cacheGroups()} is a caller bug. One call per group, no partition data is read.
      *
@@ -103,7 +103,7 @@ public interface SafeToStopSetsContext {
      * topology is not ready (not activated, starting, a cache is being started or destroyed), never that the
      * cluster is in-memory. The value is terminal for the command: safety is not provable on a non-ready topology.
      * It also turns {@code false} when a read revealed a partition with no owner left, so a strategy cannot turn an
-     * unreadable layout into a {@code configuration-only} answer — the verification checks this flag first.
+     * unreadable ownership into a {@code configuration-only} answer — the verification checks this flag first.
      *
      * @return {@code True} if {@link #partitionOwners()} can be read and no fatal inconsistency was found.
      */
@@ -122,8 +122,8 @@ public interface SafeToStopSetsContext {
 
     /**
      * Whether {@link #partitionOwners()} was materialized in this run: the observed state of the topology snapshot,
-     * not a claim of a strategy. The verification uses it to tell an answer proved against the actual layout from
-     * one derived from the configuration only; reading the topology outside of this context does not change it.
+     * not a claim of a strategy. The verification uses it to tell an answer proved against the actual partition owners
+     * from one derived from the configuration only; reading the topology outside of this context does not change it.
      *
      * @return {@code True} if the owners were read from this topology snapshot.
      */

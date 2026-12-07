@@ -505,8 +505,9 @@ Excluded cache groups (not covered by this answer):
   audit - has no backups: every partition exists in a single copy
 ----
 
-If every cache group is excluded, the command fails with `Nothing to compute`: a layout with no group in scope would
-allow stopping every node that holds the only copy of its data.
+If every cache group is excluded, the command fails with `Nothing to compute`: with no group in scope there are no
+partition owners to protect, and printing the whole cluster as one group would invite the user to stop every node
+that holds the only copy of its data.
 
 === How the Answer Is Verified
 

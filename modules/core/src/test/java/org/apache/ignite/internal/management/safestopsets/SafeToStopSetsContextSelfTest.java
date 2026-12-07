@@ -115,7 +115,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
     /**
      * The snapshot gives the owners that match the affinity assignment of the split nodes, excludes the client
-     * nodes and reads the layout lazily.
+     * nodes and reads the partition owners lazily.
      *
      * @throws Exception If failed.
      */
@@ -554,7 +554,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertTrue("The snapshot is usable until the layout is read", ctx.partitionOwnersAvailable());
+        assertTrue("The snapshot is usable until the partition owners are read", ctx.partitionOwnersAvailable());
 
         try {
             ctx.partitionOwners();
@@ -607,7 +607,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertTrue("The layout stays readable until the owners are built", ctx.partitionOwnersAvailable());
+        assertTrue("The snapshot stays readable until the owners are built", ctx.partitionOwnersAvailable());
 
         try {
             ctx.partitionOwners();

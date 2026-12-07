@@ -35,10 +35,10 @@ import org.jetbrains.annotations.NotNull;
  * <p>
  * A strategy may skip the read of the actual partition owners and derive the groups from the configuration
  * alone, but the core accepts such an answer only if two conditions hold: {@code ctx.configOnlyBlockers()} is
- * empty, i.e. no group needs the layout for its copy count, and {@code ctx.ownershipMatchesAffinity()} is
+ * empty, i.e. no group needs the partition owners for its copy count, and {@code ctx.ownershipMatchesAffinity()} is
  * true, i.e. the actual ownership equals the affinity assignment. Every group is then limited by
  * {@code SafeToStopSetsSupport.maxSafeGroupSize(ctx)}. A strategy that has read the owners may produce bigger
- * groups: only the actual layout can justify them.
+ * groups: only the actual partition owners can justify them.
  * <p>
  * An exception other than the declared one is reported as an internal error (exit code 4) and must be reserved
  * for genuine faults.

@@ -27,7 +27,7 @@ import org.apache.ignite.cluster.ClusterNode;
  * Default strategy that derives the answer from the cache group configuration: the number of copies of a partition is
  * bounded by {@code min(backups + 1, |affinityNodes|)}, so a group of no more than one copy less cannot hold all copies
  * of any partition at once. The partition owners are read only when the actual ownership differs from the affinity
- * assignment, and the answer is then verified against the layout; in the other state the answer is derived from the
+ * assignment, and the answer is then verified against those owners; in the other state the answer is derived from the
  * configuration only and marked {@code configuration-only}.
  */
 public class BackupsCountStrategy implements SafeToStopSetsStrategy {
@@ -48,7 +48,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
      * @throws IllegalArgumentException If the number of copies cannot be derived from the configuration at
      *      all: the affinity of a group is not {@code RendezvousAffinityFunction} or copy filters are set
      *      without {@code excludeNeighbors}. Such a configuration is fixed by the user, not by reading the
-     *      layout, so the command fails closed and suggests a strategy that computes the actual layout.
+     *      partition owners, so the command fails closed and suggests a strategy that reads them.
      */
     @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
         Map<String, String> blockers = ctx.configOnlyBlockers();
@@ -99,14 +99,14 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     }
 
     /**
-     * The state guard: the actual ownership is not equal to the affinity assignment yet. The layout is read
-     * once and cached in the snapshot, so the engine and the verification reuse the same material. The
-     * answer is built from the actual layout: hypergraph, greedy pass in consistent ID order, local search.
+     * The state guard: the actual ownership is not equal to the affinity assignment yet. The partition owners are
+     * read once and cached in the snapshot, so the engine and the verification reuse the same material. The
+     * answer is built from them: hypergraph, greedy pass in consistent ID order, local search.
      * The size bound is still the configuration bound, which is an upper bound on the group size that the
-     * configuration guarantees; the hypergraph constraint enforces the actual layout.
+     * configuration guarantees; the hypergraph constraint enforces the actual ownership.
      *
      * @param ctx Snapshot of the cluster state.
-     * @return Partition of the snapshot nodes into safe groups built from the actual layout.
+     * @return Partition of the snapshot nodes into safe groups built from the actual partition owners.
      */
     private static List<List<UUID>> splitByOwners(SafeToStopSetsContext ctx) {
         ctx.partitionOwners();
@@ -134,6 +134,6 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
         for (Map.Entry<String, String> blocker : blockers.entrySet())
             sb.append("\n  ").append(blocker.getKey()).append(": ").append(blocker.getValue());
 
-        return sb.append("\nUse a strategy that computes the actual layout instead (see --strategy).").toString();
+        return sb.append("\nUse a strategy that reads the actual partition owners instead (see --strategy).").toString();
     }
 }

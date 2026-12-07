@@ -41,7 +41,7 @@ import org.jetbrains.annotations.Nullable;
  * <p>
  * Safety is not a property of any single block: the greedy pass and the local search only ever return safe
  * groups (they never create a group that contains an edge), and the verification re-checks the final result
- * against the actual layout. A strategy can only affect the quality of the answer, never its safety.
+ * against the actual partition owners. A strategy can only affect the quality of the answer, never its safety.
  */
 @IgniteExperimental
 public final class SafeToStopSetsSupport {
@@ -309,7 +309,7 @@ public final class SafeToStopSetsSupport {
      * <p>
      * If actual partition owners were read, the resulting split ends up in "OWNERSHIP" (successful) or "SPLIT_REJECTED"
      * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
-     * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual layout
+     * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual owners
      * to count its copies, the actual ownership matches the affinity and every group fits into
      * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
      * <p>
@@ -384,7 +384,7 @@ public final class SafeToStopSetsSupport {
             if (!ctx.ownershipMatchesAffinity())
                 reasons.add(
                     "The actual ownership does not match the affinity assignment, the answer must be "
-                        + "checked against the actual layout");
+                        + "checked against the actual partition owners");
 
             reasons.add("The strategy must read the partition owners, the groups produced without the read: "
                 + grps);
@@ -432,8 +432,8 @@ public final class SafeToStopSetsSupport {
             if (size > maxGroupSize)
                 res.add("Group #" + i + " of " + size + " node(s) exceeds the largest group the configuration "
                     + "proves safe (" + maxGroupSize + "): the answer was not checked against the actual "
-                    + "layout, so the strategy must read the partition owners instead of assuming the copy "
-                    + "count of the configuration");
+                    + "partition owners, so the strategy must read them instead of assuming the copy count of "
+                    + "the configuration");
         }
 
         return res;
