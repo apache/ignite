@@ -82,6 +82,7 @@ import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.Gri
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionFullMap;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionMap;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
+import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsAbstractMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsFullMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsSingleMessage;
@@ -410,7 +411,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                             cur.listen(new IgniteInClosure<IgniteInternalFuture<AffinityTopologyVersion>>() {
                                 @Override public void apply(IgniteInternalFuture<AffinityTopologyVersion> fut) {
                                     if (fut.error() == null)
-                                        processSinglePartitionUpdate(node, msg);
+                                        processSinglePartitionUpdate(node, msg, true);
                                 }
                             });
 
@@ -418,7 +419,7 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                         }
                     }
 
-                    processSinglePartitionUpdate(node, msg);
+                    processSinglePartitionUpdate(node, msg, true);
                 }
             });
 
@@ -433,11 +434,15 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                         if (curExchange != null && curExchange.addOrMergeDelayedFullMessage(node, msg)) {
                             if (log.isInfoEnabled()) {
                                 log.info("Delay process full message without exchange id (there is exchange in progress) " +
-                                    "[nodeId=" + node.id() + "]");
+                                    "[nodeId=" + node.id() + ", topVer=" + msg.topologyVersion() + "]");
                             }
 
                             return;
                         }
+
+                        processOnExchangeWorker(node, msg);
+
+                        return;
                     }
 
                     processFullPartitionUpdate(node, msg);
@@ -1188,6 +1193,20 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
      * @param grps Cache groups for partitions refresh.
      */
     public void refreshPartitions(@NotNull Collection<CacheGroupContext> grps) {
+        refreshPartitions(grps, null);
+    }
+
+    /**
+     * Same as {@link #refreshPartitions(Collection)}, with the version of the coordinator's message given.
+     *
+     * @param grps Cache groups for partitions refresh.
+     * @param topVer Version of the coordinator's full message and its recipients, or {@code null} to take it from the
+     *      last initialized exchange.
+     */
+    public void refreshPartitions(
+        @NotNull Collection<CacheGroupContext> grps,
+        @Nullable AffinityTopologyVersion topVer
+    ) {
         if (grps.isEmpty()) {
             if (log.isDebugEnabled())
                 log.debug("Skip partitions refresh, there are no cache groups for partition refresh.");
@@ -1219,13 +1238,16 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                     cctx.affinity().checkRebalanceState(top, grp.groupId());
             }
 
-            GridDhtPartitionsExchangeFuture lastFut = lastInitializedFut;
+            AffinityTopologyVersion rmtTopVer = topVer;
 
-            // No need to send to nodes which did not finish their first exchange.
-            AffinityTopologyVersion rmtTopVer =
-                lastFut != null ?
+            if (rmtTopVer == null) {
+                GridDhtPartitionsExchangeFuture lastFut = lastInitializedFut;
+
+                // No need to send to nodes which did not finish their first exchange.
+                rmtTopVer = lastFut != null ?
                     (lastFut.isDone() && lastFut.error() == null ? lastFut.topologyVersion() : lastFut.initialVersion())
                     : AffinityTopologyVersion.NONE;
+            }
 
             Collection<ClusterNode> rmts = cctx.discovery().remoteAliveNodesWithCaches(rmtTopVer);
 
@@ -1724,6 +1746,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                     CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 
+                    if (beforeGroupStart(grpId, msg.topologyVersion()))
+                        continue;
+
                     GridDhtPartitionTopology top = grp == null ? clientTops.get(grpId) : grp.topology();
 
                     if (top != null) {
@@ -1767,10 +1792,69 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
     }
 
     /**
+     * @param grpId Cache group ID.
+     * @param topVer Version of a partition map sent outside an exchange.
+     * @return {@code True} if the map was sent before the group was created in the cluster, for a destroyed group with
+     *      the same ID.
+     */
+    private boolean beforeGroupStart(int grpId, AffinityTopologyVersion topVer) {
+        CacheGroupDescriptor desc = cctx.cache().cacheGroupDescriptor(grpId);
+
+        if (desc == null)
+            return false;
+
+        AffinityTopologyVersion startVer = desc.startTopologyVersion() != null ? desc.startTopologyVersion() :
+            desc.receivedFromStartVersion();
+
+        return startVer != null && topVer.before(startVer);
+    }
+
+    /**
+     * Hands a partition map sent outside an exchange to the exchange worker, which applies it between exchanges and
+     * cache starts and closes.
+     *
+     * @param node Sender.
+     * @param msg Full or single partition map without an exchange id.
+     */
+    public void processOnExchangeWorker(ClusterNode node, GridDhtPartitionsAbstractMessage msg) {
+        exchTaskHandler.addCustomTask(new PartitionsMessageTask(node, msg));
+    }
+
+    /**
+     * Applies a partition map on the exchange worker. A failure is critical, as in the message handler.
+     *
+     * @param task Task.
+     */
+    private void processPartitionsMessage(PartitionsMessageTask task) {
+        // The update waits for the checkpoint read lock on a persistent node.
+        exchangerBlockingSectionBegin();
+
+        try {
+            if (task.msg() instanceof GridDhtPartitionsFullMessage fullMsg)
+                processFullPartitionUpdate(task.node(), fullMsg);
+            else
+                processSinglePartitionUpdate(task.node(), (GridDhtPartitionsSingleMessage)task.msg(), false);
+        }
+        catch (Throwable e) {
+            U.error(log, "Failed processing message [senderId=" + task.node().id() + ", msg=" + task.msg() + ']', e);
+
+            cctx.kernalContext().failure().process(new FailureContext(CRITICAL_ERROR, e));
+        }
+        finally {
+            exchangerBlockingSectionEnd();
+        }
+    }
+
+    /**
      * @param node Sender cluster node.
      * @param msg Message.
+     * @param handOff Whether a message for a group whose topology the exchange worker is changing goes to the worker.
      */
-    private void processSinglePartitionUpdate(final ClusterNode node, final GridDhtPartitionsSingleMessage msg) {
+    private void processSinglePartitionUpdate(
+        final ClusterNode node,
+        final GridDhtPartitionsSingleMessage msg,
+        boolean handOff
+    ) {
         if (!enterBusy())
             return;
 
@@ -1782,13 +1866,21 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                 boolean updated = false;
 
+                boolean changing = false;
+
                 for (Map.Entry<Integer, GridDhtPartitionMap> entry : msg.partitions().entrySet()) {
                     Integer grpId = entry.getKey();
 
                     CacheGroupContext grp = cctx.cache().cacheGroup(grpId);
 
-                    if (grp != null && !grp.topology().initialized())
+                    if (beforeGroupStart(grpId, entry.getValue().topologyVersion()))
                         continue;
+
+                    if (grp != null && !grp.topology().initialized()) {
+                        changing = true;
+
+                        continue;
+                    }
 
                     GridDhtPartitionTopology top = grp == null ? clientTops.get(grpId) : grp.topology();
 
@@ -1797,6 +1889,10 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                         cctx.affinity().checkRebalanceState(top, grpId);
                     }
+
+                    // A local start or close of the cache is replacing the group's topology.
+                    if (top == null || cctx.cache().cacheGroup(grpId) != grp)
+                        changing = true;
                 }
 
                 if (updated) {
@@ -1805,6 +1901,9 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
 
                     scheduleResendPartitions();
                 }
+
+                if (changing && handOff)
+                    processOnExchangeWorker(node, msg);
             }
             else {
                 GridDhtPartitionsExchangeFuture exchFut = exchangeFuture(msg.exchangeId());
@@ -2898,7 +2997,10 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
             assert !isExchangeTask(task);
 
             try {
-                cctx.cache().processCustomExchangeTask(task);
+                if (task instanceof PartitionsMessageTask partsTask)
+                    processPartitionsMessage(partsTask);
+                else
+                    cctx.cache().processCustomExchangeTask(task);
             }
             catch (Exception e) {
                 U.error(log, "Failed to process custom exchange task: " + task, e);
@@ -3344,6 +3446,20 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                 return true;
 
             return lastAffinityChangedTopologyVersion(exchFut.topologyVersion()).equals(exchFut.topologyVersion());
+        }
+    }
+
+    /**
+     * Partition map sent outside an exchange, applied by the exchange worker.
+     *
+     * @param node Sender.
+     * @param msg Full or single partition map without an exchange id.
+     */
+    private record PartitionsMessageTask(ClusterNode node, GridDhtPartitionsAbstractMessage msg)
+        implements CachePartitionExchangeWorkerTask {
+        /** {@inheritDoc} */
+        @Override public boolean skipForExchangeMerge() {
+            return true;
         }
     }
 
