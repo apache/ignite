@@ -1210,7 +1210,7 @@ control.bat --cache indexes_rebuild_status [--node-id nodeId]
 ----
 --
 
-To see whether a rebalance is in progress and which partitions are moving between nodes, use the command below.
+To see whether a rebalance is in progress and which partitions are still left to receive, use the command below.
 
 [tabs]
 --
@@ -1234,15 +1234,17 @@ A rebalance that is still waiting for the rebalance delay is not in progress.
 
 A group waiting for an earlier group in the rebalance chain is not in progress.
 
-Output when no partition is being transferred:
+A partition is listed when the receiving node's rebalance has started and that partition is still left to receive.
+
+Output when no partition is listed:
 
 [source,text]
 ----
 There is no rebalance in progress.
 ----
 
-Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is uploaded from.
-`demander` is the node it is uploaded to. Lines are ordered by cache group, then partition id, then supplier node id, then demander node id.
+Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is demanded from.
+`demander` is the node that receives it. Lines are ordered by cache group, then partition id, then supplier node id, then demander node id.
 
 [source,text]
 ----

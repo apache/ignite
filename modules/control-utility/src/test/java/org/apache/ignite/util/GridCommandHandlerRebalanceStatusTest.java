@@ -34,6 +34,8 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.management.cache.CacheRebalanceStatusCommand;
+import org.apache.ignite.internal.management.cache.CacheRebalanceStatusCommandArg;
 import org.apache.ignite.internal.management.cache.RebalanceStatusInfoContainer;
 import org.apache.ignite.internal.management.cache.RebalanceStatusTask;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
@@ -223,6 +225,35 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     }
 
     /** */
+    @Test
+    public void testPrintResultOrdersByGroupAndSupplier() {
+        UUID supplier1 = new UUID(0, 1);
+        UUID supplier2 = new UUID(0, 2);
+        UUID demander = new UUID(0, 9);
+
+        List<RebalanceStatusInfoContainer> rows = new ArrayList<>();
+
+        rows.add(new RebalanceStatusInfoContainer("grp-b", 1, supplier2, "from-a", demander, "demander"));
+        rows.add(new RebalanceStatusInfoContainer("grp-a", 1, supplier2, "from-a", demander, "demander"));
+        rows.add(new RebalanceStatusInfoContainer("grp-b", 1, supplier1, "from-z", demander, "demander"));
+        rows.add(new RebalanceStatusInfoContainer("grp-a", 1, supplier1, "from-z", demander, "demander"));
+
+        List<String> printed = new ArrayList<>();
+
+        new CacheRebalanceStatusCommand().printResult(new CacheRebalanceStatusCommandArg(), rows, printed::add);
+
+        assertEquals(Arrays.asList(
+            "Rebalance is in progress.",
+            "",
+            reportLine("grp-a", "from-z", supplier1, demander),
+            reportLine("grp-a", "from-a", supplier2, demander),
+            reportLine("grp-b", "from-z", supplier1, demander),
+            reportLine("grp-b", "from-a", supplier2, demander),
+            ""
+        ), printed);
+    }
+
+    /** */
     private void startBlockedRebalance() throws Exception {
         startGrid(0);
 
@@ -305,6 +336,12 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         }
 
         assertEquals(exp, reported);
+    }
+
+    /** */
+    private String reportLine(String grp, String supplierConsistentId, UUID supplierId, UUID demanderId) {
+        return "grp=" + grp + ", part=1, supplier=" + supplierConsistentId + " (" + supplierId
+            + "), demander=demander (" + demanderId + ")";
     }
 
     /** */
