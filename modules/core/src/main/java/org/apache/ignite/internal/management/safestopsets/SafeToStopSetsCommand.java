@@ -31,6 +31,7 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.ComputeCommand;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
+import org.apache.ignite.lang.IgniteExperimental;
 
 /**
  * Command that prints groups of server nodes which can be stopped simultaneously without losing data.
@@ -41,6 +42,7 @@ import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResu
  * {@link ClusterNode#order()}: it is the first to observe topology changes (it drives the exchange),
  * so a single repeated topology version check on that node is sufficient for the answer to be valid.
  */
+@IgniteExperimental
 public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsCommandArg, SafeToStopSetsTaskResult> {
     /** {@inheritDoc} */
     @Override public String description() {
