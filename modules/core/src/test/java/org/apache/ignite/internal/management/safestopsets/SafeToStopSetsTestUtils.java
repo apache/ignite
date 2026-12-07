@@ -18,15 +18,19 @@
 package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
+import org.junit.function.ThrowingRunnable;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Inputs of a {@link TestSafeToStopSetsContext}, the expected shape of a strategy answer and the expected outcome
@@ -206,5 +210,48 @@ final class SafeToStopSetsTestUtils {
         assertEquals("Unexpected outcome, violations: " + res.violations(), expected, res.outcome());
 
         return res;
+    }
+
+    /**
+     * Asserts that the call fails with the given exception class and that the message contains the given fragment.
+     *
+     * @param cls Expected exception class.
+     * @param run Call that must fail.
+     * @param msg Fragment the message of the exception must contain.
+     * @param <T> Exception type.
+     * @return The thrown exception, so the test can also assert the rest of the message.
+     */
+    static <T extends Throwable> T assertThrowsMsg(Class<T> cls, ThrowingRunnable run, String msg) {
+        T err = assertThrows(cls, run);
+        String actual = err.getMessage();
+
+        assertTrue("Unexpected message: " + actual, actual != null && actual.contains(msg));
+
+        return err;
+    }
+
+    /**
+     * @param kv Option key and value, alternating.
+     * @return Options map that keeps the given order, the order of {@code --strategy-options}.
+     */
+    static Map<String, String> options(String... kv) {
+        assertEquals("Options must be given as key-value pairs", 0, kv.length % 2);
+
+        Map<String, String> res = new LinkedHashMap<>();
+
+        for (int i = 0; i < kv.length; i += 2)
+            res.put(kv[i], kv[i + 1]);
+
+        return res;
+    }
+
+    /**
+     * @param nodes Node IDs, at least four, in snapshot order.
+     * @return The split into the pairs of {@code A,B} and {@code C,D}: the smallest two-group split of four nodes.
+     */
+    static List<List<UUID>> split2(List<UUID> nodes) {
+        return Arrays.asList(
+            Arrays.asList(nodes.get(0), nodes.get(1)),
+            Arrays.asList(nodes.get(2), nodes.get(3)));
     }
 }
