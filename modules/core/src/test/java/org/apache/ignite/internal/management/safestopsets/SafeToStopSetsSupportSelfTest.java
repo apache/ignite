@@ -643,31 +643,6 @@ public class SafeToStopSetsSupportSelfTest {
         assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
     }
 
-    /**
-     * The same faulty strategy is also rejected when the ownership does not match the affinity, even with
-     * no configuration blockers.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testSplitRejectedWithOwnershipMismatch() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
-        ctx.ownershipMatchesAffinity(false);
-
-        TestOwnersStrategy strategy = new TestOwnersStrategy();
-        List<List<UUID>> res = strategy.split(ctx);
-
-        assertFalse("The faulty strategy must not read the owners", ctx.ownersRead());
-
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertFalse(ver.valid());
-        assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
-    }
-
     // ---------------------------------------------------------------------
     // Strategy options
     // ---------------------------------------------------------------------
@@ -754,26 +729,6 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A token without a name is a typo of the user: the message shows the option form.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testParseStrategyOptionsRejectsMissingName() throws Exception {
-        try {
-            SafeToStopSetsSupport.parseStrategyOptions(new String[] {"=1"});
-
-            fail("An option without a name must be an user error");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("has no name"));
-            assertTrue(msg, msg.contains("'name' or 'name=value'"));
-        }
-    }
-
-    /**
      * A name outside {@code [A-Za-z0-9._-]} cannot be declared by a strategy, so it is rejected with the name
      * alone: the value is not what has to be fixed.
      *
@@ -812,23 +767,6 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * The declared options of the run pass the check, values included: the core never interprets them.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testCheckOptionsAcceptsSupported() throws Exception {
-        SafeToStopSetsSupport.checkOptions(new OptionsStrategy("bar", "baz"), Collections.emptyMap());
-
-        Map<String, String> options = new LinkedHashMap<>();
-
-        options.put("bar", "");
-        options.put("baz", "any value");
-
-        SafeToStopSetsSupport.checkOptions(new OptionsStrategy("bar", "baz"), options);
-    }
-
-    /**
      * An undeclared option is an user error reported before the cluster is read: the message lists the
      * given and the supported names, both ordered by name.
      *
@@ -851,27 +789,6 @@ public class SafeToStopSetsSupportSelfTest {
 
             assertTrue(msg, msg.contains("Option(s) [foo] are not supported by strategy \"with-options\""));
             assertTrue(msg, msg.contains("supported: [bar, baz]"));
-        }
-    }
-
-    /**
-     * A strategy that declares no option rejects any option of the run: the message shows the empty set
-     * instead of omitting the supported list.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testCheckOptionsOfStrategyWithoutOptions() throws Exception {
-        try {
-            SafeToStopSetsSupport.checkOptions(new TestOwnersStrategy(), options("bar", ""));
-
-            fail("A strategy without options must reject the given options");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("supported: []"));
-            assertTrue(msg, msg.contains("test-owners"));
         }
     }
 

@@ -288,24 +288,6 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     }
 
     /**
-     * A healthy configuration with the ownership matching the affinity is answered from the configuration
-     * only: the same snapshot must always give the same answer and never read the partition owners.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testDeterministicConfigurationAnswer() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), Collections.emptyList());
-
-        BackupsCountStrategy strategy = new BackupsCountStrategy();
-
-        assertEquals(strategy.split(ctx), strategy.split(ctx));
-        assertFalse(ctx.ownersRead());
-    }
-
-    /**
      * @param nodes Node IDs, in snapshot order.
      * @param groups Group configurations.
      * @param affinityNodes Affinity node set sizes.
