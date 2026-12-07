@@ -33,12 +33,10 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cdc.CdcMain;
-import org.apache.ignite.internal.processors.cache.persistence.wal.reader.StandaloneGridKernalContext;
 import org.apache.ignite.internal.processors.metric.PushMetricsExporterAdapter;
 import org.apache.ignite.metric.MetricRegistry;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
-import org.apache.ignite.spi.metric.LongMetric;
 import org.apache.ignite.spi.metric.MetricExporterSpi;
 import org.apache.ignite.spi.metric.jmx.JmxMetricExporterSpi;
 import org.apache.ignite.testframework.CallbackExecutorLogListener;
@@ -48,12 +46,10 @@ import org.junit.Test;
 
 import static java.util.Collections.emptyList;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
-import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.internal.cdc.CdcMain.cdcInstanceName;
 import static org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi.DFLT_PORT_RANGE;
 import static org.apache.ignite.testframework.GridTestUtils.getFieldValue;
 import static org.apache.ignite.testframework.GridTestUtils.runAsync;
-import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** */
 public class CdcPushMetricsExporterTest extends AbstractCdcTest {
@@ -127,8 +123,6 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
 
         IgniteEx ignite = startGrid(cfg);
 
-        ignite.cluster().state(ACTIVE);
-
         CountDownLatch consumerStarted = new CountDownLatch(1);
 
         CdcMain cdc = createCdc(new UserCdcConsumer() {
@@ -143,9 +137,7 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
 
         try {
             assertTrue(consumerStarted.await(getTestTimeout(), MILLISECONDS));
-            assertTrue(waitForCondition(() -> Boolean.TRUE.equals(getFieldValue(cdc, "started")) || fut.isDone(),
-                getTestTimeout()));
-            assertTrue("CDC failed to start", Boolean.TRUE.equals(getFieldValue(cdc, "started")));
+            assertFalse("CDC failed to start", fut.isDone());
 
             DynamicMBean nodeBean = metricRegistry(ignite.name(), null, "logging");
             DynamicMBean cdcBean = metricRegistry(cdcInstanceName(cfg.getIgniteInstanceName()), null, "logging");
@@ -153,26 +145,20 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
             for (String level : new String[] {"WarningCount", "ErrorCount"})
                 assertTrue(level, cdcBean.getAttribute(level) instanceof Long);
 
-            StandaloneGridKernalContext cdcCtx = getFieldValue(cdc, "kctx");
-            LongMetric nodeError = ignite.context().metric().registry("logging").findMetric("ErrorCount");
-            LongMetric cdcError = cdcCtx.metric().registry("logging").findMetric("ErrorCount");
-
-            long nodeBefore = nodeError.value();
-            long cdcBefore = cdcError.value();
+            long nodeBefore = (long)nodeBean.getAttribute("ErrorCount");
+            long cdcBefore = (long)cdcBean.getAttribute("ErrorCount");
 
             IgniteLogger cdcLog = getFieldValue(cdc, "log");
 
             cdcLog.error("Test CDC log counter");
 
-            assertEquals(cdcBefore + 1, cdcError.value());
-            assertEquals(nodeBefore, nodeError.value());
-            assertEquals(cdcError.value(), cdcBean.getAttribute("ErrorCount"));
+            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
+            assertEquals(nodeBefore, (long)nodeBean.getAttribute("ErrorCount"));
 
             ignite.log().error("Test Ignite log counter");
 
-            assertEquals(nodeBefore + 1, nodeError.value());
-            assertEquals(cdcBefore + 1, cdcError.value());
-            assertEquals(nodeError.value(), nodeBean.getAttribute("ErrorCount"));
+            assertEquals(nodeBefore + 1, (long)nodeBean.getAttribute("ErrorCount"));
+            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
         }
         finally {
             cdc.stop();

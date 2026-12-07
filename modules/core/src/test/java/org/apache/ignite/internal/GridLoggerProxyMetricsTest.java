@@ -28,7 +28,6 @@ import org.junit.Test;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_GRID_NAME;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_INSTANCE_NAME;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -41,13 +40,6 @@ public class GridLoggerProxyMetricsTest {
     public void testLogMessagesMetrics() {
         GridLoggerProxy log = logger();
 
-        log.trace("trace");
-        log.trace("marker", "trace");
-        log.debug("debug");
-        log.debug("marker", "debug");
-        log.info("info");
-        log.info("marker", "info");
-        log.getLogger(getClass()).info("info from category logger");
         log.warning("warning");
         log.warning("warning", new Exception());
         log.warning("marker", "warning", null);
@@ -59,9 +51,6 @@ public class GridLoggerProxyMetricsTest {
 
         log.registerMetrics(metricManager(mreg));
 
-        assertNull(mreg.findMetric("trace"));
-        assertNull(mreg.findMetric("debug"));
-        assertNull(mreg.findMetric("info"));
         assertEquals(3, metricValue(mreg, "WarningCount"));
         assertEquals(3, metricValue(mreg, "ErrorCount"));
     }

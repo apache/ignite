@@ -144,7 +144,7 @@ Register name: `cdc`
 
 == Logging
 
-`ignite-cdc.sh` uses the same logging configuration as the Ignite node does, but writes its log to the "ignite-cdc.log" file.
+`ignite-cdc.sh` uses the same logging configuration as the Ignite node does. The only difference is that the log is written in the"ignite-cdc.log" file.
 
 When either the `IGNITE_LOG_INSTANCE_NAME` or the legacy `IGNITE_LOG_GRID_NAME` system property is set, CDC log messages are prefixed with `cdc-` followed by the configured Ignite instance name, for example, `<cdc-metrics-demo>`.
 The short node ID is appended if configured; otherwise, it is omitted.

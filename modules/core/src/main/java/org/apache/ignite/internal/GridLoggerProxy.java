@@ -69,9 +69,13 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     @GridToStringExclude
     private Object ctgr;
 
-    /** Shared log message metrics. */
+    /** Warning messages count, shared by all loggers of a node. */
     @GridToStringExclude
-    private final LogMetrics metrics;
+    private final LongAdderMetric warnCnt;
+
+    /** Error messages count, shared by all loggers of a node. */
+    @GridToStringExclude
+    private final LongAdderMetric errCnt;
 
     /** Whether or not to log Ignite instance name. */
     private static final boolean logIgniteInstanceName = System.getProperty(IGNITE_LOG_INSTANCE_NAME) != null ||
@@ -81,7 +85,8 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * No-arg constructor is required by externalization.
      */
     public GridLoggerProxy() {
-        metrics = null;
+        warnCnt = null;
+        errCnt = null;
     }
 
     /**
@@ -92,7 +97,9 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @param id8 Node ID.
      */
     public GridLoggerProxy(IgniteLogger impl, @Nullable Object ctgr, @Nullable String igniteInstanceName, String id8) {
-        this(impl, ctgr, igniteInstanceName, id8, new LogMetrics());
+        this(impl, ctgr, igniteInstanceName, id8,
+            new LongAdderMetric(metricName(LOGGING_METRICS, "WarningCount"), "Total number of WARN log messages."),
+            new LongAdderMetric(metricName(LOGGING_METRICS, "ErrorCount"), "Total number of ERROR log messages."));
     }
 
     /**
@@ -100,14 +107,16 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @param ctgr Optional logger category.
      * @param igniteInstanceName Ignite instance name (can be {@code null} for default grid).
      * @param id8 Node ID.
-     * @param metrics Shared log message metrics.
+     * @param warnCnt Shared warning counter.
+     * @param errCnt Shared error counter.
      */
     private GridLoggerProxy(
         IgniteLogger impl,
         @Nullable Object ctgr,
         @Nullable String igniteInstanceName,
         String id8,
-        LogMetrics metrics
+        LongAdderMetric warnCnt,
+        LongAdderMetric errCnt
     ) {
         assert impl != null;
 
@@ -115,7 +124,8 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
         this.ctgr = ctgr;
         this.igniteInstanceName = igniteInstanceName;
         this.id8 = id8;
-        this.metrics = metrics;
+        this.warnCnt = warnCnt;
+        this.errCnt = errCnt;
     }
 
     /** {@inheritDoc} */
@@ -133,7 +143,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     @Override public IgniteLogger getLogger(Object ctgr) {
         assert ctgr != null;
 
-        return new GridLoggerProxy(impl.getLogger(ctgr), ctgr, igniteInstanceName, id8, metrics);
+        return new GridLoggerProxy(impl.getLogger(ctgr), ctgr, igniteInstanceName, id8, warnCnt, errCnt);
     }
 
     /** {@inheritDoc} */
@@ -173,42 +183,42 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
 
     /** {@inheritDoc} */
     @Override public void warning(String msg) {
-        metrics.warning.increment();
+        warnCnt.increment();
 
         impl.warning(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void warning(String msg, Throwable e) {
-        metrics.warning.increment();
+        warnCnt.increment();
 
         impl.warning(enrich(msg), e);
     }
 
     /** {@inheritDoc} */
     @Override public void warning(@Nullable String marker, String msg, @Nullable Throwable e) {
-        metrics.warning.increment();
+        warnCnt.increment();
 
         impl.warning(marker, enrich(msg), e);
     }
 
     /** {@inheritDoc} */
     @Override public void error(String msg) {
-        metrics.error.increment();
+        errCnt.increment();
 
         impl.error(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void error(String msg, Throwable e) {
-        metrics.error.increment();
+        errCnt.increment();
 
         impl.error(enrich(msg), e);
     }
 
     /** {@inheritDoc} */
     @Override public void error(@Nullable String marker, String msg, @Nullable Throwable e) {
-        metrics.error.increment();
+        errCnt.increment();
 
         impl.error(marker, enrich(msg), e);
     }
@@ -219,7 +229,10 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @param metricMgr Metric manager.
      */
     public void registerMetrics(GridMetricManager metricMgr) {
-        metrics.register(metricMgr.registry(LOGGING_METRICS));
+        MetricRegistryImpl mreg = metricMgr.registry(LOGGING_METRICS);
+
+        mreg.register(warnCnt);
+        mreg.register(errCnt);
     }
 
     /** {@inheritDoc} */
@@ -260,9 +273,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @return Enriched message or the original one.
      */
     private String enrich(@Nullable String m) {
-        return logIgniteInstanceName && m != null
-            ? "<" + igniteInstanceName + (id8 == null ? "" : '-' + id8) + "> " + m
-            : m;
+        return logIgniteInstanceName && m != null ? "<" + igniteInstanceName + (id8 == null ? "" : '-' + id8) + "> " + m : m;
     }
 
     /** {@inheritDoc} */
@@ -306,31 +317,5 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     /** {@inheritDoc} */
     @Override public String toString() {
         return S.toString(GridLoggerProxy.class, this);
-    }
-
-    /** Shared log message metrics for all logger categories of a node. */
-    private static class LogMetrics {
-        /** Warning messages count. */
-        private final LongAdderMetric warning = metric("WarningCount", "Total number of WARN log messages.");
-
-        /** Error messages count. */
-        private final LongAdderMetric error = metric("ErrorCount", "Total number of ERROR log messages.");
-
-        /**
-         * @param name Metric name.
-         * @param desc Metric description.
-         * @return Metric.
-         */
-        private static LongAdderMetric metric(String name, String desc) {
-            return new LongAdderMetric(metricName(LOGGING_METRICS, name), desc);
-        }
-
-        /**
-         * @param mreg Metrics registry.
-         */
-        private void register(MetricRegistryImpl mreg) {
-            mreg.register(warning);
-            mreg.register(error);
-        }
     }
 }
