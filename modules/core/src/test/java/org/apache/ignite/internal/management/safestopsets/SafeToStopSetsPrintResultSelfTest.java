@@ -19,45 +19,47 @@ package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteException;
-import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
 import org.apache.ignite.testframework.GridTestNode;
 import org.junit.Test;
 
-import static java.util.Arrays.asList;
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Tests the user-facing output of {@link SafeToStopSetsCommand}: the diagnostics header (topology
+ * Tests the user-facing output of {@link SafeToStopSetsCommand#printResult}: the diagnostics header (topology
  * version, strategy identity, verification outcome with its reasons), the group listing with singletons
- * separated and the graceful-shutdown block; and the executor selection:
- * the job is mapped to the coordinator, the server node with the lowest order.
+ * separated and the graceful-shutdown block, the sections printed only when the result declares them, and
+ * the order of the groups and of the named sections. The refusal of a topology without server nodes is
+ * covered here as well, because its exit code is part of the published command contract.
  */
-public class SafeToStopSetsCommandSelfTest {
+public class SafeToStopSetsPrintResultSelfTest {
+    /** Shape of a result whose section is not declared: a test that declares nothing must not carry a header. */
+    private static final Map<String, String> NO_SECTIONS = Collections.emptyMap();
+
     /** Command under test. */
     private final SafeToStopSetsCommand cmd = new SafeToStopSetsCommand();
 
     /**
      * An {@code ownership} result prints the topology version, the strategy identity, the groups in a
-     * stable order and the singletons in a separate block; nothing about the graceful shutdown when
-     * the kill set is empty.
+     * stable order and the singletons in a separate block. A section the result does not declare — the
+     * graceful shutdown, the exclusions, the caveats — carries no header at all.
      *
      * @throws Exception If failed.
      */
     @Test
     public void testPrintResultOwnership() {
-        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b"), singleton("c")),
-            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(Arrays.asList("a", "b"), singleton("c")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -69,7 +71,9 @@ public class SafeToStopSetsCommandSelfTest {
         assertTrue(out.toString(), out.contains("  [1] a, b"));
         assertTrue(out.toString(), out.contains("Singletons (cannot be stopped together with any other node without data loss):"));
         assertTrue(out.toString(), out.contains("  c"));
-        assertFalse(out.toString(), out.stream().anyMatch(line -> line.contains("stopped gracefully")));
+
+        for (String hdr : Arrays.asList("Excluded cache groups", "State caveats", "stopped gracefully"))
+            assertFalse(hdr + " must not be printed: " + out, out.stream().anyMatch(line -> line.contains(hdr)));
     }
 
     /**
@@ -79,10 +83,11 @@ public class SafeToStopSetsCommandSelfTest {
      */
     @Test
     public void testPrintResultConfigOnly() {
-        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(),
             Arrays.asList("The partition owners were not read", "The ownership does not match the affinity"),
-            Collections.emptyList());
+            Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -100,8 +105,10 @@ public class SafeToStopSetsCommandSelfTest {
     @Test
     public void testPrintResultGroupsAreOrdered() {
         // The first group holds the nodes with the larger consistent IDs.
-        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("c", "d"), Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(Arrays.asList("c", "d"), Arrays.asList("a", "b")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -120,8 +127,10 @@ public class SafeToStopSetsCommandSelfTest {
     public void testPrintResultGracefulShutdownNodes() {
         UUID killSet = UUID.randomUUID();
 
-        SafeToStopSetsTaskResult res = result(Arrays.asList(singleton("a")),
-            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.singletonList(killSet));
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(singleton("a")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.singletonList(killSet), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -142,8 +151,10 @@ public class SafeToStopSetsCommandSelfTest {
         excluded.put("cache-b", "has no backups");
         excluded.put("cache-a", "not covered by the strategy");
 
-        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(), excluded);
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(Arrays.asList("a", "b")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), excluded, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -153,23 +164,6 @@ public class SafeToStopSetsCommandSelfTest {
         int second = out.indexOf("  cache-b - has no backups");
 
         assertTrue("The excluded groups are printed in the group name order: " + out, first >= 0 && first < second);
-    }
-
-    /**
-     * The sections are printed only when their declaration is not empty: neither an empty exclusion nor an empty
-     * caveat may carry a header.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testPrintResultWithoutExcludedGroups() {
-        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
-
-        List<String> out = print(res);
-
-        assertFalse(out.toString(), out.stream().anyMatch(line -> line.contains("Excluded cache groups")));
-        assertFalse(out.toString(), out.stream().anyMatch(line -> line.contains("State caveats")));
     }
 
     /**
@@ -186,9 +180,10 @@ public class SafeToStopSetsCommandSelfTest {
         caveats.put("cache-b", "rebalance: none - no data");
         caveats.put("cache-a", "loss-policy: ignore - loss is not tracked");
 
-        SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(),
-            Collections.emptyMap(), caveats);
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(Arrays.asList("a", "b")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, caveats);
 
         List<String> out = print(res);
 
@@ -203,32 +198,9 @@ public class SafeToStopSetsCommandSelfTest {
     }
 
     /**
-     * The job is mapped to a single node: the server node with the lowest order. A client node with a
-     * lower order is not eligible, so the answer does not depend on the connection point.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testNodesSelectsCoordinator() {
-        GridTestNode server0 = server(1L);
-        GridTestNode server1 = server(2L);
-        GridTestNode client = new GridTestNode(UUID.randomUUID()) {
-            /** {@inheritDoc} */
-            @Override public boolean isClient() {
-                return true;
-            }
-        };
-        client.order(0L);
-
-        Collection<ClusterNode> nodes = cmd.nodes(asList(server0, server1, client), new SafeToStopSetsCommandArg());
-
-        assertEquals(1, nodes.size());
-        assertTrue("The coordinator is the server node with the lowest order", nodes.contains(server0));
-    }
-
-    /**
      * A topology without server nodes is an unexpected error of the cluster state, not a fallback to the
-     * default node and not a usage error: the computation must not run on a client.
+     * default node and not a usage error: the computation must not run on a client. The exit code of this
+     * rejection is a published contract of the command.
      */
     @Test
     public void testNodesWithoutServersFails() {
@@ -250,18 +222,6 @@ public class SafeToStopSetsCommandSelfTest {
     }
 
     /**
-     * @param order Node order.
-     * @return A server test node with that order.
-     */
-    private static GridTestNode server(long order) {
-        GridTestNode node = new GridTestNode(UUID.randomUUID());
-
-        node.order(order);
-
-        return node;
-    }
-
-    /**
      * @param res Result to print.
      * @return The lines the command printed.
      */
@@ -279,44 +239,6 @@ public class SafeToStopSetsCommandSelfTest {
      */
     private static List<String> singleton(String id) {
         return Collections.singletonList(id);
-    }
-
-    /**
-     * Builds a result: the node of each group gets its consistent ID from the group contents in order.
-     *
-     * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
-     * @param outcome Name of the verification outcome.
-     * @param notVerified Reasons of the configuration-only qualification.
-     * @param gracefulShutdownNodes Kill set.
-     * @return The result.
-     */
-    private static SafeToStopSetsTaskResult result(
-        List<List<String>> groups,
-        String outcome,
-        List<String> notVerified,
-        List<UUID> gracefulShutdownNodes
-    ) {
-        return result(groups, outcome, notVerified, gracefulShutdownNodes, Collections.emptyMap());
-    }
-
-    /**
-     * Builds a result: the node of each group gets its consistent ID from the group contents in order.
-     *
-     * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
-     * @param outcome Name of the verification outcome.
-     * @param notVerified Reasons of the configuration-only qualification.
-     * @param gracefulShutdownNodes Kill set.
-     * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
-     * @return The result.
-     */
-    private static SafeToStopSetsTaskResult result(
-        List<List<String>> groups,
-        String outcome,
-        List<String> notVerified,
-        List<UUID> gracefulShutdownNodes,
-        Map<String, String> excludedGroups
-    ) {
-        return result(groups, outcome, notVerified, gracefulShutdownNodes, excludedGroups, Collections.emptyMap());
     }
 
     /**

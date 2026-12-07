@@ -33,12 +33,15 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertThrowsMsg;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.options;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.split2;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
@@ -402,13 +405,9 @@ public class SafeToStopSetsSupportSelfTest {
         // Partition 0 is owned by {A,B}: the group {A,B} would stop both copies at once.
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}}));
 
-        ctx.partitionOwners();
+        assertFalse("The owners must be read for the ownership to be verified", ctx.partitionOwners().isEmpty());
 
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3))), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     /**
@@ -425,7 +424,7 @@ public class SafeToStopSetsSupportSelfTest {
         // Partition 0 is owned by {A} only: the singleton {A} holds its only copy.
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}}));
 
-        ctx.partitionOwners();
+        assertEquals("The owners must be read for the ownership to be verified", 1, ctx.partitionOwners().size());
 
         assertOutcome(
             Arrays.asList(
@@ -446,7 +445,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}}));
 
-        ctx.partitionOwners();
+        assertFalse("The owners must be read for the ownership to be verified", ctx.partitionOwners().isEmpty());
 
         assertOutcome(
             Arrays.asList(
@@ -493,21 +492,17 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testVerificationRejectsContradictoryViolations() throws Exception {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
+        assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList(), Collections.emptyList());
-        });
+        }, "violations must be empty exactly");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("violations must be empty exactly"));
-
-        err = assertThrows(IllegalArgumentException.class, () -> {
+        assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.OWNERSHIP,
                 Collections.singletonList("A violation of a successful answer"),
                 Collections.emptyList());
-        });
-
-        assertTrue(err.getMessage(), err.getMessage().contains("violations must be empty exactly"));
+        }, "violations must be empty exactly");
     }
 
     /**
@@ -518,21 +513,17 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testVerificationRejectsMisplacedNotVerified() throws Exception {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
+        assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.CONFIG_ONLY, Collections.emptyList(), Collections.emptyList());
-        });
+        }, "notVerified must be present");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("notVerified must be present"));
-
-        err = assertThrows(IllegalArgumentException.class, () -> {
+        assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList("The partition owners are not available"),
                 Collections.singletonList("The partition owners were not read"));
-        });
-
-        assertTrue(err.getMessage(), err.getMessage().contains("notVerified must be present"));
+        }, "notVerified must be present");
     }
 
     // ---------------------------------------------------------------------
@@ -552,11 +543,7 @@ public class SafeToStopSetsSupportSelfTest {
         // backups = 3: copies = 4, maxSafeGroupSize = 3; groups of 2 are within the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 3);
 
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3))), ctx,
-            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
+        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -638,11 +625,7 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.ownershipMatchesAffinity(false);
 
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3))), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     // ---------------------------------------------------------------------
@@ -704,12 +687,8 @@ public class SafeToStopSetsSupportSelfTest {
         assertEquals("The case of the name is kept", options("A", "1"),
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"A=1"}));
 
-        Map<String, String> both = new LinkedHashMap<>();
-
-        both.put("a", "1");
-        both.put("b", "2");
-
-        assertEquals(both, SafeToStopSetsSupport.parseStrategyOptions(new String[] {"b=2", "a=1"}));
+        assertEquals(options("a", "1", "b", "2"),
+            SafeToStopSetsSupport.parseStrategyOptions(new String[] {"b=2", "a=1"}));
     }
 
     /**
@@ -735,11 +714,9 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testParseStrategyOptionsRejectsEmptyToken() throws Exception {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
-            SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a", "", "b"});
-        });
+        IllegalArgumentException err = assertThrowsMsg(IllegalArgumentException.class,
+            () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a", "", "b"}), "Empty strategy option");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("Empty strategy option"));
         assertTrue(err.getMessage(), err.getMessage().contains("'--strategy-options a,,b'"));
     }
 
@@ -751,11 +728,10 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testParseStrategyOptionsRejectsMalformedName() throws Exception {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
-            SafeToStopSetsSupport.parseStrategyOptions(new String[] {"bad name=1"});
-        });
+        IllegalArgumentException err = assertThrowsMsg(IllegalArgumentException.class,
+            () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"bad name=1"}),
+            "Invalid strategy option name [name='bad name']");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("Invalid strategy option name [name='bad name']"));
         assertTrue(err.getMessage(), err.getMessage().contains("only letters, digits, '.', '_' and '-' are allowed"));
     }
 
@@ -766,10 +742,9 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testParseStrategyOptionsRejectsDuplicate() throws Exception {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
-            () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a=1", "a=2"}));
-
-        assertTrue(err.getMessage(), err.getMessage().contains("Duplicate strategy option [name='a']"));
+        assertThrowsMsg(IllegalArgumentException.class,
+            () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a=1", "a=2"}),
+            "Duplicate strategy option [name='a']");
     }
 
     /**
@@ -780,17 +755,10 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testCheckOptionsRejectsUnsupported() throws Exception {
-        Map<String, String> options = new LinkedHashMap<>();
+        IllegalArgumentException err = assertThrowsMsg(IllegalArgumentException.class,
+            () -> SafeToStopSetsSupport.checkOptions(new OptionsStrategy("baz", "bar"), options("foo", "", "bar", "1")),
+            "Option(s) [foo] are not supported by strategy \"with-options\"");
 
-        options.put("foo", "");
-        options.put("bar", "1");
-
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
-            SafeToStopSetsSupport.checkOptions(new OptionsStrategy("baz", "bar"), options);
-        });
-
-        assertTrue(err.getMessage(),
-            err.getMessage().contains("Option(s) [foo] are not supported by strategy \"with-options\""));
         assertTrue(err.getMessage(), err.getMessage().contains("supported: [bar, baz]"));
     }
 
@@ -808,9 +776,7 @@ public class SafeToStopSetsSupportSelfTest {
     public void testApplyExclusionsProjectsOntoGroups() throws Exception {
         Map<String, CacheGroupInfo> grps = groups("a", "b", "c");
 
-        Map<String, String> declared = new LinkedHashMap<>();
-        declared.put("c", "no cell");
-        declared.put("a", "no cell");
+        Map<String, String> declared = options("c", "no cell", "a", "no cell");
 
         ExcludingStrategy strategy = new ExcludingStrategy(declared);
 
@@ -851,12 +817,11 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testApplyExclusionsRejectsUnknownGroup() throws Exception {
-        IllegalStateException err = assertThrows(IllegalStateException.class, () -> {
+        IllegalStateException err = assertThrowsMsg(IllegalStateException.class, () -> {
             SafeToStopSetsSupport.applyExclusions(
-                new ExcludingStrategy(Collections.singletonMap("zzz", "no cell")), Collections.emptyMap(), groups("a"));
-        });
+                new ExcludingStrategy(options("zzz", "no cell")), Collections.emptyMap(), groups("a"));
+        }, "excluding");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("excluding"));
         assertTrue(err.getMessage(), err.getMessage().contains("zzz"));
     }
 
@@ -868,12 +833,10 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testApplyExclusionsRejectsMissingReason() throws Exception {
-        IllegalStateException err = assertThrows(IllegalStateException.class, () -> {
+        assertThrowsMsg(IllegalStateException.class, () -> {
             SafeToStopSetsSupport.applyExclusions(
-                new ExcludingStrategy(Collections.singletonMap("a", "  ")), Collections.emptyMap(), groups("a"));
-        });
-
-        assertTrue(err.getMessage(), err.getMessage().contains("without a reason"));
+                new ExcludingStrategy(options("a", "  ")), Collections.emptyMap(), groups("a"));
+        }, "without a reason");
     }
 
     /**
@@ -972,15 +935,6 @@ public class SafeToStopSetsSupportSelfTest {
             res.put(name, grp(name, 1));
 
         return res;
-    }
-
-    /**
-     * @param key Option key.
-     * @param val Option value.
-     * @return One-element options map.
-     */
-    private static Map<String, String> options(String key, String val) {
-        return Collections.singletonMap(key, val);
     }
 
     /**
