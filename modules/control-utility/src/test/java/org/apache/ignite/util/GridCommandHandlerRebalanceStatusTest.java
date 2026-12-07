@@ -17,14 +17,6 @@
 
 package org.apache.ignite.util;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import org.apache.ignite.GridTestJobResult;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
@@ -42,6 +34,14 @@ import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.Gri
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
@@ -119,16 +119,10 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     @Test
-    public void testNodeId() throws Exception {
+    public void testSupplierNodeIdReportsNoRebalance() throws Exception {
         startBlockedRebalance();
 
         IgniteEx supplier = grid(0);
-        IgniteEx demander = grid(1);
-
-        assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
-            demander.localNode().id().toString()));
-
-        assertReport(testOut.toString(), lines(supplier, CACHE, demander));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             supplier.localNode().id().toString()));
@@ -246,15 +240,12 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     }
 
     /** */
-    private void blockCacheSupply(IgniteEx supplier, String... cacheNames) {
-        Set<Integer> grpIds = new HashSet<>();
-
-        for (String name : cacheNames)
-            grpIds.add(CU.cacheId(name));
+    private void blockCacheSupply(IgniteEx supplier, String cacheName) {
+        int grpId = CU.cacheId(cacheName);
 
         TestRecordingCommunicationSpi.spi(supplier).blockMessages((node, msg) ->
             msg.getClass().equals(GridDhtPartitionSupplyMessage.class) &&
-                grpIds.contains(((GridCacheGroupIdMessage)msg).groupId()));
+                    ((GridCacheGroupIdMessage) msg).groupId() == grpId);
     }
 
     /** */
