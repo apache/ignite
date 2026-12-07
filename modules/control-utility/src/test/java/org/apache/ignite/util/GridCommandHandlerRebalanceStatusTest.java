@@ -313,43 +313,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
                 reported.add(line);
         }
 
-        List<String> expSorted = new ArrayList<>(exp);
-        List<String> reportedSorted = new ArrayList<>(reported);
-
-        expSorted.sort(Comparator.naturalOrder());
-        reportedSorted.sort(Comparator.naturalOrder());
-
-        assertEquals(expSorted, reportedSorted);
-
-        for (int i = 1; i < reported.size(); i++)
-            assertTrue(reported.get(i), groupPartOrder(reported.get(i - 1), reported.get(i)) <= 0);
-    }
-
-    /** */
-    private int groupPartOrder(String a, String b) {
-        String[] ta = fields(a);
-        String[] tb = fields(b);
-
-        int c = ta[0].compareTo(tb[0]);
-
-        if (c != 0)
-            return c;
-
-        return Integer.compare(part(ta[1]), part(tb[1]));
-    }
-
-    /** */
-    private String[] fields(String line) {
-        String[] tok = line.split(", ", 4);
-
-        assertEquals(line, 4, tok.length);
-
-        return tok;
-    }
-
-    /** */
-    private int part(String tok) {
-        return Integer.parseInt(tok.substring("part=".length()));
+        assertEquals(exp, reported);
     }
 
     /** */
