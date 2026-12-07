@@ -33,15 +33,15 @@ import com.google.common.base.Defaults;
 import com.google.common.reflect.ClassPath;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.cache.affinity.AffinityFunction;
-import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.internal.IgniteVersionUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 /**
- * Checks that {@link AffinityCompatibilityTest} covers the affinity package: some case uses each class of the package, and
- * some case gives each setting of such a class a value other than the default. A new class or setting fails a test here
- * until a case for it is in the block of the first version that has it.
+ * {@link AffinityCompatibilityTest} compares the results only for its inputs. A class of the affinity package that no key
+ * or affinity function of the inputs uses, or a field that keeps its default value in all of them, takes no part in the
+ * comparison, and a change in its behavior goes unnoticed. The tests here take the inputs of the current version, so they
+ * also see the blocks of releases to come. A node builds the binary keys.
  */
 public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     /** {@inheritDoc} */
@@ -51,48 +51,46 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
         startGrid(0);
     }
 
-    /**
-     * {@link AffinityCompatibilityTest} compares only the classes that its cases use. A class without a case can change
-     * its distribution unnoticed.
-     */
+    /** Each top-level class of the affinity package that has objects is used by some key or affinity function. */
     @Test
-    public void testEachClassHasCase() throws Exception {
-        Map<Class<?>, List<Object>> used = affinityObjectsOfCases(grid(0));
-        Set<String> withoutCase = new TreeSet<>();
+    public void testEachClassCompared() throws Exception {
+        Map<Class<?>, List<Object>> objsByCls = affinityObjectsByClass(grid(0));
+        Set<String> notCompared = new TreeSet<>();
 
         for (Class<?> cls : affinityClasses()) {
-            if (!used.containsKey(cls))
-                withoutCase.add(cls.getSimpleName());
+            if (!objsByCls.containsKey(cls))
+                notCompared.add(cls.getSimpleName());
         }
 
-        assertTrue("No case of AffinityCompatibilityTest uses these classes. " +
-            "Add a case to the block of the first version that has the class: " + withoutCase, withoutCase.isEmpty());
+        assertTrue("No key or affinity function of AffinityCompatibilityTest uses these classes. " +
+            "Add one to the block of the first version that has the class: " + notCompared, notCompared.isEmpty());
     }
 
     /**
-     * A setting with the default value in all cases is compared only with that value. A change in how other values work
-     * goes unnoticed.
+     * Each field of such a class has a value other than the default in some object. With the default value in all objects,
+     * a change in how other values work goes unnoticed.
      */
     @Test
-    public void testEachSettingChangedInSomeCase() throws Exception {
-        Set<String> onlyDflt = new TreeSet<>();
+    public void testEachFieldChangedInSomeObject() throws Exception {
+        Set<String> dfltFields = new TreeSet<>();
 
-        for (Map.Entry<Class<?>, List<Object>> e : affinityObjectsOfCases(grid(0)).entrySet())
-            onlyDflt.addAll(settingsWithDefaultValueOnly(e.getKey(), e.getValue()));
+        for (Map.Entry<Class<?>, List<Object>> e : affinityObjectsByClass(grid(0)).entrySet())
+            dfltFields.addAll(fieldsWithDefaultValueOnly(e.getKey(), e.getValue()));
 
-        assertTrue("All cases of AffinityCompatibilityTest keep the default value of these settings. " +
-            "Add a case with another value to the block of the first version that has the setting: " + onlyDflt,
-            onlyDflt.isEmpty());
+        assertTrue("These fields keep the default value in all keys and affinity functions of AffinityCompatibilityTest. " +
+            "Add one with another value to the block of the first version that has the field. For a field calculated " +
+            "from another one, change that one: " + dfltFields, dfltFields.isEmpty());
     }
 
     /**
      * @param ign Node to build binary keys on.
-     * @return Objects of the affinity package classes that the cases use, by the class.
+     * @return Objects of the affinity package classes among the keys and affinity functions of the current version,
+     *      by the class.
      */
-    private static Map<Class<?>, List<Object>> affinityObjectsOfCases(Ignite ign) {
+    private static Map<Class<?>, List<Object>> affinityObjectsByClass(Ignite ign) {
         Map<Class<?>, List<Object>> res = new HashMap<>();
 
-        for (Object obj : caseObjects(ign)) {
+        for (Object obj : AffinityCompatibilityTest.keysAndFunctions(ign, IgniteVersionUtils.VER)) {
             if (isAffinityClass(obj.getClass()))
                 res.computeIfAbsent(obj.getClass(), cls -> new ArrayList<>()).add(obj);
         }
@@ -100,27 +98,7 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
         return res;
     }
 
-    /**
-     * @param ign Node to build binary keys on.
-     * @return Keys, affinity functions and backup filters of all cases of the current version, including the cases
-     *      that no release has yet.
-     */
-    private static List<Object> caseObjects(Ignite ign) {
-        List<Object> res = new ArrayList<>(AffinityCompatibilityTest.keys(ign, IgniteVersionUtils.VER).values());
-
-        for (int backups : AffinityCompatibilityTest.BACKUPS) {
-            for (RendezvousAffinityFunction aff : AffinityCompatibilityTest.functions(backups, IgniteVersionUtils.VER).values()) {
-                res.add(aff);
-
-                if (aff.getAffinityBackupFilter() != null)
-                    res.add(aff.getAffinityBackupFilter());
-            }
-        }
-
-        return res;
-    }
-
-    /** @return Classes of the affinity package that have objects: neither interfaces nor abstract classes. */
+    /** @return Top-level classes of the affinity package that have objects: neither interfaces nor abstract classes. */
     private static List<Class<?>> affinityClasses() throws IOException {
         List<Class<?>> res = new ArrayList<>();
 
@@ -157,10 +135,12 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     /**
      * @param cls Class.
      * @param objs Objects of the class.
-     * @return Settings of the class that have the default value in all objects. The default value is the value of a new object
-     *      if the class has a public constructor without parameters, and {@code null}, 0 or {@code false} otherwise.
+     * @return Fields of the class and its superclasses, except static and transient ones, that have the default value in all
+     *      objects. The default value is the value of a new object if the class has a public constructor without parameters,
+     *      and {@code null}, 0 or {@code false} otherwise. In the second case a field that the constructor sets always counts
+     *      as changed.
      */
-    private static List<String> settingsWithDefaultValueOnly(Class<?> cls, List<Object> objs) throws Exception {
+    private static List<String> fieldsWithDefaultValueOnly(Class<?> cls, List<Object> objs) throws Exception {
         Object dflt = null;
 
         for (Constructor<?> ctor : cls.getConstructors()) {

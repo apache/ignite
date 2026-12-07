@@ -72,11 +72,13 @@ import static org.apache.ignite.internal.IgniteNodeAttributes.ATTR_MACS;
  * for persistence: the data of a key is kept in the file of its partition, so after a cold upgrade the new version must look
  * for the key in the same file.
  * <p>
- * Cases sit in blocks by the version from which they give their current distribution, and a release older than that version
- * skips the block. A case for a new class or setting goes to the block of the next release, and
- * {@link AffinityCompatibilityCoverageTest} fails until it is there. A changed distribution of an existing case fails the test
- * for all releases. Then add the new behavior as a new setting, or move the case to the block of a newer version to break
- * compatibility on purpose.
+ * Inputs are the keys, node sets and affinity functions that the test passes to Ignite. A result is what Ignite returns for
+ * them: the partition of a key or the nodes of a partition, under the description of the inputs. Inputs sit in version
+ * blocks: a block holds the inputs that give their current result from its version on, and a release older than that
+ * version skips the block. An input with a new class or field goes to the block of the next release, and
+ * {@link AffinityCompatibilityCoverageTest} fails until it is there. A changed result fails the test for all releases.
+ * Then add the new behavior as a new setting, or move the input to the block of a newer version to break compatibility
+ * on purpose.
  */
 @RunWith(Parameterized.class)
 public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
@@ -105,7 +107,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     private static final int NODES_PER_HOST = 2;
 
     /** The number of copies must be divisible by {@link #DATA_CENTERS} for {@link MdcAffinityBackupFilter}. */
-    static final int[] BACKUPS = {1, 3};
+    private static final int[] BACKUPS = {1, 3};
 
     /** A key is mapped to a partition by different formulas for a power of two and for other numbers of partitions. */
     private static final int[] PARTITIONS = {1024, 1000};
@@ -130,7 +132,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         super.afterTest();
     }
 
-    /** For each case that the release has, the current version gives the same result as the release. */
+    /** For each result of the release, the current version gives the same result for the same inputs. */
     @Test
     public void testSameDistribution() throws Exception {
         Distribution released = releasedDistribution();
@@ -141,14 +143,14 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * @param released Results of the cases of the release.
-     * @param cur Results of the same cases that the current version gives.
+     * @param released Results of the release, by the description of the inputs.
+     * @param cur Results of the current version, by the description of the inputs.
      */
     private static <V> void assertSameResults(Map<String, V> released, Map<String, V> cur) {
-        for (String c : released.keySet())
-            assertEquals(c, released.get(c), cur.get(c));
+        for (String desc : released.keySet())
+            assertEquals(desc, released.get(desc), cur.get(desc));
 
-        assertEquals("Number of cases", released.size(), cur.size());
+        assertEquals("Number of results", released.size(), cur.size());
     }
 
     /** @return Distribution that a node of the released version calculates. */
@@ -169,8 +171,8 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param ign Node to map keys to partitions on.
-     * @param ver Version whose cases to calculate.
-     * @return Distribution of the cases of the version.
+     * @param ver Version whose inputs to use.
+     * @return Results of the version.
      */
     private static Distribution distribution(Ignite ign, IgniteProductVersion ver) {
         return new Distribution(partitionsOfKeys(ign, ver), nodesOfPartitions(ver));
@@ -178,7 +180,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param ign Node to map keys to partitions on.
-     * @param ver Version whose cases to calculate.
+     * @param ver Version whose inputs to use.
      * @return Partition of each key, by the key and the number of partitions.
      */
     private static Map<String, Integer> partitionsOfKeys(Ignite ign, IgniteProductVersion ver) {
@@ -206,10 +208,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * keys on any JVM.
      *
      * @param ign Node to build binary keys on.
-     * @param ver Version whose cases to calculate.
+     * @param ver Version whose inputs to use.
      * @return Keys by their description.
      */
-    static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
+    private static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
         Map<String, Object> res = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
@@ -243,8 +245,8 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * @param ver Version whose cases to calculate.
-     * @return Consistent IDs of the primary and backup nodes of each partition, by the case and the partition.
+     * @param ver Version whose inputs to use.
+     * @return Consistent IDs of the primary and backup nodes of each partition, by the description of the inputs and the partition.
      */
     private static Map<String, List<String>> nodesOfPartitions(IgniteProductVersion ver) {
         Map<String, List<String>> res = new LinkedHashMap<>();
@@ -253,9 +255,9 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes, ver).entrySet()) {
             for (int backups : BACKUPS) {
                 for (Map.Entry<String, RendezvousAffinityFunction> aff : functions(backups, ver).entrySet()) {
-                    String c = top.getKey() + ", " + aff.getKey() + ", backups=" + backups;
+                    String desc = top.getKey() + ", " + aff.getKey() + ", backups=" + backups;
 
-                    res.putAll(assignment(c, aff.getValue(), top.getValue(), backups));
+                    res.putAll(assignment(desc, aff.getValue(), top.getValue(), backups));
                 }
             }
         }
@@ -267,13 +269,13 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * @param c Description of the case.
+     * @param desc Description of the inputs.
      * @param aff Affinity function.
      * @param nodes Nodes that the function gets.
      * @param backups Number of backups.
-     * @return Consistent IDs of the primary and backup nodes of each partition, by the case and the partition.
+     * @return Consistent IDs of the primary and backup nodes of each partition, by the description of the inputs and the partition.
      */
-    private static Map<String, List<String>> assignment(String c, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
+    private static Map<String, List<String>> assignment(String desc, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
         List<List<ClusterNode>> nodesByPart = aff.assignPartitions(new TestContext(nodes, backups));
         Map<String, List<String>> res = new LinkedHashMap<>();
 
@@ -283,7 +285,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
             for (ClusterNode node : nodesByPart.get(part))
                 ids.add(node.consistentId().toString());
 
-            res.put(c + ", partition=" + part, ids);
+            res.put(desc + ", partition=" + part, ids);
         }
 
         return res;
@@ -314,7 +316,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * so {@code excludeNeighbors} places the remaining copies on neighbors.
      *
      * @param nodes All nodes.
-     * @param ver Version whose cases to calculate.
+     * @param ver Version whose inputs to use.
      * @return Nodes that an affinity function gets, by their description.
      */
     private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes, IgniteProductVersion ver) {
@@ -343,10 +345,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param backups Number of backups.
-     * @param ver Version whose cases to calculate.
+     * @param ver Version whose inputs to use.
      * @return Affinity functions by their description.
      */
-    static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
+    private static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
         Map<String, RendezvousAffinityFunction> res = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
@@ -365,10 +367,33 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * A released node does not have the classes added after the release, so it must not create the cases of later versions.
+     * {@link AffinityCompatibilityCoverageTest} looks for the classes and fields of the affinity package in these objects.
+     * An MDC backup filter is built for a number of backups, so the functions are built for each number.
      *
-     * @param ver Version whose cases to calculate.
-     * @param since Version from which the cases of a block give their current distribution.
+     * @param ign Node to build binary keys on.
+     * @param ver Version whose inputs to use.
+     * @return Keys, and affinity functions with their affinity backup filters, of the version blocks up to the version.
+     */
+    static List<Object> keysAndFunctions(Ignite ign, IgniteProductVersion ver) {
+        List<Object> res = new ArrayList<>(keys(ign, ver).values());
+
+        for (int backups : BACKUPS) {
+            for (RendezvousAffinityFunction aff : functions(backups, ver).values()) {
+                res.add(aff);
+
+                if (aff.getAffinityBackupFilter() != null)
+                    res.add(aff.getAffinityBackupFilter());
+            }
+        }
+
+        return res;
+    }
+
+    /**
+     * A released node does not have the classes added after the release, so it must not create the inputs of later versions.
+     *
+     * @param ver Version whose inputs to use.
+     * @param since Version from which the inputs of a block give their current results.
      * @return {@code true} if {@code ver} is {@code since} or later.
      */
     private static boolean atLeast(IgniteProductVersion ver, String since) {
@@ -397,7 +422,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         }
     }
 
-    /** Results of the cases of one version. */
+    /** Results of one version. */
     private static class Distribution implements Serializable {
         /** */
         private static final long serialVersionUID = 0L;
@@ -405,7 +430,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         /** Partition of each key, by the key and the number of partitions. */
         private final Map<String, Integer> partitionsOfKeys;
 
-        /** Consistent IDs of the primary and backup nodes of each partition, by the case and the partition. */
+        /** Consistent IDs of the primary and backup nodes of each partition, by the description of the inputs and the partition. */
         private final Map<String, List<String>> nodesOfPartitions;
 
         /** */
