@@ -84,8 +84,14 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
     protected abstract List<ClusterNode> orderNodes(SafeToStopSetsContext ctx);
 
     /**
-     * Maximum size of a group. The default is the bound the configuration guarantees
-     * ({@link SafeToStopSetsSupport#maxSafeGroupSize}); an override may narrow it, never widen it.
+     * Maximum size of a group. The default is the conservative bound the configuration alone guarantees
+     * ({@link SafeToStopSetsSupport#maxSafeGroupSize}: the narrowest copy count minus one). That number is the
+     * bound for a strategy that does not know the layout, not the limit of what is safe.
+     * <p>
+     * An override may narrow it and may widen it. Safety is decided by {@link #hypergraph}: a group is rejected
+     * when it covers a whole edge {@code H(c, p)}, and an answer built from the actual layout is verified against
+     * the actual owners. This value only tells the greedy pass how many nodes it may put together, so a strategy
+     * that knows a stronger structural property widens it to use that property.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
