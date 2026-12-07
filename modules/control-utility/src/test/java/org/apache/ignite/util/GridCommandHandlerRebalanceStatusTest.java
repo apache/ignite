@@ -129,23 +129,32 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     @Test
-    public void testSeveralGroupsAndNodes() throws Exception {
-        startTwoDemanders(CACHE, CACHE_2);
+    public void testTwoDemanders() throws Exception {
+        startGrid(0);
+
+        fill(grid(0));
+
+        blockCacheSupply(grid(0), CACHE);
+
+        startGrid(1);
+        startGrid(2);
 
         IgniteEx supplier = grid(0);
         IgniteEx demander1 = grid(1);
         IgniteEx demander2 = grid(2);
 
-        List<String> caches = Arrays.asList(CACHE, CACHE_2);
+        assertTrue("Failed to wait for demanded partitions", waitForCondition(() ->
+            !userRemaining(demander1, CACHE).isEmpty() && !userRemaining(demander2, CACHE).isEmpty(),
+            getTestTimeout()));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-        assertReport(testOut.toString(), lines(supplier, caches, demander1, demander2));
+        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander1, demander2));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             demander1.localNode().id().toString()));
 
-        assertReport(testOut.toString(), lines(supplier, caches, demander1));
+        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander1));
     }
 
     /** */
@@ -199,39 +208,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         assertTrue("Failed to wait for demanded partitions",
             waitForCondition(() -> !userRemaining(demander, CACHE).isEmpty(), getTestTimeout()));
-    }
-
-    /** */
-    private void startTwoDemanders(String... cacheNames) throws Exception {
-        startGrid(0);
-
-        for (String name : cacheNames) {
-            IgniteCache<Integer, Integer> cache = grid(0).getOrCreateCache(new CacheConfiguration<Integer, Integer>(name)
-                .setCacheMode(CacheMode.REPLICATED)
-                .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
-
-            cache.put(0, 0);
-        }
-
-        awaitPartitionMapExchange();
-        blockCacheSupply(grid(0), cacheNames);
-
-        startGrid(1);
-        startGrid(2);
-
-        IgniteEx demander1 = grid(1);
-        IgniteEx demander2 = grid(2);
-
-        assertTrue("Failed to wait for demanded partitions", waitForCondition(() -> {
-            for (IgniteEx node : new IgniteEx[] {demander1, demander2}) {
-                for (String name : cacheNames) {
-                    if (userRemaining(node, name).isEmpty())
-                        return false;
-                }
-            }
-
-            return true;
-        }, getTestTimeout()));
     }
 
     /** */

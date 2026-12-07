@@ -61,9 +61,6 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
         for (ComputeJobResult jobResult : results) {
             List<RebalanceStatusInfoContainer> nodeRows = jobResult.getData();
 
-            if (nodeRows.isEmpty())
-                continue;
-
             rows.addAll(nodeRows);
         }
 
