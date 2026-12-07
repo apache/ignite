@@ -17,18 +17,19 @@
 
 package org.apache.ignite.compatibility.affinity;
 
+import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 import com.google.common.base.Defaults;
 import com.google.common.reflect.ClassPath;
+import org.apache.ignite.Ignite;
 import org.apache.ignite.cache.affinity.AffinityFunction;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.internal.IgniteVersionUtils;
@@ -40,31 +41,14 @@ import org.junit.Test;
  * has the default value in all cases. Either way, {@link AffinityCompatibilityTest} does not compare the class or the setting.
  */
 public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
-    /** The current version creates every case, including one that no release has yet. */
+    /** */
     @Test
     public void testAllClassesAndSettingsChecked() throws Exception {
-        List<Object> used = new ArrayList<>(AffinityCompatibilityTest.keys(startGrid(0), IgniteVersionUtils.VER).values());
-
-        for (int backups : AffinityCompatibilityTest.BACKUPS) {
-            for (RendezvousAffinityFunction aff : AffinityCompatibilityTest.functions(backups, IgniteVersionUtils.VER).values()) {
-                used.add(aff);
-
-                if (aff.getAffinityBackupFilter() != null)
-                    used.add(aff.getAffinityBackupFilter());
-            }
-        }
-
-        URL productClasses = location(AffinityFunction.class);
+        List<Object> caseObjs = caseObjects(startGrid(0));
         Set<String> notChecked = new TreeSet<>();
 
-        for (ClassPath.ClassInfo info : ClassPath.from(AffinityFunction.class.getClassLoader())
-            .getTopLevelClassesRecursive(AffinityFunction.class.getPackage().getName())) {
-            Class<?> cls = info.load();
-
-            if (cls.isInterface() || Modifier.isAbstract(cls.getModifiers()) || !productClasses.equals(location(cls)))
-                continue;
-
-            List<Object> objs = used.stream().filter(o -> o.getClass() == cls).collect(Collectors.toList());
+        for (Class<?> cls : affinityClasses()) {
+            List<Object> objs = objectsOf(cls, caseObjs);
 
             if (objs.isEmpty())
                 notChecked.add(cls.getSimpleName());
@@ -77,11 +61,66 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     }
 
     /**
+     * @param ign Node to build binary keys on.
+     * @return Keys, affinity functions and backup filters of all cases of the current version, including the cases
+     *      that no release has yet.
+     */
+    private static List<Object> caseObjects(Ignite ign) {
+        List<Object> res = new ArrayList<>(AffinityCompatibilityTest.keys(ign, IgniteVersionUtils.VER).values());
+
+        for (int backups : AffinityCompatibilityTest.BACKUPS) {
+            for (RendezvousAffinityFunction aff : AffinityCompatibilityTest.functions(backups, IgniteVersionUtils.VER).values()) {
+                res.add(aff);
+
+                if (aff.getAffinityBackupFilter() != null)
+                    res.add(aff.getAffinityBackupFilter());
+            }
+        }
+
+        return res;
+    }
+
+    /**
+     * @return Classes of the affinity package that have objects: neither interfaces nor abstract classes. Tests of the package
+     *      are in the same package, but in another jar or directory.
+     */
+    private static List<Class<?>> affinityClasses() throws IOException {
+        URL productLocation = location(AffinityFunction.class);
+        List<Class<?>> res = new ArrayList<>();
+
+        for (ClassPath.ClassInfo info : ClassPath.from(AffinityFunction.class.getClassLoader())
+            .getTopLevelClassesRecursive(AffinityFunction.class.getPackage().getName())) {
+            Class<?> cls = info.load();
+
+            if (!cls.isInterface() && !Modifier.isAbstract(cls.getModifiers()) && productLocation.equals(location(cls)))
+                res.add(cls);
+        }
+
+        return res;
+    }
+
+    /**
      * @param cls Class.
-     * @return Jar or directory of the class. Tests of the affinity package are in the same package, but in another location.
+     * @return Jar or directory of the class.
      */
     private static URL location(Class<?> cls) {
         return cls.getProtectionDomain().getCodeSource().getLocation();
+    }
+
+    /**
+     * @param cls Class.
+     * @param objs Objects.
+     * @return Objects of exactly this class, without subclasses.
+     */
+    private static List<Object> objectsOf(Class<?> cls, List<Object> objs) {
+        List<Object> res = new ArrayList<>();
+
+        for (Object obj : objs) {
+            if (obj.getClass() == cls)
+                res.add(obj);
+        }
+
+        return res;
     }
 
     /**
@@ -91,9 +130,12 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
      *      if the class has a public constructor without parameters, and {@code null}, 0 or {@code false} otherwise.
      */
     private static List<String> defaultSettings(Class<?> cls, List<Object> objs) throws Exception {
-        Object dflt = Arrays.stream(cls.getConstructors()).anyMatch(c -> c.getParameterCount() == 0)
-            ? cls.getConstructor().newInstance()
-            : null;
+        Object dflt = null;
+
+        for (Constructor<?> ctor : cls.getConstructors()) {
+            if (ctor.getParameterCount() == 0)
+                dflt = ctor.newInstance();
+        }
 
         List<String> res = new ArrayList<>();
 

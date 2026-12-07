@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -31,10 +32,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.function.IntFunction;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheKeyConfiguration;
@@ -132,35 +129,55 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         super.afterTest();
     }
 
-    /** Distribution calculated by the released version is the same as the distribution calculated by the current one. */
+    /** For each case that the release has, the current version gives the same result as the release. */
     @Test
     public void testSameDistribution() throws Exception {
-        File exportFile = new File(U.defaultWorkDirectory(), "affinity-distribution.bin");
+        Map<String, Object> released = releasedDistribution();
+        Map<String, Object> cur = distribution(startGrid(0), IgniteProductVersion.fromString(oldVer));
+
+        for (String c : released.keySet())
+            assertEquals(c, released.get(c), cur.get(c));
+
+        assertEquals("Number of cases", released.size(), cur.size());
+    }
+
+    /** @return Distribution that a node of the released version calculates. */
+    private Map<String, Object> releasedDistribution() throws Exception {
+        File file = new File(U.defaultWorkDirectory(), "affinity-distribution.bin");
 
         try {
-            startGrid(1, oldVer, cfg -> {/* No-op. */}, ign -> export(distribution(ign, ign.version()), exportFile));
+            startGrid(1, oldVer, cfg -> {/* No-op. */}, ign -> save(distribution(ign, ign.version()), file));
 
             stopAllGrids();
 
-            Map<String, Object> exp = read(exportFile);
-            Map<String, Object> act = distribution(startGrid(0), IgniteProductVersion.fromString(oldVer));
-
-            assertEquals(exp.size(), act.size());
-
-            for (Map.Entry<String, Object> e : act.entrySet())
-                assertEquals(e.getKey(), exp.get(e.getKey()), e.getValue());
+            return load(file);
         }
         finally {
-            U.delete(exportFile);
+            U.delete(file);
         }
     }
 
     /**
-     * @param ign Node to calculate partitions of keys on.
-     * @param ver Version of the node that calculates the distribution.
-     * @return Partitions of keys and nodes of partitions by their description.
+     * @param ign Node to map keys to partitions on.
+     * @param ver Version whose cases to calculate.
+     * @return Partition of each key and nodes of each partition, by the case.
      */
     private static Map<String, Object> distribution(Ignite ign, IgniteProductVersion ver) {
+        Map<String, Object> res = new LinkedHashMap<>();
+
+        res.putAll(partitionsOfKeys(ign, ver));
+        res.putAll(nodesOfPartitions(ver));
+
+        return res;
+    }
+
+    /**
+     * @param ign Node to map keys to partitions on.
+     * @param ver Version whose cases to calculate.
+     * @return Partition of each key, by the key and the number of partitions.
+     */
+    private static Map<String, Object> partitionsOfKeys(Ignite ign, IgniteProductVersion ver) {
+        Map<String, Object> keys = keys(ign, ver);
         Map<String, Object> res = new LinkedHashMap<>();
 
         for (int parts : PARTITIONS) {
@@ -172,62 +189,42 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
             Affinity<Object> aff = ign.affinity(cacheName);
 
-            keys(ign, ver).forEach((name, key) -> res.put(name + ", partitions=" + parts, aff.partition(key)));
+            for (Map.Entry<String, Object> key : keys.entrySet())
+                res.put(key.getKey() + ", partitions=" + parts, aff.partition(key.getValue()));
         }
-
-        List<ClusterNode> nodes = IntStream.range(0, NODES).mapToObj(AffinityCompatibilityTest::node).collect(Collectors.toList());
-
-        for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes, ver).entrySet()) {
-            for (int backups : BACKUPS) {
-                functions(backups, ver).forEach((name, aff) ->
-                    addAssignment(res, top.getKey() + ", " + name + ", backups=" + backups, aff, top.getValue(), backups));
-            }
-        }
-
-        if (atLeast(ver, "2.18.0"))
-            addAssignment(res, "replicated", new RendezvousAffinityFunction(), nodes, Integer.MAX_VALUE);
 
         return res;
     }
 
     /**
-     * @param ign Node to build binary objects on.
-     * @param ver Version of the node that calculates the distribution.
+     * Long and UUID keys are random, so all their bits vary and take part in the hash. {@link Random} with a seed gives the same
+     * keys on any JVM.
+     *
+     * @param ign Node to build binary keys on.
+     * @param ver Version whose cases to calculate.
      * @return Keys by their description.
      */
     static Map<String, Object> keys(Ignite ign, IgniteProductVersion ver) {
-        Map<String, IntFunction<Object>> types = new LinkedHashMap<>();
+        Map<String, Object> res = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
-            types.put("Integer", i -> i);
-            types.put("Long", random(Random::nextLong));
-            types.put("String", i -> "key-" + i);
-            types.put("UUID", random(rnd -> new UUID(rnd.nextLong(), rnd.nextLong())));
-            types.put("AffinityKey", i -> new AffinityKey<>(i, "affinity-" + i));
-            types.put("AffinityUuid", i -> new AffinityUuid("affinity-" + i));
-            types.put("POJO", i -> new TestKey(i, "key-" + i));
-            types.put("POJO with affinity field", i -> new TestAffinityKey(i, "affinity-" + i));
-            types.put("BinaryObject", i -> binaryKey(ign, "TestBinaryKey", i));
-            types.put("BinaryObject with configured affinity field", i -> binaryKey(ign, CONFIGURED_KEY_TYPE, i));
+            Random rnd = new Random(0);
+
+            for (int i = 0; i < KEYS_PER_TYPE; i++) {
+                res.put("Integer " + i, i);
+                res.put("Long " + i, rnd.nextLong());
+                res.put("String " + i, "key-" + i);
+                res.put("UUID " + i, new UUID(rnd.nextLong(), rnd.nextLong()));
+                res.put("AffinityKey " + i, new AffinityKey<>(i, "affinity-" + i));
+                res.put("AffinityUuid " + i, new AffinityUuid("affinity-" + i));
+                res.put("POJO " + i, new TestKey(i, "key-" + i));
+                res.put("POJO with affinity field " + i, new TestAffinityKey(i, "affinity-" + i));
+                res.put("BinaryObject " + i, binaryKey(ign, "TestBinaryKey", i));
+                res.put("BinaryObject with configured affinity field " + i, binaryKey(ign, CONFIGURED_KEY_TYPE, i));
+            }
         }
 
-        Map<String, Object> keys = new LinkedHashMap<>();
-
-        types.forEach((type, key) -> IntStream.range(0, KEYS_PER_TYPE).forEach(i -> keys.put(type + " " + i, key.apply(i))));
-
-        return keys;
-    }
-
-    /**
-     * Random keys are the same on any JVM because {@link Random} with a seed gives the same sequence.
-     *
-     * @param key Creates a key from the random generator.
-     * @return Keys created from a random generator with a fixed seed.
-     */
-    private static IntFunction<Object> random(Function<Random, Object> key) {
-        Random rnd = new Random(0);
-
-        return i -> key.apply(rnd);
+        return res;
     }
 
     /**
@@ -241,18 +238,68 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /**
-     * @param idx Node index.
-     * @return Node with the identity and the attributes that the affinity functions use.
+     * @param ver Version whose cases to calculate.
+     * @return Primary and backup nodes of each partition, by the case and the partition.
      */
-    private static ClusterNode node(int idx) {
-        Map<String, Object> attrs = new HashMap<>();
+    private static Map<String, Object> nodesOfPartitions(IgniteProductVersion ver) {
+        Map<String, Object> res = new LinkedHashMap<>();
+        List<ClusterNode> nodes = nodes();
 
-        attrs.put(CELL, "cell-" + idx / NODES_PER_CELL);
-        attrs.put(ZONE, "zone-" + idx % ZONES);
-        attrs.put(ATTR_DATA_CENTER_ID, "dc-" + idx % DATA_CENTERS);
-        attrs.put(ATTR_MACS, "host-" + idx / NODES_PER_HOST);
+        for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes, ver).entrySet()) {
+            for (int backups : BACKUPS) {
+                for (Map.Entry<String, RendezvousAffinityFunction> aff : functions(backups, ver).entrySet()) {
+                    String c = top.getKey() + ", " + aff.getKey() + ", backups=" + backups;
 
-        return new TestNode(idx, attrs);
+                    res.putAll(assignment(c, aff.getValue(), top.getValue(), backups));
+                }
+            }
+        }
+
+        if (atLeast(ver, "2.18.0"))
+            res.putAll(assignment("replicated", new RendezvousAffinityFunction(), nodes, Integer.MAX_VALUE));
+
+        return res;
+    }
+
+    /**
+     * @param c Description of the case.
+     * @param aff Affinity function.
+     * @param nodes Nodes that the function gets.
+     * @param backups Number of backups.
+     * @return Primary and backup nodes of each partition, by the case and the partition.
+     */
+    private static Map<String, Object> assignment(String c, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
+        List<List<ClusterNode>> nodesByPart = aff.assignPartitions(new TestContext(nodes, backups));
+        Map<String, Object> res = new LinkedHashMap<>();
+
+        for (int part = 0; part < nodesByPart.size(); part++) {
+            List<Object> ids = new ArrayList<>();
+
+            for (ClusterNode node : nodesByPart.get(part))
+                ids.add(node.consistentId());
+
+            res.put(c + ", partition=" + part, ids);
+        }
+
+        return res;
+    }
+
+    /** @return Nodes with the identity and the attributes that the affinity functions use. */
+    private static List<ClusterNode> nodes() {
+        List<ClusterNode> res = new ArrayList<>();
+
+        for (int i = 0; i < NODES; i++) {
+            Map<String, Object> attrs = new HashMap<>();
+
+            attrs.put(CELL, "cell-" + i / NODES_PER_CELL);
+            attrs.put(ZONE, "zone-" + i % ZONES);
+            attrs.put(ATTR_DATA_CENTER_ID, "dc-" + i % DATA_CENTERS);
+            attrs.put(ATTR_MACS, "host-" + i / NODES_PER_HOST);
+
+            res.add(new TestNode(i, attrs));
+        }
+
+        return res;
     }
 
     /**
@@ -262,18 +309,28 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * so {@code excludeNeighbors} places the remaining copies on neighbors.
      *
      * @param nodes All nodes.
-     * @param ver Version of the node that calculates the distribution.
+     * @param ver Version whose cases to calculate.
      * @return Nodes that an affinity function gets, by their description.
      */
     private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes, IgniteProductVersion ver) {
         Map<String, List<ClusterNode>> res = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
+            List<ClusterNode> withoutDc1 = new ArrayList<>();
+            List<ClusterNode> cell0 = new ArrayList<>();
+            AttributeNodeFilter cell0Filter = new AttributeNodeFilter(CELL, "cell-0");
+
+            for (ClusterNode node : nodes) {
+                if (!"dc-1".equals(node.attribute(ATTR_DATA_CENTER_ID)))
+                    withoutDc1.add(node);
+
+                if (cell0Filter.apply(node))
+                    cell0.add(node);
+            }
+
             res.put("all nodes", nodes);
-            res.put("dc-1 left",
-                nodes.stream().filter(n -> !"dc-1".equals(n.attribute(ATTR_DATA_CENTER_ID))).collect(Collectors.toList()));
-            res.put("node filter by cell",
-                nodes.stream().filter(new AttributeNodeFilter(CELL, "cell-0")::apply).collect(Collectors.toList()));
+            res.put("dc-1 left", withoutDc1);
+            res.put("node filter by cell", cell0);
         }
 
         return res;
@@ -281,7 +338,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param backups Number of backups.
-     * @param ver Version of the node that creates the functions.
+     * @param ver Version whose cases to calculate.
      * @return Affinity functions by their description.
      */
     static Map<String, RendezvousAffinityFunction> functions(int backups, IgniteProductVersion ver) {
@@ -289,7 +346,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
         if (atLeast(ver, "2.18.0")) {
             res.put("default", new RendezvousAffinityFunction());
-            res.put("partitions=" + PARTITIONS[1], new RendezvousAffinityFunction(false, PARTITIONS[1]));
+            res.put("partitions=1000", new RendezvousAffinityFunction(false, 1000));
             res.put("excludeNeighbors", new RendezvousAffinityFunction(true));
             res.put("legacy zone filter", new RendezvousAffinityFunction()
                 .setBackupFilter((primary, node) -> !Objects.equals(primary.attribute(ZONE), node.attribute(ZONE))));
@@ -305,9 +362,9 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /**
      * A released node does not have the classes added after the release, so it must not create the cases of later versions.
      *
-     * @param ver Version of the node that calculates the distribution.
+     * @param ver Version whose cases to calculate.
      * @param since Version from which the cases of a block give their current distribution.
-     * @return {@code true} if the node version is {@code since} or later.
+     * @return {@code true} if {@code ver} is {@code since} or later.
      */
     private static boolean atLeast(IgniteProductVersion ver, String since) {
         return ver.compareToIgnoreTimestamp(IgniteProductVersion.fromString(since)) >= 0;
@@ -318,24 +375,8 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         return new RendezvousAffinityFunction().setAffinityBackupFilter(filter);
     }
 
-    /**
-     * @param res Distribution to add the primary and backup nodes of each partition to.
-     * @param name Description of the affinity function.
-     * @param aff Affinity function.
-     * @param nodes Nodes.
-     * @param backups Number of backups.
-     */
-    private static void addAssignment(Map<String, Object> res, String name, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
-        List<List<ClusterNode>> assignment = aff.assignPartitions(new TestContext(nodes, backups));
-
-        for (int part = 0; part < assignment.size(); part++) {
-            res.put(name + ", partition=" + part,
-                assignment.get(part).stream().map(ClusterNode::consistentId).collect(Collectors.toList()));
-        }
-    }
-
     /** */
-    private static void export(Map<String, Object> distribution, File file) {
+    private static void save(Map<String, Object> distribution, File file) {
         try (ObjectOutputStream out = new ObjectOutputStream(Files.newOutputStream(file.toPath()))) {
             out.writeObject(distribution);
         }
@@ -346,7 +387,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /** */
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> read(File file) throws Exception {
+    private static Map<String, Object> load(File file) throws Exception {
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file.toPath()))) {
             return (Map<String, Object>)in.readObject();
         }
