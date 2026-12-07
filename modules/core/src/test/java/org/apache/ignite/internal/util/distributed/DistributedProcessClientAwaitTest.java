@@ -36,7 +36,9 @@ import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.MINUTES;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.TEST_PROCESS;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
  * Tests {@link DistributedProcess} awaiting client results.
@@ -97,6 +99,16 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         checkExpectedResults(nodeIdsRes, (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true));
     }
 
+    /** Reports follow phase age rather than restarting the interval on coordinator changes. */
+    @Test
+    public void testWaitingReportSchedule() {
+        assertEquals(MINUTES.toMillis(1), DistributedProcess.nextWaitingReport(0));
+        assertEquals(MINUTES.toMillis(5), DistributedProcess.nextWaitingReport(MINUTES.toMillis(1)));
+        assertEquals(MINUTES.toMillis(5), DistributedProcess.nextWaitingReport(MINUTES.toMillis(4)));
+        assertEquals(MINUTES.toMillis(10), DistributedProcess.nextWaitingReport(MINUTES.toMillis(5)));
+        assertEquals(MINUTES.toMillis(15), DistributedProcess.nextWaitingReport(MINUTES.toMillis(12)));
+    }
+
     /** */
     @Test
     public void testSkipWaitingFailedClient() throws Exception {
@@ -119,9 +131,15 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
             processes.add(dp);
         }
 
-        processes.get(0).start(UUID.randomUUID(), null);
+        UUID id = UUID.randomUUID();
+
+        processes.get(0).start(id, null);
 
         clnCommSpi.waitForBlocked();
+
+        String client = DistributedProcess.describe(grid(NODES_CNT).localNode());
+        assertTrue(waitForCondition(() -> List.of(client).equals(processes.get(0).remainingNodes(id)), getTestTimeout()));
+        assertNull(processes.get(1).remainingNodes(id));
 
         stopGrid(NODES_CNT);
 
@@ -152,13 +170,18 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
             processes.add(dp);
         }
 
-        processes.get(0).start(UUID.randomUUID(), null);
+        UUID id = UUID.randomUUID();
+
+        processes.get(0).start(id, null);
 
         clnCommSpi.waitForBlocked();
 
         assertTrue(U.isLocalNodeCoordinator((grid(0).context().discovery())));
 
         stopGrid(0);
+
+        String client = DistributedProcess.describe(grid(NODES_CNT).localNode());
+        assertTrue(waitForCondition(() -> List.of(client).equals(processes.get(1).remainingNodes(id)), getTestTimeout()));
 
         clnCommSpi.stopBlock();
 

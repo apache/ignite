@@ -135,4 +135,7 @@ public class CoreFeatureRegistry {
 
     /** Feature that introduces statuses of the snapshot check operations. */
     public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
+
+    /** Feature that introduces the detailed snapshot creation status returned by the management task. */
+    public static final IgniteFeature SNAPSHOT_CREATE_STATUS_FEATURE = new IgniteCoreFeature(12);
 }

@@ -55,6 +55,44 @@ public class SnapshotOperation {
     /** Flag indicating that the {@link DistributedProcessType#START_SNAPSHOT} phase has completed. */
     private volatile boolean startStageEnded;
 
+    /** Current local stage and its start time, published together for status readers. */
+    private volatile Stage stage;
+
+    /** Stages of snapshot creation visible to operators. */
+    public enum Phase {
+        /** Local snapshot creation. */
+        START_SNAPSHOT,
+        /** Completion of snapshot handlers before starting distributed finalization. */
+        COMPLETING_HANDLERS,
+        /** Distributed finalization. */
+        END_SNAPSHOT,
+        /** The coordinator is starting finalization, pending delivery of its discovery message. */
+        STARTING_END_SNAPSHOT
+    }
+
+    /** Immutable observation of a stage transition. */
+    public record Stage(Phase phase, long startNanos) {}
+
+    /** @return Current local stage. */
+    public Stage stage() {
+        return stage;
+    }
+
+    /** Records a transition once, even if a node departure triggers another finalization request. */
+    synchronized boolean enterStage(Phase phase) {
+        if (stage != null) {
+            Phase cur = stage.phase();
+
+            if (phase == cur || cur == Phase.END_SNAPSHOT ||
+                (cur == Phase.STARTING_END_SNAPSHOT && phase != Phase.END_SNAPSHOT))
+                return false;
+        }
+
+        stage = new Stage(phase, System.nanoTime());
+
+        return true;
+    }
+
     /** */
     public SnapshotOperation(SnapshotOperationRequest req, SnapshotFileTree sft) {
         this.req = req;
