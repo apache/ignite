@@ -51,7 +51,7 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
         startGrid(0);
     }
 
-    /** Each top-level class of the affinity package that has objects is used by some key or affinity function. */
+    /** Each concrete top-level class of the affinity package is used by some key or affinity function. */
     @Test
     public void testEachClassCompared() throws Exception {
         Map<Class<?>, List<Object>> objsByCls = affinityObjectsByClass(grid(0));
@@ -98,7 +98,7 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
         return res;
     }
 
-    /** @return Top-level classes of the affinity package that have objects: neither interfaces nor abstract classes. */
+    /** @return Concrete top-level classes of the affinity package: neither interfaces nor abstract classes. */
     private static List<Class<?>> affinityClasses() throws IOException {
         List<Class<?>> res = new ArrayList<>();
 
@@ -114,7 +114,7 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Tests of the affinity package are in the same package, but in another jar or directory.
+     * Core tests lie in the same package, but in another jar or directory.
      *
      * @param cls Class.
      * @return {@code true} if the class is in the affinity package of the product.

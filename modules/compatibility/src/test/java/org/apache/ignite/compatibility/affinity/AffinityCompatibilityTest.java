@@ -252,12 +252,12 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         Map<String, List<String>> res = new LinkedHashMap<>();
         List<ClusterNode> nodes = nodes();
 
-        for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes, ver).entrySet()) {
+        for (Map.Entry<String, List<ClusterNode>> nodeSet : nodeSets(nodes, ver).entrySet()) {
             for (int backups : BACKUPS) {
                 for (Map.Entry<String, RendezvousAffinityFunction> aff : functions(backups, ver).entrySet()) {
-                    String desc = top.getKey() + ", " + aff.getKey() + ", backups=" + backups;
+                    String desc = nodeSet.getKey() + ", " + aff.getKey() + ", backups=" + backups;
 
-                    res.putAll(assignment(desc, aff.getValue(), top.getValue(), backups));
+                    res.putAll(assignment(desc, aff.getValue(), nodeSet.getValue(), backups));
                 }
             }
         }
@@ -319,7 +319,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * @param ver Version whose inputs to use.
      * @return Nodes that an affinity function gets, by their description.
      */
-    private static Map<String, List<ClusterNode>> topologies(List<ClusterNode> nodes, IgniteProductVersion ver) {
+    private static Map<String, List<ClusterNode>> nodeSets(List<ClusterNode> nodes, IgniteProductVersion ver) {
         Map<String, List<ClusterNode>> res = new LinkedHashMap<>();
 
         if (atLeast(ver, "2.18.0")) {
