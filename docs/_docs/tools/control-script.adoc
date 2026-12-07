@@ -1230,6 +1230,8 @@ If `--node-id` is omitted, the report covers all server nodes. With `--node-id`,
 
 A rebalance that is still waiting for the rebalance delay is not in progress.
 
+A group waiting for an earlier group in the rebalance chain is not in progress.
+
 Output when no partition is being transferred:
 
 [source,text]

@@ -45,9 +45,7 @@ import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
-/**
- * Tests for {@code --cache rebalance_status}.
- */
+/** */
 public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbstractTest {
     /** */
     private static final String CACHE = "rebalanceCache";
@@ -88,10 +86,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertNoRebalance(testOut.toString());
     }
 
-    /**
-     * A blocked rebalance lists every demanded partition of the user cache, from the supplier to the demander.
-     * After the supply block is released and the demander snapshot is empty, the command prints that no rebalance is in progress.
-     */
+    /** */
     @Test
     public void testRebalanceInProgress() throws Exception {
         startBlockedRebalance();
@@ -113,9 +108,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertNoRebalance(testOut.toString());
     }
 
-    /**
-     * {@code --node-id} reports transfers observed on that node only.
-     */
+    /** */
     @Test
     public void testNodeId() throws Exception {
         startBlockedRebalance();
@@ -134,9 +127,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertNoRebalance(testOut.toString());
     }
 
-    /**
-     * Several cache groups and two demanders are listed, and {@code --node-id} keeps one demander.
-     */
+    /** */
     @Test
     public void testSeveralGroupsAndNodes() throws Exception {
         startTwoDemanders(CACHE, CACHE_2);
@@ -155,6 +146,43 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             demander1.localNode().id().toString()));
 
         assertReport(testOut.toString(), lines(supplier, caches, demander1));
+    }
+
+    /** */
+    @Test
+    public void testQueuedGroupIsNotInProgress() throws Exception {
+        startGrid(0);
+
+        IgniteCache<Integer, Integer> first = grid(0).getOrCreateCache(new CacheConfiguration<Integer, Integer>(CACHE)
+            .setCacheMode(CacheMode.REPLICATED)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS))
+            .setRebalanceOrder(0));
+
+        grid(0).getOrCreateCache(new CacheConfiguration<Integer, Integer>(CACHE_2)
+            .setCacheMode(CacheMode.REPLICATED)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS))
+            .setRebalanceOrder(1));
+
+        first.put(0, 0);
+        grid(0).<Integer, Integer>cache(CACHE_2).put(0, 0);
+
+        awaitPartitionMapExchange();
+
+        blockCacheSupply(grid(0), CACHE);
+
+        startGrid(1);
+
+        IgniteEx supplier = grid(0);
+        IgniteEx demander = grid(1);
+
+        assertTrue("Failed to wait for demanded partitions",
+            waitForCondition(() -> !userRemaining(demander, CACHE).isEmpty(), getTestTimeout()));
+
+        assertTrue(userRemaining(demander, CACHE_2).isEmpty());
+
+        assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
+
+        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander));
     }
 
     /** */

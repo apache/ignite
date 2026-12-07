@@ -253,8 +253,7 @@ public class GridDhtPartitionDemander {
     }
 
     /**
-     * @return Supplier node id mapped to the partition ids this node still demands.
-     * Empty when rebalance is not in progress.
+     * @return Supplier node id to partition ids of a started rebalance. Empty otherwise.
      */
     public Map<UUID, Set<Integer>> remainingPartitions() {
         return rebalanceFut.remainingPartitions();
@@ -1349,12 +1348,9 @@ public class GridDhtPartitionDemander {
             return topVer == null;
         }
 
-        /**
-         * @return Supplier node id mapped to the partition ids still demanded.
-         * Empty when this future is the initial one, is done, or has nothing left.
-         */
+        /** */
         private synchronized Map<UUID, Set<Integer>> remainingPartitions() {
-            if (isInitial() || isDone() || remaining.isEmpty())
+            if (state != RebalanceFutureState.STARTED || isDone() || remaining.isEmpty())
                 return Collections.emptyMap();
 
             Map<UUID, Set<Integer>> snap = new HashMap<>(remaining.size());
