@@ -185,7 +185,7 @@ function render(res, links, limits = {}) {
             `The [RFC process](${PROCESS_URL}) requires an RFC for such changes, including compatible additions.`,
             '',
             `Add or update an RFC file in this PR, for example ${code(RFC_EXAMPLE)}. ` +
-            'Or link an existing RFC file on the target branch from the PR description.');
+            'If the target branch already has an RFC for this change, add a link to that file in the PR description.');
 
         if (res.badLinks.length > 0) {
             out.push('', ...res.badLinks.map(l => `- ${code(l.path)} ` + {
