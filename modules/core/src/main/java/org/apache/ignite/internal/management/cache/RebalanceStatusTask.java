@@ -20,7 +20,6 @@ package org.apache.ignite.internal.management.cache;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,14 +38,12 @@ import org.apache.ignite.internal.visor.VisorMultiNodeTask;
 import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.jetbrains.annotations.Nullable;
 
-/**
- * Task that collects partitions currently demanded by each server node.
- */
+/** */
 @GridInternal
 public class RebalanceStatusTask extends VisorMultiNodeTask<
     CacheRebalanceStatusCommandArg,
     List<RebalanceStatusInfoContainer>,
-    Set<RebalanceStatusInfoContainer>> {
+    List<RebalanceStatusInfoContainer>> {
     /** */
     private static final long serialVersionUID = 0L;
 
@@ -62,7 +59,7 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
         List<RebalanceStatusInfoContainer> rows = new ArrayList<>();
 
         for (ComputeJobResult jobResult : results) {
-            Set<RebalanceStatusInfoContainer> nodeRows = jobResult.<Set<RebalanceStatusInfoContainer>>getData();
+            List<RebalanceStatusInfoContainer> nodeRows = jobResult.getData();
 
             if (nodeRows.isEmpty())
                 continue;
@@ -84,20 +81,17 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
     }
 
     /** */
-    private static class RebalanceStatusJob extends VisorJob<CacheRebalanceStatusCommandArg, Set<RebalanceStatusInfoContainer>> {
+    private static class RebalanceStatusJob extends VisorJob<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
         /** */
         private static final long serialVersionUID = 0L;
 
-        /**
-         * @param arg Job argument.
-         * @param debug Flag indicating whether debug information should be printed into node log.
-         */
+        /** */
         protected RebalanceStatusJob(@Nullable CacheRebalanceStatusCommandArg arg, boolean debug) {
             super(arg, debug);
         }
 
         /** {@inheritDoc} */
-        @Override protected Set<RebalanceStatusInfoContainer> run(
+        @Override protected List<RebalanceStatusInfoContainer> run(
             @Nullable CacheRebalanceStatusCommandArg arg
         ) throws IgniteException {
             ClusterNode loc = ignite.localNode();
@@ -106,7 +100,7 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
 
             UUID demanderNodeId = loc.id();
 
-            Set<RebalanceStatusInfoContainer> res = new HashSet<>();
+            List<RebalanceStatusInfoContainer> res = new ArrayList<>();
 
             for (CacheGroupContext grp : ignite.context().cache().cacheGroups()) {
                 GridCachePreloader preldr = grp.preloader();
