@@ -32,10 +32,7 @@ import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.visor.VisorJob;
 import org.apache.ignite.internal.visor.VisorMultiNodeTask;
-import org.apache.ignite.plugin.security.SecurityPermissionSet;
 import org.jetbrains.annotations.Nullable;
-
-import static org.apache.ignite.plugin.security.SecurityPermissionSetBuilder.NO_PERMISSIONS;
 
 /**
  * Task that computes the safe-to-stop sets on the coordinator node.
@@ -113,12 +110,6 @@ public class SafeToStopSetsTask
          */
         private SafeToStopSetsJob(SafeToStopSetsCommandArg arg, boolean debug) {
             super(arg, debug);
-        }
-
-        /** {@inheritDoc} */
-        @Override public SecurityPermissionSet requiredPermissions() {
-            // This task is read-only.
-            return NO_PERMISSIONS;
         }
 
         /** {@inheritDoc} */
