@@ -17,24 +17,37 @@
 
 package org.apache.ignite.compatibility.persistence;
 
-import org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.WalRecordsExport;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Set;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistence;
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeSampleRecords;
+import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistent;
+import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.serializeRecords;
+import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.NOT_WRITTEN;
 
-/**
- * Checks that {@link WalRecordSerializationCompatibilityTest} covers each WAL record class of the current version:
- * a new class of records fails the test if its sample cannot be written and read back.
- */
+/** Checks that {@link WalRecordSerializationCompatibilityTest} covers each WAL record type. */
 public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
+    /** Types without a record class: no node writes them. */
+    private static final Set<RecordType> NO_CLASS = EnumSet.of(
+        RecordType.DATA_RECORD, RecordType.ENCRYPTED_DATA_RECORD, RecordType.ENCRYPTED_DATA_RECORD_V2, RecordType.RESERVED,
+        RecordType.RESERVED_IDX2, RecordType.CONSISTENT_CUT, RecordType.OUT_OF_ORDER_UPDATE,
+        RecordType.ENCRYPTED_OUT_OF_ORDER_UPDATE, RecordType.PARTITION_META_PAGE_DELTA_RECORD_V4,
+        RecordType.DATA_PAGE_FRAGMENTED_UPDATE_RECORD, RecordType.MVCC_DATA_RECORD, RecordType.MVCC_TX_RECORD,
+        RecordType.MVCC_DATA_PAGE_MARK_UPDATED_RECORD, RecordType.MVCC_DATA_PAGE_TX_STATE_HINT_UPDATED_RECORD,
+        RecordType.MVCC_DATA_PAGE_NEW_TX_STATE_HINT_UPDATED_RECORD);
+
+    /** Types written only for an encrypted cache: covered by the encryption test. */
+    private static final Set<RecordType> ENCRYPTED = EnumSet.of(RecordType.ENCRYPTED_RECORD_V2, RecordType.ENCRYPTED_DATA_RECORD_V3);
+
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
-        persistence(cfg);
+        persistent(cfg);
 
         return cfg;
     }
@@ -55,11 +68,14 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         super.afterTest();
     }
 
-    /** Each class of records the current version writes has a sample that is written and read back. */
+    /** Each record type has a sample record or is listed here. */
     @Test
     public void testAllRecordTypesAreCovered() throws Exception {
-        WalRecordsExport export = writeSampleRecords(startGrid(0));
+        Map<Integer, byte[]> recs = serializeRecords(startGrid(0)).bytes();
 
-        assertTrue("WAL record types are not covered: " + export.errors(), export.errors().isEmpty());
+        for (RecordType type : RecordType.values()) {
+            assertTrue("WAL record type is not covered: give it a record class, or list it in this test [type=" + type + ']',
+                recs.containsKey(type.index()) || NOT_WRITTEN.contains(type.name()) || NO_CLASS.contains(type) || ENCRYPTED.contains(type));
+        }
     }
 }
