@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.Serializable;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -132,9 +133,18 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** For each case that the release has, the current version gives the same result as the release. */
     @Test
     public void testSameDistribution() throws Exception {
-        Map<String, Object> released = releasedDistribution();
-        Map<String, Object> cur = distribution(startGrid(0), IgniteProductVersion.fromString(oldVer));
+        Distribution released = releasedDistribution();
+        Distribution cur = distribution(startGrid(0), IgniteProductVersion.fromString(oldVer));
 
+        assertSameResults(released.partitionsOfKeys, cur.partitionsOfKeys);
+        assertSameResults(released.nodesOfPartitions, cur.nodesOfPartitions);
+    }
+
+    /**
+     * @param released Results of the cases of the release.
+     * @param cur Results of the same cases that the current version gives.
+     */
+    private static <V> void assertSameResults(Map<String, V> released, Map<String, V> cur) {
         for (String c : released.keySet())
             assertEquals(c, released.get(c), cur.get(c));
 
@@ -142,7 +152,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /** @return Distribution that a node of the released version calculates. */
-    private Map<String, Object> releasedDistribution() throws Exception {
+    private Distribution releasedDistribution() throws Exception {
         File file = new File(U.defaultWorkDirectory(), "affinity-distribution.bin");
 
         try {
@@ -160,15 +170,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /**
      * @param ign Node to map keys to partitions on.
      * @param ver Version whose cases to calculate.
-     * @return Partition of each key and nodes of each partition, by the case.
+     * @return Distribution of the cases of the version.
      */
-    private static Map<String, Object> distribution(Ignite ign, IgniteProductVersion ver) {
-        Map<String, Object> res = new LinkedHashMap<>();
-
-        res.putAll(partitionsOfKeys(ign, ver));
-        res.putAll(nodesOfPartitions(ver));
-
-        return res;
+    private static Distribution distribution(Ignite ign, IgniteProductVersion ver) {
+        return new Distribution(partitionsOfKeys(ign, ver), nodesOfPartitions(ver));
     }
 
     /**
@@ -176,9 +181,9 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * @param ver Version whose cases to calculate.
      * @return Partition of each key, by the key and the number of partitions.
      */
-    private static Map<String, Object> partitionsOfKeys(Ignite ign, IgniteProductVersion ver) {
+    private static Map<String, Integer> partitionsOfKeys(Ignite ign, IgniteProductVersion ver) {
         Map<String, Object> keys = keys(ign, ver);
-        Map<String, Object> res = new LinkedHashMap<>();
+        Map<String, Integer> res = new LinkedHashMap<>();
 
         for (int parts : PARTITIONS) {
             String cacheName = "partitions-" + parts;
@@ -239,10 +244,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * @param ver Version whose cases to calculate.
-     * @return Primary and backup nodes of each partition, by the case and the partition.
+     * @return Consistent IDs of the primary and backup nodes of each partition, by the case and the partition.
      */
-    private static Map<String, Object> nodesOfPartitions(IgniteProductVersion ver) {
-        Map<String, Object> res = new LinkedHashMap<>();
+    private static Map<String, List<String>> nodesOfPartitions(IgniteProductVersion ver) {
+        Map<String, List<String>> res = new LinkedHashMap<>();
         List<ClusterNode> nodes = nodes();
 
         for (Map.Entry<String, List<ClusterNode>> top : topologies(nodes, ver).entrySet()) {
@@ -266,17 +271,17 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
      * @param aff Affinity function.
      * @param nodes Nodes that the function gets.
      * @param backups Number of backups.
-     * @return Primary and backup nodes of each partition, by the case and the partition.
+     * @return Consistent IDs of the primary and backup nodes of each partition, by the case and the partition.
      */
-    private static Map<String, Object> assignment(String c, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
+    private static Map<String, List<String>> assignment(String c, AffinityFunction aff, List<ClusterNode> nodes, int backups) {
         List<List<ClusterNode>> nodesByPart = aff.assignPartitions(new TestContext(nodes, backups));
-        Map<String, Object> res = new LinkedHashMap<>();
+        Map<String, List<String>> res = new LinkedHashMap<>();
 
         for (int part = 0; part < nodesByPart.size(); part++) {
-            List<Object> ids = new ArrayList<>();
+            List<String> ids = new ArrayList<>();
 
             for (ClusterNode node : nodesByPart.get(part))
-                ids.add(node.consistentId());
+                ids.add(node.consistentId().toString());
 
             res.put(c + ", partition=" + part, ids);
         }
@@ -289,7 +294,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         List<ClusterNode> res = new ArrayList<>();
 
         for (int i = 0; i < NODES; i++) {
-            Map<String, Object> attrs = new HashMap<>();
+            Map<String, String> attrs = new HashMap<>();
 
             attrs.put(CELL, "cell-" + i / NODES_PER_CELL);
             attrs.put(ZONE, "zone-" + i % ZONES);
@@ -376,7 +381,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /** */
-    private static void save(Map<String, Object> distribution, File file) {
+    private static void save(Distribution distribution, File file) {
         try (ObjectOutputStream out = new ObjectOutputStream(Files.newOutputStream(file.toPath()))) {
             out.writeObject(distribution);
         }
@@ -386,10 +391,27 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /** */
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> load(File file) throws Exception {
+    private static Distribution load(File file) throws Exception {
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file.toPath()))) {
-            return (Map<String, Object>)in.readObject();
+            return (Distribution)in.readObject();
+        }
+    }
+
+    /** Results of the cases of one version. */
+    private static class Distribution implements Serializable {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** Partition of each key, by the key and the number of partitions. */
+        private final Map<String, Integer> partitionsOfKeys;
+
+        /** Consistent IDs of the primary and backup nodes of each partition, by the case and the partition. */
+        private final Map<String, List<String>> nodesOfPartitions;
+
+        /** */
+        private Distribution(Map<String, Integer> partitionsOfKeys, Map<String, List<String>> nodesOfPartitions) {
+            this.partitionsOfKeys = partitionsOfKeys;
+            this.nodesOfPartitions = nodesOfPartitions;
         }
     }
 
@@ -430,10 +452,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         private final int idx;
 
         /** */
-        private final Map<String, Object> attrs;
+        private final Map<String, String> attrs;
 
         /** */
-        private TestNode(int idx, Map<String, Object> attrs) {
+        private TestNode(int idx, Map<String, String> attrs) {
             this.idx = idx;
             this.attrs = attrs;
         }
@@ -461,7 +483,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
         /** {@inheritDoc} */
         @Override public Map<String, Object> attributes() {
-            return attrs;
+            return Collections.unmodifiableMap(attrs);
         }
 
         /** {@inheritDoc} */
