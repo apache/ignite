@@ -19,7 +19,6 @@ package org.apache.ignite.util;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -34,8 +33,6 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCachePreloader;
-import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
 import org.apache.ignite.internal.util.typedef.internal.CU;
@@ -96,7 +93,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander));
+        assertReport(testOut.toString(), lines(supplier, CACHE, demander));
 
         TestRecordingCommunicationSpi.spi(supplier).stopBlock();
 
@@ -119,7 +116,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             demander.localNode().id().toString()));
 
-        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander));
+        assertReport(testOut.toString(), lines(supplier, CACHE, demander));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             supplier.localNode().id().toString()));
@@ -149,12 +146,12 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander1, demander2));
+        assertReport(testOut.toString(), lines(supplier, CACHE, demander1, demander2));
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status", "--node-id",
             demander1.localNode().id().toString()));
 
-        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander1));
+        assertReport(testOut.toString(), lines(supplier, CACHE, demander1));
     }
 
     /** */
@@ -191,7 +188,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-        assertReport(testOut.toString(), lines(supplier, Collections.singletonList(CACHE), demander));
+        assertReport(testOut.toString(), lines(supplier, CACHE, demander));
     }
 
     /** */
@@ -236,17 +233,9 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     private Map<UUID, Set<Integer>> userRemaining(IgniteEx node, String cacheName) {
-        IgniteInternalCache<?, ?> cache = node.cachex(cacheName);
+        GridDhtPreloader preldr = (GridDhtPreloader)node.cachex(cacheName).context().group().preloader();
 
-        if (cache == null)
-            return Collections.emptyMap();
-
-        GridCachePreloader preldr = cache.context().group().preloader();
-
-        if (!(preldr instanceof GridDhtPreloader))
-            return Collections.emptyMap();
-
-        return ((GridDhtPreloader)preldr).demander().remainingPartitions();
+        return preldr.demander().remainingPartitions();
     }
 
     /** */
@@ -258,19 +247,17 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     }
 
     /** */
-    private List<String> lines(IgniteEx supplier, List<String> cacheNames, IgniteEx... demanders) {
+    private List<String> lines(IgniteEx supplier, String cacheName, IgniteEx... demanders) {
         List<IgniteEx> dem = new ArrayList<>(Arrays.asList(demanders));
 
         dem.sort(Comparator.comparing(node -> node.localNode().id()));
 
         List<String> lines = new ArrayList<>();
 
-        for (String name : cacheNames) {
-            for (int part = 0; part < PARTS; part++) {
-                for (IgniteEx demander : dem)
-                    lines.add("grp=" + name + ", part=" + part + ", supplier=" + nodeText(supplier) +
-                        ", demander=" + nodeText(demander));
-            }
+        for (int part = 0; part < PARTS; part++) {
+            for (IgniteEx demander : dem)
+                lines.add("grp=" + cacheName + ", part=" + part + ", supplier=" + nodeText(supplier) +
+                    ", demander=" + nodeText(demander));
         }
 
         return lines;

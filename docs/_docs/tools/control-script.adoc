@@ -1227,8 +1227,8 @@ control.bat --cache rebalance_status [--node-id nodeId]
 --
 
 If `--node-id` is omitted, the report covers all server nodes. With `--node-id`, the report lists partitions that node
-is still receiving. Partitions that node is only sending are not listed, so the supplier node prints `There is
-no rebalance in progress.`
+is still receiving. Partitions that node is only sending are not listed.
+A node that is not receiving prints `There is no rebalance in progress.`
 
 A rebalance that is still waiting for the rebalance delay is not in progress.
 
