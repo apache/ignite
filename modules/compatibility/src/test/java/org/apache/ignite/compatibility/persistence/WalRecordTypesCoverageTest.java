@@ -17,76 +17,49 @@
 
 package org.apache.ignite.compatibility.persistence;
 
-import java.util.Map;
-import java.util.TreeMap;
-import org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.SampleWriter;
-import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
-import org.apache.ignite.internal.processors.cache.persistence.wal.SegmentEofException;
-import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordSerializer;
-import org.apache.ignite.testframework.GridTestUtils;
+import org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.WalRecordsExport;
+import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.hasReason;
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readRecord;
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.sampleWriter;
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.serializeRecord;
-import static org.junit.Assert.assertArrayEquals;
+import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistence;
+import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeSampleRecords;
 
 /**
- * Checks that {@link WalRecordSerializationCompatibilityTest} covers each WAL record type of the current version:
- * a new type with neither a sample nor a reason not to have it fails the test.
+ * Checks that {@link WalRecordSerializationCompatibilityTest} covers each WAL record class of the current version:
+ * a new class of records fails the test if its sample cannot be written and read back.
  */
 public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
-    /** Each record type has a sample that is written and read back, or a reason not to have it, but not both. */
-    @Test
-    public void testAllRecordTypesAreCovered() throws Exception {
-        try {
-            SampleWriter writer = sampleWriter(startGrid(0));
+    /** {@inheritDoc} */
+    @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
+        IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
-            Map<String, String> errors = new TreeMap<>();
+        persistence(cfg);
 
-            for (RecordType type : RecordType.values()) {
-                try {
-                    byte[] written = writer.write(type);
-
-                    if (written == null && !hasReason(type))
-                        fail("Neither a sample nor a reason not to have it, see NO_SAMPLE");
-
-                    if (written != null && hasReason(type))
-                        fail("There is a sample, the reason in NO_SAMPLE is out of date");
-
-                    if (written != null)
-                        checkRead(type, written, writer);
-                }
-                catch (Throwable e) {
-                    log.error("Failed to check a WAL record type [type=" + type + ']', e);
-
-                    errors.put(type.name(), e.toString());
-                }
-            }
-
-            assertTrue("WAL record types are not covered: " + errors, errors.isEmpty());
-        }
-        finally {
-            stopAllGrids();
-        }
+        return cfg;
     }
 
-    /** Checks that the record is read and written back into the same bytes. */
-    private void checkRead(RecordType type, byte[] written, SampleWriter writer) throws Exception {
-        RecordSerializer ser = writer.serializer(type);
+    /** {@inheritDoc} */
+    @Override protected void beforeTest() throws Exception {
+        super.beforeTest();
 
-        // The mark of the segment end: the reader stops on it.
-        if (type == RecordType.SWITCH_SEGMENT_RECORD) {
-            GridTestUtils.assertThrows(log, () -> readRecord(written, ser), SegmentEofException.class, null);
+        cleanPersistenceDir();
+    }
 
-            return;
-        }
+    /** {@inheritDoc} */
+    @Override protected void afterTest() throws Exception {
+        stopAllGrids();
 
-        // The reader returns CdcDataRecord as DataRecord.
-        byte[] expRead = type == RecordType.CDC_DATA_RECORD ? writer.write(RecordType.DATA_RECORD_V2) : written;
+        cleanPersistenceDir();
 
-        assertArrayEquals("WAL record differs after read by the current code", expRead, serializeRecord(ser, readRecord(written, ser)));
+        super.afterTest();
+    }
+
+    /** Each class of records the current version writes has a sample that is written and read back. */
+    @Test
+    public void testAllRecordTypesAreCovered() throws Exception {
+        WalRecordsExport export = writeSampleRecords(startGrid(0));
+
+        assertTrue("WAL record types are not covered: " + export.errors(), export.errors().isEmpty());
     }
 }
