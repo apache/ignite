@@ -50,15 +50,14 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     List<List<UUID>> groups;
 
     /**
-     * What the verification checked: {@link SafeToStopSetsVerification.Mode#OWNERSHIP} or
-     * {@link SafeToStopSetsVerification.Mode#CONFIG_ONLY} ({@link SafeToStopSetsVerification.Mode}
-     * name).
+     * Name of the verification outcome: {@link SafeToStopSetsVerification.Outcome#OWNERSHIP} or
+     * {@link SafeToStopSetsVerification.Outcome#CONFIG_ONLY} ({@link SafeToStopSetsVerification.Outcome} name).
      */
     @Order(3)
-    String mode;
+    String outcome;
 
     /**
-     * Reasons why the result is {@code configuration-only} instead of {@code ownership}; empty when the mode is
+     * Reasons why the result is {@code configuration-only} instead of {@code ownership}; empty when the outcome is
      * {@code ownership}.
      */
     @Order(4)
@@ -106,7 +105,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param nodes Server nodes of the snapshot, ordered by consistent id.
      * @param topVer Topology version the snapshot was taken at.
      * @param groups Groups of server node ids.
-     * @param mode What the verification checked.
+     * @param outcome Name of the verification outcome.
      * @param notVerified Reasons why the result is configuration-only; empty for {@code ownership}.
      * @param strategyName Name of the strategy that produced the groups.
      * @param strategyClass Fully qualified class name of the strategy implementation.
@@ -118,7 +117,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         List<NodeInfo> nodes,
         long topVer,
         List<List<UUID>> groups,
-        String mode,
+        String outcome,
         List<String> notVerified,
         String strategyName,
         String strategyClass,
@@ -129,7 +128,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.nodes = nodes;
         this.topVer = topVer;
         this.groups = groups;
-        this.mode = mode;
+        this.outcome = outcome;
         this.notVerified = notVerified;
         this.strategyName = strategyName;
         this.strategyClass = strategyClass;
@@ -153,9 +152,9 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         return groups;
     }
 
-    /** @return What the verification checked. */
-    public String mode() {
-        return mode;
+    /** @return Name of the verification outcome. */
+    public String outcome() {
+        return outcome;
     }
 
     /** @return Reasons why the result is configuration-only; empty for {@code ownership}. */

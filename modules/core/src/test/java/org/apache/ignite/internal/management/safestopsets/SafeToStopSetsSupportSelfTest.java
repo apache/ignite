@@ -152,7 +152,7 @@ public class SafeToStopSetsSupportSelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
     }
 
     /**
@@ -189,7 +189,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertTrue("greedy must never return a group the verification rejects: " + ver.violations(),
             ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
 
         // The local search must not merge the node into a group either: it already checks the full edge set.
         List<List<UUID>> rep = SafeToStopSetsSupport.repair(res, hg, ctx.nodes(), 3);
@@ -227,7 +227,7 @@ public class SafeToStopSetsSupportSelfTest {
             SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
             assertTrue("A group of the answer is unsafe: " + ver.violations(), ver.valid());
-            assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+            assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
         }
     }
 
@@ -266,7 +266,7 @@ public class SafeToStopSetsSupportSelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
     }
 
     /**
@@ -303,7 +303,7 @@ public class SafeToStopSetsSupportSelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
     }
 
     // ---------------------------------------------------------------------
@@ -327,7 +327,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse(ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.NOT_READY, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.NOT_READY, ver.outcome());
     }
 
     /**
@@ -348,7 +348,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse("An unstable topology must never produce a valid answer", ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.UNSTABLE, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.UNSTABLE, ver.outcome());
     }
 
     // ---------------------------------------------------------------------
@@ -370,7 +370,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
         assertFalse(ver.violations().isEmpty());
     }
 
@@ -391,7 +391,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(0), nodes.get(2))), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
     }
 
     /**
@@ -409,7 +409,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)), Collections.emptyList()), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
     }
 
     // ---------------------------------------------------------------------
@@ -437,7 +437,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(2), nodes.get(3))), ctx);
 
         assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
         assertFalse(ver.violations().isEmpty());
     }
 
@@ -462,7 +462,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Collections.singletonList(nodes.get(1))), ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
         assertTrue(ver.violations().isEmpty());
     }
 
@@ -485,8 +485,100 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(1), nodes.get(3))), ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
         assertTrue(ver.violations().isEmpty());
+    }
+
+    // ---------------------------------------------------------------------
+    // Verification: the outcome is the only source of truth
+    // ---------------------------------------------------------------------
+
+    /**
+     * {@code valid()} is derived from the outcome: a failing outcome is never printable, and an outcome that
+     * describes what was checked is always printable.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testVerificationValidityIsDerivedFromOutcome() throws Exception {
+        SafeToStopSetsVerification accepted = new SafeToStopSetsVerification(
+            SafeToStopSetsVerification.Outcome.OWNERSHIP, Collections.emptyList(), Collections.emptyList());
+
+        assertTrue(accepted.valid());
+        assertFalse(accepted.failed());
+
+        String reason = "The split is not a split of the snapshot nodes";
+
+        SafeToStopSetsVerification rejected = new SafeToStopSetsVerification(
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
+            Collections.singletonList(reason),
+            Collections.emptyList());
+
+        assertFalse(rejected.valid());
+        assertTrue(rejected.failed());
+        assertEquals(Collections.singletonList(reason), rejected.violations());
+    }
+
+    /**
+     * A rejection without a reason and a reason on a successful outcome are both refused: the result must not be
+     * able to carry {@code violations()} that contradict {@code failed()}.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testVerificationRejectsContradictoryViolations() throws Exception {
+        try {
+            new SafeToStopSetsVerification(
+                SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList(), Collections.emptyList());
+
+            fail("A rejection must carry a reason");
+        }
+        catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("violations must be empty exactly"));
+        }
+
+        try {
+            new SafeToStopSetsVerification(
+                SafeToStopSetsVerification.Outcome.OWNERSHIP,
+                Collections.singletonList("A violation of a successful answer"),
+                Collections.emptyList());
+
+            fail("A successful answer must not carry a violation");
+        }
+        catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("violations must be empty exactly"));
+        }
+    }
+
+    /**
+     * The caveat is exactly what distinguishes {@code CONFIG_ONLY} from {@code OWNERSHIP}: it must be present
+     * there and must be absent for every other outcome.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testVerificationRejectsMisplacedNotVerified() throws Exception {
+        try {
+            new SafeToStopSetsVerification(
+                SafeToStopSetsVerification.Outcome.CONFIG_ONLY, Collections.emptyList(), Collections.emptyList());
+
+            fail("A configuration-only answer must say what was not verified");
+        }
+        catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("notVerified must be present"));
+        }
+
+        try {
+            new SafeToStopSetsVerification(
+                SafeToStopSetsVerification.Outcome.NOT_READY,
+                Collections.singletonList("The partition owners are not available"),
+                Collections.singletonList("The partition owners were not read"));
+
+            fail("Only a configuration-only answer carries the caveat");
+        }
+        catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("notVerified must be present"));
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -511,7 +603,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(2), nodes.get(3))), ctx);
 
         assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.CONFIG_ONLY, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, ver.outcome());
         assertFalse(ver.failed());
         assertFalse("The configuration-only reason must be present", ver.notVerified().isEmpty());
     }
@@ -536,7 +628,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse("A group that exceeds the configuration bound must be refused", ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
         assertFalse("The refusal must carry a readable reason", ver.violations().isEmpty());
         assertTrue(ver.violations().toString(),
             ver.violations().get(0).contains("Group #0"));
@@ -569,7 +661,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(4), nodes.get(5))), ctx);
 
         assertTrue("A group within the REPLICATED bound must be accepted", ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.CONFIG_ONLY, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, ver.outcome());
     }
 
     /**
@@ -589,7 +681,7 @@ public class SafeToStopSetsSupportSelfTest {
             Collections.singletonList(new ArrayList<>(nodes)), ctx);
 
         assertTrue("With no cache groups the whole cluster may be stopped at once", ver.valid());
-        assertEquals(SafeToStopSetsVerification.Mode.CONFIG_ONLY, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, ver.outcome());
     }
 
     /**
@@ -611,7 +703,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse(ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
     }
 
     // ---------------------------------------------------------------------
@@ -640,7 +732,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse(ver.valid());
         assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
     }
 
     // ---------------------------------------------------------------------
