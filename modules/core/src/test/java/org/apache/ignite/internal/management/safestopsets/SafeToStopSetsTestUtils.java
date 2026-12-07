@@ -29,10 +29,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 
 /**
- * Inputs of a {@link TestSafeToStopSetsContext} and the expected shape of a strategy answer, shared by the
- * strategy tests: node IDs, cache group configurations, affinity node set sizes, the flattening of an
- * all-singletons result and the snapshot of a one-group cluster. A single definition keeps the twins from
- * drifting apart.
+ * Inputs of a {@link TestSafeToStopSetsContext}, the expected shape of a strategy answer and the expected outcome
+ * of a verification, shared by the tests of the package: node IDs, cache group configurations, affinity node set
+ * sizes, the flattening of an all-singletons result and the snapshot of a one-group cluster. A single definition
+ * keeps the twins from drifting apart.
  */
 final class SafeToStopSetsTestUtils {
     /** Name of the group of a snapshot built by {@link #ctx(List, List, int)}. */
@@ -184,5 +184,27 @@ final class SafeToStopSetsTestUtils {
 
         for (UUID id : all)
             assertEquals(1, flat.stream().filter(id::equals).count());
+    }
+
+    /**
+     * Verifies the given split against the given snapshot and checks the outcome. The validity is derived from the
+     * outcome, so it is not asserted here: an outcome that does not describe what was checked is a contradiction the
+     * verification cannot produce.
+     *
+     * @param grps Candidate split of the snapshot nodes.
+     * @param ctx Snapshot of the cluster state.
+     * @param expected Expected outcome.
+     * @return Verification result, so the test can also assert the details of the answer.
+     */
+    static SafeToStopSetsVerification assertOutcome(
+        List<List<UUID>> grps,
+        SafeToStopSetsContext ctx,
+        SafeToStopSetsVerification.Outcome expected
+    ) {
+        SafeToStopSetsVerification res = SafeToStopSetsSupport.verify(grps, ctx);
+
+        assertEquals("Unexpected outcome, violations: " + res.violations(), expected, res.outcome());
+
+        return res;
     }
 }

@@ -26,20 +26,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.apache.ignite.cache.CacheMode;
-import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.GRP;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 /**
  * Tests the common engine ({@link SafeToStopSetsSupport}, {@link SafeToStopSetsHypergraph},
@@ -48,9 +51,6 @@ import static org.junit.Assert.fail;
  * and failure semantics.
  */
 public class SafeToStopSetsSupportSelfTest {
-    /** Name of the group used in the configuration. */
-    private static final String GRP = "grp";
-
     // ---------------------------------------------------------------------
     // Hypergraph
     // ---------------------------------------------------------------------
@@ -149,10 +149,7 @@ public class SafeToStopSetsSupportSelfTest {
         for (List<UUID> grp : res)
             assertEquals(2, grp.size());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     /**
@@ -185,11 +182,8 @@ public class SafeToStopSetsSupportSelfTest {
         assertEquals("The node that holds the only copy must stay alone", 1, grpOf(res, nodes.get(0)).size());
         assertEquals("The remaining nodes must still be packed together", 3, grpOf(res, nodes.get(1)).size());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertTrue("greedy must never return a group the verification rejects: " + ver.violations(),
-            ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
+        // greedy must never return a group the verification rejects.
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
 
         // The local search must not merge the node into a group either: it already checks the full edge set.
         List<List<UUID>> rep = SafeToStopSetsSupport.repair(res, hg, ctx.nodes(), 3);
@@ -224,10 +218,7 @@ public class SafeToStopSetsSupportSelfTest {
             assertExactPartition(res, nodes);
             assertEquals("A must stay alone in any order", 1, grpOf(res, nodes.get(0)).size());
 
-            SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-            assertTrue("A group of the answer is unsafe: " + ver.violations(), ver.valid());
-            assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
+            assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
         }
     }
 
@@ -263,10 +254,7 @@ public class SafeToStopSetsSupportSelfTest {
         for (List<UUID> grp : res)
             assertEquals(2, grp.size());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     /**
@@ -300,10 +288,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertEquals("B cannot be merged without breaking the invariant", 1, singletons);
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     // ---------------------------------------------------------------------
@@ -322,12 +307,9 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.ownersAvailable(false);
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx);
-
-        assertFalse(ver.valid());
-        assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Outcome.NOT_READY, ver.outcome());
+        assertOutcome(
+            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
+            SafeToStopSetsVerification.Outcome.NOT_READY);
     }
 
     /**
@@ -343,12 +325,9 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.topologyStable(false);
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx);
-
-        assertFalse("An unstable topology must never produce a valid answer", ver.valid());
-        assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Outcome.UNSTABLE, ver.outcome());
+        assertOutcome(
+            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
+            SafeToStopSetsVerification.Outcome.UNSTABLE);
     }
 
     // ---------------------------------------------------------------------
@@ -366,12 +345,9 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx);
-
-        assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
-        assertFalse(ver.violations().isEmpty());
+        assertOutcome(
+            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     /**
@@ -385,13 +361,11 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
+        assertOutcome(
             Arrays.asList(
                 Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(0), nodes.get(2))), ctx);
-
-        assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
+                Arrays.asList(nodes.get(0), nodes.get(2))), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     /**
@@ -405,11 +379,9 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)), Collections.emptyList()), ctx);
-
-        assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
+        assertOutcome(
+            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)), Collections.emptyList()), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     // ---------------------------------------------------------------------
@@ -432,13 +404,11 @@ public class SafeToStopSetsSupportSelfTest {
 
         ctx.partitionOwners();
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3))), ctx);
-
-        assertFalse(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
-        assertFalse(ver.violations().isEmpty());
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(nodes.get(0), nodes.get(1)),
+                Arrays.asList(nodes.get(2), nodes.get(3))), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     /**
@@ -457,13 +427,11 @@ public class SafeToStopSetsSupportSelfTest {
 
         ctx.partitionOwners();
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Collections.singletonList(nodes.get(0)),
-                Collections.singletonList(nodes.get(1))), ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
-        assertTrue(ver.violations().isEmpty());
+        assertOutcome(
+            Arrays.asList(
+                Collections.singletonList(nodes.get(0)),
+                Collections.singletonList(nodes.get(1))), ctx,
+            SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     /**
@@ -480,13 +448,11 @@ public class SafeToStopSetsSupportSelfTest {
 
         ctx.partitionOwners();
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(2)),
-                Arrays.asList(nodes.get(1), nodes.get(3))), ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
-        assertTrue(ver.violations().isEmpty());
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(nodes.get(0), nodes.get(2)),
+                Arrays.asList(nodes.get(1), nodes.get(3))), ctx,
+            SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     // ---------------------------------------------------------------------
@@ -527,27 +493,21 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testVerificationRejectsContradictoryViolations() throws Exception {
-        try {
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList(), Collections.emptyList());
+        });
 
-            fail("A rejection must carry a reason");
-        }
-        catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("violations must be empty exactly"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("violations must be empty exactly"));
 
-        try {
+        err = assertThrows(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.OWNERSHIP,
                 Collections.singletonList("A violation of a successful answer"),
                 Collections.emptyList());
+        });
 
-            fail("A successful answer must not carry a violation");
-        }
-        catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("violations must be empty exactly"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("violations must be empty exactly"));
     }
 
     /**
@@ -558,27 +518,21 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testVerificationRejectsMisplacedNotVerified() throws Exception {
-        try {
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.CONFIG_ONLY, Collections.emptyList(), Collections.emptyList());
+        });
 
-            fail("A configuration-only answer must say what was not verified");
-        }
-        catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("notVerified must be present"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("notVerified must be present"));
 
-        try {
+        err = assertThrows(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList("The partition owners are not available"),
                 Collections.singletonList("The partition owners were not read"));
+        });
 
-            fail("Only a configuration-only answer carries the caveat");
-        }
-        catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("notVerified must be present"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("notVerified must be present"));
     }
 
     // ---------------------------------------------------------------------
@@ -598,14 +552,11 @@ public class SafeToStopSetsSupportSelfTest {
         // backups = 3: copies = 4, maxSafeGroupSize = 3; groups of 2 are within the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 3);
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3))), ctx);
-
-        assertTrue(ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, ver.outcome());
-        assertFalse(ver.failed());
-        assertFalse("The configuration-only reason must be present", ver.notVerified().isEmpty());
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(nodes.get(0), nodes.get(1)),
+                Arrays.asList(nodes.get(2), nodes.get(3))), ctx,
+            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -623,17 +574,14 @@ public class SafeToStopSetsSupportSelfTest {
         // backups = 1: copies = 2, maxSafeGroupSize = 1; a group of 4 nodes exceeds the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 1);
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Collections.singletonList(new ArrayList<>(nodes)), ctx);
+        SafeToStopSetsVerification ver = assertOutcome(
+            Collections.singletonList(new ArrayList<>(nodes)), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
 
-        assertFalse("A group that exceeds the configuration bound must be refused", ver.valid());
-        assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
-        assertFalse("The refusal must carry a readable reason", ver.violations().isEmpty());
-        assertTrue(ver.violations().toString(),
-            ver.violations().get(0).contains("Group #0"));
-        assertTrue(ver.violations().toString(),
-            ver.violations().get(0).contains("4"));
+        String reason = ver.violations().get(0);
+
+        assertTrue(reason, reason.contains("Group #0"));
+        assertTrue(reason, reason.contains("4"));
     }
 
     /**
@@ -647,21 +595,16 @@ public class SafeToStopSetsSupportSelfTest {
     public void testVerifyConfigOnlyReplicatedWithinBound() throws Exception {
         List<UUID> nodes = ids(6);
 
-        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
-        grps.put(GRP, new CacheGroupInfo(GRP, CacheMode.REPLICATED, Integer.MAX_VALUE,
-            PartitionLossPolicy.READ_WRITE_SAFE, null));
-
-        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes, grps,
-            Collections.singletonMap(GRP, 4), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes,
+            Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), Collections.emptyList());
 
         // copies = |affinityNodes| = 4, maxSafeGroupSize = 3; groups of 2 are within the bound.
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)),
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(nodes.get(0), nodes.get(1)),
                 Arrays.asList(nodes.get(2), nodes.get(3)),
-                Arrays.asList(nodes.get(4), nodes.get(5))), ctx);
-
-        assertTrue("A group within the REPLICATED bound must be accepted", ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, ver.outcome());
+                Arrays.asList(nodes.get(4), nodes.get(5))), ctx,
+            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -677,11 +620,9 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
             nodes, new LinkedHashMap<>(), new LinkedHashMap<>(), Collections.emptyList());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Collections.singletonList(new ArrayList<>(nodes)), ctx);
-
-        assertTrue("With no cache groups the whole cluster may be stopped at once", ver.valid());
-        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, ver.outcome());
+        assertOutcome(
+            Collections.singletonList(new ArrayList<>(nodes)), ctx,
+            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -697,13 +638,11 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.ownershipMatchesAffinity(false);
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3))), ctx);
-
-        assertFalse(ver.valid());
-        assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(nodes.get(0), nodes.get(1)),
+                Arrays.asList(nodes.get(2), nodes.get(3))), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     // ---------------------------------------------------------------------
@@ -728,11 +667,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse("The faulty strategy must not read the owners", ctx.ownersRead());
 
-        SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
-
-        assertFalse(ver.valid());
-        assertTrue(ver.failed());
-        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }
 
     // ---------------------------------------------------------------------
@@ -789,14 +724,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertEquals("The options are ordered by name", Arrays.asList("a", "b", "c"), new ArrayList<>(res.keySet()));
 
-        try {
-            res.put("d", "");
-
-            fail("The options of the run must be immutable");
-        }
-        catch (UnsupportedOperationException ignored) {
-            // Expected.
-        }
+        assertThrows(UnsupportedOperationException.class, () -> res.put("d", ""));
     }
 
     /**
@@ -807,17 +735,12 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testParseStrategyOptionsRejectsEmptyToken() throws Exception {
-        try {
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a", "", "b"});
+        });
 
-            fail("An empty option must be an user error");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("Empty strategy option"));
-            assertTrue(msg, msg.contains("'--strategy-options a,,b'"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("Empty strategy option"));
+        assertTrue(err.getMessage(), err.getMessage().contains("'--strategy-options a,,b'"));
     }
 
     /**
@@ -828,17 +751,12 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testParseStrategyOptionsRejectsMalformedName() throws Exception {
-        try {
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
             SafeToStopSetsSupport.parseStrategyOptions(new String[] {"bad name=1"});
+        });
 
-            fail("A malformed option name must be an user error");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("Invalid strategy option name [name='bad name']"));
-            assertTrue(msg, msg.contains("only letters, digits, '.', '_' and '-' are allowed"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("Invalid strategy option name [name='bad name']"));
+        assertTrue(err.getMessage(), err.getMessage().contains("only letters, digits, '.', '_' and '-' are allowed"));
     }
 
     /**
@@ -848,14 +766,10 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testParseStrategyOptionsRejectsDuplicate() throws Exception {
-        try {
-            SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a=1", "a=2"});
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
+            () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a=1", "a=2"}));
 
-            fail("A repeated option must be an user error");
-        }
-        catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("Duplicate strategy option [name='a']"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("Duplicate strategy option [name='a']"));
     }
 
     /**
@@ -871,17 +785,13 @@ public class SafeToStopSetsSupportSelfTest {
         options.put("foo", "");
         options.put("bar", "1");
 
-        try {
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> {
             SafeToStopSetsSupport.checkOptions(new OptionsStrategy("baz", "bar"), options);
+        });
 
-            fail("An undeclared option must be an user error");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("Option(s) [foo] are not supported by strategy \"with-options\""));
-            assertTrue(msg, msg.contains("supported: [bar, baz]"));
-        }
+        assertTrue(err.getMessage(),
+            err.getMessage().contains("Option(s) [foo] are not supported by strategy \"with-options\""));
+        assertTrue(err.getMessage(), err.getMessage().contains("supported: [bar, baz]"));
     }
 
     // ---------------------------------------------------------------------
@@ -941,18 +851,13 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testApplyExclusionsRejectsUnknownGroup() throws Exception {
-        try {
+        IllegalStateException err = assertThrows(IllegalStateException.class, () -> {
             SafeToStopSetsSupport.applyExclusions(
                 new ExcludingStrategy(Collections.singletonMap("zzz", "no cell")), Collections.emptyMap(), groups("a"));
+        });
 
-            fail("A group outside the snapshot scope must be an internal error");
-        }
-        catch (IllegalStateException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("excluding"));
-            assertTrue(msg, msg.contains("zzz"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("excluding"));
+        assertTrue(err.getMessage(), err.getMessage().contains("zzz"));
     }
 
     /**
@@ -963,15 +868,12 @@ public class SafeToStopSetsSupportSelfTest {
      */
     @Test
     public void testApplyExclusionsRejectsMissingReason() throws Exception {
-        try {
+        IllegalStateException err = assertThrows(IllegalStateException.class, () -> {
             SafeToStopSetsSupport.applyExclusions(
                 new ExcludingStrategy(Collections.singletonMap("a", "  ")), Collections.emptyMap(), groups("a"));
+        });
 
-            fail("An exclusion without a reason must be an internal error");
-        }
-        catch (IllegalStateException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("without a reason"));
-        }
+        assertTrue(err.getMessage(), err.getMessage().contains("without a reason"));
     }
 
     /**
@@ -984,14 +886,7 @@ public class SafeToStopSetsSupportSelfTest {
         Map<String, String> res = SafeToStopSetsSupport.applyExclusions(
             new ExcludingStrategy(Collections.singletonMap("a", "no cell")), Collections.emptyMap(), groups("a"));
 
-        try {
-            res.put("b", "added");
-
-            fail("The exclusions of the snapshot must be immutable");
-        }
-        catch (UnsupportedOperationException ignored) {
-            // Expected.
-        }
+        assertThrows(UnsupportedOperationException.class, () -> res.put("b", "added"));
     }
 
     /** Strategy that declares a fixed set of options and never splits: the options are checked before it. */
@@ -1073,10 +968,8 @@ public class SafeToStopSetsSupportSelfTest {
     private static Map<String, CacheGroupInfo> groups(String... names) {
         Map<String, CacheGroupInfo> res = new LinkedHashMap<>();
 
-        for (String name : names) {
-            res.put(name, new CacheGroupInfo(name, CacheMode.PARTITIONED, 1,
-                PartitionLossPolicy.READ_WRITE_SAFE, null));
-        }
+        for (String name : names)
+            res.put(name, grp(name, 1));
 
         return res;
     }
