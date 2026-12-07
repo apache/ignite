@@ -60,11 +60,17 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     /** */
     private final GridDeployment locDep;
 
+    /** {@code True} if deployment mode is SHARED or CONTINUOUS. */
+    private final boolean perVerMode;
+
     /**
      * @param ctx Grid kernal context.
      */
     public GridDeploymentManager(GridKernalContext ctx) {
         super(ctx, ctx.config().getDeploymentSpi());
+
+        perVerMode = ctx.config().getDeploymentMode() == DeploymentMode.CONTINUOUS
+            || ctx.config().getDeploymentMode() == DeploymentMode.SHARED;
 
         if (!ctx.config().isPeerClassLoadingEnabled()) {
             DeploymentSpi spi = ctx.config().getDeploymentSpi();
@@ -495,7 +501,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
         // In shared mode, if class is locally available, we never load
         // from remote node simply because the class loader needs to be "shared".
-        if (isPerVersionMode(ctx.config().getDeploymentMode())) {
+        if (perVerMode) {
             meta.record(true);
 
             boolean reuse = true;
@@ -574,14 +580,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      */
     public void addCacheParticipants(Map<UUID, IgniteUuid> allParticipants, Map<UUID, IgniteUuid> addedParticipants) {
         verStore.addParticipants(allParticipants, addedParticipants);
-    }
-
-    /**
-     * @param mode Mode to check.
-     * @return {@code True} if shared mode.
-     */
-    private boolean isPerVersionMode(DeploymentMode mode) {
-        return mode == DeploymentMode.CONTINUOUS || mode == DeploymentMode.SHARED;
     }
 
     /**
