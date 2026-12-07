@@ -263,7 +263,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         assertTrue(ver.toString(), ver.valid());
         assertFalse(ver.toString(), ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.OWNERSHIP, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
     }
 
     /**
@@ -291,7 +291,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         assertFalse("The answer must not be printed: " + ver, ver.valid());
         assertTrue(ver.toString(), ver.failed());
-        assertEquals(SafeToStopSetsVerification.Mode.SPLIT_REJECTED, ver.mode());
+        assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
         assertFalse(ver.violations().isEmpty());
     }
 

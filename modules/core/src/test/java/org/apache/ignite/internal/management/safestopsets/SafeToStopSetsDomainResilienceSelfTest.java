@@ -42,7 +42,7 @@ import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
 /**
  * Integration test of the hypergraph extension point on a real cluster: an out-of-tree strategy with a domain
  * constraint is resolved through the service file, runs the full task path on the coordinator and produces an
- * answer verified as {@link SafeToStopSetsVerification.Mode#OWNERSHIP}.
+ * answer verified as {@link SafeToStopSetsVerification.Outcome#OWNERSHIP}.
  * <p>
  * The test cluster has four server nodes, that is two domains of two nodes (see
  * {@link TestDomainResilienceStrategy}), and every partition of the test cache is replicated to
@@ -95,7 +95,7 @@ public class SafeToStopSetsDomainResilienceSelfTest extends GridCommonAbstractTe
         SafeToStopSetsTaskResult res = executeTask(TestDomainResilienceStrategy.NAME);
 
         assertEquals("The answer of a strategy with a domain constraint must be verified against the ownership",
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), res.mode());
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), res.outcome());
         assertEquals(TestDomainResilienceStrategy.NAME, res.strategyName());
         assertEquals(TestDomainResilienceStrategy.class.getName(), res.strategyClass());
         assertTrue("An ownership answer must carry no reasons: " + res.notVerified(), res.notVerified().isEmpty());

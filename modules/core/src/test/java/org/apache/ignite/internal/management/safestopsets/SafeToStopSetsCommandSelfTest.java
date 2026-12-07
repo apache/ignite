@@ -39,7 +39,7 @@ import static org.junit.Assert.fail;
 
 /**
  * Tests the user-facing output of {@link SafeToStopSetsCommand}: the diagnostics header (topology
- * version, strategy identity, verification mode with its reasons), the group listing with singletons
+ * version, strategy identity, verification outcome with its reasons), the group listing with singletons
  * separated and the graceful-shutdown block; and the executor selection:
  * the job is mapped to the coordinator, the server node with the lowest order.
  */
@@ -57,7 +57,7 @@ public class SafeToStopSetsCommandSelfTest {
     @Test
     public void testPrintResultOwnership() {
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b"), singleton("c")),
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
 
         List<String> out = print(res);
 
@@ -73,14 +73,14 @@ public class SafeToStopSetsCommandSelfTest {
     }
 
     /**
-     * A {@code configuration-only} result prints its mode and every reason on its own line.
+     * A {@code configuration-only} result prints its outcome and every reason on its own line.
      *
      * @throws Exception If failed.
      */
     @Test
     public void testPrintResultConfigOnly() {
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.CONFIG_ONLY.name(),
+            SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(),
             Arrays.asList("The partition owners were not read", "The ownership does not match the affinity"),
             Collections.emptyList());
 
@@ -101,7 +101,7 @@ public class SafeToStopSetsCommandSelfTest {
     public void testPrintResultGroupsAreOrdered() {
         // The first group holds the nodes with the larger consistent IDs.
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("c", "d"), Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
 
         List<String> out = print(res);
 
@@ -121,7 +121,7 @@ public class SafeToStopSetsCommandSelfTest {
         UUID killSet = UUID.randomUUID();
 
         SafeToStopSetsTaskResult res = result(Arrays.asList(singleton("a")),
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.singletonList(killSet));
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.singletonList(killSet));
 
         List<String> out = print(res);
 
@@ -143,7 +143,7 @@ public class SafeToStopSetsCommandSelfTest {
         excluded.put("cache-a", "not covered by the strategy");
 
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(), excluded);
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(), excluded);
 
         List<String> out = print(res);
 
@@ -164,7 +164,7 @@ public class SafeToStopSetsCommandSelfTest {
     @Test
     public void testPrintResultWithoutExcludedGroups() {
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList());
 
         List<String> out = print(res);
 
@@ -187,7 +187,7 @@ public class SafeToStopSetsCommandSelfTest {
         caveats.put("cache-a", "loss-policy: ignore - loss is not tracked");
 
         SafeToStopSetsTaskResult res = result(Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Mode.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), Collections.emptyList(), Collections.emptyList(),
             Collections.emptyMap(), caveats);
 
         List<String> out = print(res);
@@ -285,25 +285,25 @@ public class SafeToStopSetsCommandSelfTest {
      * Builds a result: the node of each group gets its consistent ID from the group contents in order.
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
-     * @param mode Verification mode.
+     * @param outcome Name of the verification outcome.
      * @param notVerified Reasons of the configuration-only qualification.
      * @param gracefulShutdownNodes Kill set.
      * @return The result.
      */
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
-        String mode,
+        String outcome,
         List<String> notVerified,
         List<UUID> gracefulShutdownNodes
     ) {
-        return result(groups, mode, notVerified, gracefulShutdownNodes, Collections.emptyMap());
+        return result(groups, outcome, notVerified, gracefulShutdownNodes, Collections.emptyMap());
     }
 
     /**
      * Builds a result: the node of each group gets its consistent ID from the group contents in order.
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
-     * @param mode Verification mode.
+     * @param outcome Name of the verification outcome.
      * @param notVerified Reasons of the configuration-only qualification.
      * @param gracefulShutdownNodes Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
@@ -311,19 +311,19 @@ public class SafeToStopSetsCommandSelfTest {
      */
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
-        String mode,
+        String outcome,
         List<String> notVerified,
         List<UUID> gracefulShutdownNodes,
         Map<String, String> excludedGroups
     ) {
-        return result(groups, mode, notVerified, gracefulShutdownNodes, excludedGroups, Collections.emptyMap());
+        return result(groups, outcome, notVerified, gracefulShutdownNodes, excludedGroups, Collections.emptyMap());
     }
 
     /**
      * Builds a result: the node of each group gets its consistent ID from the group contents in order.
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
-     * @param mode Verification mode.
+     * @param outcome Name of the verification outcome.
      * @param notVerified Reasons of the configuration-only qualification.
      * @param gracefulShutdownNodes Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
@@ -332,7 +332,7 @@ public class SafeToStopSetsCommandSelfTest {
      */
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
-        String mode,
+        String outcome,
         List<String> notVerified,
         List<UUID> gracefulShutdownNodes,
         Map<String, String> excludedGroups,
@@ -358,7 +358,7 @@ public class SafeToStopSetsCommandSelfTest {
             nodes,
             7,
             nodeGrps,
-            mode,
+            outcome,
             notVerified,
             BackupsCountStrategy.NAME,
             BackupsCountStrategy.class.getName(),

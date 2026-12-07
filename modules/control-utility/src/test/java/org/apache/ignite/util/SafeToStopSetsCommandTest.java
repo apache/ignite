@@ -348,8 +348,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
             assertEquals("topVer must not depend on the connection node",
                 viaCoordinator.topVer(), res.topVer());
-            assertEquals("mode must not depend on the connection node",
-                viaCoordinator.mode(), res.mode());
+            assertEquals("outcome must not depend on the connection node",
+                viaCoordinator.outcome(), res.outcome());
             assertEquals("groups must not depend on the connection node",
                 sortedGroups(viaCoordinator.groups()), sortedGroups(res.groups()));
         }

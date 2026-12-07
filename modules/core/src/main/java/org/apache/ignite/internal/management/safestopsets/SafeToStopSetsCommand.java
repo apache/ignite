@@ -76,7 +76,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         printer.accept("Topology version: " + res.topVer());
         printer.accept("Strategy: " + res.strategyName() + " [class=" + res.strategyClass() + "]");
 
-        if (SafeToStopSetsVerification.Mode.OWNERSHIP.name().equals(res.mode()))
+        if (SafeToStopSetsVerification.Outcome.OWNERSHIP.name().equals(res.outcome()))
             printer.accept("Verified: ownership");
         else {
             printer.accept("Verified: configuration-only");
