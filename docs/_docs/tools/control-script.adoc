@@ -1239,7 +1239,8 @@ Output when no partition is being transferred:
 There is no rebalance in progress.
 ----
 
-Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is uploaded from. `demander` is the node it is uploaded to. Lines are ordered by cache group, then partition id, then supplier node id.
+Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is uploaded from.
+`demander` is the node it is uploaded to. Lines are ordered by cache group, then partition id, then supplier node id, then demander node id.
 
 [source,text]
 ----

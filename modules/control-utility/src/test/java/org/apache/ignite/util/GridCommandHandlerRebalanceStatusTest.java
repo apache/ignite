@@ -283,11 +283,15 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     private List<String> lines(IgniteEx supplier, List<String> cacheNames, IgniteEx... demanders) {
+        List<IgniteEx> dem = new ArrayList<>(Arrays.asList(demanders));
+
+        dem.sort(Comparator.comparing(node -> node.localNode().id()));
+
         List<String> lines = new ArrayList<>();
 
-        for (IgniteEx demander : demanders) {
-            for (String name : cacheNames) {
-                for (int part = 0; part < PARTS; part++)
+        for (String name : cacheNames) {
+            for (int part = 0; part < PARTS; part++) {
+                for (IgniteEx demander : dem)
                     lines.add("grp=" + name + ", part=" + part + ", supplier=" + nodeText(supplier) +
                         ", demander=" + nodeText(demander));
             }

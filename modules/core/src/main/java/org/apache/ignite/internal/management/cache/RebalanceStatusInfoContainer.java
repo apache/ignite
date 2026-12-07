@@ -21,32 +21,32 @@ import java.util.UUID;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 
-/** One partition that is still being demanded from a supplier. */
+/** */
 public class RebalanceStatusInfoContainer extends IgniteDataTransferObject {
     /** */
     private static final long serialVersionUID = 0L;
 
-    /** Cache group name. */
+    /** */
     @Order(0)
     String grpName;
 
-    /** Partition id. */
+    /** */
     @Order(1)
     int partId;
 
-    /** Supplier node id. */
+    /** */
     @Order(2)
     UUID supplierNodeId;
 
-    /** Supplier consistent id. */
+    /** */
     @Order(3)
     String supplierConsistentId;
 
-    /** Demander node id. */
+    /** */
     @Order(4)
     UUID demanderNodeId;
 
-    /** Demander consistent id. */
+    /** */
     @Order(5)
     String demanderConsistentId;
 
@@ -96,7 +96,7 @@ public class RebalanceStatusInfoContainer extends IgniteDataTransferObject {
     }
 
     /**
-     * @return One output line for this transfer.
+     * @return Output line.
      */
     public String line() {
         return "grp=" + grpName + ", part=" + partId + ", supplier=" + supplierConsistentId + " (" + supplierNodeId

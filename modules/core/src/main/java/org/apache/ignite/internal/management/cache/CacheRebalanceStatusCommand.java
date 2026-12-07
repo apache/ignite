@@ -25,7 +25,7 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.ComputeCommand;
 
-/** Current rebalance status. */
+/** */
 public class CacheRebalanceStatusCommand
     implements ComputeCommand<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
     /** {@inheritDoc} */
@@ -63,7 +63,8 @@ public class CacheRebalanceStatusCommand
 
         res.sort(Comparator.comparing(RebalanceStatusInfoContainer::grpName)
             .thenComparingInt(RebalanceStatusInfoContainer::partId)
-            .thenComparing(RebalanceStatusInfoContainer::supplierNodeId));
+            .thenComparing(RebalanceStatusInfoContainer::supplierNodeId)
+            .thenComparing(row -> row.demanderNodeId));
 
         printer.accept("Rebalance is in progress.");
         printer.accept("");
