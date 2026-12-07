@@ -25,14 +25,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.ignite.GridTestJobResult;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.management.cache.RebalanceStatusInfoContainer;
+import org.apache.ignite.internal.management.cache.RebalanceStatusTask;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
@@ -42,6 +46,7 @@ import org.junit.Test;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
+import static org.junit.Assert.assertThrows;
 
 /** */
 public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbstractTest {
@@ -196,6 +201,32 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
         assertReport(testOut.toString(), lines(supplier, CACHE, demander));
+    }
+
+    /** */
+    @Test
+    public void testReduceThrowsWhenOneJobFails() {
+        RebalanceStatusInfoContainer row = new RebalanceStatusInfoContainer(
+            "cache",
+            0,
+            UUID.randomUUID(),
+            "supplier",
+            UUID.randomUUID(),
+            "demander"
+        );
+
+        IgniteException jobErr = new IgniteException("rebalance status failed");
+
+        ArrayList<RebalanceStatusInfoContainer> rows = new ArrayList<>();
+        rows.add(row);
+
+        GridTestJobResult ok = new GridTestJobResult(rows, null, null, null, null);
+        GridTestJobResult failed = new GridTestJobResult(null, jobErr, null, null, null);
+
+        IgniteException err = assertThrows(IgniteException.class,
+            () -> new RebalanceStatusTask().reduce(List.of(ok, failed)).result());
+
+        assertSame(jobErr, err);
     }
 
     /** */
