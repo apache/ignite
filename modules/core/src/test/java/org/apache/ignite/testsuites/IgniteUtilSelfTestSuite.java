@@ -21,10 +21,10 @@ import org.apache.ignite.internal.IgniteVersionUtilsSelfTest;
 import org.apache.ignite.internal.management.api.CommandUtilsSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsAbstractStrategySelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsBackupsCountStrategySelfTest;
-import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsCommandSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsContextSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsDomainResilienceSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsHypergraphExtensionSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsPrintResultSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsStrategyLoaderSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsSupportSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskSelfTest;
@@ -159,10 +159,10 @@ import org.junit.runners.Suite;
     // Safe-to-stop sets.
     SafeToStopSetsAbstractStrategySelfTest.class,
     SafeToStopSetsBackupsCountStrategySelfTest.class,
-    SafeToStopSetsCommandSelfTest.class,
     SafeToStopSetsContextSelfTest.class,
     SafeToStopSetsDomainResilienceSelfTest.class,
     SafeToStopSetsHypergraphExtensionSelfTest.class,
+    SafeToStopSetsPrintResultSelfTest.class,
     SafeToStopSetsStrategyLoaderSelfTest.class,
     SafeToStopSetsSupportSelfTest.class,
     SafeToStopSetsTaskSelfTest.class
