@@ -1210,7 +1210,7 @@ control.bat --cache indexes_rebuild_status [--node-id nodeId]
 ----
 --
 
-To see whether a rebalance is in progress and which partitions are moving between nodes, use the command below. The command is read-only.
+To see whether a rebalance is in progress and which partitions are moving between nodes, use the command below.
 
 [tabs]
 --

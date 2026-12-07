@@ -61,9 +61,10 @@ public class CacheRebalanceStatusCommand
             return;
         }
 
-        res.sort(Comparator.comparing(RebalanceStatusInfoContainer::grpName)
-            .thenComparingInt(RebalanceStatusInfoContainer::partId)
-            .thenComparing(RebalanceStatusInfoContainer::supplierNodeId)
+        res.sort(Comparator
+            .comparing((RebalanceStatusInfoContainer row) -> row.grpName)
+            .thenComparingInt(row -> row.partId)
+            .thenComparing(row -> row.supplierNodeId)
             .thenComparing(row -> row.demanderNodeId));
 
         printer.accept("Rebalance is in progress.");

@@ -74,31 +74,8 @@ public class RebalanceStatusInfoContainer extends IgniteDataTransferObject {
         this.demanderConsistentId = demanderConsistentId;
     }
 
-    /**
-     * @return Cache group name.
-     */
-    public String grpName() {
-        return grpName;
-    }
-
-    /**
-     * @return Partition id.
-     */
-    public int partId() {
-        return partId;
-    }
-
-    /**
-     * @return Supplier node id.
-     */
-    public UUID supplierNodeId() {
-        return supplierNodeId;
-    }
-
-    /**
-     * @return Output line.
-     */
-    public String line() {
+    /** */
+    String line() {
         return "grp=" + grpName + ", part=" + partId + ", supplier=" + supplierConsistentId + " (" + supplierNodeId
             + "), demander=" + demanderConsistentId + " (" + demanderNodeId + ")";
     }

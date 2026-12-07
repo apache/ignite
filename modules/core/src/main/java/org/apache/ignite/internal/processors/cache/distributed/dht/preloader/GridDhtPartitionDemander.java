@@ -1355,12 +1355,8 @@ public class GridDhtPartitionDemander {
 
             Map<UUID, Set<Integer>> snap = new HashMap<>(remaining.size());
 
-            for (Map.Entry<UUID, IgniteDhtDemandedPartitionsMap> e : remaining.entrySet()) {
-                Set<Integer> parts = new HashSet<>(e.getValue().all());
-
-                if (!parts.isEmpty())
-                    snap.put(e.getKey(), parts);
-            }
+            for (Map.Entry<UUID, IgniteDhtDemandedPartitionsMap> e : remaining.entrySet())
+                snap.put(e.getKey(), new HashSet<>(e.getValue().all()));
 
             return snap;
         }
