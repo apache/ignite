@@ -200,7 +200,7 @@ public class ClassLoadingProblemExceptionTest extends GridCommonAbstractTest imp
                         qryReq.deploy(new GridDeploymentInfoMessage(
                                 IgniteUuid.fromUuid(UUID.randomUUID()),
                                 qryReq.deployInfo().userVersion(),
-                                qryReq.deployInfo().deployMode(),
+                                SHARED,
                                 null
                             )
                         );
@@ -269,7 +269,7 @@ public class ClassLoadingProblemExceptionTest extends GridCommonAbstractTest imp
             if (spoilDeploymentBeforePrepare) {
                 IgniteUuid ldrId = IgniteUuid.fromUuid(UUID.randomUUID());
 
-                return new GridTestDeployment(SHARED, getClass().getClassLoader(), ldrId, "0", PREDICATE_NAME, false);
+                return new GridTestDeployment(getClass().getClassLoader(), ldrId, "0", PREDICATE_NAME, false);
             }
             else
                 return store.explicitDeploy(cls, clsLdr);

@@ -4782,7 +4782,6 @@ public abstract class IgniteUtils extends CommonUtils {
                         dep.classLoaderId().globalId(),
                         dep.classLoaderId(),
                         dep.userVersion(),
-                        dep.deployMode(),
                         dep.participants()
                     );
                 }

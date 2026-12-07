@@ -18,6 +18,7 @@
 package org.apache.ignite.internal.processors.cache;
 
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfo;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 
 /**
  * Deployable cache message.
@@ -28,7 +29,7 @@ public interface GridCacheDeployable {
      *
      * @param depInfo Deployment information.
      */
-    public void deploy(GridDeploymentInfo depInfo);
+    public void deploy(GridDeploymentInfoMessage depInfo);
 
     /**
      * @return Deployment bean.

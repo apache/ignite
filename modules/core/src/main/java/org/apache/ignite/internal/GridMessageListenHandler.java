@@ -166,7 +166,7 @@ public final class GridMessageListenHandler extends AbstractMessage implements G
         if (dep == null)
             throw new IgniteDeploymentCheckedException("Failed to deploy message listener.");
 
-        predDepInfo = new GridDeploymentInfoMessage(dep);
+        predDepInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
     }
 
     /** {@inheritDoc} */
