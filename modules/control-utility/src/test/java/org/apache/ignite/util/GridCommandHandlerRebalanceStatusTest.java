@@ -31,6 +31,7 @@ import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
@@ -91,14 +92,20 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         IgniteEx supplier = grid(0);
         IgniteEx demander = grid(1);
 
+        IgniteInternalFuture<Boolean> rebFut = demander.cachex(CACHE).context().group().preloader().rebalanceFuture();
+
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
         assertReport(testOut.toString(), lines(supplier, CACHE, demander));
 
+        assertFalse(rebFut.isDone());
+
         TestRecordingCommunicationSpi.spi(supplier).stopBlock();
 
         assertTrue("Failed to wait for rebalance to finish",
-            waitForCondition(() -> userRemaining(demander, CACHE).isEmpty(), getTestTimeout()));
+            waitForCondition(rebFut::isDone, getTestTimeout()));
+
+        assertTrue(rebFut.get());
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
