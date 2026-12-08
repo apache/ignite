@@ -15,21 +15,25 @@
  * limitations under the License.
  */
 
-// Runs in the PR job, which builds PR code and has a read-only token: compares the descriptions of both builds, looks for
-// the RFC and shows the report in the job summary.
+// Entry point of the PR job, which builds PR code and has a read-only token: compares the descriptions of both builds, looks
+// for the RFC, writes result.json for the job that comments on the PR and shows the report in the job summary.
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { compare } = require('./compare.js');
-const { NO_RFC, rfcFiles, rfcLinks } = require('./rfc.js');
-const { FAILED, decide } = require('./outcome.js');
-const { title, render } = require('./render.js');
+const { compare } = require('../compare.js');
+const { NO_RFC, rfcFiles, rfcLinks } = require('../rfc.js');
+const { FAILED, decide } = require('../outcome.js');
+const { title, render } = require('../render.js');
+const { writeResultFile } = require('../result-file.js');
 
 /** Files of the check. A PR that changes nothing else changes only how the check describes declarations. */
 const CHECK_FILES = ['.github/public-behavior/', '.github/workflows/public-behavior-changes'];
+
+/** Largest job summary in UTF-8 bytes, below the GitHub limit of 1 MiB for the summary of a step. */
+const SUMMARY_BYTES = 1000 * 1000;
 
 /**
  * @param steps Outcomes of the workflow steps, in their order. Steps are skipped when the PR changes no sources or after an
@@ -84,30 +88,35 @@ function findRfc(findings, { pr, git, workspace }) {
  * @param steps Outcomes of the workflow steps, in their order.
  * @param workspace Directory with the merge and base checkouts and their descriptions.
  */
-async function report({ core, context, steps, workspace = '.' }) {
+async function evaluatePr({ core, context, steps, workspace = '.' }) {
     const pr = context.payload.pull_request;
     const read = f => fs.existsSync(path.join(workspace, f)) ? fs.readFileSync(path.join(workspace, f), 'utf8') : '';
     const git = (dir, ...args) => execFileSync('git', ['-C', path.join(workspace, dir), ...args], { encoding: 'utf8' });
 
+    const resultFile = path.join(workspace, 'result.json');
     let res = { outcome: 'error', step: failedStep(steps) };
 
     try {
         if (!res.step) {
             const findings = compare(read('base.txt'), read('merge.txt'));
             const checkOnly = findings.length > 0 && changesOnlyCheck(git);
+            const rfcs = checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace });
 
-            res = decide(findings, checkOnly ? NO_RFC : findRfc(findings, { pr, git, workspace }), checkOnly);
+            res = decide(findings, rfcs, checkOnly);
         }
+
+        writeResultFile(resultFile, res);
     }
     catch (e) {
         core.error(e.stack || String(e));
 
         res = { outcome: 'error', step: 'report' };
+        writeResultFile(resultFile, res);
     }
 
     const links = { headRepoUrl: pr.head.repo.html_url, headSha: pr.head.sha, baseRepoUrl: pr.base.repo.html_url, baseRef: pr.base.ref };
 
-    await core.summary.addRaw(render(res, links)).write();
+    await core.summary.addRaw(render(res, links, { bytes: SUMMARY_BYTES })).write();
 
     if (FAILED.includes(res.outcome))
         core.setFailed(`${title(res)}. See the job summary.`);
@@ -115,4 +124,4 @@ async function report({ core, context, steps, workspace = '.' }) {
         core.warning(`${title(res)}. See the job summary for the detected changes.`, { title: title(res) });
 }
 
-module.exports = { report };
+module.exports = { evaluatePr };

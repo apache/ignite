@@ -27,7 +27,8 @@ has a different value. Descriptions are not compared, and moving a declaration w
 
 ## Results
 
-- **No change.** The check passes.
+- **No change.** The check passes, including when the PR changes only an RFC. The bot comments only to confirm that
+  earlier issues are resolved.
 - **Removed deprecated declarations only.** The check passes with a review warning. The RFC process lets authors remove
   APIs deprecated before it without an RFC. The reviewer decides whether the removal needs an RFC.
 - **RFC in the PR.** Every Markdown file in `rfcs/` that the PR adds or updates, except `rfcs/TEMPLATE.md`, must be named
@@ -42,8 +43,15 @@ has a different value. Descriptions are not compared, and moving a declaration w
   describes differently. See [Changing the check](#changing-the-check).
 - **Check could not finish.** The check fails and says whether to fix the PR, update the check or rerun it.
 
-The job summary of the check shows the result and the changes with their locations. The reviewer checks that the RFC
-covers the changes, reviews compatibility and verifies any required vote on the dev list.
+The PR comment shows up to 100 lines of changes, starting with those that need an RFC. It shortens long lines to 250
+characters and keeps the end of the source location. The comment links to the job summary, which reports how many changes
+it omitted if it reaches its size limit.
+
+When the findings or the advice change, the bot posts a new comment and then deletes its previous one. If only a source
+location or a link changes, the bot edits the existing comment. For example, editing the text of the same RFC updates its
+link to the new commit. The bot skips results for an older commit or a run with a newer result. Cancelling a run keeps the
+previous result. The reviewer checks that the RFC covers the changes, reviews compatibility and verifies any required
+vote on the dev list.
 
 ## What the check compares
 
@@ -63,9 +71,11 @@ The check has two parts, connected by the description format below.
   `collectors`, such as `SystemProperties`. The collectors use the package `framework` only through its public API.
   There, `BuiltTree` gives them the source location of a declaration, `Declarations` prints the declarations and fails if
   two of them in the same area have the same key, and `Collector` is the contract of a collector.
-- `check/` decides what the descriptions mean for the PR. `compare.js` finds what the PR adds, removes or changes.
-  `rfc.js` applies the RFC rules to the files of the PR and to the links in its description. `outcome.js` picks the result.
-  `render.js` writes the report, and `report.js` runs them in the PR job.
+- `check/` decides what the descriptions mean for the PR. `compare.js` finds what the PR adds, removes or changes. `rfc.js`
+  applies the RFC rules to the files of the PR and to the links in its description. `outcome.js` picks the result.
+  `result-file.js` writes and reads `result.json`, which the PR job passes to the comment job with what the comment shows.
+  `render.js` writes the report. The two jobs start in `jobs/`: `evaluate-pr.js` runs in the PR job, and
+  `publish-pr-comment.js` runs in the comment job, with the code of the target branch.
 
 Each build is described by its own version of the check: the PR merge by the version of the PR, the target branch by its
 own version. A version of the check can describe only the code it is written for. If the target branch has no check or its
@@ -105,13 +115,16 @@ the check reviews that change.
   workflow adds them to the filter: otherwise a PR that changes only those files skips the builds and passes. Declarations
   that the check starts to compare are reported as added, and the ones it stops comparing as removed. The reviewer checks
   them against the RFC.
-- **A PR changes only the check.** If the PR changes nothing outside `.github/public-behavior/` and the workflow of the
+- **A PR changes only the check.** If the PR changes nothing outside `.github/public-behavior/` and the workflows of the
   check, the check passes with a review warning and lists what the new version describes differently. If the new version
   describes the code as the old one did, the check passes. Keep such changes apart from changes of Ignite code, so that the
   list shows only the effect of the check.
 - **The check fails on the target branch.** A PR that does not change the check gets a check that could not finish. A PR
   that fixes the check passes, because its version describes the target branch.
-- **A PR changes `check/` or the workflow.** The PR job runs `check/` and its tests from the PR.
+- **A PR changes `check/` or the workflows.** The PR job runs `check/` and its tests from the PR. The comment job runs from
+  the target branch, so test changes to `jobs/publish-pr-comment.js` and to the comment workflow in a fork whose default
+  branch has them. Add new fields to `result.json` without changing the old ones: the comment job of the target branch reads
+  the result of the PR.
 
 ## Running locally
 
@@ -123,4 +136,4 @@ To check a change of `describe/`, describe the same tree with the old and the ne
 
 To test `check/`, run:
 
-    node --test .github/public-behavior/check/*.test.js
+    node --test .github/public-behavior/check/*.test.js .github/public-behavior/check/jobs/*.test.js
