@@ -1530,7 +1530,6 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                     nodeId,
                     bean.classLoaderId(),
                     bean.userVersion(),
-                    bean.deployMode(),
                     bean.participants()
                 );
 

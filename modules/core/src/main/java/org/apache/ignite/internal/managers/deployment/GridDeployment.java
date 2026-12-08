@@ -36,7 +36,6 @@ import java.util.concurrent.atomic.AtomicStampedReference;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.compute.ComputeTask;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.internal.marshaller.ClassLoaderUtils;
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.GridLeanSet;
@@ -60,9 +59,6 @@ import org.jetbrains.annotations.Nullable;
 public class GridDeployment extends GridMetadataAwareAdapter implements GridDeploymentInfo {
     /** Timestamp. */
     private final long ts = U.currentTimeMillis();
-
-    /** Deployment mode. */
-    private final DeploymentMode depMode;
 
     /** Class loader. */
     private final ClassLoader clsLdr;
@@ -116,16 +112,13 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
         new ConcurrentHashMap<>();
 
     /**
-     * @param depMode Deployment mode.
      * @param clsLdr Class loader.
      * @param clsLdrId Class loader ID.
      * @param userVer User version.
      * @param sampleClsName Sample class name.
      * @param loc {@code True} if local deployment.
      */
-    GridDeployment(DeploymentMode depMode, ClassLoader clsLdr, IgniteUuid clsLdrId, String userVer,
-        String sampleClsName, boolean loc) {
-        assert depMode != null;
+    GridDeployment(ClassLoader clsLdr, IgniteUuid clsLdrId, String userVer, String sampleClsName, boolean loc) {
         assert clsLdr != null;
         assert clsLdrId != null;
         assert userVer != null;
@@ -134,7 +127,6 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
         this.clsLdr = clsLdr;
         this.clsLdrId = clsLdrId;
         this.userVer = userVer;
-        this.depMode = depMode;
         this.sampleClsName = sampleClsName;
         this.loc = loc;
     }
@@ -153,15 +145,6 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
      */
     public String sampleClassName() {
         return sampleClsName;
-    }
-
-    /**
-     * Gets property depMode.
-     *
-     * @return Property depMode.
-     */
-    @Override public DeploymentMode deployMode() {
-        return depMode;
     }
 
     /** {@inheritDoc} */

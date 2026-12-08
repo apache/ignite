@@ -36,7 +36,6 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.util.GridBoundedLinkedHashSet;
 import org.apache.ignite.internal.util.GridByteArrayList;
@@ -118,9 +117,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     /** User version. */
     private final String usrVer;
 
-    /** Deployment mode. */
-    private final DeploymentMode depMode;
-
     /** {@code True} to omit any output to INFO or higher. */
     private boolean quiet;
 
@@ -173,7 +169,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
         this.id = id;
         this.usrVer = meta.userVersion();
-        this.depMode = meta.deploymentMode();
         this.singleNode = singleNode;
         this.ctx = ctx;
         this.comm = comm;
@@ -240,7 +235,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
         this.id = id;
         this.usrVer = meta.userVersion();
-        this.depMode = meta.deploymentMode();
         this.singleNode = singleNode;
         this.ctx = ctx;
         this.comm = comm;
@@ -263,11 +257,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     /** {@inheritDoc} */
     @Override public IgniteUuid classLoaderId() {
         return id;
-    }
-
-    /** {@inheritDoc} */
-    @Override public DeploymentMode deployMode() {
-        return depMode;
     }
 
     /** {@inheritDoc} */
@@ -370,16 +359,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
         }
 
         return ldrIds;
-    }
-
-    /**
-     * @param nodeId Node ID.
-     * @return Class loader ID for node ID.
-     */
-    IgniteUuid registeredClassLoaderId(UUID nodeId) {
-        synchronized (mux) {
-            return nodeLdrMap.get(nodeId);
-        }
     }
 
     /**

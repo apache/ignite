@@ -78,15 +78,19 @@ function rfcPath(rest) {
 function rfcLinks(body, repo, onTarget) {
     const prefix = `https://github.com/${repo}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pattern = new RegExp(prefix + '(?:blob|tree)/([^\\s<>"\\[\\]]+)', 'g');
-    const linked = [];
-    const badLinks = [];
+    const paths = new Set();
 
     for (const [, rest] of (body || '').matchAll(pattern)) {
         const file = rfcPath(rest);
 
-        if (!file || linked.includes(file) || badLinks.some(l => l.path === file))
-            continue;
+        if (file)
+            paths.add(file);
+    }
 
+    const linked = [];
+    const badLinks = [];
+
+    for (const file of [...paths].sort()) {
         const reason = !RFC_NAME.test(file) ? 'name' : !onTarget(file) ? 'missing' : null;
 
         if (reason)

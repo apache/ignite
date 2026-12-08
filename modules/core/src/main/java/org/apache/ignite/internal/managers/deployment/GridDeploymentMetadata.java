@@ -19,7 +19,6 @@ package org.apache.ignite.internal.managers.deployment;
 
 import java.util.Map;
 import java.util.UUID;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.lang.IgniteUuid;
@@ -28,9 +27,6 @@ import org.apache.ignite.lang.IgniteUuid;
  * Deployment metadata.
  */
 public class GridDeploymentMetadata {
-    /** Deployment mode. */
-    private DeploymentMode depMode;
-
     /** */
     private String alias;
 
@@ -72,7 +68,6 @@ public class GridDeploymentMetadata {
     GridDeploymentMetadata(GridDeploymentMetadata meta) {
         assert meta != null;
 
-        depMode = meta.deploymentMode();
         alias = meta.alias();
         clsName = meta.className();
         userVer = meta.userVersion();
@@ -82,24 +77,6 @@ public class GridDeploymentMetadata {
         participants = meta.participants();
         parentLdr = meta.parentLoader();
         record = meta.record();
-    }
-
-    /**
-     * Gets property depMode.
-     *
-     * @return Property depMode.
-     */
-    DeploymentMode deploymentMode() {
-        return depMode;
-    }
-
-    /**
-     * Sets property depMode.
-     *
-     * @param depMode Property depMode.
-     */
-    void deploymentMode(DeploymentMode depMode) {
-        this.depMode = depMode;
     }
 
     /**

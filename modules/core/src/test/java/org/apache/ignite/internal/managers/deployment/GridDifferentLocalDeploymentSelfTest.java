@@ -147,12 +147,12 @@ public class GridDifferentLocalDeploymentSelfTest extends GridCommonAbstractTest
 
         deploymentMgr = server.context().deploy();
 
-        GridDeploymentStore verStore = GridTestUtils.getFieldValue(deploymentMgr, "verStore");
-
-        // deployments per userVer map.
-        Map<String, List<Object>> varCache = GridTestUtils.getFieldValue(verStore, "cache");
-
         if (depMode == DeploymentMode.CONTINUOUS || depMode == DeploymentMode.SHARED) {
+            GridDeploymentStore verStore = GridTestUtils.getFieldValue(deploymentMgr, "rmtStore");
+
+            // deployments per userVer map.
+            Map<String, List<Object>> varCache = GridTestUtils.getFieldValue(verStore, "cache");
+
             for (List<Object> deps : varCache.values())
                 assertEquals(2, deps.size());
         }

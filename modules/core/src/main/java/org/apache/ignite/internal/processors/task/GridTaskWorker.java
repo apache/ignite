@@ -70,6 +70,7 @@ import org.apache.ignite.internal.compute.ComputeTaskCancelledCheckedException;
 import org.apache.ignite.internal.compute.ComputeTaskTimeoutCheckedException;
 import org.apache.ignite.internal.managers.communication.CommunicationMarshalling;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.closure.AffinityTask;
 import org.apache.ignite.internal.processors.job.ComputeJobStatusEnum;
@@ -1400,7 +1401,7 @@ public class GridTaskWorker<T, R> extends GridWorker implements GridTimeoutObjec
                         ses.getId(),
                         res.getJobContext().getJobId(),
                         ses.getTaskName(),
-                        dep,
+                        new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode()),
                         ses.getTaskClassName(),
                         res.getJob(),
                         ses.getStartTime(),

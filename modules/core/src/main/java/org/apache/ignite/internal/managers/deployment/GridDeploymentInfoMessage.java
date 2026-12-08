@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.internal.Order;
+import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.lang.IgniteUuid;
@@ -39,7 +40,9 @@ public final class GridDeploymentInfoMessage extends AbstractMessage implements 
     IgniteUuid clsLdrId;
 
     /** */
-    @Order(1)
+    @Deprecated
+    @GridToStringExclude
+    @Order(value = 1, deprecatedBy = "DEPLOYMENT_INFO_MODE_DEPRECATED_FEATURE")
     DeploymentMode depMode;
 
     /** */
@@ -78,10 +81,11 @@ public final class GridDeploymentInfoMessage extends AbstractMessage implements 
 
     /**
      * @param dep Grid deployment.
+     * @param depMode Deployment mode of the local node.
      */
-    public GridDeploymentInfoMessage(GridDeploymentInfo dep) {
+    public GridDeploymentInfoMessage(GridDeploymentInfo dep, DeploymentMode depMode) {
         clsLdrId = dep.classLoaderId();
-        depMode = dep.deployMode();
+        this.depMode = depMode;
         userVer = dep.userVersion();
         participants = dep.participants();
     }
@@ -89,11 +93,6 @@ public final class GridDeploymentInfoMessage extends AbstractMessage implements 
     /** {@inheritDoc} */
     @Override public IgniteUuid classLoaderId() {
         return clsLdrId;
-    }
-
-    /** {@inheritDoc} */
-    @Override public DeploymentMode deployMode() {
-        return depMode;
     }
 
     /** {@inheritDoc} */

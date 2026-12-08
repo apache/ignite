@@ -16,6 +16,7 @@
 name: Public behavior changes
 
 # pull_request (NOT pull_request_target): the job builds and runs PR code, so it keeps the read-only token.
+# public-behavior-changes-comment.yml posts the PR comment from the uploaded result.
 # "edited" reruns the check when the author links an RFC in the PR description. A run cannot be skipped instead:
 # GitHub treats a skipped required check as passed.
 on:
@@ -61,7 +62,7 @@ jobs:
       - name: Test the check
         id: tests
         working-directory: merge
-        run: node --test .github/public-behavior/check/*.test.js
+        run: node --test .github/public-behavior/check/*.test.js .github/public-behavior/check/jobs/*.test.js
 
       - name: Setup java
         id: java
@@ -102,7 +103,15 @@ jobs:
           MERGE: ${{ steps.merge.outcome }}
         with:
           script: |
-            const { report } = require('./merge/.github/public-behavior/check/report.js');
+            const { evaluatePr } = require('./merge/.github/public-behavior/check/jobs/evaluate-pr.js');
             const { PREPARE, TESTS, JAVA, BASE, MERGE } = process.env;
             const steps = { checkout: PREPARE, tests: TESTS, java: JAVA, base: BASE, merge: MERGE };
-            await report({ core, context, steps });
+            await evaluatePr({ core, context, steps });
+
+      # Each attempt of the run uploads its own result, so the comment never shows the result of an earlier attempt.
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-behavior-changes-${{ github.run_attempt }}
+          path: result.json

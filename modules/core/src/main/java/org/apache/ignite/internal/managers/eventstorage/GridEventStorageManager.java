@@ -52,6 +52,7 @@ import org.apache.ignite.internal.managers.communication.CommunicationMarshallin
 import org.apache.ignite.internal.managers.communication.GridIoManager;
 import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.managers.discovery.DiscoCache;
 import org.apache.ignite.internal.processors.platform.PlatformEventFilterListener;
 import org.apache.ignite.internal.util.GridConcurrentLinkedHashSet;
@@ -1045,7 +1046,8 @@ public class GridEventStorageManager extends GridManagerAdapter<EventStorageSpi>
             if (dep == null)
                 throw new IgniteDeploymentCheckedException("Failed to deploy event filter: " + p);
 
-            GridEventStorageRequest msg = new GridEventStorageRequest(resTopicId, p, dep);
+            GridEventStorageRequest msg = new GridEventStorageRequest(resTopicId, p,
+                new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode()));
 
             sendMessage(nodes, TOPIC_EVENT, msg, PUBLIC_POOL);
 

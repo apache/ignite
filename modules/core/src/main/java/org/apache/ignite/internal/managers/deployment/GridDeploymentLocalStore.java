@@ -33,7 +33,6 @@ import org.apache.ignite.IgniteSystemProperties;
 import org.apache.ignite.SystemProperty;
 import org.apache.ignite.compute.ComputeTask;
 import org.apache.ignite.compute.ComputeTaskName;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.events.DeploymentEvent;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteDeploymentCheckedException;
@@ -172,8 +171,7 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
                 DeploymentResource rsrc = findResource0(e.getValue(), alias, e.getKey());
 
                 if (rsrc != null) {
-                    dep = deploy(ctx.config().getDeploymentMode(), rsrc.getClassLoader(), rsrc.getResourceClass(), alias,
-                        meta.record());
+                    dep = deploy(rsrc.getClassLoader(), rsrc.getResourceClass(), alias, meta.record());
 
                     assert dep != null;
 
@@ -217,7 +215,7 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
                 }
             }
 
-            dep = deploy(ctx.config().getDeploymentMode(), ldr, cls, alias, meta.record());
+            dep = deploy(ldr, cls, alias, meta.record());
         }
         catch (ClassNotFoundException ignored) {
             if (log.isDebugEnabled())
@@ -306,7 +304,6 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
     }
 
     /**
-     * @param depMode Deployment mode.
      * @param ldr Class loader to deploy.
      * @param cls Class.
      * @param alias Class alias.
@@ -314,7 +311,6 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
      * @return Deployment.
      */
     private GridDeployment deploy(
-        DeploymentMode depMode,
         ClassLoader ldr,
         Class<?> cls,
         String alias,
@@ -343,12 +339,11 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
                 String userVer = userVersion(ldr);
 
-                dep = new GridDeployment(depMode, ldr, ldrId, userVer, cls.getName(), true);
+                dep = new GridDeployment(ldr, ldrId, userVer, cls.getName(), true);
 
                 fireEvt = dep.addDeployedClass(cls, alias);
 
-                assert fireEvt : "Class was not added to newly created deployment [cls=" + cls +
-                    ", depMode=" + depMode + ", dep=" + dep + ']';
+                assert fireEvt : "Class was not added to newly created deployment [cls=" + cls + ", dep=" + dep + ']';
 
                 depByLdr.put(ldr, dep);
 
@@ -392,8 +387,7 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
             GridDeployment dep = deployment(meta);
 
             if (dep == null) {
-                dep = deploy(ctx.config().getDeploymentMode(), clsLdr,
-                    cls, U.getResourceName(cls), true);
+                dep = deploy(clsLdr, cls, U.getResourceName(cls), true);
             }
 
             return dep;
@@ -419,12 +413,6 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
         for (ClassLoader cldLdr : rmvClsLdrs)
             undeploy(cldLdr);
-    }
-
-    /** {@inheritDoc} */
-    @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants) {
-        assert false;
     }
 
     /**
