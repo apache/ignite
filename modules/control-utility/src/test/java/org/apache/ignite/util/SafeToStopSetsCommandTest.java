@@ -134,7 +134,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     /**
      * Two nodes with a cache of {@code backups = 0} (no copies at all) and then a second cache of
      * {@code backups = 1}: in both cases no group of more than one node can be stopped together, the
-     * command rejects with the user error (exit code 1) and lists every node.
+     * command rejects with an unexpected error (exit code 4) and lists every node.
      *
      * @throws Exception If failed.
      */
@@ -153,7 +153,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A single-node cluster: the only node cannot be stopped together with any other node, the command
-     * rejects with the user error (exit code 1) naming the reason.
+     * rejects with an unexpected error (exit code 4) naming the reason.
      *
      * @throws Exception If failed.
      */
@@ -163,11 +163,11 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         createCache(CACHE_NAME, 1);
 
-        String out = exec(EXIT_CODE_INVALID_ARGUMENTS, SAFE_TO_STOP_SETS);
+        String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Check arguments.");
         GridTestUtils.assertContains(log, out, "No safe group of more than one node");
         GridTestUtils.assertContains(log, out, "the cluster has a single server node");
+        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**
@@ -357,7 +357,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A cache group without backups forbids every group in split of more than one node, so any split is
-     * rejected with exit code 1 and the message "No safe group of more than one node". With {@code --no-backup} the
+     * rejected with exit code 4 and the message "No safe group of more than one node". With {@code --no-backup} the
      * command exits with code 0, prints the remaining groups and lists the excluded group with its reason;
      * {@link SafeToStopSetsTaskResult#excludedGroups()} returns that group name.
      *
@@ -370,9 +370,11 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         createCache(CACHE_NAME, 2);
         createCache(NO_BACKUP_CACHE_NAME, 0);
 
-        String rejected = exec(EXIT_CODE_INVALID_ARGUMENTS, SAFE_TO_STOP_SETS);
+        String rejected = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
         GridTestUtils.assertContains(log, rejected, "No safe group of more than one node");
+        assertFalse("The command line must not be blamed, output:\n" + rejected,
+            rejected.contains("Check arguments."));
 
         String excluded = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS, "--no-backup");
 
@@ -453,17 +455,17 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * Executes the command and checks the no-safe-group user rejection: exit code 1 and the message
-     * that lists every node as a singleton.
+     * Executes the command and checks the no-safe-group rejection: exit code 4 and the message that lists every
+     * node as a singleton.
      *
      * @throws Exception If failed.
      */
     private void checkNoSafeGroup() throws Exception {
-        String out = exec(EXIT_CODE_INVALID_ARGUMENTS, SAFE_TO_STOP_SETS);
+        String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Check arguments.");
         GridTestUtils.assertContains(log, out, "No safe group of more than one node");
         GridTestUtils.assertContains(log, out, "every node can be stopped only on its own");
+        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**

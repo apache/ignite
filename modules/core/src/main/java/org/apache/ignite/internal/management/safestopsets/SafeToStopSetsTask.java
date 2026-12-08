@@ -206,13 +206,15 @@ public class SafeToStopSetsTask
         }
 
         /**
-         * User rejection for the case when no two nodes may be stopped together: the message carries every
-         * node as a singleton and the reason.
+         * Internal error for the case when no two nodes may be stopped together: the message carries every
+         * node as a singleton and the reason. The topology is what makes the answer impossible, the command line
+         * is not at fault, so the command handler must not blame the arguments and reports an unexpected error
+         * instead.
          *
          * @param ctx Snapshot whose nodes cannot be grouped.
-         * @return The user rejection, exit code 1.
+         * @return The internal error, exit code 4.
          */
-        private static IllegalArgumentException noSafeGroup(SafeToStopSetsContextImpl ctx) {
+        private static IgniteException noSafeGroup(SafeToStopSetsContextImpl ctx) {
             List<String> singletons = new ArrayList<>(ctx.nodes().size());
 
             for (ClusterNode node : ctx.nodes())
@@ -222,7 +224,7 @@ public class SafeToStopSetsTask
                 ? "the cluster has a single server node"
                 : "no cache group allows more than one node to be stopped together";
 
-            return new IllegalArgumentException("No safe group of more than one node exists; every node can be "
+            return new IgniteException("No safe group of more than one node exists; every node can be "
                 + "stopped only on its own: " + singletons + " (" + reason + ')');
         }
 

@@ -87,8 +87,9 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A 2-node cluster with backups = 1 has no safe group of size > 1: the job fails with an user
-     * rejection listing every node as a singleton.
+     * A 2-node cluster with backups = 1 has no safe group of size > 1: the job fails with an
+     * {@link IgniteException} (exit code 4) listing every node as a singleton, and the cause chain contains no
+     * {@link IllegalArgumentException} (exit code 1).
      *
      * @throws Exception If failed.
      */
@@ -103,12 +104,15 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask();
 
-            fail("Expected an user rejection");
+            fail("Expected an internal error");
         }
         catch (Exception e) {
-            assertTrue("Expected IAE in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
+            assertTrue("The rejection must be an unexpected error: " + e,
+                X.hasCause(e, IgniteException.class));
+            assertFalse("The rejection must not be a usage error: " + e,
+                X.hasCause(e, IllegalArgumentException.class));
 
-            String msg = X.cause(e, IllegalArgumentException.class).getMessage();
+            String msg = causeChain(e);
 
             assertTrue("Message must identify the no-safe-group case: " + msg,
                 msg.contains("No safe group of more than one node"));
@@ -117,8 +121,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * A cache group without backups forbids every group of more than one node, so without {@code --no-backup} the
-     * job fails with an {@link IllegalArgumentException}, the usage-level marker (exit code 1). With the flag
-     * caches with zero backups are filtered out, and the algorithm is able to produce a usable split.
+     * job fails with an {@link IgniteException} (exit code 4). With the flag caches with zero backups are filtered
+     * out, and the algorithm is able to produce a usable split.
      *
      * @throws Exception If failed.
      */
@@ -142,8 +146,14 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             fail("A cache without backups must forbid every group of more than one node");
         }
         catch (Exception e) {
-            assertTrue("Expected IAE in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
-            assertTrue(X.cause(e, IllegalArgumentException.class).getMessage().contains("No safe group"));
+            assertTrue("The rejection must be an unexpected error: " + e,
+                X.hasCause(e, IgniteException.class));
+            assertFalse("The rejection must not be a usage error: " + e,
+                X.hasCause(e, IllegalArgumentException.class));
+
+            String msg = causeChain(e);
+
+            assertTrue(msg, msg.contains("No safe group"));
         }
 
         SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
@@ -237,12 +247,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             assertFalse("The rejection must not be a usage error: " + e,
                 X.hasCause(e, IllegalArgumentException.class));
 
-            StringBuilder chain = new StringBuilder();
-
-            for (Throwable t : X.getThrowableList(e))
-                chain.append(t).append('\n');
-
-            String msg = chain.toString();
+            String msg = causeChain(e);
 
             assertTrue(msg, msg.contains("The split computed by strategy " + TestOwnersStrategy.NAME + " was rejected"));
             assertTrue(msg, msg.contains("The strategy must read the partition owners"));
@@ -379,6 +384,19 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         assertEquals("The strategy must receive the options of the run, ordered by name",
             expected, TestOptionsStrategy.seenOptions());
+    }
+
+    /**
+     * @param e Exception to print.
+     * @return The messages of the whole cause chain, one per line.
+     */
+    private static String causeChain(Throwable e) {
+        StringBuilder chain = new StringBuilder();
+
+        for (Throwable t : X.getThrowableList(e))
+            chain.append(t).append('\n');
+
+        return chain.toString();
     }
 
     /**

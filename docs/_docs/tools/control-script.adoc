@@ -555,18 +555,18 @@ link:#consistency-check-and-repair-commands[consistency check commands].
 
 === Exit Codes
 
-The command refuses to answer with exit code `1` when the options or the request leave nothing to compute, and with exit
-code `4` when the cluster state does not allow the computation or the answer violates the data safety rules. Every
-message of exit code `1` is printed after the `Check arguments.` prefix.
+The command refuses to answer with exit code `1` when the options leave nothing to compute, and with exit code `4` when
+the cluster state does not allow the computation or the answer violates the data safety rules. Every message of exit code
+`1` is printed after the `Check arguments.` prefix.
 
 [cols="1,1,3",opts="header"]
 |===
 | Exit code | Message | Meaning
-| `1`| `No safe group of more than one node exists`| No cache group allows two nodes to be stopped together: every node is listed as a singleton, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
 | `1`| `Nothing to compute`| Every cache group was excluded from the computation by the command line options.
 | `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
 | `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
 | `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner, or the cluster is not active. The message carries the reasons, the affected cache groups, and the lost partitions.
+| `4`| `No safe group of more than one node exists`| No cache group allows two nodes to be stopped together: every node is listed as a singleton, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
 | `4`| `The split computed by strategy ... was rejected`| The computed groups violate the data safety rules, or the configuration does not guarantee a safe answer, or the topology changed between the snapshot and the verification: the answer is void and the reasons are printed instead of the groups.
 | `4`| `The command requires at least one server node in the topology`| The topology has no server nodes: a client node sees no partition owner, so the computation is not started.
 |===
