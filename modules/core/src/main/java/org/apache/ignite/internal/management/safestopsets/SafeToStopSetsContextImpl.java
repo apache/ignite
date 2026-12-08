@@ -56,7 +56,7 @@ import org.jetbrains.annotations.Nullable;
  * The topology version is fixed once, in the constructor, and all subsequent reads (affinity, partition owners,
  * baseline) are executed against it.
  * <p>
- * The snapshot operates in fail-fast way: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
+ * The snapshot fails closed: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
  * shutdown set and a partition without owners after the intersection with the snapshot nodes all make
  * {@link #partitionOwnersAvailable()} return {@code false} (or {@link #partitionOwners()} throw) instead of
  * producing a partial answer. {@link #notReadyReasons()} explains what exactly is not ready.

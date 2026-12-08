@@ -68,7 +68,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     }
 
     /**
-     * Deals the snapshot nodes round-robin over the groups: the number of groups is the ceiling of
+     * Splits the snapshot nodes round-robin into groups: the number of groups is the ceiling of
      * {@code nodes / maxGrpSize}, so no group exceeds the bound, the sizes differ by at most one, and the
      * result is deterministic because the nodes are ordered by consistent ID.
      * <p>

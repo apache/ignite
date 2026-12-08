@@ -200,15 +200,18 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A strategy that forms the groups without reading the partition owners is rejected by the verification
-     * with {@code SPLIT_REJECTED} when the number of copies cannot be derived from the configuration: the job fails
-     * with an internal error, not with the usage-level marker, so the command handler reports an unexpected
-     * error instead of blaming the command line arguments.
+     * A split rejected by the verification is not a usage error: the task fails with an {@link IgniteException}
+     * (exit code 4), and the cause chain contains no {@link IllegalArgumentException} (exit code 1).
+     * <p>
+     * {@code TestOwnersStrategy} splits the nodes into pairs without reading the partition owners, and the test
+     * affinity {@code CustomAffinityFunction} blocks a configuration-only answer, so the verification, not the
+     * strategy itself, rejects the split with {@code SPLIT_REJECTED}. The fault is in the strategy implementation,
+     * so no command line argument can fix it.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testSplitRejectedStrategyIsInternalError() throws Exception {
+    public void testRejectedSplitIsNotUsageError() throws Exception {
         startGridsMultiThreaded(3);
 
         grid(0).createCache(new CacheConfiguration<>(CACHE_NAME)
@@ -226,12 +229,12 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask(arg);
 
-            fail("The configuration of this cache does not allow a configuration-only answer");
+            fail("The answer of a faulty strategy must not be accepted");
         }
         catch (Exception e) {
-            assertTrue("The verification failure must be an internal error: " + e,
+            assertTrue("The rejection must be an unexpected error: " + e,
                 X.hasCause(e, IgniteException.class));
-            assertFalse("The verification failure must not look like a usage error: " + e,
+            assertFalse("The rejection must not be a usage error: " + e,
                 X.hasCause(e, IllegalArgumentException.class));
 
             StringBuilder chain = new StringBuilder();
