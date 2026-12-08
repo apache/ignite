@@ -87,11 +87,11 @@ public final class SafeToStopSetsVerification {
     public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> configOnlySafeReasons) {
         A.notNull(outcome, "outcome", violations, "violations", configOnlySafeReasons, "configOnlySafeReasons");
 
-        A.ensure(isFailure(outcome) == !violations.isEmpty(), "violations must be empty exactly when the outcome is "
-            + "not a failure [outcome=" + outcome + ", violations=" + violations + ']');
+        A.ensure(isFailure(outcome) == !violations.isEmpty(), "violations must be empty if and only if the outcome "
+            + "is not a failure [outcome=" + outcome + ", violations=" + violations + ']');
 
         A.ensure(configOnlySafeReasons.isEmpty() == (outcome != Outcome.CONFIG_ONLY),
-            "configOnlySafeReasons must be present exactly for " + Outcome.CONFIG_ONLY
+            "configOnlySafeReasons must be present if and only if the outcome is " + Outcome.CONFIG_ONLY
             + " [outcome=" + outcome + ", configOnlySafeReasons=" + configOnlySafeReasons + ']');
 
         this.outcome = outcome;
