@@ -82,21 +82,21 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
             printer.accept("Verified: configuration-only");
 
             for (String reason : res.notVerified())
-                printer.accept("  Reason: " + reason);
+                printer.accept(CommandUtils.INDENT + "Reason: " + reason);
         }
 
         if (!res.caveats().isEmpty()) {
             printer.accept("State caveats (the answer relies on the topology state, verify before stopping):");
 
             for (Map.Entry<String, String> e : new TreeMap<>(res.caveats()).entrySet())
-                printer.accept("  " + e.getKey() + " - " + e.getValue());
+                printer.accept(CommandUtils.INDENT + e.getKey() + " - " + e.getValue());
         }
 
         if (!res.excludedGroups().isEmpty()) {
             printer.accept("Excluded cache groups (not covered by this answer):");
 
             for (Map.Entry<String, String> e : new TreeMap<>(res.excludedGroups()).entrySet())
-                printer.accept("  " + e.getKey() + " - " + e.getValue());
+                printer.accept(CommandUtils.INDENT + e.getKey() + " - " + e.getValue());
         }
 
         Map<UUID, String> consistentId = new HashMap<>();
@@ -121,7 +121,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
                 for (UUID id : grp)
                     ids.add(consistentId.get(id));
 
-                grpLines.add("  [" + (grpLines.size() + 1) + "] " + String.join(", ", ids));
+                grpLines.add(CommandUtils.INDENT + "[" + (grpLines.size() + 1) + "] " + String.join(", ", ids));
             }
         }
 
@@ -132,14 +132,14 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
 
         if (!singletons.isEmpty()) {
             printer.accept("Singletons (cannot be stopped together with any other node without data loss):");
-            singletons.forEach(id -> printer.accept("  " + id));
+            singletons.forEach(id -> printer.accept(CommandUtils.INDENT + id));
         }
 
         if (!res.gracefulShutdownNodes().isEmpty()) {
             printer.accept("Nodes being stopped gracefully (excluded from the computation):");
 
             for (UUID id : res.gracefulShutdownNodes())
-                printer.accept("  " + id);
+                printer.accept(CommandUtils.INDENT + id);
         }
     }
 }
