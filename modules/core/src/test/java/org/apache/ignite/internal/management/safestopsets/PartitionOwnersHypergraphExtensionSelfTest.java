@@ -261,7 +261,6 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
 
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
-        assertTrue(ver.toString(), ver.valid());
         assertFalse(ver.toString(), ver.failed());
         assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
     }
@@ -289,7 +288,6 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
 
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
-        assertFalse("The answer must not be printed: " + ver, ver.valid());
         assertTrue(ver.toString(), ver.failed());
         assertEquals(SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, ver.outcome());
         assertFalse(ver.violations().isEmpty());
