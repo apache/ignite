@@ -31,7 +31,9 @@ import java.util.stream.Collectors;
 import org.apache.ignite.internal.management.SystemViewCommand;
 import org.apache.ignite.internal.management.SystemViewTask;
 import org.apache.ignite.internal.management.api.NoArg;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotCreateStatus;
 import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotStatus;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotOperation.Phase;
 import org.apache.ignite.internal.util.GridStringBuilder;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.T5;
@@ -90,6 +92,9 @@ public class SnapshotStatusCommand extends AbstractSnapshotCommand<NoArg, Serial
 
         boolean separator = false;
 
+        if (F.first(statuses) instanceof SnapshotCreateStatus create && !F.isEmpty(create.missingNodes))
+            printer.accept("Warning: snapshot status is incomplete. No response from servers: " + create.missingNodes);
+
         for (SnapshotStatusTask.SnapshotOperationStatus s0 : statuses) {
             if (separator)
                 printer.accept(U.nl());
@@ -114,6 +119,17 @@ public class SnapshotStatusCommand extends AbstractSnapshotCommand<NoArg, Serial
                 s.a("Increment index: ").a(s0.incrementIndex()).nl();
 
             s.a("Operation request ID: ").a(s0.requestId()).nl();
+
+            if (s0 instanceof SnapshotCreateStatus create) {
+                s.a("Operation kind: ").a(create.dump ? "dump" : "snapshot").nl();
+                s.a("Current phase: ").a(create.phase == null ? "unknown" : create.phase).nl();
+                s.a("Phase duration: ").a(create.phase == null ? "unknown" : X.timeSpan2DHMSM(create.phaseDuration)).nl();
+                s.a("Coordinator: ").a(create.coordinator == null ? "unknown" : create.coordinator).nl();
+
+                if (create.phase != Phase.COMPLETING_HANDLERS && create.phase != Phase.STARTING_END_SNAPSHOT)
+                    s.a("Waiting for: ").a(create.remaining == null ? "unknown" : create.remaining.toString()).nl();
+            }
+
             s.a("Started at: ").a(DateFormat.getDateTimeInstance().format(new Date(s0.startTime()))).nl();
             s.a("Duration: ").a(X.timeSpan2DHMSM(System.currentTimeMillis() - s0.startTime())).nl()
                 .nl();

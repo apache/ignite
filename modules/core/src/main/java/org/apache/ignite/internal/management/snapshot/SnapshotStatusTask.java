@@ -28,16 +28,21 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
+import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.cluster.ClusterTopologyException;
 import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.api.NoArg;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotCheckProcess;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotOperation.Phase;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotOperation.Stage;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotOperationRequest;
 import org.apache.ignite.internal.processors.metric.impl.MetricUtils;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry;
 import org.apache.ignite.internal.processors.task.GridInternal;
+import org.apache.ignite.internal.util.distributed.DistributedProcess;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.T5;
 import org.apache.ignite.internal.util.typedef.internal.CU;
@@ -56,6 +61,7 @@ import org.jetbrains.annotations.Nullable;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager.SNAPSHOT_METRICS;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotRestoreProcess.SNAPSHOT_RESTORE_METRICS;
 import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_CHECK_STATUS_FEATURE;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_CREATE_STATUS_FEATURE;
 import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.nodeIds;
 
 /**
@@ -74,6 +80,9 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
     /** Flag of the feature availability at the task start. */
     private transient boolean featureEnabled;
 
+    /** Whether the command initiator can read detailed creation statuses. */
+    private transient boolean createStatusEnabled;
+
     /** {@inheritDoc} */
     @Override protected VisorJob<NoArg, Serializable> job(NoArg arg) {
         return new SnapshotStatusJob(arg, debug);
@@ -82,7 +91,8 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
     /** {@inheritDoc} */
     @Override protected Collection<UUID> jobNodes(VisorTaskArgument<NoArg> arg) {
         featureEnabled = ignite.context().rollingUpgrade().features().isActive(SNAPSHOT_CHECK_STATUS_FEATURE) &&
-            arg.initiatorFeatures().contains(SNAPSHOT_CHECK_STATUS_FEATURE.id());;
+            arg.initiatorFeatures().contains(SNAPSHOT_CHECK_STATUS_FEATURE.id());
+        createStatusEnabled = arg.initiatorFeatures().contains(SNAPSHOT_CREATE_STATUS_FEATURE.id());
 
         return nodeIds(ignite.cluster().forServers().nodes());
     }
@@ -92,16 +102,19 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
         if (results.isEmpty())
             throw new IgniteException("Failed to get the snapshot status. Topology is empty.");
 
-        IgniteException error = F.find(F.viewReadOnly(results, ComputeJobResult::getException,
-            r -> r.getException() != null), null, F.notNull());
-
-        if (error != null)
-            throw new IgniteException("Failed to get the snapshot status.", error);
-
         // All the jobs' statuses combined to one flat collection.
         Collection<SnapshotOperationStatus> allStatuses = new ArrayList<>(results.size());
+        List<UUID> missingNodes = new ArrayList<>();
+        ClusterTopologyException left = null;
 
         for (ComputeJobResult jobRes : results) {
+            if (jobRes.getException() instanceof ClusterTopologyException e) {
+                left = e;
+                missingNodes.add(jobRes.getNode().id());
+            }
+            else if (jobRes.getException() != null)
+                throw new IgniteException("Failed to get the snapshot status.", jobRes.getException());
+
             if (jobRes.getData() == null)
                 continue;
 
@@ -132,9 +145,46 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
 
             filtered.forEach(s -> progress.putAll(s.progress));
 
-            merged = new SnapshotOperationStatus(merged.op, merged.name, merged.incIdx, merged.reqId, merged.startTime, progress);
+            ClusterNode crd = U.oldest(ignite.context().discovery().aliveServerNodes(), null);
+            SnapshotCreateStatus detail = null;
+
+            if (createStatusEnabled) {
+                for (SnapshotOperationStatus status : filtered) {
+                    if (status instanceof SnapshotCreateStatus create) {
+                        if (crd != null && create.progress.containsKey(crd.id())) {
+                            detail = create;
+
+                            break;
+                        }
+
+                        detail = create;
+                    }
+                }
+            }
+
+            if (detail != null) {
+                if (crd == null || !detail.progress.containsKey(crd.id())) {
+                    detail.remaining = null;
+                    detail.phase = null;
+                }
+
+                detail.coordinator = crd == null ? null : DistributedProcess.describe(crd);
+                detail.progress = progress;
+                merged = detail;
+            }
+            else
+                merged = new SnapshotOperationStatus(merged.op, merged.name, merged.incIdx, merged.reqId, merged.startTime, progress);
 
             taskResult.add(merged);
+        }
+
+        if (left != null) {
+            // Return partial results only if the initiator will also receive the warning.
+            if (!featureEnabled || !(F.first(taskResult) instanceof SnapshotCreateStatus create))
+                throw new IgniteException("Failed to get the snapshot status.", left);
+
+            missingNodes.sort(null);
+            create.missingNodes = missingNodes;
         }
 
         if (!featureEnabled) {
@@ -196,11 +246,11 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
 
         /** {@inheritDoc} */
         @Override protected @Nullable Serializable run(@Nullable NoArg arg) throws IgniteException {
-            if (!CU.isPersistenceEnabled(ignite.context().config()))
-                return null;
-
             IgniteSnapshotManager snpMgr = ignite.context().cache().context().snapshotMgr();
             SnapshotOperationRequest req = snpMgr.currentCreateRequest();
+
+            if (req == null && !CU.isPersistenceEnabled(ignite.context().config()))
+                return null;
 
             // Only one operation like creation or restoration is allowed at the same time.
             SnapshotStatus createOrRestoreStatus = null;
@@ -269,7 +319,20 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
                 snpOpStatuses = new ArrayList<>();
 
                 // Status of creation or restoration operation always goes first. This is important for old command initiators (control.sh).
-                snpOpStatuses.add(new SnapshotOperationStatus(createOrRestoreStatus));
+                if (req != null && ignite.context().rollingUpgrade().features().isActive(SNAPSHOT_CREATE_STATUS_FEATURE)) {
+                    Stage stage = snpMgr.currentCreateStage(req.requestId());
+                    SnapshotCreateStatus status = new SnapshotCreateStatus(createOrRestoreStatus, req.dump());
+
+                    if (stage != null) {
+                        status.phase = stage.phase();
+                        status.phaseDuration = U.millisSinceNanos(stage.startNanos());
+                        status.remaining = snpMgr.remainingSnapshotNodes(req.requestId(), stage.phase());
+                    }
+
+                    snpOpStatuses.add(status);
+                }
+                else
+                    snpOpStatuses.add(new SnapshotOperationStatus(createOrRestoreStatus));
             }
 
             for (ReadOnlyMetricRegistry snpCheckMReg : ignite.context().metric()) {
@@ -480,6 +543,48 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
         /** @return Progress of operation on nodes. */
         public Map<UUID, T5<Long, Long, Long, Long, Long>> progress() {
             return Collections.unmodifiableMap(progress);
+        }
+    }
+
+    /** Detailed CREATE status exchanged only between nodes supporting SNAPSHOT_CREATE_STATUS_FEATURE. */
+    public static class SnapshotCreateStatus extends SnapshotOperationStatus {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** Whether the operation creates a cache dump. */
+        @Order(6)
+        boolean dump;
+
+        /** Local stage at the time of collection. */
+        @Order(7)
+        Phase phase;
+
+        /** Elapsed milliseconds at the time the local status was collected. */
+        @Order(8)
+        long phaseDuration;
+
+        /** Current coordinator, filled during reduction. */
+        @Order(9)
+        String coordinator;
+
+        /** Nodes still awaited, or null if coordinator state is unavailable. */
+        @Order(10)
+        List<String> remaining;
+
+        /** Servers whose status could not be collected for this invocation. */
+        @Order(11)
+        List<UUID> missingNodes;
+
+        /** For serialization. */
+        public SnapshotCreateStatus() {
+            // No-op.
+        }
+
+        /** Creates the local contribution before merging progress from other servers. */
+        private SnapshotCreateStatus(SnapshotStatus status, boolean dump) {
+            super(status);
+
+            this.dump = dump;
         }
     }
 

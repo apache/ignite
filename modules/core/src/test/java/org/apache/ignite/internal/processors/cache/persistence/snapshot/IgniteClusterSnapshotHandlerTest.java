@@ -354,6 +354,10 @@ public class IgniteClusterSnapshotHandlerTest extends IgniteClusterSnapshotResto
 
         latch.await();
 
+        IgniteSnapshotManager mgr = snp(grid(0));
+        assertEquals(SnapshotOperation.Phase.COMPLETING_HANDLERS,
+            mgr.currentCreateStage(mgr.currentCreateRequest().requestId()).phase());
+
         UUID crdNodeId = grid(0).localNode().id();
 
         stopGrid(0, true);

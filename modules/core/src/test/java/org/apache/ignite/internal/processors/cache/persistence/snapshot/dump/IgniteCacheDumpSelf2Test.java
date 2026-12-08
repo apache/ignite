@@ -64,6 +64,10 @@ import org.apache.ignite.dump.DumpEntry;
 import org.apache.ignite.dump.DumpReader;
 import org.apache.ignite.dump.DumpReaderConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.management.api.NoArg;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusCommand;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManager;
 import org.apache.ignite.internal.processors.cache.CacheObject;
@@ -90,10 +94,12 @@ import org.apache.ignite.internal.processors.cache.version.GridCacheVersionManag
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionedEntryEx;
 import org.apache.ignite.internal.processors.cacheobject.UserCacheObjectImpl;
 import org.apache.ignite.internal.processors.dr.GridDrType;
+import org.apache.ignite.internal.util.distributed.SingleNodeMessage;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.platform.model.User;
 import org.apache.ignite.plugin.AbstractCachePluginProvider;
@@ -128,6 +134,7 @@ import static org.apache.ignite.internal.processors.cache.persistence.snapshot.d
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.invokeCheckCommand;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.DumpEntrySerializer.HEADER_SZ;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
@@ -146,6 +153,49 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
 
     /** */
     private boolean persistence;
+
+    /** A dump waiting for a client remains diagnosable after all server-side writes complete. */
+    @Test
+    public void testDumpFinalizationStatus() throws Exception {
+        TestRecordingCommunicationSpi spi = new TestRecordingCommunicationSpi();
+
+        lsnr = LogListener.matches(s -> s.contains("Still waiting [type=END_SNAPSHOT") &&
+            s.contains("remaining=[dump-client(client, ")).build();
+
+        IgniteEx srv = startGrid(getConfiguration("dump-coordinator").setCommunicationSpi(new TestRecordingCommunicationSpi()));
+        IgniteEx srv2 = startGrid(getConfiguration("dump-server").setCommunicationSpi(new TestRecordingCommunicationSpi()));
+        IgniteEx client = startGrid(getConfiguration("dump-client").setClientMode(true).setCommunicationSpi(spi));
+
+        srv.getOrCreateCache(DEFAULT_CACHE_NAME).put(1, 1);
+        spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> single && single.type() == END_SNAPSHOT.ordinal());
+
+        IgniteFuture<Void> dump = srv.snapshot().createDump(DMP_NAME, null);
+
+        try {
+            assertTrue(waitForCondition(spi::hasBlockedMessages, getTestTimeout()));
+            assertTrue("Coordinator should report the pending client", waitForCondition(lsnr::check, 75_000));
+
+            VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(srv.localNode().id(), new NoArg(), false);
+            List<String> lines = new ArrayList<>();
+
+            new SnapshotStatusCommand().printResult(new NoArg(),
+                srv2.compute().execute(SnapshotStatusTask.class, arg).result(), lines::add);
+
+            String status = String.join("\n", lines);
+
+            assertContains(log, status, "Operation kind: dump");
+            assertContains(log, status, "Current phase: END_SNAPSHOT");
+            assertContains(log, status, "Phase duration: ");
+            assertContains(log, status, "Waiting for: [dump-client(client, " + client.localNode().id() + ")]");
+            assertContains(log, status, "Coordinator: " + srv.localNode().consistentId());
+        }
+        finally {
+            spi.stopBlock();
+        }
+
+        dump.get(getTestTimeout());
+        assertNull(srv.context().cache().context().snapshotMgr().currentCreateRequest());
+    }
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {

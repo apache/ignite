@@ -586,10 +586,7 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
                     if (reqNodeLeft && snpOp.startStageEnded() && U.isLocalNodeCoordinator(ctx.discovery())) {
                         snpOp.error(new ClusterTopologyCheckedException(err));
 
-                        endSnpProc.start(
-                            snpOp.request().requestId(),
-                            new SnapshotOperationEndRequest(snpOp.request().requestId(), snpOp.error(), null)
-                        );
+                        startEndStage(snpOp, null);
                     }
 
                     for (AbstractSnapshotFutureTask<?> sctx : locSnpTasks.values()) {
@@ -896,6 +893,7 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
         SnapshotOperation snpOp = new SnapshotOperation(req,
             new SnapshotFileTree(cctx.kernalContext(), req.snapshotName(), req.snapshotPath()));
 
+        enterStage(snpOp, SnapshotOperation.Phase.START_SNAPSHOT);
         curSnpOp = snpOp;
 
         if (req.incremental())
@@ -1259,6 +1257,7 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
         }
 
         snpOp.startStageEnded(true);
+        enterStage(snpOp, SnapshotOperation.Phase.COMPLETING_HANDLERS);
 
         if (isLocalNodeCoordinator(cctx.discovery())) {
             Set<UUID> missed = new HashSet<>(snpReq.nodes());
@@ -1283,10 +1282,7 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
                         if (f.error() != null)
                             snpOp.error(f.error());
 
-                        endSnpProc.start(
-                            snpReq.requestId(),
-                            new SnapshotOperationEndRequest(snpReq.requestId(), snpOp.error(), snpOp.warnings())
-                        );
+                        startEndStage(snpOp, snpOp.warnings());
                     }
                 );
         }
@@ -1384,7 +1380,9 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
         if (snpOp == null || !Objects.equals(endReq.requestId(), snpOp.request().requestId()))
             return new GridFinishedFuture<>();
 
-        SnapshotOperationRequest snpStartReq = curSnpOp.request();
+        enterStage(snpOp, SnapshotOperation.Phase.END_SNAPSHOT);
+
+        SnapshotOperationRequest snpStartReq = snpOp.request();
 
         IgniteInternalFuture<?> prepFut = snpStartReq.incremental() ? wrapMsgsFut : new GridFinishedFuture<>();
 
@@ -1599,6 +1597,40 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
         SnapshotOperation snpOp = curSnpOp;
 
         return snpOp == null ? null : snpOp.request();
+    }
+
+    /** Records the handoff before sending the discovery message that starts finalization. */
+    private void startEndStage(SnapshotOperation op, @Nullable List<String> warnings) {
+        UUID reqId = op.request().requestId();
+
+        enterStage(op, SnapshotOperation.Phase.STARTING_END_SNAPSHOT);
+        endSnpProc.start(reqId, new SnapshotOperationEndRequest(reqId, op.error(), warnings));
+    }
+
+    /** Publishes the local stage transition and logs it once on the coordinator. */
+    private void enterStage(SnapshotOperation op, SnapshotOperation.Phase phase) {
+        if (op.enterStage(phase) && log.isInfoEnabled() && isLocalNodeCoordinator(cctx.discovery())) {
+            SnapshotOperationRequest req = op.request();
+
+            log.info("Snapshot phase started [name=" + req.snapshotName() + ", dump=" + req.dump() +
+                ", requestId=" + req.requestId() + ", phase=" + phase + ']');
+        }
+    }
+
+    /** @return Stage of the specified active request, or null if it already finished. */
+    public @Nullable SnapshotOperation.Stage currentCreateStage(UUID reqId) {
+        SnapshotOperation op = curSnpOp;
+
+        return op != null && op.request().requestId().equals(reqId) ? op.stage() : null;
+    }
+
+    /** @return Pending nodes on the coordinator, or null when no collection is available. */
+    public @Nullable List<String> remainingSnapshotNodes(UUID reqId, SnapshotOperation.Phase phase) {
+        return switch (phase) {
+            case START_SNAPSHOT -> startSnpProc.remainingNodes(reqId);
+            case END_SNAPSHOT -> endSnpProc.remainingNodes(reqId);
+            case COMPLETING_HANDLERS, STARTING_END_SNAPSHOT -> null;
+        };
     }
 
     /**
