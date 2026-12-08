@@ -17,6 +17,7 @@
 
 import java.nio.file.Path;
 import java.util.List;
+import collectors.JavaApi;
 import collectors.SystemProperties;
 import framework.BuiltTree;
 import framework.Collector;
@@ -32,23 +33,25 @@ import framework.Declarations;
 public class PublicDeclarations {
     /** Collectors, one for each kind of public declarations. */
     private static final List<Collector> COLLECTORS = List.of(
+        new JavaApi(),
         new SystemProperties()
     );
 
     /** @param args Tree root. */
     public static void main(String[] args) throws Exception {
-        BuiltTree tree = new BuiltTree(Path.of(args[0]));
         Declarations out = new Declarations();
 
-        for (Collector c : COLLECTORS) {
-            String file = c.getClass().getPackageName() + '/' + c.getClass().getSimpleName() + ".java";
+        try (BuiltTree tree = new BuiltTree(Path.of(args[0]))) {
+            for (Collector c : COLLECTORS) {
+                String file = c.getClass().getPackageName() + '/' + c.getClass().getSimpleName() + ".java";
 
-            try {
-                c.describe(tree, out);
-            }
-            catch (Exception | LinkageError e) {
-                throw new IllegalStateException(file + " could not describe the tree. If the PR changes the Ignite code " +
-                    "that it reads, update .github/public-behavior/describe/src/" + file + " in the PR.", e);
+                try {
+                    c.describe(tree, out);
+                }
+                catch (Exception | LinkageError e) {
+                    throw new IllegalStateException(file + " could not describe the tree. If the PR changes the Ignite code " +
+                        "that it reads, update .github/public-behavior/describe/src/" + file + " in the PR.", e);
+                }
             }
         }
 
