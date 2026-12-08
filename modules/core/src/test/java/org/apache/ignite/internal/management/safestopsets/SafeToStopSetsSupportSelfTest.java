@@ -547,7 +547,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A group that exceeds the size bound the configuration guarantees cannot be proved safe without reading
+     * A group that exceeds the size bound of the configuration cannot be accepted as safe without reading
      * the partition owners: the verification must refuse with {@code SPLIT_REJECTED} instead of returning a
      * valid configuration-only answer. This is the regression for the C3 defect (a trivial strategy returning
      * the whole cluster as one group must not be accepted).

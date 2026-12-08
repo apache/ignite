@@ -89,7 +89,7 @@ public interface SafeToStopSetsContext {
     int affinityNodesCount(String groupName);
 
     /**
-     * Per-group reasons why {@code |H| = backups + 1} is not provable from the configuration: an affinity class
+     * Per-group reasons why {@code |H| = backups + 1} cannot be derived from the configuration: an affinity class
      * other than {@code RendezvousAffinityFunction}, or copy filters without {@code excludeNeighbors}. The core
      * uses the map to reject a {@code configuration-only} answer, not only the strategy to refuse. One call per
      * group, no partition data is read.
@@ -101,7 +101,7 @@ public interface SafeToStopSetsContext {
     /**
      * Whether the actual partition owners can be read right now: {@code false} means the affinity or the DHT
      * topology is not ready (not activated, starting, a cache is being started or destroyed), never that the
-     * cluster is in-memory. The value is terminal for the command: safety is not provable on a non-ready topology.
+     * cluster is in-memory. The value is terminal for the command: no answer can be formed on a non-ready topology.
      * It also turns {@code false} when a read revealed a partition with no owner left, so a strategy cannot turn an
      * unreadable ownership into a {@code configuration-only} answer — the verification checks this flag first.
      *

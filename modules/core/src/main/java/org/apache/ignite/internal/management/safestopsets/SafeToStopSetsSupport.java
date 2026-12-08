@@ -405,11 +405,11 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Checks a configuration-only split against the largest group size the configuration proves safe: a bigger
+     * Checks a configuration-only split against the largest group size the configuration guarantees: a bigger
      * group may hold all copies of a partition, which is exactly what the answer claims cannot happen.
      *
      * @param grps Candidate split of the snapshot nodes, already verified for the split integrity.
-     * @param maxGroupSize The largest group the configuration proves safe.
+     * @param maxGroupSize The largest group size the configuration guarantees.
      * @return Empty when every group fits the bound, otherwise one human-readable reason per offending group.
      */
     private static List<String> oversizedGroups(List<List<UUID>> grps, int maxGroupSize) {
@@ -422,8 +422,8 @@ public final class SafeToStopSetsSupport {
             int size = grps.get(i).size();
 
             if (size > maxGroupSize)
-                res.add("Group #" + i + " of " + size + " node(s) exceeds the largest group the configuration "
-                    + "proves safe (" + maxGroupSize + "): the answer was not checked against the actual "
+                res.add("Group #" + i + " of " + size + " node(s) exceeds the largest group size the configuration "
+                    + "guarantees (" + maxGroupSize + "): the answer was not checked against the actual "
                     + "partition owners, so the strategy must read them instead of assuming the copy count of "
                     + "the configuration");
         }

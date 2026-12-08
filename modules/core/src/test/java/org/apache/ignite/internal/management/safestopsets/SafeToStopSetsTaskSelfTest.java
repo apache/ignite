@@ -116,9 +116,9 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A cache group without backups forbids stopping any two nodes together, so without the exclusion the
-     * cluster is rejected as having no safe group; with the exclusion the answer covers the remaining groups,
-     * and its report names the excluded ones.
+     * A cache group without backups forbids every group of more than one node, so without {@code --no-backup} the
+     * job fails with an {@link IllegalArgumentException}, the usage-level marker (exit code 1). With the flag
+     * caches with zero backups are filtered out, and the algorithm is able to produce a usable split.
      *
      * @throws Exception If failed.
      */
@@ -164,9 +164,10 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A configuration that makes the number of copies unprovable is a refusal of the strategy, not a fault of
-     * the command: the cause chain must carry an {@link IllegalArgumentException}, the marker that turns the
-     * failure into a usage error (exit code 1) listing the offending groups and the strategy hint.
+     * A group whose number of copies cannot be derived from the configuration makes
+     * {@link SafeToStopSetsContext#configOnlyBlockers()} non-empty, and the default strategy refuses such a topology
+     * snapshot with an {@link IllegalArgumentException} naming the blocking groups and suggesting {@code --strategy}.
+     * The command reports the marker as a usage error (exit code 1).
      *
      * @throws Exception If failed.
      */
@@ -185,7 +186,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask();
 
-            fail("A configuration that does not prove the number of copies must be refused");
+            fail("A cache whose number of copies cannot be derived from the configuration must be refused");
         }
         catch (Exception e) {
             assertTrue("IAE must be in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
@@ -200,7 +201,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * A strategy that forms the groups without reading the partition owners is rejected by the verification
-     * with {@code SPLIT_REJECTED} when the configuration alone does not prove the number of copies: the job fails
+     * with {@code SPLIT_REJECTED} when the number of copies cannot be derived from the configuration: the job fails
      * with an internal error, not with the usage-level marker, so the command handler reports an unexpected
      * error instead of blaming the command line arguments.
      *
@@ -225,7 +226,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask(arg);
 
-            fail("A configuration-only answer must not be provable for this cache");
+            fail("The configuration of this cache does not allow a configuration-only answer");
         }
         catch (Exception e) {
             assertTrue("The verification failure must be an internal error: " + e,
