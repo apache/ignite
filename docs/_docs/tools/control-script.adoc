@@ -567,7 +567,7 @@ message of exit code `1` is printed after the `Check arguments.` prefix.
 | `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
 | `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
 | `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner, or the cluster is not active. The message carries the reasons, the affected cache groups, and the lost partitions.
-| `4`| `The split computed by strategy ... was rejected`| The computed groups violate the data safety rules, or the answer cannot be proven safe, or the topology changed between the snapshot and the verification: the answer is void and the reasons are printed instead of the groups.
+| `4`| `The split computed by strategy ... was rejected`| The computed groups violate the data safety rules, or the configuration does not guarantee a safe answer, or the topology changed between the snapshot and the verification: the answer is void and the reasons are printed instead of the groups.
 | `4`| `The command requires at least one server node in the topology`| The topology has no server nodes: a client node sees no partition owner, so the computation is not started.
 |===
 
