@@ -93,13 +93,4 @@ public interface GridDeploymentStore {
      * @param rsrcName Undeploys all deployments that have given
      */
     public void explicitUndeploy(@Nullable UUID nodeId, String rsrcName);
-
-    /**
-     * Adds participants to all deployments.
-     *
-     * @param allParticipants All participants to determine which deployments to add to.
-     * @param addedParticipants Participants to add.
-     */
-    public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants);
 }
