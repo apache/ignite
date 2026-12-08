@@ -636,6 +636,36 @@ public class CacheConfigurationQueryEntityTest extends GridCommonAbstractTest {
         }
     }
 
+    /** Checks index field directions written and read by the thin client against a server-created cache. */
+    @Test
+    public void testThinClientQueryIndexFieldOrder() throws Exception {
+        IgniteEx node = startGrid(0);
+
+        LinkedHashMap<String, Boolean> fields = new LinkedHashMap<>();
+        fields.put(NAME_FIELD, true);
+        fields.put(AGE_FIELD, false);
+
+        QueryIndex idx = new QueryIndex().setName("PERSON_NAME_AGE_IDX").setFields(fields);
+        QueryEntity entity = configuredEntity(Person.class, idx);
+        IgniteCache<?, ?> srvCache = node.createCache(new CacheConfiguration<>(CACHE_NAME)
+            .setQueryEntities(Collections.singleton(entity)));
+
+        try (IgniteClient client = Ignition.startClient(new ClientConfiguration().setAddresses("127.0.0.1:10800"))) {
+            String clientCacheName = CACHE_NAME + "-client";
+
+            client.createCache(new ClientCacheConfiguration().setName(clientCacheName).setQueryEntities(entity));
+
+            String cols = "\"NAME\" ASC, \"AGE\" DESC, \"_KEY\" ASC";
+
+            assertEquals(Arrays.asList(Arrays.asList(CACHE_NAME, cols), Arrays.asList(clientCacheName, cols)),
+                srvCache.query(new SqlFieldsQuery("SELECT CACHE_NAME, COLUMNS FROM SYS.INDEXES " +
+                    "WHERE INDEX_NAME = ? ORDER BY CACHE_NAME").setArgs(idx.getName())).getAll());
+
+            assertEquals(fields, client.cache(CACHE_NAME).getConfiguration().getQueryEntities()[0]
+                .getIndexes().iterator().next().getFields());
+        }
+    }
+
     /** */
     private static QueryEntity configuredEntity(Class<?> valCls, QueryIndex... indexes) {
         LinkedHashMap<String, String> fields = new LinkedHashMap<>();
