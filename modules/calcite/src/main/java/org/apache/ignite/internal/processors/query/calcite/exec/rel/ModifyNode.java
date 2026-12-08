@@ -375,13 +375,13 @@ public class ModifyNode<Row> extends AbstractNode<Row> implements SingleNode<Row
         END
     }
 
-    /** */
-    private static class InsertOperation<K, V> implements EntryProcessor<K, V, Long> {
+    /** Entry processor that puts the value only if the entry is absent. */
+    public static class InsertOperation<K, V> implements EntryProcessor<K, V, Long> {
         /** */
         private final V val;
 
-        /** */
-        private InsertOperation(V val) {
+        /** @param val Value to insert. */
+        public InsertOperation(V val) {
             this.val = val;
         }
 

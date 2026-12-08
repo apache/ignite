@@ -29,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import javax.cache.processor.EntryProcessorResult;
 import com.google.common.primitives.UnsignedBytes;
 import org.apache.calcite.plan.Context;
 import org.apache.calcite.plan.Contexts;
@@ -84,6 +85,7 @@ import org.apache.ignite.internal.processors.query.calcite.RootQuery;
 import org.apache.ignite.internal.processors.query.calcite.RunningFragment;
 import org.apache.ignite.internal.processors.query.calcite.exec.ddl.DdlCommandHandler;
 import org.apache.ignite.internal.processors.query.calcite.exec.rel.Inbox;
+import org.apache.ignite.internal.processors.query.calcite.exec.rel.ModifyNode;
 import org.apache.ignite.internal.processors.query.calcite.exec.rel.Node;
 import org.apache.ignite.internal.processors.query.calcite.exec.rel.Outbox;
 import org.apache.ignite.internal.processors.query.calcite.exec.task.AbstractQueryTaskExecutor;
@@ -668,18 +670,21 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
         timeout = checkAndReturnTimeout(qry);
 
-        IgniteInternalFuture<Boolean> inserted;
+        IgniteInternalFuture<?> insertFut;
 
         GridNearTxLocal userTx = Commons.queryTransaction(qry.context(), ctx.cache().context());
 
         try {
             if (userTx == null)
-                inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
+                insertFut = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
             else {
                 userTx.resume();
 
                 try {
-                    inserted = cache.putIfAbsentAsync(tuple.getKey(), tuple.getValue());
+                    // The key can be already enlisted to the transaction by an entry processor of the previous DML
+                    // statement (for example, DELETE), plain update of such entry is not allowed by the transaction,
+                    // so the same entry processor as in the regular flow is used here.
+                    insertFut = cache.invokeAsync(tuple.getKey(), new ModifyNode.InsertOperation<>(tuple.getValue()));
                 }
                 finally {
                     userTx.suspend();
@@ -687,9 +692,13 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
             }
 
             try {
-                Boolean res = timeout > 0 ? inserted.get(timeout) : inserted.get();
+                Object res = timeout > 0 ? insertFut.get(timeout) : insertFut.get();
 
-                if (!res) {
+                boolean inserted = userTx == null
+                    ? (Boolean)res
+                    : ((EntryProcessorResult<Long>)res).get() == 1L;
+
+                if (!inserted) {
                     throw new IgniteSQLException("Failed to INSERT some keys because they are already in cache. " +
                         "[cache=" + cctx.name() + ", keys=" + singletonList(tuple.getKey()) + ']',
                         IgniteQueryErrorCode.DUPLICATE_KEY);
