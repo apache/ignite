@@ -57,11 +57,10 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     String outcome;
 
     /**
-     * Reasons why the result is {@code configuration-only} instead of {@code ownership}; empty when the outcome is
-     * {@code ownership}.
+     * Reasons why a {@code configuration-only} result is safe; empty when the outcome is {@code ownership}.
      */
     @Order(4)
-    List<String> notVerified;
+    List<String> configOnlySafeReasons;
 
     /** Name of the strategy that produced the groups. */
     @Order(5)
@@ -106,7 +105,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param topVer Topology version the snapshot was taken at.
      * @param groups Groups of server node ids.
      * @param outcome Name of the verification outcome.
-     * @param notVerified Reasons why the result is configuration-only; empty for {@code ownership}.
+     * @param configOnlySafeReasons Reasons why a configuration-only result is safe; empty for {@code ownership}.
      * @param strategyName Name of the strategy that produced the groups.
      * @param strategyClass Fully qualified class name of the strategy implementation.
      * @param gracefulShutdownNodes Nodes planned to stop gracefully.
@@ -118,7 +117,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         long topVer,
         List<List<UUID>> groups,
         String outcome,
-        List<String> notVerified,
+        List<String> configOnlySafeReasons,
         String strategyName,
         String strategyClass,
         List<UUID> gracefulShutdownNodes,
@@ -129,7 +128,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.topVer = topVer;
         this.groups = groups;
         this.outcome = outcome;
-        this.notVerified = notVerified;
+        this.configOnlySafeReasons = configOnlySafeReasons;
         this.strategyName = strategyName;
         this.strategyClass = strategyClass;
         this.gracefulShutdownNodes = gracefulShutdownNodes;
@@ -157,9 +156,9 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         return outcome;
     }
 
-    /** @return Reasons why the result is configuration-only; empty for {@code ownership}. */
-    public List<String> notVerified() {
-        return notVerified;
+    /** @return Reasons why a configuration-only result is safe; empty for {@code ownership}. */
+    public List<String> configOnlySafeReasons() {
+        return configOnlySafeReasons;
     }
 
     /** @return Name of the strategy that produced the groups. */
