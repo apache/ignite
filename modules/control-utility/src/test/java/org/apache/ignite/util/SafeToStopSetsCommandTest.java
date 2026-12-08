@@ -356,9 +356,10 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * A cache without backups forbids every group of more than one node, so a cluster that has one is rejected
-     * unless the user excludes such caches with {@code --no-backup}. The excluded caches are then named in
-     * the answer with the reason why the answer does not cover them.
+     * A cache group without backups forbids every group in split of more than one node, so any split is
+     * rejected with exit code 1 and the message "No safe group of more than one node". With {@code --no-backup} the
+     * command exits with code 0, prints the remaining groups and lists the excluded group with its reason;
+     * {@link SafeToStopSetsTaskResult#excludedGroups()} returns that group name.
      *
      * @throws Exception If failed.
      */

@@ -61,10 +61,10 @@ public final class SafeToStopSetsVerification {
         /**
          * The core cannot accept the split produced by the strategy. Any of these reasons rejects it: the split is
          * not a split of the snapshot nodes; a group holds all owners of a partition; a group is larger than the
-         * configuration proves safe; the strategy did not read the partition owners while the configuration does not
-         * allow a configuration-only answer. Only the first reason concerns the split integrity level, the others are
-         * separate levels, so the name of this constant means "the split was rejected", not "the split integrity was
-         * violated". A strategy fault, not a cluster fault, see {@link #violations()}.
+         * size the configuration guarantees; the strategy did not read the partition owners while the configuration
+         * does not allow a configuration-only answer. Only the first reason concerns the split integrity level, the
+         * others are separate levels, so the name of this constant means "the split was rejected", not "the split
+         * integrity was violated". A strategy fault, not a cluster fault, see {@link #violations()}.
          */
         SPLIT_REJECTED
     }
