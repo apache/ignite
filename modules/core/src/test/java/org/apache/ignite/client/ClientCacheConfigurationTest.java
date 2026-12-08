@@ -39,6 +39,7 @@ import org.apache.ignite.cache.CacheWriteSynchronizationMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cache.QueryEntity;
 import org.apache.ignite.cache.QueryIndex;
+import org.apache.ignite.cache.QueryIndexType;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.client.thin.AbstractThinClientTest;
@@ -164,7 +165,7 @@ public class ClientCacheConfigurationTest extends AbstractThinClientTest {
         types.put("city", String.class.getName());
 
         return new QueryEntity(Integer.class.getName(), "IndexDirectionValue").setFields(types)
-            .setIndexes(Collections.singleton(new QueryIndex(fields, org.apache.ignite.cache.QueryIndexType.SORTED)));
+            .setIndexes(Collections.singleton(new QueryIndex(fields, QueryIndexType.SORTED)));
     }
 
     /** Ignite serialization/deserialization of cache configurations with different sizes. */
