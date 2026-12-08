@@ -198,8 +198,8 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
         MaintenanceTask task = registry.requestedTask(INDEX_REBUILD_MNTC_TASK_NAME);
 
         LogListener listener = LogListener.matches(
-            "^-- UNREGISTERED name=indexRebuildMaintenanceTask, description=Corrupted index found, params=[" +
-                task.parameters() + "], executedActions=[rebuild=ACTIVE->COMPLETED]").build();
+            "^-- Unregistered [name=indexRebuildMaintenanceTask, description=Corrupted index found, params=[" +
+                task.parameters() + "], executedActions=[rebuild=ACTIVE->COMPLETED]]").build();
 
         listeningLog.registerListener(listener);
 

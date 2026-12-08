@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.processors.cache.persistence;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,6 +38,7 @@ import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.ignite.internal.processors.cache.persistence.defragmentation.maintenance.DefragmentationParameters.toStore;
 
 /**
@@ -90,13 +90,13 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
 
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
-        markerReached = null;
-
         stopAllGrids();
 
         cleanPersistenceDir();
 
         listeningLog.clearListeners();
+
+        markerReached = null;
 
         super.afterTest();
     }
@@ -180,9 +180,6 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
 
         ignite.context().maintenanceRegistry().registerMaintenanceTask(defragTask);
 
-        CacheFileTree cft = ignite.context().pdsFolderResolver().fileTree()
-                .cacheTree(ignite.cachex(DEFAULT_CACHE_NAME).configuration());
-
         stopGrid(0);
 
         markerReached = new CountDownLatch(1);
@@ -191,12 +188,11 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
             DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
 
             FileIOFactory delegate = dsCfg.getFileIOFactory();
-            File marker = cft.defragmentationCompletionMarkerFile();
 
             dsCfg.setFileIOFactory((file, modes) -> {
-                if (file.equals(marker)) {
+                if (CacheFileTree.isDefragmentPartition(file.getName())) {
                     try {
-                        markerReached.await();
+                        markerReached.await(30, SECONDS);
                     }
                     catch (InterruptedException e) {
                         throw new RuntimeException(e);
@@ -230,23 +226,23 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
 
         /** */
         TASK_DFRG_ACTIVE(LogListener.matches(
-            "^-- REGISTERED name=defragmentationMaintenanceTask, description=Caches defragmentation, params=[default], " +
-                    "executedActions=[execute=ACTIVE]").build()),
+            "^-- Registered [name=defragmentationMaintenanceTask, description=Caches defragmentation, " +
+                "params=[default], executedActions=[execute=ACTIVE]]").build()),
 
         /** */
         TASK_DFRG_CANCELLED(LogListener.matches(
-            "^-- UNREGISTERED name=defragmentationMaintenanceTask, description=Caches defragmentation, params=[default], " +
-                    "executedActions=[execute=ACTIVE->CANCELLED, stop=ACTIVE->COMPLETED]").build()),
+            "^-- Unregistered [name=defragmentationMaintenanceTask, description=Caches defragmentation, " +
+                "params=[default], executedActions=[execute=ACTIVE->CANCELLED, stop=ACTIVE->COMPLETED]]").build()),
 
         /** */
         TASK_DFRG_COMPLETED(LogListener.matches(
-            "^-- UNREGISTERED name=defragmentationMaintenanceTask, description=Caches defragmentation, params=[default], " +
-                    "executedActions=[execute=ACTIVE->COMPLETED]").build()),
+            "^-- Unregistered [name=defragmentationMaintenanceTask, description=Caches defragmentation, " +
+                "params=[default], executedActions=[execute=ACTIVE->COMPLETED]]").build()),
 
         /** */
         TASK_DFRG_FAILED(LogListener.matches(
-            "^-- REGISTERED name=defragmentationMaintenanceTask, description=Caches defragmentation, params=[default], " +
-                    "executedActions=[execute=ACTIVE->FAILED]").build());
+            "^-- Registered [name=defragmentationMaintenanceTask, description=Caches defragmentation, " +
+                "params=[default], executedActions=[execute=ACTIVE->FAILED]]").build());
 
         /** */
         private final LogListener lsnr;

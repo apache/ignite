@@ -677,7 +677,8 @@ public class IgniteLogInfoProviderImpl implements IgniteLogInfoProvider {
 
         GridKernalContext ctx = ignite.context();
         IgniteConfiguration cfg = ignite.configuration();
-        MaintenanceProcessor mntcProc = (MaintenanceProcessor)ctx.maintenanceRegistry();
+        MaintenanceProcessor mntcProc = ctx.maintenanceRegistry() instanceof MaintenanceProcessor
+            ? (MaintenanceProcessor)ctx.maintenanceRegistry() : null;
 
         ExecutorService execSvc = ctx.pools().getExecutorService();
         ExecutorService sysExecSvc = ctx.pools().getSystemExecutorService();
@@ -739,14 +740,15 @@ public class IgniteLogInfoProviderImpl implements IgniteLogInfoProvider {
 
         SB msg = new SB();
 
-        if (mntcProc.isMaintenanceMode()) {
+        if (mntcProc != null && mntcProc.isMaintenanceMode()) {
             List<MaintenanceTaskState> statesList = mntcProc.tasksStates();
 
             msg.nl()
                 .a("!!! ATTENTION! NODE IS IN MAINTENANCE MODE !!!").nl()
-                .a(statesList.size() == 1 ? "    MaintenanceTask " : "    MaintenanceTasks");
+                .a("    MaintenanceTasks (").a(statesList.size()).a(")");
 
-            statesList.forEach(s -> msg.nl().a(s.toString()));
+            for (MaintenanceTaskState state : statesList)
+                msg.nl().a("    ^-- ").a(state.toString());
         }
 
         msg.nl()

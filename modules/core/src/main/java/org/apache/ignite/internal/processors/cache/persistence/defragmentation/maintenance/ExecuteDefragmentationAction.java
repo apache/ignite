@@ -80,25 +80,32 @@ class ExecuteDefragmentationAction implements MaintenanceAction<CompletableFutur
             return fut;
         }
 
-        Thread defrgThread = new IgniteThread(igniteInstanceName, "defragmentation-thread", () -> {
-            try {
-                defrgMgr.executeDefragmentation();
+        try {
+            Thread defrgThread = new IgniteThread(igniteInstanceName, "defragmentation-thread", () -> {
+                try {
+                    defrgMgr.executeDefragmentation();
 
-                fut.complete(!defrgMgr.isCanceled());
-            }
-            catch (Throwable e) {
-                log.error("Defragmentation failed", e);
+                    fut.complete(!defrgMgr.isCanceled());
+                }
+                catch (Throwable e) {
+                    log.error("Defragmentation failed", e);
 
-                fut.completeExceptionally(e);
+                    fut.completeExceptionally(e);
 
-                // TODO Check other options.
-                failureProc.process(new FailureContext(FailureType.CRITICAL_ERROR, e));
-            }
-        });
+                    // TODO Check other options.
+                    failureProc.process(new FailureContext(FailureType.CRITICAL_ERROR, e));
+                }
+            });
 
-        defrgThread.setDaemon(true);
+            defrgThread.setDaemon(true);
 
-        defrgThread.start();
+            defrgThread.start();
+        }
+        catch (Throwable e) {
+            fut.completeExceptionally(e);
+
+            throw e;
+        }
 
         return fut;
     }

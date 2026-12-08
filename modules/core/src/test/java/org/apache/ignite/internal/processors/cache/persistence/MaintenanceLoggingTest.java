@@ -192,7 +192,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         mntcReg.unregisterMaintenanceTask(TASK_NAME);
 
-        assertTrue(Listeners.TASK_UNREGISTERED.lsnr().check(2000));
+        assertTrue(Listeners.TASK_UNREGISTERED_CANCELLED.lsnr().check(2000));
         assertFalse(Listeners.TASK_COMPLETED_UNREGISTERED.lsnr().check(2000));
     }
 
@@ -251,11 +251,11 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
     public void testLogRegisteredActiveCompleteUnregisterOneTaskTwoActions() throws Exception {
         AtomicReference<MaintenanceRegistry> registryRef = new AtomicReference<>();
 
-        MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(new MaintenanceTask(TASK_NAME + 2, DESCRIPTION + 2, PARAMS + 2),
-            new SimpleMaintenanceCallback(List.of(
-                new SimpleAction(ACTION + 4, TASK_NAME + 2, false, null),
-                new SimpleAction(ACTION + 5, TASK_NAME + 2, false, registryRef::get)
-            ))));
+        MaintenanceRegistry mntcReg = prepareMaintenance(
+            Map.of(new MaintenanceTask(TASK_NAME + 2, DESCRIPTION + 2, PARAMS + 2),
+                new SimpleMaintenanceCallback(List.of(
+                    new SimpleAction(ACTION + 4, TASK_NAME + 2, false, null),
+                    new SimpleAction(ACTION + 5, TASK_NAME + 2, false, registryRef::get)))));
 
         registryRef.set(mntcReg);
 
@@ -458,60 +458,6 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
         assertTrue(Listeners.TASK_UNREGISTERED.lsnr().check(2000));
         assertEquals(0, ACTION_EXECUTED.get());
-    }
-
-    /** */
-    @Test
-    public void testTask() throws Exception {
-        Semaphore semaphore1 = new Semaphore(0);
-        AtomicReference<MaintenanceRegistry> registryRef = new AtomicReference<>();
-
-        MaintenanceRegistry mntcReg = prepareMaintenance(Map.of(
-                new MaintenanceTask(TASK_NAME + 0, DESCRIPTION + 0, PARAMS + 0),
-                new SimpleMaintenanceCallback(List.of(
-                        new AsyncAction(ACTION + 0, TASK_NAME + 0, semaphore, false, null),
-                        new AsyncAction(ACTION + 1, TASK_NAME + 0, semaphore, false, null))),
-                new MaintenanceTask(TASK_NAME + 1, DESCRIPTION + 1, PARAMS + 1),
-                new SimpleMaintenanceCallback(List.of(
-                        new AsyncAction(ACTION + 2, TASK_NAME + 1, semaphore1, false, registryRef::get)))
-        ));
-
-        registryRef.set(mntcReg);
-
-        assertTrue(Listeners.TASK0_REGISTERED.lsnr().check(2000));
-        assertTrue(Listeners.TASK1_REGISTERED.lsnr().check(2000));
-
-        try {
-            mntcReg.prepareAndExecuteMaintenance();
-        }
-        catch (Exception ignored) {
-            // Ignore exception: maintenance action fails expected.
-        }
-
-        assertTrue(Listeners.TASK0_ACTIVE.lsnr().check(2000));
-        assertTrue(Listeners.TASK1_ACTIVE.lsnr().check(2000));
-
-        semaphore.release();
-        semaphore1.release();
-        semaphore1.release();
-
-        mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute();
-
-        semaphore.release();
-        semaphore.release();
-        Thread.sleep(3000);
-
-        mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute();
-
-        semaphore.release();
-        semaphore.release();
-        Thread.sleep(3000);
-
-        mntcReg.actionsForMaintenanceTask(TASK_NAME + 0).get(0).execute();
-
-        semaphore.release();
-        semaphore.release();
-        Thread.sleep(3000);
     }
 
     /**
@@ -789,11 +735,9 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
                     semaphore.acquire();
                 }
                 catch (InterruptedException e) {
-                    if (Thread.currentThread().isAlive()) {
-                        unregisterTask();
+                    unregisterTask();
 
-                        fut.complete(false);
-                    }
+                    fut.complete(false);
                 }
                 catch (Exception e) {
                     fut.completeExceptionally(e);
@@ -852,7 +796,7 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
                     return true;
                 }
             }
-            catch (Exception e) {
+            catch (Throwable e) {
                 return false;
             }
 
@@ -900,20 +844,20 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
     /** */
     enum Listeners {
         /** */
-        CHECK_CACHE_FILES_CLEANED(LogListener.matches("^-- REGISTERED name=corrupted-cache-data-files-task1, " +
+        CHECK_CACHE_FILES_CLEANED(LogListener.matches("^-- Registered [name=corrupted-cache-data-files-task1, " +
                 "description=Corrupted cache groups found, params=[default], " +
-                "executedActions=[check_cache_files_cleaned=ACTIVE->COMPLETED]").build()),
+                "executedActions=[check_cache_files_cleaned=ACTIVE->COMPLETED_WITH_TRUE]]").build()),
 
         /** */
-        CLEAN_CACHE(LogListener.matches("^-- REGISTERED name=corrupted-cache-data-files-task1, " +
+        CLEAN_CACHE(LogListener.matches("^-- Registered [name=corrupted-cache-data-files-task1, " +
                 "description=Corrupted cache groups found, params=[default], " +
-                "executedActions=[check_cache_files_cleaned=ACTIVE->COMPLETED, " +
-                "clean_data_files=ACTIVE->COMPLETED]").build()),
+                "executedActions=[check_cache_files_cleaned=ACTIVE->COMPLETED_WITH_TRUE, " +
+                "clean_data_files=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        INDEX_REBUILD_FAILED(LogListener.matches("^-- REGISTERED name=indexRebuildMaintenanceTask, " +
+        INDEX_REBUILD_FAILED(LogListener.matches("^-- Registered [name=indexRebuildMaintenanceTask, " +
                 "description=Corrupted index found, params=[1544803905|aWR4TmFtZQ==], " +
-                "executedActions=[rebuild=ACTIVE->FAILED]").build()),
+                "executedActions=[rebuild=ACTIVE->FAILED]]").build()),
 
         /** */
         MAINT_MODE_BASIC_METRICS(LogListener.matches("!!! ATTENTION! NODE IS IN MAINTENANCE MODE !!!").build()),
@@ -922,110 +866,118 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         MAINT_MODE_ENABLED(LogListener.matches("ATTENTION! MAINTENANCE MODE IS ENABLED!").build()),
 
         /** */
-        TASK_ACTIVE1(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param], executedActions=[action=ACTIVE]").build()),
+        TASK_ACTIVE1(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[action=ACTIVE]]").build()),
 
         /** */
-        TASK_ACTIVE2(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param], executedActions=[action2=ACTIVE]").build()),
+        TASK_ACTIVE2(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[action2=ACTIVE]]").build()),
 
         /** */
-        TASK_CANCELLED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
+        TASK_CANCELLED(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
                 "params=[any_param, param], executedActions=[action2=ACTIVE->CANCELLED, " +
-                "stopAction=ACTIVE->COMPLETED]").build()),
+                "stopAction=ACTIVE->COMPLETED_WITH_TRUE]]").build()),
 
         /** */
-        TASK_COMPLETED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param], executedActions=[action=ACTIVE->COMPLETED]").build()),
+        TASK_COMPLETED(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[action=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK_COMPLETED_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName, " +
+        TASK_COMPLETED_UNREGISTERED(LogListener.matches("^-- Unregistered [name=taskName, " +
                 "description=Custom maintenance task, params=[any_param, param], " +
-                "executedActions=[action=ACTIVE->COMPLETED]").build()),
+                "executedActions=[action=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK_FAILED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param], executedActions=[action=ACTIVE->FAILED]").build()),
+        TASK_FAILED(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[action=ACTIVE->FAILED]]").build()),
 
         /** */
-        TASK_REGISTERED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param]").build()),
+        TASK_REGISTERED(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[]]").build()),
 
         /** */
-        TASK_STOP_FAILED(LogListener.matches("^-- REGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param], executedActions=[action2=ACTIVE, failedStopAction=ACTIVE->SKIPPED]").build()),
+        TASK_STOP_FAILED(LogListener.matches("^-- Registered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[action2=ACTIVE, " +
+                "failedStopAction=ACTIVE->COMPLETED_WITH_FALSE]]").build()),
 
         /** */
-        TASK_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName, description=Custom maintenance task, " +
-                "params=[any_param, param]").build()),
+        TASK_UNREGISTERED(LogListener.matches("^-- Unregistered [name=taskName, description=Custom maintenance task, " +
+                "params=[any_param, param], executedActions=[]]").build()),
 
         /** */
-        TASK0_ACTIVE(LogListener.matches("^-- REGISTERED name=taskName0, description=Custom maintenance task0, " +
-                "params=[any_param, param0], executedActions=[action0=ACTIVE]").build()),
+        TASK_UNREGISTERED_CANCELLED(LogListener.matches("^-- Unregistered [name=taskName, " +
+                "description=Custom maintenance task, params=[any_param, param], " +
+                "executedActions=[action2=ACTIVE->CANCELLED, stopAction=ACTIVE->COMPLETED_WITH_TRUE]]").build()),
 
         /** */
-        TASK0_COMPLETED_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName0, " +
+        TASK0_ACTIVE(LogListener.matches("^-- Registered [name=taskName0, description=Custom maintenance task0, " +
+                "params=[any_param, param0], executedActions=[action0=ACTIVE]]").build()),
+
+        /** */
+        TASK0_COMPLETED_UNREGISTERED(LogListener.matches("^-- Unregistered [name=taskName0, " +
                 "description=Custom maintenance task0, params=[any_param, param0], " +
-                "executedActions=[action0=ACTIVE->COMPLETED]").build()),
+                "executedActions=[action0=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK0_FAILED(LogListener.matches("^-- REGISTERED name=taskName0, description=Custom maintenance task0, " +
-                "params=[any_param, param0], executedActions=[action0=ACTIVE->FAILED]").build()),
+        TASK0_FAILED(LogListener.matches("^-- Registered [name=taskName0, description=Custom maintenance task0, " +
+                "params=[any_param, param0], executedActions=[action0=ACTIVE->FAILED]]").build()),
 
         /** */
-        TASK0_REGISTERED(LogListener.matches("^-- REGISTERED name=taskName0, description=Custom maintenance task0, " +
-                "params=[any_param, param0]").build()),
+        TASK0_REGISTERED(LogListener.matches("^-- Registered [name=taskName0, description=Custom maintenance task0, " +
+                "params=[any_param, param0], executedActions=[]]").build()),
 
         /** */
-        TASK1_ACTIVE(LogListener.matches("^-- REGISTERED name=taskName1, description=Custom maintenance task1, " +
-                "params=[any_param, param1], executedActions=[action2=ACTIVE]").build()),
+        TASK1_ACTIVE(LogListener.matches("^-- Registered [name=taskName1, description=Custom maintenance task1, " +
+                "params=[any_param, param1], executedActions=[action2=ACTIVE]]").build()),
 
         /** */
-        TASK1_COMPLETED(LogListener.matches("^-- REGISTERED name=taskName1, description=Custom maintenance task1, " +
-                "params=[any_param, param1], executedActions=[action2=ACTIVE->COMPLETED]").build()),
+        TASK1_COMPLETED(LogListener.matches("^-- Registered [name=taskName1, description=Custom maintenance task1, " +
+                "params=[any_param, param1], executedActions=[action2=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK1_COMPLETED_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName1, " +
+        TASK1_COMPLETED_UNREGISTERED(LogListener.matches("^-- Unregistered [name=taskName1, " +
                 "description=Custom maintenance task1, params=[any_param, param1], " +
-                "executedActions=[action2=ACTIVE->COMPLETED]").build()),
+                "executedActions=[action2=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK1_FAILED(LogListener.matches("^-- REGISTERED name=taskName1, description=Custom maintenance task1, " +
-            "params=[any_param, param1], executedActions=[action2=ACTIVE->FAILED]").build()),
+        TASK1_FAILED(LogListener.matches("^-- Registered [name=taskName1, description=Custom maintenance task1, " +
+            "params=[any_param, param1], executedActions=[action2=ACTIVE->FAILED]]").build()),
 
         /** */
-        TASK1_REGISTERED(LogListener.matches("^-- REGISTERED name=taskName1, description=Custom maintenance task1, " +
-                "params=[any_param, param1]").build()),
+        TASK1_REGISTERED(LogListener.matches("^-- Registered [name=taskName1, description=Custom maintenance task1, " +
+                "params=[any_param, param1], executedActions=[]]").build()),
 
         /** */
-        TASK2_ACTIVE1(LogListener.matches("^-- REGISTERED name=taskName2, description=Custom maintenance task2, " +
-                "params=[any_param, param2], executedActions=[action4=ACTIVE]").build()),
+        TASK2_ACTIVE1(LogListener.matches("^-- Registered [name=taskName2, description=Custom maintenance task2, " +
+                "params=[any_param, param2], executedActions=[action4=ACTIVE]]").build()),
 
         /** */
-        TASK2_ACTIVE2(LogListener.matches("^-- REGISTERED name=taskName2, description=Custom maintenance task2, " +
-                "params=[any_param, param2], executedActions=[action4=ACTIVE->COMPLETED, action5=ACTIVE]").build()),
+        TASK2_ACTIVE2(LogListener.matches("^-- Registered [name=taskName2, description=Custom maintenance task2, " +
+                "params=[any_param, param2], executedActions=[action4=ACTIVE->COMPLETED, action5=ACTIVE]]").build()),
 
         /** */
-        TASK2_COMPLETED_ONE_ACTION(LogListener.matches("^-- REGISTERED name=taskName2, description=Custom maintenance task2, " +
-                "params=[any_param, param2], executedActions=[action4=ACTIVE->COMPLETED]").build()),
-
-        /** */
-        TASK2_COMPLETED_TWO_ACTIONS(LogListener.matches("^-- UNREGISTERED name=taskName2, " +
+        TASK2_COMPLETED_ONE_ACTION(LogListener.matches("^-- Registered [name=taskName2, " +
                 "description=Custom maintenance task2, params=[any_param, param2], " +
-                "executedActions=[action4=ACTIVE->COMPLETED, action5=ACTIVE->COMPLETED]").build()),
+                "executedActions=[action4=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK2_REGISTERED(LogListener.matches("^-- REGISTERED name=taskName2, description=Custom maintenance task2, " +
-                "params=[any_param, param2]").build()),
-
-        /** */
-        TASK2_SECOND_ACTION_FAILED(LogListener.matches("^-- REGISTERED name=taskName2, " +
+        TASK2_COMPLETED_TWO_ACTIONS(LogListener.matches("^-- Unregistered [name=taskName2, " +
                 "description=Custom maintenance task2, params=[any_param, param2], " +
-                "executedActions=[action4=ACTIVE->COMPLETED, action5=ACTIVE->FAILED]").build()),
+                "executedActions=[action4=ACTIVE->COMPLETED, action5=ACTIVE->COMPLETED]]").build()),
 
         /** */
-        TASK2_UNREGISTERED(LogListener.matches("^-- UNREGISTERED name=taskName2, description=Custom maintenance task2, " +
-                "params=[any_param, param2], executedActions=[action5=ACTIVE->COMPLETED]").build());
+        TASK2_REGISTERED(LogListener.matches("^-- Registered [name=taskName2, description=Custom maintenance task2, " +
+                "params=[any_param, param2], executedActions=[]]").build()),
+
+        /** */
+        TASK2_SECOND_ACTION_FAILED(LogListener.matches("^-- Registered [name=taskName2, " +
+                "description=Custom maintenance task2, params=[any_param, param2], " +
+                "executedActions=[action4=ACTIVE->COMPLETED, action5=ACTIVE->FAILED]]").build()),
+
+        /** */
+        TASK2_UNREGISTERED(LogListener.matches("^-- Unregistered [name=taskName2, " +
+                "description=Custom maintenance task2, " +
+                "params=[any_param, param2], executedActions=[action5=ACTIVE->COMPLETED]]").build());
 
         /** */
         private final LogListener lsnr;

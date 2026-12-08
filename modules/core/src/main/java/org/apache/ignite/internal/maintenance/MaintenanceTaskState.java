@@ -20,28 +20,43 @@ package org.apache.ignite.internal.maintenance;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.StringJoiner;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.maintenance.MaintenanceTask;
 
 /** Maintenance task state for logging. */
-public class MaintenanceTaskState {
+public class MaintenanceTaskState implements Comparable<MaintenanceTaskState> {
     /** */
     public enum State {
-        /** Active {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action}. */
+        /** Active {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action}. */
         ACTIVE,
 
-        /** {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action} cancelled. */
+        /** {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action} cancelled. */
         CANCELLED,
 
-        /** Completed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action}. */
+        /** Completed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action}. */
         COMPLETED,
 
-        /** Failed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task action}. */
+        /** Completed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action} with false result. */
+        COMPLETED_WITH_FALSE,
+
+        /** Completed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action} with null result. */
+        COMPLETED_WITH_NULL,
+
+        /** Completed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action} with true result */
+        COMPLETED_WITH_TRUE,
+
+        /** Failed {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance action}. */
         FAILED,
 
-        /** Skipped {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance task stopping action}. */
+        /** Skipped {@link org.apache.ignite.maintenance.MaintenanceAction Maintenance stopping action}. */
         SKIPPED,
     }
+
+    /** Maximum number of executed actions to log. */
+    private static final int MAX_EXECUTED_ACTIONS = 10;
 
     /** Maintenance task. */
     private final MaintenanceTask task;
@@ -82,49 +97,106 @@ public class MaintenanceTaskState {
      * @param lifecycle Current executed action lifecycle.
      */
     public void addActionLifecycle(ActionLifecycle lifecycle) {
+        lifecycle.recordState(State.ACTIVE);
+
         executedActions.add(lifecycle);
+
+        while (executedActions.size() > MAX_EXECUTED_ACTIONS)
+            executedActions.remove(0);
+    }
+
+    /** */
+    private static String abbreviate(String str, int maxLength) {
+        return str.length() <= maxLength ? str : str.substring(0, maxLength - 3) + "...";
+    }
+
+    /** */
+    private static String escapeParameter(String value) {
+        if (value == null)
+            return "null";
+
+        StringBuilder sb = new StringBuilder(value.length());
+
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+
+            switch (c) {
+                case '"':
+                    sb.append("\\\"");
+                    break;
+
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+
+                case '\n':
+                    sb.append("\\n");
+                    break;
+
+                case '\r':
+                    sb.append("\\r");
+                    break;
+
+                case '\t':
+                    sb.append("\\t");
+                    break;
+
+                default:
+                    if (Character.isISOControl(c))
+                        sb.append(String.format("\\u%04x", (int)c));
+                    else
+                        sb.append(c);
+            }
+        }
+
+        return sb.toString();
+    }
+
+    /** @return Executed actions string representation. */
+    private String executedActionsToString() {
+        List<ActionLifecycle> lifecycles = executedActionsLifecycles();
+
+        if (lifecycles.isEmpty())
+            return "[]";
+
+        StringJoiner joiner = new StringJoiner(", ");
+
+        for (ActionLifecycle lifecycle : lifecycles)
+            joiner.add(lifecycle.toString());
+
+        return "[" + joiner + "]";
+    }
+
+    /** */
+    @Override public int compareTo(MaintenanceTaskState other) {
+        return task.name().compareTo(other.task.name());
+    }
+
+    /** */
+    @Override public boolean equals(Object o) {
+        if (this == o)
+            return true;
+
+        if (o == null || getClass() != o.getClass())
+            return false;
+
+        MaintenanceTaskState that = (MaintenanceTaskState)o;
+
+        return Objects.equals(task.name(), that.task.name());
+    }
+
+    /** */
+    @Override public int hashCode() {
+        return Objects.hash(task.name());
     }
 
     /** */
     @Override public String toString() {
-        List<ActionLifecycle> lifecycles = executedActionsLifecycles();
-
-        StringBuilder sb = new StringBuilder()
-            .append("    ^-- ")
-            .append(isRegistered() ? "REGISTERED" : "UNREGISTERED")
-            .append(" name=").append(task().name())
-            .append(", description=").append(task().description())
-            .append(", params=[").append(task().parameters()).append("]");
-
-        if (!lifecycles.isEmpty()) {
-            sb.append(", executedActions=[");
-
-            boolean firstAction = true;
-
-            for (ActionLifecycle lifecycle : lifecycles) {
-                if (!firstAction)
-                    sb.append(", ");
-
-                firstAction = false;
-
-                sb.append(lifecycle.actionName()).append("=");
-
-                boolean firstState = true;
-
-                for (var state : lifecycle.states()) {
-                    if (!firstState)
-                        sb.append("->");
-
-                    firstState = false;
-
-                    sb.append(state.name());
-                }
-            }
-
-            sb.append("]");
-        }
-
-        return sb.toString();
+        return S.toString(isRegistered() ? "Registered" : "Unregistered",
+            "name", task().name(), false,
+            "description", task().description(), false,
+            "params", "[" + escapeParameter(abbreviate(task().parameters(), 1000)) + "]", false,
+            "executedActions", executedActionsToString(), false);
     }
 
     /** */
@@ -151,8 +223,18 @@ public class MaintenanceTaskState {
         }
 
         /** */
-        public void state(State state) {
+        public void recordState(State state) {
             states.add(state);
+        }
+
+        /** */
+        @Override public String toString() {
+            StringJoiner joiner = new StringJoiner("->");
+
+            for (State state : states())
+                joiner.add(state.name());
+
+            return actionName + "=" + joiner;
         }
     }
 }

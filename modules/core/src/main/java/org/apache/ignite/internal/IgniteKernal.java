@@ -1028,12 +1028,11 @@ public class IgniteKernal implements IgniteEx, Externalizable {
                 if (log.isInfoEnabled()) {
                     List<String> maintAttentions = List.of(
                         "ATTENTION! MAINTENANCE MODE IS ENABLED!",
-                        "",
                         "Node is being started in maintenance mode.",
                         "Starting IsolatedDiscoverySpi instead of configured discovery SPI.");
 
                     String dash = U.dash(maintAttentions.stream()
-                        .max(Comparator.comparingInt(String::length)).get().length());
+                        .max(Comparator.comparingInt(String::length)).orElse("").length());
 
                     SB sb = new SB();
 
