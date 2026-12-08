@@ -20,6 +20,7 @@ package org.apache.ignite.internal.processors.cache.query.continuous;
 import javax.cache.event.EventType;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfo;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
@@ -304,7 +305,7 @@ public class CacheContinuousQueryEntry extends AbstractMessage implements GridCa
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridDeploymentInfo depInfo) {
+    @Override public void deploy(GridDeploymentInfoMessage depInfo) {
         this.depInfo = depInfo;
     }
 

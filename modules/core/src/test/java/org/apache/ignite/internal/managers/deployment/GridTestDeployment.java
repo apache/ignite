@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.managers.deployment;
 
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.lang.IgniteUuid;
 
 /**
@@ -25,15 +24,14 @@ import org.apache.ignite.lang.IgniteUuid;
  */
 public class GridTestDeployment extends GridDeployment {
     /**
-     * @param depMode Deployment mode.
      * @param clsLdr Class loader.
      * @param clsLdrId Class loader ID.
      * @param userVer User version.
      * @param sampleClsName Sample class name.
      * @param loc {@code True} if local deployment.
      */
-    public GridTestDeployment(DeploymentMode depMode, ClassLoader clsLdr, IgniteUuid clsLdrId,
-        String userVer, String sampleClsName, boolean loc) {
-        super(depMode, clsLdr, clsLdrId, userVer, sampleClsName, loc);
+    public GridTestDeployment(ClassLoader clsLdr, IgniteUuid clsLdrId, String userVer, String sampleClsName,
+        boolean loc) {
+        super(clsLdr, clsLdrId, userVer, sampleClsName, loc);
     }
 }

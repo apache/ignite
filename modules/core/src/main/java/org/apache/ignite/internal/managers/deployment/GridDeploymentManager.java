@@ -31,7 +31,6 @@ import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.managers.GridManagerAdapter;
 import org.apache.ignite.internal.managers.deployment.protocol.gg.GridProtocolHandler;
-import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
@@ -41,11 +40,6 @@ import org.apache.ignite.lang.IgniteUuid;
 import org.apache.ignite.spi.deployment.DeploymentSpi;
 import org.apache.ignite.spi.deployment.IgnoreIfPeerClassLoadingDisabled;
 import org.jetbrains.annotations.Nullable;
-
-import static org.apache.ignite.configuration.DeploymentMode.CONTINUOUS;
-import static org.apache.ignite.configuration.DeploymentMode.ISOLATED;
-import static org.apache.ignite.configuration.DeploymentMode.PRIVATE;
-import static org.apache.ignite.configuration.DeploymentMode.SHARED;
 
 /**
  * Deployment manager.
@@ -66,11 +60,17 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     /** */
     private final GridDeployment locDep;
 
+    /** {@code True} if deployment mode is SHARED or CONTINUOUS. */
+    private final boolean perVerMode;
+
     /**
      * @param ctx Grid kernal context.
      */
     public GridDeploymentManager(GridKernalContext ctx) {
         super(ctx, ctx.config().getDeploymentSpi());
+
+        perVerMode = ctx.config().getDeploymentMode() == DeploymentMode.CONTINUOUS
+            || ctx.config().getDeploymentMode() == DeploymentMode.SHARED;
 
         if (!ctx.config().isPeerClassLoadingEnabled()) {
             DeploymentSpi spi = ctx.config().getDeploymentSpi();
@@ -80,7 +80,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
             locDep = ann != null ?
                 new LocalDeployment(
-                    ctx.config().getDeploymentMode(),
                     ctx.config().getClassLoader() != null ? ctx.config().getClassLoader() : U.gridClassLoader(),
                     IgniteUuid.fromUuid(ctx.localNodeId()),
                     ctx.userVersion(U.gridClassLoader()),
@@ -272,14 +271,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
         if (clsLdr instanceof GridDeploymentClassLoader) {
             GridDeploymentInfo ldr = (GridDeploymentInfo)clsLdr;
 
-            // Expecting that peer-deploy awareness handled on upper level.
-            if ((ldr.deployMode() == ISOLATED || ldr.deployMode() == PRIVATE) &&
-                (ctx.config().getDeploymentMode() == SHARED || ctx.config().getDeploymentMode() == CONTINUOUS) &&
-                !U.hasAnnotation(cls, GridInternal.class))
-                throw new IgniteCheckedException("Attempt to deploy class loaded in ISOLATED or PRIVATE mode on node with " +
-                    "SHARED or CONTINUOUS deployment mode [cls=" + cls + ", clsDeployMode=" + ldr.deployMode() +
-                    ", localDeployMode=" + ctx.config().getDeploymentMode() + ']');
-
             GridDeploymentMetadata meta = new GridDeploymentMetadata();
 
             meta.alias(clsName);
@@ -395,7 +386,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
         GridDeploymentMetadata meta = new GridDeploymentMetadata();
 
         meta.record(true);
-        meta.deploymentMode(ctx.config().getDeploymentMode());
         meta.alias(rsrcName);
         meta.className(clsName);
         meta.senderNodeId(ctx.localNodeId());
@@ -461,7 +451,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
         if (depInfo == null)
             return null;
 
-        return getGlobalDeployment(depInfo.deployMode(),
+        return getGlobalDeployment(
             rsrcName,
             clsName,
             depInfo.userVersion(),
@@ -471,7 +461,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     }
 
     /**
-     * @param depMode Deployment mode.
      * @param rsrcName Resource name (could be task name).
      * @param clsName Class name.
      * @param userVer User version.
@@ -481,7 +470,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      * @return Deployment class if found.
      */
     @Nullable public GridDeployment getGlobalDeployment(
-        DeploymentMode depMode,
         String rsrcName,
         String clsName,
         String userVer,
@@ -498,7 +486,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
         GridDeploymentMetadata meta = new GridDeploymentMetadata();
 
-        meta.deploymentMode(depMode);
         meta.className(clsName);
         meta.alias(rsrcName);
         meta.userVersion(userVer);
@@ -514,7 +501,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
         // In shared mode, if class is locally available, we never load
         // from remote node simply because the class loader needs to be "shared".
-        if (isPerVersionMode(meta.deploymentMode())) {
+        if (perVerMode) {
             meta.record(true);
 
             boolean reuse = true;
@@ -541,16 +528,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
                     locDep = locStore.getDeployment(participants.get(ctx.localNodeId()));
 
                 if (locDep != null) {
-                    if (!isPerVersionMode(locDep.deployMode())) {
-                        U.warn(log, "Failed to deploy class in SHARED or CONTINUOUS mode (class is locally deployed " +
-                            "in some other mode). Either change IgniteConfiguration.getDeploymentMode() property to " +
-                            "SHARED or CONTINUOUS or remove class from local classpath and any of " +
-                            "the local GAR deployments that may have it [cls=" + meta.className() + ", depMode=" +
-                            locDep.deployMode() + ']');
-
-                        return null;
-                    }
-
                     if (!locDep.userVersion().equals(meta.userVersion())) {
                         U.warn(log, "Failed to deploy class in SHARED or CONTINUOUS mode for given user version " +
                             "(class is locally deployed for a different user version) [cls=" + meta.className() +
@@ -603,14 +580,6 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      */
     public void addCacheParticipants(Map<UUID, IgniteUuid> allParticipants, Map<UUID, IgniteUuid> addedParticipants) {
         verStore.addParticipants(allParticipants, addedParticipants);
-    }
-
-    /**
-     * @param mode Mode to check.
-     * @return {@code True} if shared mode.
-     */
-    private boolean isPerVersionMode(DeploymentMode mode) {
-        return mode == DeploymentMode.CONTINUOUS || mode == DeploymentMode.SHARED;
     }
 
     /**
@@ -687,15 +656,13 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      */
     private static class LocalDeployment extends GridDeployment {
         /**
-         * @param depMode Mode.
          * @param clsLdr Loader.
          * @param clsLdrId Loader ID.
          * @param userVer User version.
          * @param sampleClsName Sample class name.
          */
-        private LocalDeployment(DeploymentMode depMode, ClassLoader clsLdr, IgniteUuid clsLdrId, String userVer,
-            String sampleClsName) {
-            super(depMode, clsLdr, clsLdrId, userVer, sampleClsName, /*local*/true);
+        private LocalDeployment(ClassLoader clsLdr, IgniteUuid clsLdrId, String userVer, String sampleClsName) {
+            super(clsLdr, clsLdrId, userVer, sampleClsName, /*local*/true);
         }
 
         /** {@inheritDoc} */
