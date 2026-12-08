@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -132,7 +133,7 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         super.afterTest();
     }
 
-    /** For each result of the release, the current version gives the same result for the same inputs. */
+    /** The current version gives the same results as the release for the inputs of the release. */
     @Test
     public void testSameDistribution() throws Exception {
         Distribution released = releasedDistribution();
@@ -150,7 +151,8 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
         for (String desc : released.keySet())
             assertEquals(desc, released.get(desc), cur.get(desc));
 
-        assertEquals("Number of results", released.size(), cur.size());
+        for (String desc : cur.keySet())
+            assertTrue("The release has no result for " + desc, released.containsKey(desc));
     }
 
     /** @return Distribution that a node of the released version calculates. */
@@ -222,13 +224,19 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
                 res.put("Long " + i, rnd.nextLong());
                 res.put("String " + i, "key-" + i);
                 res.put("UUID " + i, new UUID(rnd.nextLong(), rnd.nextLong()));
+                res.put("byte[] " + i, ("key-" + i).getBytes(StandardCharsets.UTF_8));
+                res.put("String[] " + i, new String[] {"key-" + i, "affinity-" + i});
                 res.put("AffinityKey " + i, new AffinityKey<>(i, "affinity-" + i));
+                res.put("AffinityKey without affinity key " + i, new AffinityKey<>(i));
                 res.put("AffinityUuid " + i, new AffinityUuid("affinity-" + i));
                 res.put("POJO " + i, new TestKey(i, "key-" + i));
                 res.put("POJO with affinity field " + i, new TestAffinityKey(i, "affinity-" + i));
                 res.put("BinaryObject " + i, binaryKey(ign, "TestBinaryKey", i));
                 res.put("BinaryObject with configured affinity field " + i, binaryKey(ign, CONFIGURED_KEY_TYPE, i));
             }
+
+            for (TestEnumKey key : TestEnumKey.values())
+                res.put("Enum " + key, key);
         }
 
         return res;
@@ -311,7 +319,9 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /**
      * An affinity function gets only the nodes that are in the topology and pass the node filter of the cache.
-     * Without a data center, cells and data centers have fewer nodes than copies, and the cell and MDC filters drop copies.
+     * Without a data center, a cell has two nodes, fewer than the copies for the largest number of backups, so the cell
+     * filter drops copies. The MDC filter gives each data center an equal share of the copies, so it places only the share
+     * of the remaining one and drops the rest.
      * The nodes of one cell are on two hosts, fewer than the copies for the largest number of backups,
      * so {@code excludeNeighbors} places the remaining copies on neighbors.
      *
@@ -358,8 +368,10 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
             res.put("legacy zone filter", new RendezvousAffinityFunction()
                 .setBackupFilter((primary, node) -> !Objects.equals(primary.attribute(ZONE), node.attribute(ZONE))));
             res.put("zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)));
+            res.put("zones and excludeNeighbors", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ZONE)).setExcludeNeighbors(true));
             res.put("data center zones", withFilter(new ClusterNodeAttributeAffinityBackupFilter(ATTR_DATA_CENTER_ID, ZONE)));
             res.put("cells", withFilter(new ClusterNodeAttributeColocatedBackupFilter(CELL)));
+            res.put("data center cells", withFilter(new ClusterNodeAttributeColocatedBackupFilter(ATTR_DATA_CENTER_ID)));
             res.put("MDC", withFilter(new MdcAffinityBackupFilter(DATA_CENTERS, backups)));
         }
 
@@ -469,6 +481,18 @@ public class AffinityCompatibilityTest extends IgniteCompatibilityAbstractTest {
             this.id = id;
             this.affKey = affKey;
         }
+    }
+
+    /** Key of a user enum. */
+    private enum TestEnumKey {
+        /** */
+        ONE,
+
+        /** */
+        TWO,
+
+        /** */
+        THREE
     }
 
     /** Node built from public interfaces only, so the released version runs the same test code. */

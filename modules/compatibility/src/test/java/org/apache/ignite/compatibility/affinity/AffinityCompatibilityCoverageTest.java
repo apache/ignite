@@ -18,7 +18,6 @@
 package org.apache.ignite.compatibility.affinity;
 
 import java.io.IOException;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.net.URL;
@@ -29,7 +28,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import com.google.common.base.Defaults;
 import com.google.common.reflect.ClassPath;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.cache.affinity.AffinityFunction;
@@ -41,7 +39,7 @@ import org.junit.Test;
  * {@link AffinityCompatibilityTest} compares the results only for its inputs. A class of the affinity package that no key
  * or affinity function of the inputs uses, or a field that keeps its default value in all of them, takes no part in the
  * comparison, and a change in its behavior goes unnoticed. The tests here take the inputs of the current version, so they
- * also see the blocks of releases to come. A node builds the binary keys.
+ * also see the block of the next release. A node builds the binary keys.
  */
 public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     /** {@inheritDoc} */
@@ -67,19 +65,20 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Each field of such a class has a value other than the default in some object. With the default value in all objects,
-     * a change in how other values work goes unnoticed.
+     * Each field of such a class takes at least two values in the objects. With the default value in all objects, a change
+     * in how other values work goes unnoticed. Of two values, one is not the default, even if the class has no constructor
+     * that shows the default.
      */
     @Test
-    public void testEachFieldChangedInSomeObject() throws Exception {
-        Set<String> dfltFields = new TreeSet<>();
+    public void testEachFieldTakesTwoValues() throws Exception {
+        Set<String> oneValFields = new TreeSet<>();
 
         for (Map.Entry<Class<?>, List<Object>> e : affinityObjectsByClass(grid(0)).entrySet())
-            dfltFields.addAll(fieldsWithDefaultValueOnly(e.getKey(), e.getValue()));
+            oneValFields.addAll(fieldsWithOneValue(e.getKey(), e.getValue()));
 
-        assertTrue("These fields keep the default value in all keys and affinity functions of AffinityCompatibilityTest. " +
+        assertTrue("These fields keep one value in all keys and affinity functions of AffinityCompatibilityTest. " +
             "Add one with another value to the block of the first version that has the field. For a field calculated " +
-            "from another one, change that one: " + dfltFields, dfltFields.isEmpty());
+            "from another one, change that one: " + oneValFields, oneValFields.isEmpty());
     }
 
     /**
@@ -114,14 +113,15 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Core tests lie in the same package, but in another jar or directory.
+     * The product has classes of the package in several modules. Core tests lie in the package too, in the jar or directory
+     * of {@link GridCommonAbstractTest}.
      *
      * @param cls Class.
      * @return {@code true} if the class is in the affinity package of the product.
      */
     private static boolean isAffinityClass(Class<?> cls) {
         return cls.getName().startsWith(AffinityFunction.class.getPackage().getName() + '.') &&
-            location(cls).equals(location(AffinityFunction.class));
+            !location(cls).equals(location(GridCommonAbstractTest.class));
     }
 
     /**
@@ -135,19 +135,10 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
     /**
      * @param cls Class.
      * @param objs Objects of the class.
-     * @return Fields of the class and its superclasses, except static and transient ones, that have the default value in all
-     *      objects. The default value is the value of a new object if the class has a public constructor without parameters,
-     *      and {@code null}, 0 or {@code false} otherwise. In the second case a field that the constructor sets always counts
-     *      as changed.
+     * @return Fields of the class and its superclasses, except static and transient ones, that have the same value in all
+     *      objects.
      */
-    private static List<String> fieldsWithDefaultValueOnly(Class<?> cls, List<Object> objs) throws Exception {
-        Object dflt = null;
-
-        for (Constructor<?> ctor : cls.getConstructors()) {
-            if (ctor.getParameterCount() == 0)
-                dflt = ctor.newInstance();
-        }
-
+    private static List<String> fieldsWithOneValue(Class<?> cls, List<Object> objs) throws Exception {
         List<String> res = new ArrayList<>();
 
         for (Class<?> c = cls; c != Object.class; c = c.getSuperclass()) {
@@ -157,14 +148,13 @@ public class AffinityCompatibilityCoverageTest extends GridCommonAbstractTest {
 
                 f.setAccessible(true);
 
-                Object dfltVal = dflt != null ? f.get(dflt) : Defaults.defaultValue(f.getType());
-
-                boolean changed = false;
+                Object firstVal = f.get(objs.get(0));
+                boolean oneVal = true;
 
                 for (Object obj : objs)
-                    changed |= !Objects.deepEquals(f.get(obj), dfltVal);
+                    oneVal &= Objects.deepEquals(f.get(obj), firstVal);
 
-                if (!changed)
+                if (oneVal)
                     res.add(cls.getSimpleName() + "." + f.getName());
             }
         }
