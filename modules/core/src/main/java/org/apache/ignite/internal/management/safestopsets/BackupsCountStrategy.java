@@ -120,7 +120,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
 
         List<List<UUID>> result = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), maxGrpSize);
 
-        return SafeToStopSetsSupport.repair(result, hg, ctx.nodes(), maxGrpSize);
+        return SafeToStopSetsSupport.improve(result, hg, maxGrpSize);
     }
 
     /**
