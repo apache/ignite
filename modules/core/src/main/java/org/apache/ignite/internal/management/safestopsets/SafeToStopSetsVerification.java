@@ -44,8 +44,8 @@ public final class SafeToStopSetsVerification {
         OWNERSHIP,
         /**
          * The split was deduced from the configurations of the cache groups only, without reading the partition
-         * owners. The answer is safe by construction but not verified against the actual partition owners; the caveat
-         * is in {@link SafeToStopSetsVerification#notVerified()}.
+         * owners. The answer is safe by construction but not verified against the actual partition owners: the
+         * reasons why it is safe are in {@link SafeToStopSetsVerification#configOnlySafeReasons()}.
          */
         CONFIG_ONLY,
         /**
@@ -75,26 +75,28 @@ public final class SafeToStopSetsVerification {
     /** Reasons of a failure; empty when the result is not a failure. */
     private final List<String> violations;
 
-    /** Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty otherwise. */
-    private final List<String> notVerified;
+    /** Reasons why a configuration-only answer is safe; empty for any other outcome. */
+    private final List<String> configOnlySafeReasons;
 
     /**
      * @param outcome How the verification ended.
      * @param violations Reasons of a failure; empty when the outcome is not a failure.
-     * @param notVerified Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty for any other outcome.
+     * @param configOnlySafeReasons Reasons why the answer is safe when the partition owners were not read; empty for
+     * any other outcome.
      */
-    public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> notVerified) {
-        A.notNull(outcome, "outcome", violations, "violations", notVerified, "notVerified");
+    public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> configOnlySafeReasons) {
+        A.notNull(outcome, "outcome", violations, "violations", configOnlySafeReasons, "configOnlySafeReasons");
 
         A.ensure(isFailure(outcome) == !violations.isEmpty(), "violations must be empty exactly when the outcome is "
             + "not a failure [outcome=" + outcome + ", violations=" + violations + ']');
 
-        A.ensure(notVerified.isEmpty() == (outcome != Outcome.CONFIG_ONLY), "notVerified must be present exactly for "
-            + Outcome.CONFIG_ONLY + " [outcome=" + outcome + ", notVerified=" + notVerified + ']');
+        A.ensure(configOnlySafeReasons.isEmpty() == (outcome != Outcome.CONFIG_ONLY),
+            "configOnlySafeReasons must be present exactly for " + Outcome.CONFIG_ONLY
+            + " [outcome=" + outcome + ", configOnlySafeReasons=" + configOnlySafeReasons + ']');
 
         this.outcome = outcome;
         this.violations = Collections.unmodifiableList(violations);
-        this.notVerified = Collections.unmodifiableList(notVerified);
+        this.configOnlySafeReasons = Collections.unmodifiableList(configOnlySafeReasons);
     }
 
     /**
@@ -112,10 +114,10 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return Reasons why the answer is "CONFIG_ONLY" instead of "OWNERSHIP"; empty otherwise.
+     * @return Reasons why a configuration-only answer is safe; empty for any other outcome.
      */
-    public List<String> notVerified() {
-        return notVerified;
+    public List<String> configOnlySafeReasons() {
+        return configOnlySafeReasons;
     }
 
     /**

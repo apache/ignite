@@ -165,7 +165,7 @@ public class SafeToStopSetsTask
                 ctx.affinityTopologyVersion().topologyVersion(),
                 grps,
                 verification.outcome().name(),
-                verification.notVerified(),
+                verification.configOnlySafeReasons(),
                 strategy.name(),
                 strategy.getClass().getName(),
                 ctx.gracefulShutdownNodes(),

@@ -81,7 +81,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         else {
             printer.accept("Verified: configuration-only");
 
-            for (String reason : res.notVerified())
+            for (String reason : res.configOnlySafeReasons())
                 printer.accept(CommandUtils.INDENT + "Reason: " + reason);
         }
 
