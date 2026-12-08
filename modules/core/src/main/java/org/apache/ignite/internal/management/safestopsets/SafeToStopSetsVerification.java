@@ -98,13 +98,6 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return {@code true} when the split can be printed to the user: the outcome is not a failure.
-     */
-    public boolean valid() {
-        return !failed();
-    }
-
-    /**
      * @return How the verification ended.
      */
     public Outcome outcome() {

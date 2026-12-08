@@ -81,7 +81,7 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * The same owner sets must give the same edge list regardless of the order they were read in: the edge
-     * list is sorted, so the result is independent of the iteration order of any hash structure.
+     * list is sorted, so the result is independent of the iteration order.
      *
      * @throws Exception If failed.
      */
@@ -105,8 +105,9 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * When every pair of nodes is an edge, no two nodes may be stopped together: the greedy pass must return
-     * all singletons.
+     * An edge is the set of nodes that own one partition, and a group is not safe to stop when it contains every
+     * node of an edge. When every pair of nodes is an edge, no two nodes may be stopped together: the greedy pass
+     * must return all singletons.
      *
      * @throws Exception If failed.
      */
@@ -156,14 +157,14 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A partition with a single copy left ({@code H(p) = {A}}) forbids A from being stopped together with
-     * anyone: the node must be a singleton and the remaining nodes must still be packed together.
+     * A partition whose only remaining copy is on one node makes that node unsafe to stop together with anyone:
+     * the node must be a singleton and the remaining nodes must still be packed together.
      * <p>
-     * The regression this test guards: {@code requireds} is collected only from the edges that contain the
-     * candidate node, so for {@code H(p) = {A}} the set is empty, {@code conflicts} finds no conflict and
-     * every following node joins the group of A. The edge {@code {A}} is then contained in a group of size
-     * 2, which the verification rejects with {@code SPLIT_REJECTED}: the engine produces an answer it has to
-     * fail.
+     * The regression this test guards: a node collects its requirements only from the edges that contain it, so the
+     * edge made of the single owner never appears in the requirements of any other node. Without an extra guard
+     * {@code conflicts} finds no conflict and every following node joins the group of that owner. The group then
+     * holds an edge, which the verification rejects with {@code SPLIT_REJECTED}: the engine produces an answer it
+     * has to fail.
      *
      * @throws Exception If failed.
      */
@@ -316,13 +317,12 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A topology change between the snapshot and the verification voids the answer: the result is
-     * {@code UNSTABLE} and never {@code valid}.
+     * A topology change between the snapshot and the verification voids the answer: the result is {@code UNSTABLE}.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyUnstableIsNotValid() throws Exception {
+    public void testVerifyUnstableTopology() throws Exception {
         List<UUID> nodes = ids(2);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
@@ -392,14 +392,12 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * A group that fully contains the owners of a partition is unsafe and is rejected. The owner sets of
-     * the snapshot are already restricted to the snapshot nodes, so the check operates on the remaining
-     * copies only.
+     * A group that holds every owner of a partition is unsafe and is rejected.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyMonochromaticEdge() throws Exception {
+    public void testVerifyGroupHoldingAllOwnersIsRejected() throws Exception {
         List<UUID> nodes = ids(4);
 
         // Partition 0 is owned by {A,B}: the group {A,B} would stop both copies at once.
@@ -457,32 +455,6 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
     // Verification: the outcome is the only source of truth
     // ---------------------------------------------------------------------
-
-    /**
-     * {@code valid()} is derived from the outcome: a failing outcome is never printable, and an outcome that
-     * describes what was checked is always printable.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerificationValidityIsDerivedFromOutcome() throws Exception {
-        SafeToStopSetsVerification accepted = new SafeToStopSetsVerification(
-            SafeToStopSetsVerification.Outcome.OWNERSHIP, Collections.emptyList(), Collections.emptyList());
-
-        assertTrue(accepted.valid());
-        assertFalse(accepted.failed());
-
-        String reason = "The split is not a split of the snapshot nodes";
-
-        SafeToStopSetsVerification rejected = new SafeToStopSetsVerification(
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
-            Collections.singletonList(reason),
-            Collections.emptyList());
-
-        assertFalse(rejected.valid());
-        assertTrue(rejected.failed());
-        assertEquals(Collections.singletonList(reason), rejected.violations());
-    }
 
     /**
      * A rejection without a reason and a reason on a successful outcome are both refused: the result must not be
