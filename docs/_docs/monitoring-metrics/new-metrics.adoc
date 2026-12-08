@@ -832,20 +832,9 @@ Register name: `failure.ignored`
 |{failure_type} | long | The number of failures of the given type suppressed in accordance with the configured failure handler.
 |===
 
-== Change Data Capture
-
-The `ignite-cdc.sh` application runs in a separate JVM and exports its own registers, `cdc` and `cdc.consumer`, `logging` and the link:#binary-metadata[`binary.metadata`] register through the exporters configured in `CdcConfiguration`.
-See link:persistence/change-data-capture#metrics[Change Data Capture] for the list of metrics.
-
 == Logging
 
-Counters of ERROR and WARN messages passed to the node's logger.
-Counters are shared across all logger categories of the node and start accumulating before the metrics are registered.
-
 Register name: `logging`
-
-The CDC application also registers these counters in its own metric manager.
-Connect to the Ignite node and CDC application separately to read their respective log counters.
 
 [cols="2,1,3",opts="header"]
 |===
@@ -854,7 +843,12 @@ Connect to the Ignite node and CDC application separately to read their respecti
 |ErrorCount | long | Number of ERROR messages passed to the logger.
 |===
 
-These counters do not guarantee that messages were written to a file or another destination: the logging backend may apply additional filters.
+The counters are node-wide: they include messages from all Ignite components, starting from node startup. A message is counted when it is logged, even if the logging configuration then filters it out and it never reaches a file. The `ignite-cdc.sh` application keeps its own counters and exports them separately from the node.
+
+== Change Data Capture
+
+The `ignite-cdc.sh` application runs in a separate JVM and exports its own registers, `cdc`, `cdc.consumer` and `logging`, and the link:#binary-metadata[`binary.metadata`] register through the exporters configured in `CdcConfiguration`.
+See link:persistence/change-data-capture#metrics[Change Data Capture] for the list of metrics.
 
 == Custom Metrics
 

@@ -115,58 +115,6 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
         lsnrLog = new ListeningTestLogger(log);
     }
 
-    /** CDC exports its own log counters independently from the source node in the same JVM. */
-    @Test
-    public void testLogCountMetrics() throws Exception {
-        IgniteConfiguration cfg = getSrcClusterCfg("ignite-0")
-            .setConsistentId("ignite-0");
-
-        IgniteEx ignite = startGrid(cfg);
-
-        CountDownLatch consumerStarted = new CountDownLatch(1);
-
-        CdcMain cdc = createCdc(new UserCdcConsumer() {
-            @Override public void start(MetricRegistry mreg) {
-                super.start(mreg);
-
-                consumerStarted.countDown();
-            }
-        }, cfg);
-
-        IgniteInternalFuture<?> fut = runCdcAsync(cdc, consumerStarted);
-
-        try {
-            assertTrue(consumerStarted.await(getTestTimeout(), MILLISECONDS));
-            assertFalse("CDC failed to start", fut.isDone());
-
-            DynamicMBean nodeBean = metricRegistry(ignite.name(), null, "logging");
-            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(cfg.getIgniteInstanceName()), null, "logging");
-
-            for (String level : new String[] {"WarningCount", "ErrorCount"})
-                assertTrue(level, cdcBean.getAttribute(level) instanceof Long);
-
-            long nodeBefore = (long)nodeBean.getAttribute("ErrorCount");
-            long cdcBefore = (long)cdcBean.getAttribute("ErrorCount");
-
-            IgniteLogger cdcLog = getFieldValue(cdc, "log");
-
-            cdcLog.error("Test CDC log counter");
-
-            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
-            assertEquals(nodeBefore, (long)nodeBean.getAttribute("ErrorCount"));
-
-            ignite.log().error("Test Ignite log counter");
-
-            assertEquals(nodeBefore + 1, (long)nodeBean.getAttribute("ErrorCount"));
-            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
-        }
-        finally {
-            cdc.stop();
-
-            fut.cancel();
-        }
-    }
-
     /** Test checks that metrics are exported via exporter based on the push metrics exporter adapter. */
     @Test
     public void testPushMetricsExporter() throws Exception {
@@ -228,6 +176,59 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
         cdc.stop();
 
         targetIgn.kill();
+    }
+
+    /** CDC exports its own log counters independently from the source node in the same JVM. */
+    @Test
+    public void testLogCountMetrics() throws Exception {
+        IgniteConfiguration cfg = getSrcClusterCfg("ignite-0").setConsistentId("ignite-0");
+
+        IgniteEx ignite = startGrid(cfg);
+
+        CountDownLatch consumerStarted = new CountDownLatch(1);
+
+        CdcMain cdc = createCdc(new UserCdcConsumer() {
+            @Override public void start(MetricRegistry mreg) {
+                super.start(mreg);
+
+                consumerStarted.countDown();
+            }
+        }, cfg);
+
+        IgniteInternalFuture<?> fut = runCdcAsync(cdc, consumerStarted);
+
+        try {
+            assertTrue(consumerStarted.await(getTestTimeout(), MILLISECONDS));
+            assertFalse("CDC failed to start", fut.isDone());
+
+            DynamicMBean nodeBean = metricRegistry(ignite.name(), null, "logging");
+            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(cfg.getIgniteInstanceName()), null, "logging");
+
+            for (String level : new String[] {"WarningCount", "ErrorCount"}) {
+                assertTrue(level, nodeBean.getAttribute(level) instanceof Long);
+                assertTrue(level, cdcBean.getAttribute(level) instanceof Long);
+            }
+
+            long nodeBefore = (long)nodeBean.getAttribute("ErrorCount");
+            long cdcBefore = (long)cdcBean.getAttribute("ErrorCount");
+
+            IgniteLogger cdcLog = getFieldValue(cdc, "log");
+
+            cdcLog.error("Test CDC log counter");
+
+            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
+            assertEquals(nodeBefore, (long)nodeBean.getAttribute("ErrorCount"));
+
+            ignite.log().error("Test Ignite log counter");
+
+            assertEquals(nodeBefore + 1, (long)nodeBean.getAttribute("ErrorCount"));
+            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
+        }
+        finally {
+            cdc.stop();
+
+            fut.cancel();
+        }
     }
 
     /**

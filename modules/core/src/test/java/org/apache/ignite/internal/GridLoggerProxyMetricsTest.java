@@ -17,18 +17,17 @@
 
 package org.apache.ignite.internal;
 
-import java.net.URL;
-import java.net.URLClassLoader;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.processors.metric.GridMetricManager;
 import org.apache.ignite.internal.processors.metric.MetricRegistryImpl;
+import org.apache.ignite.logger.NullLogger;
 import org.apache.ignite.spi.metric.LongMetric;
+import org.apache.ignite.testframework.GridTestClassLoader;
 import org.junit.Test;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_GRID_NAME;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_INSTANCE_NAME;
 import static org.junit.Assert.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -47,12 +46,10 @@ public class GridLoggerProxyMetricsTest {
         log.error("error", new Exception());
         log.error("marker", "error", null);
 
-        MetricRegistryImpl mreg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
+        MetricRegistryImpl mreg = register(log);
 
-        log.registerMetrics(metricManager(mreg));
-
-        assertEquals(3, metricValue(mreg, "WarningCount"));
-        assertEquals(3, metricValue(mreg, "ErrorCount"));
+        assertEquals(3, mreg.<LongMetric>findMetric("WarningCount").value());
+        assertEquals(3, mreg.<LongMetric>findMetric("ErrorCount").value());
     }
 
     /** Categories share their root's counters, while independent roots have separate counters. */
@@ -65,31 +62,27 @@ public class GridLoggerProxyMetricsTest {
         IgniteLogger nestedCategory = category.getLogger("nested category");
         IgniteLogger anotherCategory = first.getLogger("another category");
 
-        MetricRegistryImpl firstReg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
-        MetricRegistryImpl secondReg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
-
-        ((GridLoggerProxy)nestedCategory).registerMetrics(metricManager(firstReg));
-        second.registerMetrics(metricManager(secondReg));
+        LongMetric firstErrCnt = register((GridLoggerProxy)nestedCategory).findMetric("ErrorCount");
+        LongMetric secondErrCnt = register(second).findMetric("ErrorCount");
 
         first.error("root");
         category.error("category");
         nestedCategory.error("nested category");
         anotherCategory.error("another category");
 
-        assertEquals(4, metricValue(firstReg, "ErrorCount"));
-        assertEquals(0, metricValue(secondReg, "ErrorCount"));
+        assertEquals(4, firstErrCnt.value());
+        assertEquals(0, secondErrCnt.value());
 
         second.error("independent root");
 
-        assertEquals(4, metricValue(firstReg, "ErrorCount"));
-        assertEquals(1, metricValue(secondReg, "ErrorCount"));
+        assertEquals(4, firstErrCnt.value());
+        assertEquals(1, secondErrCnt.value());
     }
 
     /** CDC prefixes omit an absent node ID for both supported instance-name properties. */
     @Test
     public void testCdcInstanceNamePrefix() throws Exception {
         String proxyName = GridLoggerProxy.class.getName();
-        URL classes = GridLoggerProxy.class.getProtectionDomain().getCodeSource().getLocation();
         String previousInstanceName = System.getProperty(IGNITE_LOG_INSTANCE_NAME);
         String previousGridName = System.getProperty(IGNITE_LOG_GRID_NAME);
 
@@ -98,27 +91,13 @@ public class GridLoggerProxyMetricsTest {
             System.clearProperty(IGNITE_LOG_GRID_NAME);
             System.setProperty(prop, "true");
 
-            // The prefix flag is static final, so initialize the proxy in a fresh loader for each property.
-            try (URLClassLoader loader = new URLClassLoader(new URL[] {classes}, getClass().getClassLoader()) {
-                @Override protected synchronized Class<?> loadClass(String name, boolean resolve)
-                    throws ClassNotFoundException {
-                    if (!name.equals(proxyName) && !name.startsWith(proxyName + '$'))
-                        return super.loadClass(name, resolve);
+            try {
+                // The prefix flag is static final, so initialize the proxy in a fresh loader for each property.
+                ClassLoader ldr = new GridTestClassLoader(proxyName, proxyName + "$1");
 
-                    Class<?> cls = findLoadedClass(name);
-
-                    if (cls == null)
-                        cls = findClass(name);
-
-                    if (resolve)
-                        resolveClass(cls);
-
-                    return cls;
-                }
-            }) {
                 for (String id : new String[] {null, "12345678"}) {
                     IgniteLogger impl = mock(IgniteLogger.class);
-                    IgniteLogger proxy = (IgniteLogger)loader.loadClass(proxyName)
+                    IgniteLogger proxy = (IgniteLogger)ldr.loadClass(proxyName)
                         .getConstructor(IgniteLogger.class, Object.class, String.class, String.class)
                         .newInstance(impl, null, "cdc-metrics-demo", id);
 
@@ -141,35 +120,20 @@ public class GridLoggerProxyMetricsTest {
         }
     }
 
-    /**
-     * @return Logger with a mocked backend.
-     */
+    /** @return Logger with a no-op backend. */
     private GridLoggerProxy logger() {
-        IgniteLogger impl = mock(IgniteLogger.class);
-
-        when(impl.getLogger(any())).thenReturn(impl);
-
-        return new GridLoggerProxy(impl, null, null, "node-id");
+        return new GridLoggerProxy(NullLogger.INSTANCE, null, null, "node-id");
     }
 
-    /**
-     * @param mreg Metrics registry.
-     * @return Metric manager returning the registry for log counters.
-     */
-    private GridMetricManager metricManager(MetricRegistryImpl mreg) {
+    /** @return New registry with the logger's metrics registered. */
+    private MetricRegistryImpl register(GridLoggerProxy log) {
+        MetricRegistryImpl mreg = new MetricRegistryImpl(GridLoggerProxy.LOGGING_METRICS, null, null, null, null);
         GridMetricManager metricMgr = mock(GridMetricManager.class);
 
         when(metricMgr.registry(GridLoggerProxy.LOGGING_METRICS)).thenReturn(mreg);
 
-        return metricMgr;
-    }
+        log.registerMetrics(metricMgr);
 
-    /**
-     * @param mreg Metrics registry.
-     * @param name Metric name.
-     * @return Metric value.
-     */
-    private long metricValue(MetricRegistryImpl mreg, String name) {
-        return mreg.<LongMetric>findMetric(name).value();
+        return mreg;
     }
 }

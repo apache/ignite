@@ -34,7 +34,6 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
-import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.binary.BinaryType;
 import org.apache.ignite.cdc.CdcCacheEvent;
 import org.apache.ignite.cdc.CdcConfiguration;
@@ -216,7 +215,7 @@ public class CdcMain implements Runnable {
     private final WalRecordsConsumer<?, ?> consumer;
 
     /** Logger. */
-    private final IgniteLogger log;
+    private final GridLoggerProxy log;
 
     /** Ignite folders. */
     private NodeFileTree ft;
@@ -407,7 +406,7 @@ public class CdcMain implements Runnable {
             metricSpi.onContextInitialized(new StandaloneSpiContext());
         }
 
-        ((GridLoggerProxy)log).registerMetrics(kctx.metric());
+        log.registerMetrics(kctx.metric());
 
         mreg = kctx.metric().registry("cdc");
     }
@@ -962,8 +961,7 @@ public class CdcMain implements Runnable {
             if (fileName != null)
                 U.quiet(false, "  ^-- Logging to file '" + fileName + '\'');
 
-            if (log instanceof GridLoggerProxy)
-                U.quiet(false, "  ^-- Logging by '" + ((GridLoggerProxy)log).getLoggerInfo() + '\'');
+            U.quiet(false, "  ^-- Logging by '" + log.getLoggerInfo() + '\'');
 
             U.quiet(false,
                 "  ^-- To see **FULL** console log here add -DIGNITE_QUIET=false or \"-v\" to ignite-cdc.{sh|bat}",
