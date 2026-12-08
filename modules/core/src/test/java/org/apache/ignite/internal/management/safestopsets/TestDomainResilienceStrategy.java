@@ -59,7 +59,7 @@ public class TestDomainResilienceStrategy extends AbstractSafeToStopSetsStrategy
      * @param ctx Snapshot of the cluster state, the owners are already read.
      * @return Hypergraph of the domain parts of the owner sets.
      */
-    @Override protected SafeToStopSetsHypergraph hypergraph(SafeToStopSetsContext ctx) {
+    @Override protected PartitionOwnersHypergraph hypergraph(SafeToStopSetsContext ctx) {
         Map<UUID, Integer> domains = domains(ctx.nodes());
 
         List<List<UUID>> edges = new ArrayList<>();
@@ -79,7 +79,7 @@ public class TestDomainResilienceStrategy extends AbstractSafeToStopSetsStrategy
             edges.addAll(parts.values());
         }
 
-        return SafeToStopSetsHypergraph.of(ctx.nodes(), edges);
+        return PartitionOwnersHypergraph.of(ctx.nodes(), edges);
     }
 
     /** {@inheritDoc} */

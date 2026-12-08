@@ -39,11 +39,11 @@ import static org.junit.Assert.fail;
 
 /**
  * Tests the hypergraph extension point of the strategies: the public factory
- * {@link SafeToStopSetsHypergraph#of(List, java.util.Collection)}, the {@link AbstractSafeToStopSetsStrategy#hypergraph}
+ * {@link PartitionOwnersHypergraph#of(List, java.util.Collection)}, the {@link AbstractSafeToStopSetsStrategy#hypergraph}
  * hook, its routing through {@link SafeToStopSetsStrategy#split}, and the coverage contract the fail-closed
  * verification of an override relies on. No cluster is needed: the engine is driven by the test snapshot.
  */
-public class SafeToStopSetsHypergraphExtensionSelfTest {
+public class PartitionOwnersHypergraphExtensionSelfTest {
     /** Name of the group used in the configuration. */
     private static final String GRP = "grp";
 
@@ -64,8 +64,8 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, sets));
 
-        SafeToStopSetsHypergraph fromCtx = SafeToStopSetsHypergraph.of(ctx);
-        SafeToStopSetsHypergraph fromEdges = SafeToStopSetsHypergraph.of(ctx.nodes(), edgesOf(nodes, sets));
+        PartitionOwnersHypergraph fromCtx = PartitionOwnersHypergraph.of(ctx);
+        PartitionOwnersHypergraph fromEdges = PartitionOwnersHypergraph.of(ctx.nodes(), edgesOf(nodes, sets));
 
         assertEquals(fromCtx.edges(), fromEdges.edges());
         assertEquals(fromCtx.edgeCount(), fromEdges.edgeCount());
@@ -105,7 +105,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         UUID c = nodes.get(2);
 
         // {A} dominates {A,B,C}; {B,C} is neither a duplicate nor dominated and stays.
-        SafeToStopSetsHypergraph hg = SafeToStopSetsHypergraph.of(clusterNodes, Arrays.asList(
+        PartitionOwnersHypergraph hg = PartitionOwnersHypergraph.of(clusterNodes, Arrays.asList(
             Arrays.asList(a, b, c), Arrays.asList(b, c), singleton(a)));
 
         assertEquals(2, hg.edgeCount());
@@ -113,7 +113,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         assertEquals(bits(hg, Arrays.asList(b, c)), hg.edges().get(1));
 
         try {
-            SafeToStopSetsHypergraph.of(clusterNodes, Collections.singletonList(singleton(UUID.randomUUID())));
+            PartitionOwnersHypergraph.of(clusterNodes, Collections.singletonList(singleton(UUID.randomUUID())));
 
             fail("An edge over a node outside the node list must be rejected");
         }
@@ -122,7 +122,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         }
 
         try {
-            SafeToStopSetsHypergraph.of(clusterNodes, Collections.singletonList(Collections.emptyList()));
+            PartitionOwnersHypergraph.of(clusterNodes, Collections.singletonList(Collections.emptyList()));
 
             fail("An empty edge must be rejected");
         }
@@ -147,7 +147,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
             new PartitionOwners(GRP, 7, singleton(UUID.randomUUID())));
 
         try {
-            SafeToStopSetsHypergraph.of(ctx(nodes, foreignOwner));
+            PartitionOwnersHypergraph.of(ctx(nodes, foreignOwner));
 
             fail("An owner outside the snapshot must be rejected");
         }
@@ -159,7 +159,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
             new PartitionOwners(GRP, 11, Collections.emptyList()));
 
         try {
-            SafeToStopSetsHypergraph.of(ctx(nodes, noOwner));
+            PartitionOwnersHypergraph.of(ctx(nodes, noOwner));
 
             fail("A partition with no owner must be rejected");
         }
@@ -218,7 +218,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
 
         List<List<UUID>> viaStrategy = new DefaultHypergraphStrategy(2).split(ctx);
 
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         List<List<UUID>> direct = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 2);
 
@@ -325,8 +325,8 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected SafeToStopSetsHypergraph hypergraph(SafeToStopSetsContext ctx) {
-            return SafeToStopSetsHypergraph.of(ctx.nodes(), edges);
+        @Override protected PartitionOwnersHypergraph hypergraph(SafeToStopSetsContext ctx) {
+            return PartitionOwnersHypergraph.of(ctx.nodes(), edges);
         }
 
         /** {@inheritDoc} */
@@ -402,7 +402,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected SafeToStopSetsHypergraph hypergraph(SafeToStopSetsContext ctx) {
+        @Override protected PartitionOwnersHypergraph hypergraph(SafeToStopSetsContext ctx) {
             List<List<UUID>> edges = new ArrayList<>();
 
             for (PartitionOwners owners : ctx.partitionOwners()) {
@@ -414,7 +414,7 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
                 edges.addAll(parts.values());
             }
 
-            return SafeToStopSetsHypergraph.of(ctx.nodes(), edges);
+            return PartitionOwnersHypergraph.of(ctx.nodes(), edges);
         }
 
         /** {@inheritDoc} */
@@ -468,9 +468,9 @@ public class SafeToStopSetsHypergraphExtensionSelfTest {
     /**
      * @param hg Hypergraph the IDs are indexed by.
      * @param ids Node IDs of the group.
-     * @return The group as a bit set over {@link SafeToStopSetsHypergraph#nodes()}.
+     * @return The group as a bit set over {@link PartitionOwnersHypergraph#nodes()}.
      */
-    private static BitSet bits(SafeToStopSetsHypergraph hg, List<UUID> ids) {
+    private static BitSet bits(PartitionOwnersHypergraph hg, List<UUID> ids) {
         BitSet res = new BitSet(hg.nodes().size());
 
         for (UUID id : ids)
