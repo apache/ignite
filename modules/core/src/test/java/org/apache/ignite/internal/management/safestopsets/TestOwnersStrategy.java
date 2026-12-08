@@ -25,11 +25,10 @@ import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
 
 /**
- * Test-only strategy that produces a group list without reading the partition owners. It is a
- * deliberately faulty SPI implementation: the verification must reject its result with
- * {@link SafeToStopSetsVerification.Outcome#SPLIT_REJECTED} when the context does not allow a configuration-only
- * answer, and no OSS strategy can rely on its output. It exists so the verification's
- * {@code SPLIT_REJECTED} branch is covered by a test without a live cluster.
+ * Test-only strategy that builds the groups without reading the partition owners. Since it never reads them, the
+ * verification accepts its answer only when the configuration allows a configuration-only answer; otherwise the
+ * answer is rejected with {@link SafeToStopSetsVerification.Outcome#SPLIT_REJECTED}. The class exists so that branch
+ * is covered by a test without a live cluster.
  */
 public class TestOwnersStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, test-only. */
@@ -43,11 +42,11 @@ public class TestOwnersStrategy implements SafeToStopSetsStrategy {
     }
 
     /**
-     * Deals the snapshot nodes round-robin over pairs, without reading the partition owners: the result
-     * violates the configuration-only preconditions whenever the context requires the owners.
+     * Splits the snapshot nodes into consecutive pairs without reading the partition owners: the answer violates
+     * the configuration-only preconditions whenever the context requires the owners.
      *
      * @param ctx Snapshot of the cluster state.
-     * @return Pairs of consecutive snapshot nodes.
+     * @return Consecutive pairs of snapshot nodes, plus a singleton of the last node when their count is odd.
      */
     @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
         List<UUID> ids = new ArrayList<>();
