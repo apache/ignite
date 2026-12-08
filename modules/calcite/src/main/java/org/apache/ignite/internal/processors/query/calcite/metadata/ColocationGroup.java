@@ -403,7 +403,7 @@ public class ColocationGroup extends AbstractMessage {
     }
 
     /** Properly unwraps the assigments after receiving from another node. */
-    public void afterReceive() {
+    void afterReceive() {
         /** {@link #assignments} are set in constructors or are updated when {@link #marshalledAssignments} is {@code null}. */
         if (marshalledAssignments == null || assignments != null)
             return;
