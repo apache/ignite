@@ -360,8 +360,8 @@ public final class SafeToStopSetsSupport {
                         Collections.emptyList(),
                         Collections.singletonList(
                             "The partition owners were not read: the answer is derived from the configuration "
-                                + "only (rendezvous affinity, no copy filters, ownership matches the affinity, "
-                                + "every group within the safe size bound)"));
+                                + "only (rendezvous affinity without filters in effect, ownership matches the "
+                                + "affinity, every group within the safe size bound)"));
 
                 return new SafeToStopSetsVerification(
                     SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,

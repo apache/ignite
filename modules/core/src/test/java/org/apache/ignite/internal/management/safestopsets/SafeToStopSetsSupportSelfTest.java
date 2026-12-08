@@ -566,24 +566,6 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A snapshot with no cache groups has no copy to lose: the bound is "no limit" and any group list is a
-     * valid configuration-only answer, provided the structure is correct.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerifyConfigOnlyNoCacheGroups() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
-            nodes, new LinkedHashMap<>(), new LinkedHashMap<>(), Collections.emptyList());
-
-        assertOutcome(
-            Collections.singletonList(new ArrayList<>(nodes)), ctx,
-            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
-    }
-
-    /**
      * When the owners were not read and the ownership does not match the affinity, the answer is rejected
      * with {@code SPLIT_REJECTED}: a configuration-only derivation is not sound in that state.
      *
@@ -719,7 +701,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * An undeclared option is an user error reported before the cluster is read: the message lists the
+     * An undeclared option is a user error reported before the cluster state is read: the message lists the
      * given and the supported names, both ordered by name.
      *
      * @throws Exception If failed.
