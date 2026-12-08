@@ -43,7 +43,7 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
     @Override public final List<List<UUID>> split(SafeToStopSetsContext ctx) {
         ctx.partitionOwners();
 
-        SafeToStopSetsHypergraph hg = hypergraph(ctx);
+        PartitionOwnersHypergraph hg = hypergraph(ctx);
 
         List<ClusterNode> order = orderNodes(ctx);
 
@@ -72,7 +72,7 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the safety constraint of the strategy.
      */
-    protected SafeToStopSetsHypergraph hypergraph(SafeToStopSetsContext ctx) {
+    protected PartitionOwnersHypergraph hypergraph(SafeToStopSetsContext ctx) {
         return SafeToStopSetsSupport.hypergraph(ctx);
     }
 

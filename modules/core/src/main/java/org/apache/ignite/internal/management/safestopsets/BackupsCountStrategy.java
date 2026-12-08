@@ -111,7 +111,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     private static List<List<UUID>> splitByOwners(SafeToStopSetsContext ctx) {
         ctx.partitionOwners();
 
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         int maxGrpSize = SafeToStopSetsSupport.maxSafeGroupSize(ctx);
 

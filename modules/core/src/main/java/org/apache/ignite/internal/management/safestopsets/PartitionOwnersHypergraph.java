@@ -34,12 +34,12 @@ import org.apache.ignite.lang.IgniteExperimental;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Hypergraph that models the safe-to-stop groups of server nodes. The nodes of the hypergraph are the server
- * nodes of the cluster, an edge is the set of servers that own one partition. If a group of nodes contains
- * an edge entirely, this group is not safe to stop, because stopping it would make all the copies of the edge offline.
+ * Hypergraph over the server nodes of the cluster, built from the partition owners: an edge is the set of servers
+ * that own one partition. A group of nodes that contains an edge entirely is not safe to stop, because stopping it
+ * would take all the copies of that partition offline.
  * <p>
  * The default edge set is the partition owner sets {@code H(c, p)} of the snapshot, see
- * {@link #of(SafeToStopSetsContext)}; a strategy may imply additional constraints on edges.
+ * {@link #of(SafeToStopSetsContext)}; a strategy may add its own constraints on edges.
  * <p>
  * Two kinds of edges are dropped while the hypergraph is built:
  * <ul>
@@ -51,7 +51,7 @@ import org.jetbrains.annotations.Nullable;
  * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}.
  */
 @IgniteExperimental
-public final class SafeToStopSetsHypergraph {
+public final class PartitionOwnersHypergraph {
     /** Snapshot nodes; an edge is a bit set over these indices. */
     private final List<ClusterNode> nodes;
 
@@ -71,7 +71,7 @@ public final class SafeToStopSetsHypergraph {
      * @param nodes Snapshot nodes, ordered; an edge is a bit set over these indices.
      * @param edges Deduplicated, undominated edges.
      */
-    private SafeToStopSetsHypergraph(List<ClusterNode> nodes, List<BitSet> edges) {
+    private PartitionOwnersHypergraph(List<ClusterNode> nodes, List<BitSet> edges) {
         this.nodes = nodes;
         this.edges = edges;
 
@@ -110,7 +110,7 @@ public final class SafeToStopSetsHypergraph {
      *      would make the answer more restrictive than the actual owners, while a silently dropped owner would make
      *      it less restrictive, so both must fail.
      */
-    public static SafeToStopSetsHypergraph of(SafeToStopSetsContext ctx) {
+    public static PartitionOwnersHypergraph of(SafeToStopSetsContext ctx) {
         List<PartitionOwners> owners = ctx.partitionOwners();
 
         // A view over the owner lists, not a copy of them: the edges are consumed by a single sequential pass,
@@ -147,7 +147,7 @@ public final class SafeToStopSetsHypergraph {
      *      more restrictive than intended, while a silently dropped node would make it less restrictive, so both
      *      must fail.
      */
-    public static SafeToStopSetsHypergraph of(List<ClusterNode> nodes, Collection<List<UUID>> edges) {
+    public static PartitionOwnersHypergraph of(List<ClusterNode> nodes, Collection<List<UUID>> edges) {
         return of(nodes, edges, null);
     }
 
@@ -164,7 +164,7 @@ public final class SafeToStopSetsHypergraph {
      * @throws IllegalStateException If an edge references a node that is not in {@code nodes}, or an edge is
      *      empty.
      */
-    private static SafeToStopSetsHypergraph of(
+    private static PartitionOwnersHypergraph of(
         List<ClusterNode> nodes,
         Collection<List<UUID>> edges,
         @Nullable List<PartitionOwners> origins
@@ -200,7 +200,7 @@ public final class SafeToStopSetsHypergraph {
 
         List<BitSet> sorted = new ArrayList<>(distinct);
 
-        sorted.sort(SafeToStopSetsHypergraph::compare);
+        sorted.sort(PartitionOwnersHypergraph::compare);
 
         List<BitSet> res = new ArrayList<>(sorted.size());
 
@@ -219,7 +219,7 @@ public final class SafeToStopSetsHypergraph {
                 res.add(edge);
         }
 
-        return new SafeToStopSetsHypergraph(nodes, res);
+        return new PartitionOwnersHypergraph(nodes, res);
     }
 
     /**
@@ -379,7 +379,7 @@ public final class SafeToStopSetsHypergraph {
      * would be tens of kilobytes on one log line. The sizes are what a reader needs to interpret the answer.
      */
     @Override public String toString() {
-        return S.toString(SafeToStopSetsHypergraph.class, this,
+        return S.toString(PartitionOwnersHypergraph.class, this,
             "nodesSize", nodes.size(),
             "edgesSize", edges.size());
     }

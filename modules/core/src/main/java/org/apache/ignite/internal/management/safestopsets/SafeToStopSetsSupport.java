@@ -182,8 +182,8 @@ public final class SafeToStopSetsSupport {
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the owner sets, edges are bit sets over {@link SafeToStopSetsContext#nodes()}.
      */
-    public static SafeToStopSetsHypergraph hypergraph(SafeToStopSetsContext ctx) {
-        return SafeToStopSetsHypergraph.of(ctx);
+    public static PartitionOwnersHypergraph hypergraph(SafeToStopSetsContext ctx) {
+        return PartitionOwnersHypergraph.of(ctx);
     }
 
     /**
@@ -225,7 +225,7 @@ public final class SafeToStopSetsSupport {
      * @throws IllegalStateException If a node from the given list is not in {@code hg}.
      */
     public static List<List<UUID>> greedy(
-        SafeToStopSetsHypergraph hg,
+        PartitionOwnersHypergraph hg,
         List<ClusterNode> nodes,
         int maxGroupSize
     ) {
@@ -507,7 +507,7 @@ public final class SafeToStopSetsSupport {
      */
     public static List<List<UUID>> repair(
         List<List<UUID>> grps,
-        SafeToStopSetsHypergraph hg,
+        PartitionOwnersHypergraph hg,
         List<ClusterNode> order,
         int maxGroupSize
     ) {
