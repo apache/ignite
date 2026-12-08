@@ -400,12 +400,6 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         spi.unregister(rsrcName);
     }
 
-    /** {@inheritDoc} */
-    @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants) {
-        assert false;
-    }
-
     /**
      * Records deploy event.
      * <p>

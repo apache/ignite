@@ -19,7 +19,6 @@ package org.apache.ignite.p2p;
 import java.io.Serializable;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntFunction;
@@ -278,11 +277,6 @@ public class ClassLoadingProblemExceptionTest extends GridCommonAbstractTest imp
         /** {@inheritDoc} */
         @Override public void explicitUndeploy(@Nullable UUID nodeId, String rsrcName) {
             store.explicitUndeploy(nodeId, rsrcName);
-        }
-
-        /** {@inheritDoc} */
-        @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants, Map<UUID, IgniteUuid> addedParticipants) {
-            store.addParticipants(allParticipants, addedParticipants);
         }
     }
 

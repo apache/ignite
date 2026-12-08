@@ -330,12 +330,6 @@ public class GridDeploymentPerLoaderStore extends GridDeploymentStoreAdapter {
         return cache.get(meta.classLoaderId());
     }
 
-    /** {@inheritDoc} */
-    @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants) {
-        assert false;
-    }
-
     /**
      * Schedules existing deployment for future undeployment.
      *

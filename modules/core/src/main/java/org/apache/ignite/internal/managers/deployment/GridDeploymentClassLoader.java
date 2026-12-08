@@ -362,16 +362,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     }
 
     /**
-     * @param nodeId Node ID.
-     * @return Class loader ID for node ID.
-     */
-    IgniteUuid registeredClassLoaderId(UUID nodeId) {
-        synchronized (mux) {
-            return nodeLdrMap.get(nodeId);
-        }
-    }
-
-    /**
      * Checks if node is participating in deployment.
      *
      * @param nodeId Node ID to check.

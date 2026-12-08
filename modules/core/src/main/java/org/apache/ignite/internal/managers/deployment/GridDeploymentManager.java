@@ -48,11 +48,8 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     /** Local deployment storage. */
     private GridDeploymentStore locStore;
 
-    /** Isolated mode storage. */
-    private GridDeploymentStore ldrStore;
-
-    /** Shared mode storage. */
-    private GridDeploymentStore verStore;
+    /** Remote deployment storage: per-version in SHARED and CONTINUOUS modes, per-loader in PRIVATE and ISOLATED modes. */
+    private GridDeploymentStore rmtStore;
 
     /** */
     private GridDeploymentCommunication comm;
@@ -238,8 +235,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
         }
 
         locStore.explicitUndeploy(nodeId, taskName);
-        ldrStore.explicitUndeploy(nodeId, taskName);
-        verStore.explicitUndeploy(nodeId, taskName);
+        rmtStore.explicitUndeploy(nodeId, taskName);
     }
 
     /**
@@ -281,12 +277,8 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
             // class loader ID.
             GridDeployment dep = checkDeployment(locStore.getDeployment(meta), "local");
 
-            if (dep == null) {
-                dep = checkDeployment(ldrStore.getDeployment(ldr.classLoaderId()), "perLoader");
-
-                if (dep == null)
-                    dep = checkDeployment(verStore.getDeployment(ldr.classLoaderId()), "perVersion");
-            }
+            if (dep == null)
+                dep = checkDeployment(rmtStore.getDeployment(ldr.classLoaderId()), "remote");
 
             return dep;
         }
@@ -335,12 +327,8 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
         GridDeployment dep = locStore.getDeployment(ldrId);
 
-        if (dep == null) {
-            dep = ldrStore.getDeployment(ldrId);
-
-            if (dep == null)
-                dep = verStore.getDeployment(ldrId);
-        }
+        if (dep == null)
+            dep = rmtStore.getDeployment(ldrId);
 
         return dep;
     }
@@ -361,10 +349,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
             if (ldr instanceof GridDeploymentClassLoader) {
                 GridDeploymentInfo depLdr = (GridDeploymentInfo)ldr;
 
-                dep = ldrStore.getDeployment(depLdr.classLoaderId());
-
-                if (dep == null)
-                    dep = verStore.getDeployment(depLdr.classLoaderId());
+                dep = rmtStore.getDeployment(depLdr.classLoaderId());
             }
         }
 
@@ -516,7 +501,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
                     log.debug("Will not reuse local deployment because resource is excluded [meta=" + meta + ']');
             }
 
-            GridDeployment dep = verStore.searchDeploymentCache(meta);
+            GridDeployment dep = rmtStore.searchDeploymentCache(meta);
 
             if (dep != null)
                 return dep;
@@ -543,13 +528,13 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
                 }
             }
 
-            return verStore.getDeployment(meta);
+            return rmtStore.getDeployment(meta);
         }
 
         // Private or Isolated mode.
         meta.record(false);
 
-        GridDeployment dep = ldrStore.searchDeploymentCache(meta);
+        GridDeployment dep = rmtStore.searchDeploymentCache(meta);
 
         if (dep != null)
             return dep;
@@ -569,17 +554,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
         meta.record(true);
 
-        return ldrStore.getDeployment(meta);
-    }
-
-    /**
-     * Adds participants to all SHARED deployments.
-     *
-     * @param allParticipants All participants.
-     * @param addedParticipants Added participants.
-     */
-    public void addCacheParticipants(Map<UUID, IgniteUuid> allParticipants, Map<UUID, IgniteUuid> addedParticipants) {
-        verStore.addParticipants(allParticipants, addedParticipants);
+        return rmtStore.getDeployment(meta);
     }
 
     /**
@@ -606,12 +581,12 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      */
     private void startStores() throws IgniteCheckedException {
         locStore = new GridDeploymentLocalStore(getSpi(), ctx, comm);
-        ldrStore = new GridDeploymentPerLoaderStore(getSpi(), ctx, comm);
-        verStore = new GridDeploymentPerVersionStore(getSpi(), ctx, comm);
+        rmtStore = perVerMode
+            ? new GridDeploymentPerVersionStore(getSpi(), ctx, comm)
+            : new GridDeploymentPerLoaderStore(getSpi(), ctx, comm);
 
         locStore.start();
-        ldrStore.start();
-        verStore.start();
+        rmtStore.start();
     }
 
     /**
@@ -619,19 +594,15 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      */
     private void storesOnKernalStart() throws IgniteCheckedException {
         locStore.onKernalStart();
-        ldrStore.onKernalStart();
-        verStore.onKernalStart();
+        rmtStore.onKernalStart();
     }
 
     /**
      *
      */
     private void storesOnKernalStop() {
-        if (verStore != null)
-            verStore.onKernalStop();
-
-        if (ldrStore != null)
-            ldrStore.onKernalStop();
+        if (rmtStore != null)
+            rmtStore.onKernalStop();
 
         if (locStore != null)
             locStore.onKernalStop();
@@ -641,11 +612,8 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      *
      */
     private void storesStop() {
-        if (verStore != null)
-            verStore.stop();
-
-        if (ldrStore != null)
-            ldrStore.stop();
+        if (rmtStore != null)
+            rmtStore.stop();
 
         if (locStore != null)
             locStore.stop();
