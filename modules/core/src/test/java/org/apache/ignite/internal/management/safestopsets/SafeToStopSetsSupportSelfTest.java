@@ -48,7 +48,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Tests the common engine ({@link SafeToStopSetsSupport}, {@link SafeToStopSetsHypergraph},
+ * Tests the common engine ({@link SafeToStopSetsSupport}, {@link PartitionOwnersHypergraph},
  * {@link SafeToStopSetsVerification}) without a cluster: the exclusions declared by a strategy, the hypergraph's
  * deduplication and dominated-edge removal, the greedy and repair passes, and the verification's levels, order
  * and failure semantics.
@@ -72,7 +72,7 @@ public class SafeToStopSetsSupportSelfTest {
         List<PartitionOwners> owners = ownersFor(nodes, new int[][] {{0, 1}, {0, 1}, {0, 1, 2}});
 
         TestSafeToStopSetsContext ctx = ctx(nodes, owners);
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         assertEquals("Duplicate and dominated edges must be removed", 1, hg.edgeCount());
         assertEquals(2, hg.minEdgeSize());
@@ -93,8 +93,8 @@ public class SafeToStopSetsSupportSelfTest {
         List<PartitionOwners> forward = ownersFor(nodes, sets);
         List<PartitionOwners> backward = ownersFor(nodes, reverse(sets));
 
-        SafeToStopSetsHypergraph h1 = SafeToStopSetsSupport.hypergraph(ctx(nodes, forward));
-        SafeToStopSetsHypergraph h2 = SafeToStopSetsSupport.hypergraph(ctx(nodes, backward));
+        PartitionOwnersHypergraph h1 = SafeToStopSetsSupport.hypergraph(ctx(nodes, forward));
+        PartitionOwnersHypergraph h2 = SafeToStopSetsSupport.hypergraph(ctx(nodes, backward));
 
         assertEquals("Edge list must not depend on the owner read order", h1.edges(), h2.edges());
         assertEquals(h1.edgeCount(), h2.edgeCount());
@@ -117,7 +117,7 @@ public class SafeToStopSetsSupportSelfTest {
         int[][] sets = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
 
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, sets));
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 2);
 
@@ -142,7 +142,7 @@ public class SafeToStopSetsSupportSelfTest {
         int[][] sets = {{0, 2}, {0, 3}, {1, 2}, {1, 3}};
 
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, sets));
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 2);
 
@@ -173,7 +173,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         // The only copy of the partition is on A.
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}}));
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         assertEquals(1, hg.edgeCount());
         assertEquals("A single-owner partition is an edge of size 1", 1, hg.minEdgeSize());
@@ -208,7 +208,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         // {A} — the only copy is on A; {A,B} — two copies, so A also conflicts with B.
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}, {0, 1}}));
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         List<ClusterNode> order = ctx.nodes();
         List<ClusterNode> reversedOrder = new ArrayList<>(order);
@@ -241,7 +241,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         // One edge {A,B}: A and B may not be stopped together.
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}}));
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         // Deliberately suboptimal partition: {A,C} plus the singletons {B} and {D}.
         List<List<UUID>> input = Arrays.asList(
@@ -272,7 +272,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         // B conflicts with both A and C.
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 2}}));
-        SafeToStopSetsHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
         List<List<UUID>> input = Arrays.asList(
             Collections.singletonList(nodes.get(0)),
