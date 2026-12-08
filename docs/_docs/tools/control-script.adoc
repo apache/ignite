@@ -519,7 +519,7 @@ line:
 |===
 | Value | Description
 | `ownership`| The groups were verified against the ownership: the actual owners of every partition, read from the cluster.
-| `configuration-only`| The owners were not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction`, the copy filters do not drop copies, the actual ownership matches the affinity assignment, and every group is within the safe size bound.
+| `configuration-only`| The owners were not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the actual ownership matches the affinity assignment, and every group is within the safe size bound.
 |===
 
 The reason of a configuration-only answer and the caveats of the groups whose topology state does not describe the actual
@@ -528,7 +528,7 @@ copies are printed with the answer:
 [source, text]
 ----
 Verified: configuration-only
-  Reason: The partition owners were not read: the answer is derived from the configuration only (rendezvous affinity, no copy filters, ownership matches the affinity, every group within the safe size bound)
+  Reason: The partition owners were not read: the answer is derived from the configuration only (rendezvous affinity without filters in effect, ownership matches the affinity, every group within the safe size bound)
 State caveats (the answer relies on the topology state, verify before stopping):
   accounts - rebalance: none - the group does not rebalance on start, so every primary and backup is reported as owning its partitions without the data
   audit - loss-policy: ignore - the group does not track the loss of a partition, so a lost partition stays reported as owning
