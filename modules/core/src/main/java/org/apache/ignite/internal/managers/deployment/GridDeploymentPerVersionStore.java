@@ -620,35 +620,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         }
     }
 
-    /** {@inheritDoc} */
-    @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants) {
-        synchronized (mux) {
-            for (List<SharedDeployment> deps : cache.values()) {
-                for (SharedDeployment dep : deps) {
-                    if (dep.undeployed() || dep.pendingUndeploy() || ctx.config().getDeploymentMode() == CONTINUOUS)
-                        continue;
-
-                    if (hasAnyParticipant(dep, allParticipants)) {
-                        for (Map.Entry<UUID, IgniteUuid> added : addedParticipants.entrySet()) {
-                            UUID nodeId = added.getKey();
-
-                            if (ctx.discovery().node(nodeId) == null)
-                                continue; // For.
-
-                            if (!dep.hasParticipant(nodeId, added.getValue()) &&
-                                dep.addParticipant(nodeId, added.getValue())) {
-                                if (log.isDebugEnabled())
-                                    log.debug("Explicitly added participant [dep=" + dep + ", nodeId=" + nodeId +
-                                        ", ldrId=" + added.getValue() + ']');
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /**
      * Checks if given deployment contains any of given participants.
      *

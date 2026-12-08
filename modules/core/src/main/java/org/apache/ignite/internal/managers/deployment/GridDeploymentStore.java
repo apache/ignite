@@ -18,7 +18,6 @@
 package org.apache.ignite.internal.managers.deployment;
 
 import java.util.Collection;
-import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.lang.IgniteUuid;
