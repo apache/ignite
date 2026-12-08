@@ -162,7 +162,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                     }
                 }
 
-                recordUndeployed(discoEvt.eventNode().id(), undeployed);
+                recordUndeployed(undeployed);
             }
         };
 
@@ -189,7 +189,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         }
 
         for (SharedDeployment dep : cp)
-            dep.recordUndeployed(null);
+            dep.recordUndeployed();
 
         if (log.isDebugEnabled())
             log.debug(stopInfo());
@@ -238,7 +238,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             }
         }
 
-        recordUndeployed(null, undeployed);
+        recordUndeployed(undeployed);
 
         if (log.isDebugEnabled())
             log.debug("Registered deployment discovery listener: " + discoLsnr);
@@ -621,24 +621,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
     }
 
     /**
-     * Checks if given deployment contains any of given participants.
-     *
-     * @param dep Deployment to check.
-     * @param participants Participants to check.
-     * @return {@code True} if deployment contains any of given participants.
-     */
-    private boolean hasAnyParticipant(SharedDeployment dep, Map<UUID, IgniteUuid> participants) {
-        assert Thread.holdsLock(mux);
-
-        for (Map.Entry<UUID, IgniteUuid> entry : participants.entrySet()) {
-            if (dep.hasParticipant(entry.getKey(), entry.getValue()))
-                return true;
-        }
-
-        return false;
-    }
-
-    /**
      * Checks that given class can be loaded from remote node specified by sender ID in metadata.
      *
      * @param clsName Class name to try load.
@@ -749,13 +731,12 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
     /**
      * Records all undeployed tasks.
      *
-     * @param nodeId Left node ID.
      * @param undeployed Undeployed deployments.
      */
-    private void recordUndeployed(@Nullable UUID nodeId, Collection<SharedDeployment> undeployed) {
+    private void recordUndeployed(Collection<SharedDeployment> undeployed) {
         if (!F.isEmpty(undeployed))
             for (SharedDeployment d : undeployed)
-                d.recordUndeployed(nodeId);
+                d.recordUndeployed();
     }
 
     /**
@@ -899,7 +880,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
 
                                     // Outside synchronization.
                                     if (rmv)
-                                        undep.recordUndeployed(null);
+                                        undep.recordUndeployed();
                                 }
                             });
                         }
@@ -944,7 +925,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             }
         }
 
-        recordUndeployed(null, undeployed);
+        recordUndeployed(undeployed);
     }
 
     /**
@@ -1055,15 +1036,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         }
 
         /**
-         * @param nodeId Grid node ID.
-         * @param ldrId Class loader ID.
-         * @return Whether actually added or not.
-         */
-        boolean addParticipant(UUID nodeId, IgniteUuid ldrId) {
-            return addParticipant(nodeId, ldrId, true);
-        }
-
-        /**
          * @param nodeId Node ID to add.
          * @param ldrId Class loader ID to add.
          * @param first {@code True} to ask the node for classes first, {@code false} to ask it after
@@ -1114,27 +1086,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             assert Thread.holdsLock(mux);
 
             return classLoader().registeredNodeIds();
-        }
-
-        /**
-         * @param nodeId Node ID.
-         * @return Class loader ID for node ID.
-         */
-        IgniteUuid getClassLoaderId(UUID nodeId) {
-            assert nodeId != null;
-
-            assert Thread.holdsLock(mux);
-
-            return classLoader().registeredClassLoaderId(nodeId);
-        }
-
-        /**
-         * @return Registered class loader IDs.
-         */
-        Collection<IgniteUuid> getClassLoaderIds() {
-            assert Thread.holdsLock(mux);
-
-            return classLoader().registeredClassLoaderIds();
         }
 
         /**
@@ -1214,12 +1165,8 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                 log.info(msg);
         }
 
-        /**
-         * Called to record all undeployed classes..
-         *
-         * @param leftNodeId Left node ID.
-         */
-        void recordUndeployed(@Nullable UUID leftNodeId) {
+        /** Called to record all undeployed classes. */
+        void recordUndeployed() {
             assert !Thread.holdsLock(mux);
 
             for (Map.Entry<String, Class<?>> depCls : deployedClassMap().entrySet()) {
