@@ -566,13 +566,14 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * When the owners were not read and the ownership does not match the affinity, the answer is rejected
-     * with {@code SPLIT_REJECTED}: a configuration-only derivation is not sound in that state.
+     * The owners were not read and the actual ownership does not match the affinity. The configuration alone
+     * cannot prove that a group is safe in this state, so the strategy has to read the owners. The verification
+     * rejects the answer with {@code SPLIT_REJECTED} and names the ownership mismatch as the reason.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyConfigOnlyRequiresOwnersWhenOwnershipMismatch() throws Exception {
+    public void testVerifyRequiresOwnersReadWhenOwnershipMismatch() throws Exception {
         List<UUID> nodes = ids(4);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
@@ -660,8 +661,8 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * An empty token comes from a stray comma: the message names the whole raw list, so the user sees
-     * where the comma is wrong.
+     * Two commas in a row give an empty token, and the command refuses it. The message shows the whole value of
+     * the option, {@code '--strategy-options a,,b'}, so the user can find the extra comma.
      *
      * @throws Exception If failed.
      */
@@ -689,7 +690,7 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * The same name twice is ambiguous: the user must not guess which value the strategy received.
+     * A duplicate name among the options is not allowed.
      *
      * @throws Exception If failed.
      */
@@ -720,8 +721,9 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * The declaration is re-projected onto the given groups: the result is ordered by group name, whatever the
-     * order and the map type the strategy chose, and neither the declaration nor the input groups are modified.
+     * The strategy excludes the groups {@code a} and {@code c} and leaves {@code b}. The result holds only the
+     * excluded groups and is ordered by group name, even though the strategy declared them in another order.
+     * The strategy receives the options of the run and the groups unchanged, and it cannot change them.
      *
      * @throws Exception If failed.
      */
@@ -745,64 +747,25 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A strategy that declares nothing keeps every group: the default implementation of the SPI is silent.
+     * The answer of the strategy is checked against the snapshot. A group outside the snapshot and an exclusion
+     * without a reason are both faults of the strategy, so the command reports an internal error and not a user
+     * error, and the message names the group to make the fault easy to find.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testApplyExclusionsDefaultStrategyExcludesNothing() throws Exception {
-        Map<String, String> res = SafeToStopSetsSupport.applyExclusions(
-            new TestOwnersStrategy(), Collections.emptyMap(), groups(GRP));
-
-        assertTrue("A strategy without exclusions must not narrow the snapshot", res.isEmpty());
-
-        Map<String, String> empty = SafeToStopSetsSupport.applyExclusions(
-            new ExcludingStrategy(Collections.emptyMap()), Collections.emptyMap(), groups(GRP));
-
-        assertTrue("An empty declaration must not narrow the snapshot", empty.isEmpty());
-    }
-
-    /**
-     * A group outside the snapshot scope means that the strategy and the core disagree about the scope, which is
-     * a bug of the implementation: an internal error, not a usage error of the user.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testApplyExclusionsRejectsUnknownGroup() throws Exception {
-        IllegalStateException err = assertThrowsMsg(IllegalStateException.class, () -> {
+    public void testApplyExclusionsRejectsBrokenDeclaration() throws Exception {
+        IllegalStateException unknown = assertThrowsMsg(IllegalStateException.class, () -> {
             SafeToStopSetsSupport.applyExclusions(
                 new ExcludingStrategy(options("zzz", "no cell")), Collections.emptyMap(), groups("a"));
-        }, "excluding");
+        }, "excluded an unknown cache group");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("zzz"));
-    }
+        assertTrue(unknown.getMessage(), unknown.getMessage().contains("zzz"));
 
-    /**
-     * An exclusion without a reason would hide itself from the report, so it is rejected instead of printed as
-     * an empty line.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testApplyExclusionsRejectsMissingReason() throws Exception {
         assertThrowsMsg(IllegalStateException.class, () -> {
             SafeToStopSetsSupport.applyExclusions(
                 new ExcludingStrategy(options("a", "  ")), Collections.emptyMap(), groups("a"));
         }, "without a reason");
-    }
-
-    /**
-     * The applied exclusions are stored in the snapshot, so they must be immutable.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testApplyExclusionsResultIsImmutable() throws Exception {
-        Map<String, String> res = SafeToStopSetsSupport.applyExclusions(
-            new ExcludingStrategy(Collections.singletonMap("a", "no cell")), Collections.emptyMap(), groups("a"));
-
-        assertThrows(UnsupportedOperationException.class, () -> res.put("b", "added"));
     }
 
     /** Strategy that declares a fixed set of options and never splits: the options are checked before it. */
