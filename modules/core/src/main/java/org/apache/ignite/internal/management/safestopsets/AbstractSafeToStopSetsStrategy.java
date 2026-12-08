@@ -55,8 +55,8 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
 
         List<List<UUID>> result = SafeToStopSetsSupport.greedy(hg, order, maxGrpSize);
 
-        if (repairEnabled() && maxGrpSize > 1)
-            result = SafeToStopSetsSupport.repair(result, hg, order, maxGrpSize);
+        if (improveEnabled() && maxGrpSize > 1)
+            result = SafeToStopSetsSupport.improve(result, hg, maxGrpSize);
 
         return result;
     }
@@ -101,10 +101,10 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
     }
 
     /**
-     * @return Whether the local search ({@link SafeToStopSetsSupport#repair}) is applied after the greedy
+     * @return Whether the local search ({@link SafeToStopSetsSupport#improve}) is applied after the greedy
      *      pass to merge singletons into existing groups.
      */
-    protected boolean repairEnabled() {
+    protected boolean improveEnabled() {
         return true;
     }
 }

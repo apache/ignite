@@ -222,7 +222,7 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
 
         List<List<UUID>> direct = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 2);
 
-        direct = SafeToStopSetsSupport.repair(direct, hg, ctx.nodes(), 2);
+        direct = SafeToStopSetsSupport.improve(direct, hg, 2);
 
         assertEquals(direct, viaStrategy);
     }
@@ -340,7 +340,7 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected boolean repairEnabled() {
+        @Override protected boolean improveEnabled() {
             return false;
         }
     }
@@ -428,7 +428,7 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected boolean repairEnabled() {
+        @Override protected boolean improveEnabled() {
             return false;
         }
     }

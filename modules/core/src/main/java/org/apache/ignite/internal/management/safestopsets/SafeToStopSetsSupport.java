@@ -501,14 +501,12 @@ public final class SafeToStopSetsSupport {
      *
      * @param grps Initial split (typically from {@link #greedy}), all groups safe.
      * @param hg Owner hypergraph.
-     * @param order Unused, kept for the uniform call from the strategies.
      * @param maxGroupSize Maximum group size, at least {@code 1}.
      * @return Split with fewer singletons, or the input itself when no move is possible; all groups remain safe.
      */
-    public static List<List<UUID>> repair(
+    public static List<List<UUID>> improve(
         List<List<UUID>> grps,
         PartitionOwnersHypergraph hg,
-        List<ClusterNode> order,
         int maxGroupSize
     ) {
         int n = hg.nodes().size();

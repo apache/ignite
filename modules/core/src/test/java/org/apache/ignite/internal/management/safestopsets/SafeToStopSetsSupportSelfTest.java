@@ -50,7 +50,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * Tests the common engine ({@link SafeToStopSetsSupport}, {@link PartitionOwnersHypergraph},
  * {@link SafeToStopSetsVerification}) without a cluster: the exclusions declared by a strategy, the hypergraph's
- * deduplication and dominated-edge removal, the greedy and repair passes, and the verification's levels, order
+ * deduplication and dominated-edge removal, the greedy and improve passes, and the verification's levels, order
  * and failure semantics.
  */
 public class SafeToStopSetsSupportSelfTest {
@@ -189,10 +189,10 @@ public class SafeToStopSetsSupportSelfTest {
         assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
 
         // The local search must not merge the node into a group either: it already checks the full edge set.
-        List<List<UUID>> rep = SafeToStopSetsSupport.repair(res, hg, ctx.nodes(), 3);
+        List<List<UUID>> rep = SafeToStopSetsSupport.improve(res, hg, 3);
 
         assertExactPartition(rep, nodes);
-        assertEquals("repair must keep the node alone", 1, grpOf(rep, nodes.get(0)).size());
+        assertEquals("improve must keep the node alone", 1, grpOf(rep, nodes.get(0)).size());
     }
 
     /**
@@ -226,17 +226,17 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     // ---------------------------------------------------------------------
-    // Repair
+    // Improve
     // ---------------------------------------------------------------------
 
     /**
      * The local search merges singletons into existing groups and never creates an unsafe group: after the
-     * repair the verification still relies on the ownership and the result is valid.
+     * pass the verification still relies on the ownership and the result is valid.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testRepairMergesSingletons() throws Exception {
+    public void testImproveMergesSingletons() throws Exception {
         List<UUID> nodes = ids(4);
 
         // One edge {A,B}: A and B may not be stopped together.
@@ -249,7 +249,7 @@ public class SafeToStopSetsSupportSelfTest {
             Collections.singletonList(nodes.get(1)),
             Collections.singletonList(nodes.get(3)));
 
-        List<List<UUID>> res = SafeToStopSetsSupport.repair(input, hg, ctx.nodes(), 3);
+        List<List<UUID>> res = SafeToStopSetsSupport.improve(input, hg, 3);
 
         assertExactPartition(res, nodes);
         assertEquals("The singleton must be merged into an existing group", 2, res.size());
@@ -261,13 +261,13 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A singleton that conflicts with every other node stays a singleton: the repair must not merge it and
+     * A singleton that conflicts with every other node stays a singleton: the local search must not merge it and
      * must not turn a safe partition into an unsafe one.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testRepairKeepsUnmergeableSingleton() throws Exception {
+    public void testImproveKeepsUnmergeableSingleton() throws Exception {
         List<UUID> nodes = ids(3);
 
         // B conflicts with both A and C.
@@ -279,7 +279,7 @@ public class SafeToStopSetsSupportSelfTest {
             Collections.singletonList(nodes.get(1)),
             Collections.singletonList(nodes.get(2)));
 
-        List<List<UUID>> res = SafeToStopSetsSupport.repair(input, hg, ctx.nodes(), 3);
+        List<List<UUID>> res = SafeToStopSetsSupport.improve(input, hg, 3);
 
         assertExactPartition(res, nodes);
 
