@@ -246,7 +246,7 @@ public class SafeToStopSetsPrintResultSelfTest {
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
-     * @param notVerified Reasons of the configuration-only qualification.
+     * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
      * @param gracefulShutdownNodes Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param caveats Cache groups whose topology state cannot be trusted, mapped to the caveat text.
@@ -255,7 +255,7 @@ public class SafeToStopSetsPrintResultSelfTest {
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
         String outcome,
-        List<String> notVerified,
+        List<String> configOnlySafeReasons,
         List<UUID> gracefulShutdownNodes,
         Map<String, String> excludedGroups,
         Map<String, String> caveats
@@ -281,7 +281,7 @@ public class SafeToStopSetsPrintResultSelfTest {
             7,
             nodeGrps,
             outcome,
-            notVerified,
+            configOnlySafeReasons,
             BackupsCountStrategy.NAME,
             BackupsCountStrategy.class.getName(),
             gracefulShutdownNodes,

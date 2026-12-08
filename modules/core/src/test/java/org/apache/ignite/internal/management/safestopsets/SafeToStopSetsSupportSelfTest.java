@@ -478,24 +478,24 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * The caveat is exactly what distinguishes {@code CONFIG_ONLY} from {@code OWNERSHIP}: it must be present
-     * there and must be absent for every other outcome.
+     * The reasons are what distinguishes {@code CONFIG_ONLY} from {@code OWNERSHIP}: they must be present there and
+     * must be absent for every other outcome.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerificationRejectsMisplacedNotVerified() throws Exception {
+    public void testVerificationRejectsMisplacedConfigOnlyReasons() throws Exception {
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.CONFIG_ONLY, Collections.emptyList(), Collections.emptyList());
-        }, "notVerified must be present");
+        }, "configOnlySafeReasons must be present");
 
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList("The partition owners are not available"),
                 Collections.singletonList("The partition owners were not read"));
-        }, "notVerified must be present");
+        }, "configOnlySafeReasons must be present");
     }
 
     // ---------------------------------------------------------------------
