@@ -35,6 +35,7 @@ import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cdc.CdcMain;
 import org.apache.ignite.internal.processors.metric.PushMetricsExporterAdapter;
 import org.apache.ignite.metric.MetricRegistry;
+import org.apache.ignite.resources.LoggerResource;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 import org.apache.ignite.spi.metric.MetricExporterSpi;
@@ -45,11 +46,11 @@ import org.apache.ignite.testframework.junits.multijvm.IgniteProcessProxy;
 import org.junit.Test;
 
 import static java.util.Collections.emptyList;
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.ignite.internal.cdc.CdcMain.cdcInstanceName;
+import static org.apache.ignite.internal.processors.cache.GridCacheUtils.cacheId;
 import static org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi.DFLT_PORT_RANGE;
-import static org.apache.ignite.testframework.GridTestUtils.getFieldValue;
 import static org.apache.ignite.testframework.GridTestUtils.runAsync;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** */
 public class CdcPushMetricsExporterTest extends AbstractCdcTest {
@@ -181,53 +182,40 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
     /** CDC exports its own log counters independently from the source node in the same JVM. */
     @Test
     public void testLogCountMetrics() throws Exception {
-        IgniteConfiguration cfg = getSrcClusterCfg("ignite-0").setConsistentId("ignite-0");
+        IgniteConfiguration cfg = getSrcClusterCfg("ignite-0");
+        Ignite ignite = startGrid(cfg);
 
-        IgniteEx ignite = startGrid(cfg);
+        ignite.getOrCreateCache(DEFAULT_CACHE_NAME);
 
-        CountDownLatch consumerStarted = new CountDownLatch(1);
-
-        CdcMain cdc = createCdc(new UserCdcConsumer() {
-            @Override public void start(MetricRegistry mreg) {
-                super.start(mreg);
-
-                consumerStarted.countDown();
-            }
-        }, cfg);
-
-        IgniteInternalFuture<?> fut = runCdcAsync(cdc, consumerStarted);
+        LoggingConsumer consumer = new LoggingConsumer();
+        CdcMain cdc = createCdc(consumer, cfg);
+        IgniteInternalFuture<?> fut = runAsync(cdc);
 
         try {
-            assertTrue(consumerStarted.await(getTestTimeout(), MILLISECONDS));
-            assertFalse("CDC failed to start", fut.isDone());
+            assertTrue(waitForCondition(() -> consumer.caches.containsKey(cacheId(DEFAULT_CACHE_NAME)) || fut.isDone(),
+                getTestTimeout()));
+
+            assertFalse("CDC stopped before the test logged any messages", fut.isDone());
 
             DynamicMBean nodeBean = metricRegistry(ignite.name(), null, "logging");
-            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(cfg.getIgniteInstanceName()), null, "logging");
+            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(ignite.name()), null, "logging");
 
-            for (String level : new String[] {"WarningCount", "ErrorCount"}) {
-                assertTrue(level, nodeBean.getAttribute(level) instanceof Long);
-                assertTrue(level, cdcBean.getAttribute(level) instanceof Long);
-            }
+            long nodeWarnings = (long)nodeBean.getAttribute("WarningCount");
+            long cdcWarnings = (long)cdcBean.getAttribute("WarningCount");
+            long nodeErrors = (long)nodeBean.getAttribute("ErrorCount");
+            long cdcErrors = (long)cdcBean.getAttribute("ErrorCount");
 
-            long nodeBefore = (long)nodeBean.getAttribute("ErrorCount");
-            long cdcBefore = (long)cdcBean.getAttribute("ErrorCount");
-
-            IgniteLogger cdcLog = getFieldValue(cdc, "log");
-
-            cdcLog.error("Test CDC log counter");
-
-            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
-            assertEquals(nodeBefore, (long)nodeBean.getAttribute("ErrorCount"));
-
+            consumer.log.warning("Test CDC log counter");
             ignite.log().error("Test Ignite log counter");
 
-            assertEquals(nodeBefore + 1, (long)nodeBean.getAttribute("ErrorCount"));
-            assertEquals(cdcBefore + 1, (long)cdcBean.getAttribute("ErrorCount"));
+            assertEquals(nodeWarnings, (long)nodeBean.getAttribute("WarningCount"));
+            assertEquals(cdcWarnings + 1, (long)cdcBean.getAttribute("WarningCount"));
+            assertEquals(nodeErrors + 1, (long)nodeBean.getAttribute("ErrorCount"));
+            assertEquals(cdcErrors, (long)cdcBean.getAttribute("ErrorCount"));
         }
         finally {
             cdc.stop();
-
-            fut.cancel();
+            fut.get(getTestTimeout());
         }
     }
 
@@ -249,6 +237,13 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
     public static void addData(IgniteCache<Integer, User> cache, int from, int to) {
         for (int i = from; i < to; i++)
             cache.put(i, createUser(i));
+    }
+
+    /** */
+    private static class LoggingConsumer extends UserCdcConsumer {
+        /** */
+        @LoggerResource
+        private IgniteLogger log;
     }
 
     /** Test CDC consumer invoking the ignite client node. */
