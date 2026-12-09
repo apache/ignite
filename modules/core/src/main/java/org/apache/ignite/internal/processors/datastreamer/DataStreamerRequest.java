@@ -21,7 +21,6 @@ import java.util.Collection;
 import org.apache.ignite.internal.DeferredUnmarshalMessage;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.StripedMessage;
-import org.apache.ignite.internal.managers.deployment.GridDeploymentInfo;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
@@ -120,7 +119,7 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         boolean ignoreDepOwnership,
         boolean skipStore,
         boolean keepBinary,
-        GridDeploymentInfo depInfo,
+        GridDeploymentInfoMessage depInfo,
         String sampleClsName,
         boolean forceLocDep,
         @NotNull AffinityTopologyVersion topVer,
@@ -136,7 +135,7 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         this.ignoreDepOwnership = ignoreDepOwnership;
         this.skipStore = skipStore;
         this.keepBinary = keepBinary;
-        this.depInfo = depInfo != null ? new GridDeploymentInfoMessage(depInfo) : null;
+        this.depInfo = depInfo;
         this.sampleClsName = sampleClsName;
         this.forceLocDep = forceLocDep;
         this.topVer = topVer;
@@ -189,7 +188,7 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
     }
 
     /** @return Deployment of the streamed classes. */
-    GridDeploymentInfo deploymentInfo() {
+    GridDeploymentInfoMessage deploymentInfo() {
         return depInfo;
     }
 

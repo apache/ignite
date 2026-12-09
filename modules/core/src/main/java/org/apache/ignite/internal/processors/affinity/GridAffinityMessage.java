@@ -101,13 +101,6 @@ class GridAffinityMessage implements Externalizable {
     }
 
     /**
-     * @return Deployment mode.
-     */
-    public DeploymentMode deploymentMode() {
-        return depMode;
-    }
-
-    /**
      * @return Source message class name.
      */
     public String sourceClassName() {

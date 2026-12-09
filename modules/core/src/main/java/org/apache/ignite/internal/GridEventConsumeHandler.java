@@ -360,7 +360,6 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
                                 nodeId,
                                 depInfo.classLoaderId(),
                                 depInfo.userVersion(),
-                                depInfo.deployMode(),
                                 depInfo.participants()
                             );
                         }
@@ -407,7 +406,7 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
             if (dep == null)
                 throw new IgniteDeploymentCheckedException("Failed to deploy event filter: " + filter);
 
-            depInfo = new GridDeploymentInfoMessage(dep);
+            depInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
 
             filterBytes = U.marshal(ctx.marshaller(), filter);
         }
@@ -558,7 +557,7 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
         }
 
         /** {@inheritDoc} */
-        @Override public void deploy(GridDeploymentInfo depInfo) {
+        @Override public void deploy(GridDeploymentInfoMessage depInfo) {
             assert evt instanceof CacheEvent;
 
             this.depInfo = depInfo;

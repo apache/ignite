@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteException;
@@ -37,6 +38,7 @@ import org.apache.ignite.configuration.TopologyValidator;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.processors.cache.distributed.dht.IgniteCacheTopologySplitAbstractTest;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.resources.CacheNameResource;
 import org.apache.ignite.resources.IgniteInstanceResource;
@@ -77,53 +79,14 @@ public class IgniteTopologyValidatorGridSplitCacheTest extends IgniteCacheTopolo
     private static final String STATIC_IP = "127.0.0.1";
 
     /** */
-    private static final Collection<String> SEG_FINDER_0;
-
-    /** */
-    private static final Collection<String> SEG_FINDER_1;
-
-    /** */
-    private static final Collection<String> SEG_FINDER_ALL;
-
-    static {
-        Collection<String> seg0 = new ArrayList<>();
-
-        Collection<String> seg1 = new ArrayList<>();
-
-        for (int i = 0; i < GRID_CNT; i += 2) {
-            seg0.add(STATIC_IP + ':' + (DFLT_PORT + i));
-
-            seg1.add(STATIC_IP + ':' + (DFLT_PORT + i + 1));
-        }
-        SEG_FINDER_0 = Collections.unmodifiableCollection(seg0);
-
-        SEG_FINDER_1 = Collections.unmodifiableCollection(seg1);
-
-        SEG_FINDER_ALL = F.concat(false, SEG_FINDER_0, SEG_FINDER_1);
-    }
+    private static final String ALL_NODES_ADDR_RANGE = STATIC_IP + ':' + DFLT_PORT + ".." + (DFLT_PORT + GRID_CNT - 1);
 
     /** */
     private boolean useCacheGrp;
 
-    /**  */
-    private int getDiscoPort(int gridIdx) {
-        return DFLT_PORT + gridIdx;
-    }
-
-    /**  */
-    private boolean isDiscoPort(int port) {
-        return port >= DFLT_PORT &&
-            port <= (DFLT_PORT + TcpDiscoverySpi.DFLT_PORT_RANGE);
-    }
-
     /** {@inheritDoc} */
-    @Override protected boolean isBlocked(int locPort, int rmtPort) {
-        return isDiscoPort(locPort) && isDiscoPort(rmtPort) && segment(locPort) != segment(rmtPort);
-    }
-
-    /**  */
-    private int segment(int discoPort) {
-        return (discoPort - DFLT_PORT) % 2;
+    @Override protected boolean isBlocked(int locIdx, int rmtIdx) {
+        return segment(locIdx) != segment(rmtIdx);
     }
 
     /** {@inheritDoc} */
@@ -139,16 +102,17 @@ public class IgniteTopologyValidatorGridSplitCacheTest extends IgniteCacheTopolo
 
         Map<String, Object> userAttrs = new HashMap<>(4);
 
-        int segment = idx % 2;
+        int segment = segment(idx);
 
         userAttrs.put(DC_NODE_ATTR, segment);
 
         TcpDiscoverySpi disco = (TcpDiscoverySpi)cfg.getDiscoverySpi();
 
-        disco.setLocalPort(getDiscoPort(idx));
+        disco.setLocalPort(DFLT_PORT + idx);
 
-        disco.setIpFinder(new TcpDiscoveryVmIpFinder().setAddresses(segmented() ?
-            (segment == 0 ? SEG_FINDER_0 : SEG_FINDER_1) : SEG_FINDER_ALL));
+        Collection<String> addrs = segmented() ? liveAddresses(segment) : Collections.singleton(ALL_NODES_ADDR_RANGE);
+
+        disco.setIpFinder(new TcpDiscoveryVmIpFinder().setAddresses(addrs));
 
         if (idx != CONFIGLESS_GRID_IDX) {
             if (idx == RESOLVER_GRID_IDX) {
@@ -250,15 +214,9 @@ public class IgniteTopologyValidatorGridSplitCacheTest extends IgniteCacheTopolo
         grid.getOrCreateCaches(getCacheConfigurations());
 
         // Init grid index arrays
-        int[] seg1 = new int[GRID_CNT / 2];
+        int[] seg0 = IntStream.range(0, GRID_CNT).filter(i -> segment(i) == 0).toArray();
 
-        for (int i = 0; i < seg1.length; ++i)
-            seg1[i] = i * 2 + 1;
-
-        int[] seg0 = new int[GRID_CNT - seg1.length];
-
-        for (int i = 0; i < seg0.length; ++i)
-            seg0[i] = i * 2;
+        int[] seg1 = IntStream.range(0, GRID_CNT).filter(i -> segment(i) == 1).toArray();
 
         // Tests what each node is able to do puts.
         tryPut(seg0, seg1);
@@ -373,9 +331,17 @@ public class IgniteTopologyValidatorGridSplitCacheTest extends IgniteCacheTopolo
      * @throws Exception If failed.
      */
     private void resolveSplit() throws Exception {
-        startClientGrid(RESOLVER_GRID_IDX);
+        long topVer = grid(0).cluster().topologyVersion();
+
+        IgniteEx client = startClientGrid(RESOLVER_GRID_IDX);
+
+        for (ClusterNode node : client.cluster().forServers().nodes())
+            assertEquals(0, segment(node));
 
         stopGrid(RESOLVER_GRID_IDX);
+
+        // Each node switches its validator to the repaired state only when it processes the NODE_LEFT event.
+        awaitExchangeVersionFinished(F.view(G.allGrids(), g -> segment(g.cluster().localNode()) == 0), topVer + 2);
     }
 
     /**
@@ -512,6 +478,34 @@ public class IgniteTopologyValidatorGridSplitCacheTest extends IgniteCacheTopolo
             throw ex;
 
         return putCnt;
+    }
+
+    /**
+     * @param gridIdx Grid index.
+     * @return Segment of the grid.
+     */
+    private static int segment(int gridIdx) {
+        return gridIdx % 2;
+    }
+
+    /**
+     * Discovery addresses of the running servers of the segment. A server may be bound to a port other than the
+     * configured one if that was busy, so the addresses are taken from the running nodes.
+     *
+     * @param segment Segment.
+     * @return Discovery addresses.
+     */
+    private Collection<String> liveAddresses(int segment) {
+        Collection<String> addrs = new ArrayList<>();
+
+        for (Ignite g : G.allGrids()) {
+            ClusterNode node = g.cluster().localNode();
+
+            if (!node.isClient() && segment(node) == segment)
+                addrs.add(STATIC_IP + ':' + ((TcpDiscoverySpi)g.configuration().getDiscoverySpi()).getLocalPort());
+        }
+
+        return addrs;
     }
 
     /**

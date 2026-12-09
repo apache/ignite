@@ -26,6 +26,7 @@ import org.apache.ignite.internal.processors.query.calcite.sql.ParserCodegenReso
 import org.apache.ignite.internal.processors.query.calcite.sql.SqlCustomParserTest;
 import org.apache.ignite.internal.processors.query.calcite.sql.SqlReservedWordsTest;
 import org.apache.ignite.internal.processors.query.calcite.sql.SqlSelectForUpdateParserTest;
+import org.apache.ignite.internal.processors.tx.SqlTransactionsDmlTest;
 import org.apache.ignite.internal.processors.tx.SqlTransactionsIsolationTest;
 import org.apache.ignite.internal.processors.tx.SqlTransactionsSavepointTest;
 import org.apache.ignite.internal.processors.tx.SqlTransactionsTopologyChangeTest;
@@ -56,6 +57,7 @@ import org.junit.platform.suite.api.Suite;
     SqlTransactionsTopologyChangeTest.class,
     IgniteStatisticsImplTest.class,
     IgniteStatisticsImplRollingUpgradeTest.class,
+    SqlTransactionsDmlTest.class,
 })
 public class IgniteCalciteTestSuite {
 }

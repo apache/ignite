@@ -68,13 +68,13 @@ public class GridIoUserMessage extends AbstractMessage {
         @Nullable String depClsName,
         @Nullable Object topic,
         @Nullable byte[] topicBytes,
-        @Nullable GridDeploymentInfo depInfo) {
+        @Nullable GridDeploymentInfoMessage depInfo) {
         this.body = body;
         this.bodyBytes = bodyBytes;
         this.depClsName = depClsName;
         this.topic = topic;
         this.topicBytes = topicBytes;
-        this.depInfo = depInfo != null ? new GridDeploymentInfoMessage(depInfo) : null;
+        this.depInfo = depInfo;
     }
 
     /**

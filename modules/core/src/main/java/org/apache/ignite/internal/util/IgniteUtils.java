@@ -4782,7 +4782,6 @@ public abstract class IgniteUtils extends CommonUtils {
                         dep.classLoaderId().globalId(),
                         dep.classLoaderId(),
                         dep.userVersion(),
-                        dep.deployMode(),
                         dep.participants()
                     );
                 }
@@ -7735,5 +7734,24 @@ public abstract class IgniteUtils extends CommonUtils {
             "TCP sessions count that were rejected due to SSL errors.")::increment;
 
         return new GridNioSslFilter(sslCtxFactory, directBuf, order, log, handshakeDuration, rejectedSesCnt);
+    }
+
+    /**
+     * @param name Name of the class.
+     * @return {@code True} if locally excluded.
+     */
+    public static boolean isLocallyExcluded(String[] p2pExclude, String name) {
+        if (p2pExclude != null) {
+            for (String path : p2pExclude) {
+                // Remove star (*) at the end.
+                if (path.endsWith("*"))
+                    path = path.substring(0, path.length() - 1);
+
+                if (name.startsWith(path))
+                    return true;
+            }
+        }
+
+        return false;
     }
 }

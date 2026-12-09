@@ -126,4 +126,19 @@ public class CoreFeatureRegistry {
 
     /** Feature that deprecates {@code GridDhtTxFinishRequest#nearNodeId}. */
     public static final IgniteFeature DHT_TX_FINISH_NEAR_NODE_ID_DEPRECATED_FEATURE = new IgniteCoreFeature(8);
+
+    /** Feature that deprecates {@code DynamicCacheChangeRequest#restart}. */
+    public static final IgniteFeature CACHE_RESTART_FLAG_DEPRECATED_FEATURE = new IgniteCoreFeature(9);
+
+    /** Feature that deprecates {@code DynamicCacheChangeRequest#disabledAfterStart}. */
+    public static final IgniteFeature CACHE_DISABLED_AFTER_START_DEPRECATED_FEATURE = new IgniteCoreFeature(10);
+
+    /** Feature that introduces statuses of the snapshot check operations. */
+    public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
+
+    /**
+     * Feature that deprecates {@code GridDeploymentInfoMessage#depMode}.
+     * Deployment mode is the same on all nodes, so a receiver uses its own configuration instead of the value sent.
+     */
+    public static final IgniteFeature DEPLOYMENT_INFO_MODE_DEPRECATED_FEATURE = new IgniteCoreFeature(12);
 }
