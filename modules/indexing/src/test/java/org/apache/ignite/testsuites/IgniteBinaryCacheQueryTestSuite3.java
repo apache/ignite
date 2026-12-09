@@ -18,6 +18,7 @@
 package org.apache.ignite.testsuites;
 
 import org.apache.ignite.internal.cache.query.index.sorted.inline.InlineIndexKeyTypeRegistryTest;
+import org.apache.ignite.internal.cache.query.index.sorted.inline.InlineRecommenderThrottleSelfTest;
 import org.apache.ignite.internal.cdc.CacheEventsCdcTest;
 import org.apache.ignite.internal.cdc.CdcIndexRebuildTest;
 import org.apache.ignite.internal.cdc.SqlCdcTest;
@@ -357,6 +358,7 @@ import org.junit.runners.Suite;
     SqlFieldTypeValidationOnKeyValueInsertTest.class,
 
     InlineIndexKeyTypeRegistryTest.class,
+    InlineRecommenderThrottleSelfTest.class,
 
     IgniteQueryConvertibleTypesValidationTest.class,
 

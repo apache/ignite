@@ -1887,11 +1887,13 @@ public final class IgniteSystemProperties extends IgniteCommonsSystemProperties 
     public static final String IGNITE_INDEX_REBUILD_BATCH_SIZE = "IGNITE_INDEX_REBUILD_BATCH_SIZE";
 
     /**
-     * Throttle frequency for an index row inline size calculation and logging index inline size recommendation.
+     * Throttle timeout in milliseconds for an index row inline size calculation and logging index inline size
+     * recommendation. A non-positive value disables the throttling.
      * The default value is {@link InlineRecommender#DFLT_THROTTLE_INLINE_SIZE_CALCULATION}.
      */
-    @SystemProperty(value = "Throttle frequency for an index row inline size calculation and logging index inline size recommendation",
-        type = Integer.class, defaults = "" + DFLT_THROTTLE_INLINE_SIZE_CALCULATION)
+    @SystemProperty(value = "Throttle timeout in milliseconds for an index row inline size calculation and logging " +
+        "index inline size recommendation. A non-positive value disables the throttling",
+        type = Long.class, defaults = "" + DFLT_THROTTLE_INLINE_SIZE_CALCULATION)
     public static final String IGNITE_THROTTLE_INLINE_SIZE_CALCULATION = "IGNITE_THROTTLE_INLINE_SIZE_CALCULATION";
 
     /**

@@ -34,18 +34,24 @@ import static org.apache.ignite.IgniteSystemProperties.IGNITE_THROTTLE_INLINE_SI
  * Write to a log recommendation for inline size.
  */
 public class InlineRecommender {
-    /** Default throttle frequency for an index row inline size calculation and logging index inline size recommendation. */
-    public static final int DFLT_THROTTLE_INLINE_SIZE_CALCULATION = 1_000;
+    /**
+     * Default throttle timeout in milliseconds for an index row inline size calculation and logging index inline
+     * size recommendation.
+     */
+    public static final long DFLT_THROTTLE_INLINE_SIZE_CALCULATION = 60_000;
 
     /** Recommended number of child items to avoid index performance drop / tree degeneration. */
     private static final int RECOMMENDED_CHILD_NUMBER = 2;
 
-    /** Counter of inline size calculation for throttling real invocations. */
-    private final AtomicLong inlineSizeCalculationCntr = new AtomicLong();
+    /** Timestamp of the last performed inline size calculation. */
+    private final AtomicLong lastCalculationTime = new AtomicLong();
 
-    /** How often real invocation of inline size calculation will be skipped. */
-    private final int inlineSizeThrottleThreshold =
-        IgniteSystemProperties.getInteger(IGNITE_THROTTLE_INLINE_SIZE_CALCULATION,
+    /**
+     * Minimal time interval in milliseconds between two inline size calculations. Non-positive value disables the
+     * throttling.
+     */
+    private final long inlineSizeThrottleTimeout =
+        IgniteSystemProperties.getLong(IGNITE_THROTTLE_INLINE_SIZE_CALCULATION,
             DFLT_THROTTLE_INLINE_SIZE_CALCULATION);
 
     /** Keep max calculated inline size for current index. */
@@ -73,14 +79,13 @@ public class InlineRecommender {
         if (row.indexPlainRow())
             return;
 
-        long invokeCnt = inlineSizeCalculationCntr.get();
+        // The recommender is invoked on every comparison of a row that is not fully inlined, i.e. several times per
+        // cache operation, so the calculation is throttled by time to bound the rate of the logged recommendations.
+        long now = U.currentTimeMillis();
 
-        if (!inlineSizeCalculationCntr.compareAndSet(invokeCnt, invokeCnt + 1))
-            return;
+        long lastTime = lastCalculationTime.get();
 
-        boolean throttle = (invokeCnt + 1) % inlineSizeThrottleThreshold != 0;
-
-        if (throttle)
+        if (now - lastTime < inlineSizeThrottleTimeout || !lastCalculationTime.compareAndSet(lastTime, now))
             return;
 
         int maxRecommendedInlineSize = maxRecommendedInlineSize(pageSize);
