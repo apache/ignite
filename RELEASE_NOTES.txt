@@ -1,79 +1,28 @@
 Apache Ignite Release Notes
 ===========================
-Apache Ignite distributed database for high-performance computing 2.19.0
 
-* Add LocalPort metric to the io.discovery register.
-* Add kill lock SQL command.
-* Added IGNITE_IDLE_VERIFY_POOL_SIZE to configure the dedicated thread pool used by idle_verify and consistency repair.
-* Added IgniteSqlSemantics, a unified extension point for fine-grained SQL behavior customization through plugins. It currently supports configuring FETCH/OFFSET rounding.
-* Added savepoint support: SQL (SAVEPOINT name / ROLLBACK TO SAVEPOINT name in explicit pessimistic transactions), thin JDBC connections, the Key-Value API for pessimistic transactions, and optimistic transactions.
-* Added SELECT … FOR UPDATE support to the Calcite query engine, including OF, WAIT/NOWAIT, and multi-table locking.
-* Added SQL function REGEXP_SUBSTR.
-* Added `kill lock` control.sh command. Added locks control after jobs and services execution.
-* Added a DataRegionMetrics metric indicating that page eviction started because of memory pressure.
-* Added a command to delete a snapshot on the cluster to the 'control.sh' utility.
-* Added a command to find and list cluster's snapshots to the 'control.sh' utility.
-* Added a unified mechanism for propagating the operation context across threads.
-* Added cache partition-distribution metrics for caches in multi-data-center environments.
-* Added explicit lock hold time to system view and diagnostic dumps.
-* Added logging of cache group partition eviction.
-* Added metrics reflecting the state of the snapshot check operation.
-* Added optimization: Multi-page in-place row update.
-* Added support for FROM DUAL in the Calcite SQL engine, enabled through plugin.
-* Added support for custom Java types in UDF and UDTF parameters and results.
-* Added support for custom aggregate functions declared with SqlKind.OTHER_FUNCTION.
-* Added support for expressions for FETCH in the CALCITE sql engine.
-* Added support for overloaded UDF and UDTF in the Calcite SQL engine.
-* Added support for recursive CTEs without the RECURSIVE keyword in the Calcite SQL engine.
-* Added support for scalar subqueries in table function arguments.
-* Added system views for cache locks.
-* Added the ability to add aggregate functions to the Calcite engine via the Ignite plugin.
-* Added the ability to define a custom accumulator implementation for an aggregate function used with DISTINCT.
-* Added the ability to execute a query with "where" in the Calcite SQL engine using "_key" for a composite primary key and "keepBinary" mode.
-* Added the ability to override value rounding for FETCH, LIMIT, and OFFSET in Calcite via plugins.
-* Added window functions support.
-* Addition of a new system view, "SYS.IGNITE_PLUGINS," to retrieve information about plugins added via org.apache.ignite.plugin.PluginProvider.
-* Avoid boxing of cache ID and message direct type on the transactional hot path.
-* Binary serialization: Added the IGNITE_BINARY_STRING_ZERO_COPY property, enabled by default, to reduce temporary heap allocations for String values.
-* Binary serialization: Fixed excessive allocations and latency when marshalling TreeMap and TreeSet values.
-* Breaking change: If you have implemented a custom DiscoverySpi, you must change the serialization implementation inside it — the sendCustomEvent(DiscoverySpiCustomMessage msg) method now requires messages to implement Ignite's internal Message protocol instead of Serializable.
-* Build: abstract Serializable classes are now pinned with explicit serialVersionUID values.
-* CDC extensions: Added cache conflict-resolution metrics and avoided treating repeated identical updates as resolution failures.
-* CDC: Fixed cross-version incompatibility of BinaryObject-based CDC events between Ignite 2.17 and 2.18+.
-* Calcite SQL: Added UNION DISTINCT support for recursive common table expressions.
-* Calcite SQL: Added support for Java temporal types in user-defined function and table function parameters and results.
-* Calcite SQL: Fixed equality, hashing, and ordering for ROW and ARRAY values in query keys.
-* Calcite SQL: Fixed nested ROW, ARRAY, and MAP query results to return external Java value types.
-* ContinuousQueryWithTransformer on an ATOMIC cache no longer holds a partition's events for a listener on another node when the class of the transformer result is not registered yet.
-* Control utility: Added event management commands.
-* Control utility: Added mass query cancellation command.
-* Control utility: Improved compatibility with older control.sh versions when processing command arguments.
-* Control utility: the --cdc resend command now fails with a clear error on an inactive cluster.
-* Control utility: the cache destroy command now fails if the cache does not exist.
+Apache Ignite distributed database for high-performance computing 2.19.0
+-----------------------------------------------------------
+(!) WARNINGS:
+* Apache Ignite now requires JDK 17 or later: the project is compiled with Java 17 source/target level, and nodes require at least JDK 17 to run.
 * Deprecated Ignite Tracing; tracing configuration commands are removed and tracing API calls now have no effect.
-* Discovery SPI: Removed Serializable DiscoveryDataBag overloads; custom components must provide Message data.
-* Discovery: Added SocketReadTimeoutsCount and SocketWriteTimeoutsCount metrics for TCP discovery socket timeouts.
-* Discovery: Improved diagnostics when discovery message serialization or deserialization fails.
-* Enable EVT_CONSISTENCY_VIOLATION event by default.
-* Extracted the Java thin client API, implementation and networking code into the ignite-thin-client-impl and ignite-nio modules.
+* Removed the lazy flag of SqlFieldsQuery.
+
+Ignite:
+* Added a unified mechanism for propagating the operation context across threads.
+* Added logging of cache group partition eviction.
+* Added optimization: Multi-page in-place row update.
+* Ignite services can now be assigned a node-local startup order via ServiceConfiguration.setLocalStartOrder(int). When several services are configured or deployed together, services with lower localStartOrder values are initialized first, helping applications with dependent services start reliably on a node.
+* ContinuousQueryWithTransformer on an ATOMIC cache no longer holds a partition's events for a listener on another node when the class of the transformer result is not registered yet.
 * Fix chained distributed processes hang when the coordinator leaves between phases.
-* Fix string representation of array-valued metrics.
 * Fixed AssertionError in a local continuous query during transaction rollback caused by a node failure.
 * Fixed BinaryObjectBuilder enum type mapping.
-* Fixed Calcite SELECT FOR UPDATE queries to enforce the configured per-query memory quota instead of exhausting heap.
-* Fixed IdleVerify utility so that it can't keep its working threads after node or cache stoppage, or a fast-fail leading to incorrect page memory processing error.
+* Fixed BinaryObjectBuilder handling of optimized marshalling in collections and maps.
 * Fixed JVM crash on node stop and concurrent PME.
 * Fixed NPE on task name resolution.
-* Fixed SELECT FOR UPDATE with explicit wait timeout.
-* Fixed SSL handshake timeout deadlock in the client connector.
-* Fixed a Calcite SQL query cleanup race that could leave failed queries registered and retain execution resources.
-* Fixed a Calcite query planning hang that could occur when estimating table row counts while an active transaction blocked a partition map exchange.
 * Fixed a potential deadlock between cache operations and checkpoints in persistent clusters.
 * Fixed an explicit cache lock race condition with timeout/cancel cleanup.
-* Fixed an issue where Calcite SQL hash joins could miss matching DECIMAL values with different scales.
 * Fixed cluster restart failures when thin clients create dynamic caches during the first local node join.
-* Fixed control.sh --set-state confirmation prompts to display the target cluster name.
-* Fixed control.sh messages processing (now processed in the management pool to avoid management tasks blocking).
 * Fixed deadlock on schema change with concurrent node failure.
 * Fixed deserialization of peer-class-loaded user classes inside collections in compute jobs.
 * Fixed diagnostic dump creation when multiple disks and absolute paths are configured.
@@ -81,28 +30,17 @@ Apache Ignite distributed database for high-performance computing 2.19.0
 * Fixed explicit locks that could remain acquired after a tryLock timeout during mapping and block partition map exchange.
 * Fixed failure on cache.get() with concurrent page eviction.
 * Fixed failure on remove from PDS expired entries for onheap cache/near cache.
-* Fixed invocation of Java UDFs accepting BigDecimal arguments.
-* Fixed local IndexQuery ignoring the limit set by setLimit().
-* Fixed local IndexQuery returning binary objects for a cache not in keep-binary mode.
 * Fixed local classes deployment lookup contention when peerClassLoadingEnabled=true.
 * Fixed loss of performance statistics records on stop for JDK 21.
-* Fixed memory leak on thin client SQL query timeout.
 * Fixed missing JLine runtime dependencies for the bundled SQLLine command-line tool.
-* Fixed missing SessionContext in CacheInterceptor for queries executed via JDBC.
 * Fixed node crash on empty cache group name.
 * Fixed node failure on exception in ContinuousQuery.
 * Fixed order of fields in BinaryType#fieldNames.
-* Fixed recursive CTE planning to report unsupported queries gracefully instead of failing unexpectedly.
-* Fixed repeated iterations over local partitions in cache metrics.
-* Fixed reset lost partitions command help text.
-* Fixed snapshot temporary files cleanup logic.
-* Fixed support for byte[] arguments and return values in UDFs and UDTFs.
-* Fixed the system view command for cases where a view is not registered on all nodes.
-* Fixed thin JDBC client hangs when an SSL endpoint stops responding during the handshake.
-* Fixed tx map cleanup on tx timeout during initialization.
-* Fractional values in FETCH, OFFSET, and LIMIT are now rounded down (RoundingMode.DOWN).
-* Ignite services can now be assigned a node-local startup order via ServiceConfiguration.setLocalStartOrder(int). When several services are configured or deployed together, services with lower localStartOrder values are initialized first, helping applications with dependent services start reliably on a node.
-* Improved ZooKeeper discovery serialization to reduce allocations and peak memory use.
+* Persistence: Fixed node startup after upgrade when reading checkpoint map snapshots written by Ignite 2.17 or 2.18.
+* Binary serialization: Added the IGNITE_BINARY_STRING_ZERO_COPY property, enabled by default, to reduce temporary heap allocations for String values.
+* Binary serialization: Fixed excessive allocations and latency when marshalling TreeMap and TreeSet values.
+* Build: abstract Serializable classes are now pinned with explicit serialVersionUID values.
+* Enable EVT_CONSISTENCY_VIOLATION event by default.
 * Improved diagnostics for failures sending partition-exchange messages.
 * Improved message serialization to reduce per-message allocations and field-processing overhead.
 * Improved multi-data-center connection recovery by pinging remote data-center nodes in parallel.
@@ -110,114 +48,223 @@ Apache Ignite distributed database for high-performance computing 2.19.0
 * Improved startup performance for persistent nodes with many cache groups by initializing page stores in parallel.
 * Internal thread pools now automatically capture and propagate the operation context.
 * Introduced internal data structures for feature management.
-* Java Thin: Added ClientCache.sizeLong method.
-* Java Thin: added default values for handshake and request timeouts.
-* Java thin: Added ability to configure cache partitions count.
-* Java thin: Added cache name to exceptions with cache operations.
-* Metrics: Fixed ArithmeticException (division by zero) in communication metrics calculation.
-* Metrics: Fixed histogram bounds validation and restored PageTimestampHistogram configuration after cluster reactivation.
-* Monitoring: Added MaxRunningComputeTasksPerConnection metrics for peak active thin-client compute tasks.
-* Monitoring: Added StarvationEventsCount metrics for striped executors to track possible thread-pool starvation events.
-* Monitoring: Added failure.ignored metrics that count each failure type suppressed by the configured failure handler.
-* Monitoring: Added metrics for the count and maximum duration of long-running cache futures.
-* Monitoring: Added the JoinedClientNodes metric to track client node topology join events.
-* Monitoring: Added the binary.metadata NotFoundCount metric for compact-footer metadata and schema lookup failures.
 * Moved ignite-yardstick benchmarks to the Ignite Extensions project.
 * Operation context propagation is integrated into internal future implementations.
 * Page eviction: Improved handling of large cache entries and raised the default eviction threshold to 95%.
-* Persistence: Fixed node startup after upgrade when reading checkpoint map snapshots written by Ignite 2.17 or 2.18.
-* Plugin API: Added a transport Marshaller parameter to MessageMarshaller methods, requiring custom implementations to update method signatures.
 * QueryEntity internal patch logic moved out of the public API.
 * Removed obsolete OptimizedMarshaller configuration methods and renamed the Marshallers factory methods.
 * Removed the always-false deployment flag GridCacheContext#deploymentEnabled() and #depEnabled along with the unused class deployment tracking code (onUndeploy, unwindUndeploys, addDepInfo).
 * Removed the internal CacheEntryInfoCollection wrapper in favor of standard collection serialization.
-* Removed the lazy flag of SqlFieldsQuery.
-* SQL Calcite: Added deadlock detection for queries initiated by UDF.
-* SQL Calcite: Fixed EXCEPT set op operator wrong result.
-* SQL Calcite: Fixed other queries blocking by waiting DML operation.
-* SQL Calcite: Fixed premature orphan iterator closing by GC.
-* SQL Calcite: Fixed stack overflow exception with large scalar IN.
-* SQL Calcite: Fixed typeId collisions for autogenerated types.
-* SQL Calcite: Fixed unexpected downstream().end() call for execution nodes.
-* SQL Calcite: Fixed wrong allocated memory calculation on concurrent memory tracker reset and quota exceed.
-* SQL heavy query warnings now include query parameter values when IGNITE_TO_STRING_INCLUDE_SENSITIVE is enabled.
-* SQL: Added H2 map query details to system view and logs.
-* SQL: Added H2 query plan normalization.
-* SQL: Added result set size metrics for queries.
-* SQL: Documented CREATE TABLE behavior for tables created on top of existing caches.
-* SQL: Fixed inline index search on TIME field with nanoseconds.
-* SQL: Fixed key fields wrapping in primary index for tables created with DDL on existing cache.
-* SQL: Fixed loss of column default values on remote nodes when a query entity is added dynamically.
-* SQL: Fixed query errors to report missing tables, columns, indexes, and schemas instead of generic parsing errors.
-* SQL: Improved Calcite query execution after partition pruning by avoiding unnecessary partition checks on initiator nodes.
-* SSL: Added SslContextFactory.init() to reload a cached SSL context after configuration changes.
-* SSL: Added automatic TLS certificate hot reload before expiry for configured SslContextFactory instances.
-* SSL: Added automatic certificate hot reload support for custom AbstractSslContextFactory implementations.
-* SSL: Fixed SSLContextWrapper to preserve peer host and port when creating addressed SSLEngines.
-* SSL: New TCP connections now use the current SSL context from the configured factory after reload. Removed protected TcpDiscoverySpi SSL socket-factory fields; subclasses must be adapted and rebuilt.
-* Security: Added the control.sh --ssl reload command to reload TLS key and trust stores on running nodes.
-* Security: Fixed service lifecycle methods to run using the local node's security context.
-* Snapshot creation metrics is now effective on each server node.
-* Snapshots: Fixed restoration of compressed cache partitions to preserve sparse disk allocation.
-* Snapshots: Fixed the snapshot check startTime metric to report the operation start time instead of the current time.
-* Support recursive CTE.
-* System views: Added the DATA_CENTER_ID column to the CLIENT_CONNECTIONS view for thin-client connections.
 * The documented contract is: "classes from different master nodes with the same user version share the same class loader on worker nodes. Classes are un-deployed when all master nodes leave the cluster or the user version changes.". Previously this contract was broken, now it works as expected and documented.
-* Apache Ignite now requires JDK 17 or later: the project is compiled with Java 17 source/target level, and nodes require at least JDK 17 to run.
-* Thin JDBC: Improved request marshalling to avoid an unnecessary byte-array copy.
-* Thin client: Added server connection IDs to connection and request monitoring events and diagnostic logs.
-* Thin client: Fixed putAllConflict and removeAllConflict to honor withKeepBinary on the server.
-* Thin client: Reduced temporary heap allocations when marshaling request parameters.
 * Thread pool helper classes moved to the internal package.
-* Transactions: Added metrics that report the maximum and distribution of explicit lock hold times.
-* Transactions: Added the CurrentExplicitLockHoldTime histogram metric to monitor active explicit locks. Renamed ExplicitLockHoldTimeHistogram to ReleasedExplicitLockHoldTime.
-* Updated dependency commons-text to 1.15.0.
+
+SQL:
+* Add kill lock SQL command.
+* Added IgniteSqlSemantics, a unified extension point for fine-grained SQL behavior customization through plugins. It currently supports configuring FETCH/OFFSET rounding.
+* Added SQL function REGEXP_SUBSTR.
+* Added support for custom Java types in UDF and UDTF parameters and results.
+* Added support for scalar subqueries in table function arguments.
+* Added window functions support.
+* Added H2 map query details to system view and logs.
+* Added H2 query plan normalization.
+* Added result set size metrics for queries.
+* Fixed invocation of Java UDFs accepting BigDecimal arguments.
+* Fixed local IndexQuery ignoring the limit set by setLimit().
+* Fixed local IndexQuery returning binary objects for a cache not in keep-binary mode.
+* Fixed support for byte[] arguments and return values in UDFs and UDTFs.
+* Fixed inline index search on TIME field with nanoseconds.
+* Fixed key fields wrapping in primary index for tables created with DDL on existing cache.
+* Fixed loss of column default values on remote nodes when a query entity is added dynamically.
+* Fixed query errors to report missing tables, columns, indexes, and schemas instead of generic parsing errors.
+* Fractional values in FETCH, OFFSET, and LIMIT are now rounded down (RoundingMode.DOWN).
+* SQL heavy query warnings now include query parameter values when IGNITE_TO_STRING_INCLUDE_SENSITIVE is enabled.
+* Documented CREATE TABLE behavior for tables created on top of existing caches.
+* Improved Calcite query execution after partition pruning by avoiding unnecessary partition checks on initiator nodes.
+
+SQL Calcite:
+* Added SELECT … FOR UPDATE support to the Calcite query engine, including OF, WAIT/NOWAIT, and multi-table locking.
+* Added support for FROM DUAL in the Calcite SQL engine, enabled through plugin.
+* Added support for custom aggregate functions declared with SqlKind.OTHER_FUNCTION.
+* Added support for expressions for FETCH in the CALCITE sql engine.
+* Added support for overloaded UDF and UDTF in the Calcite SQL engine.
+* Added support for recursive CTEs without the RECURSIVE keyword in the Calcite SQL engine.
+* Added the ability to add aggregate functions to the Calcite engine via the Ignite plugin.
+* Added the ability to define a custom accumulator implementation for an aggregate function used with DISTINCT.
+* Added the ability to execute a query with "where" in the Calcite SQL engine using "_key" for a composite primary key and "keepBinary" mode.
+* Added the ability to override value rounding for FETCH, LIMIT, and OFFSET in Calcite via plugins.
+* Added UNION DISTINCT support for recursive common table expressions.
+* Added support for Java temporal types in user-defined function and table function parameters and results.
+* Fixed equality, hashing, and ordering for ROW and ARRAY values in query keys.
+* Fixed nested ROW, ARRAY, and MAP query results to return external Java value types.
+* Fixed Calcite SELECT FOR UPDATE queries to enforce the configured per-query memory quota instead of exhausting heap.
+* Fixed SELECT FOR UPDATE with explicit wait timeout.
+* Fixed a Calcite SQL query cleanup race that could leave failed queries registered and retain execution resources.
+* Fixed a Calcite query planning hang that could occur when estimating table row counts while an active transaction blocked a partition map exchange.
+* Fixed an issue where Calcite SQL hash joins could miss matching DECIMAL values with different scales.
+* Fixed recursive CTE planning to report unsupported queries gracefully instead of failing unexpectedly.
+* Added deadlock detection for queries initiated by UDF.
+* Fixed EXCEPT set op operator wrong result.
+* Fixed other queries blocking by waiting DML operation.
+* Fixed premature orphan iterator closing by GC.
+* Fixed stack overflow exception with large scalar IN.
+* Fixed typeId collisions for autogenerated types.
+* Fixed unexpected downstream().end() call for execution nodes.
+* Fixed wrong allocated memory calculation on concurrent memory tracker reset and quota exceed.
+
+Control utility:
+* Added IGNITE_IDLE_VERIFY_POOL_SIZE to configure the dedicated thread pool used by idle_verify and consistency repair.
+* Added `kill lock` control.sh command. Added locks control after jobs and services execution.
+* Added a command to delete a snapshot on the cluster to the 'control.sh' utility.
+* Added a command to find and list cluster's snapshots to the 'control.sh' utility.
+* Added event management commands.
+* Added mass query cancellation command.
+* Added snapshot check status to the --snapshot status command: running check operations are now reported alongside create and restore operations, including request ID, start time, and per-node progress.
+* Improved compatibility with older control.sh versions when processing command arguments.
+* The --cdc resend command now fails with a clear error on an inactive cluster.
+* The cache destroy command now fails if the cache does not exist.
+* Fixed IdleVerify utility so that it can't keep its working threads after node or cache stoppage, or a fast-fail leading to incorrect page memory processing error.
+* Fixed control.sh --set-state confirmation prompts to display the target cluster name.
+* Fixed control.sh messages processing (now processed in the management pool to avoid management tasks blocking).
+* Fixed reset lost partitions command help text.
+* Fixed the system view command for cases where a view is not registered on all nodes.
+
+Java thin client:
+* Extracted the Java thin client API, implementation and networking code into the ignite-thin-client-impl and ignite-nio modules.
+* Added ClientCache.sizeLong method.
+* Added default values for handshake and request timeouts.
+* Added ability to configure cache partitions count.
+* Added cache name to exceptions with cache operations.
+* Added server connection IDs to connection and request monitoring events and diagnostic logs.
+* Fixed memory leak on thin client SQL query timeout.
+* Fixed putAllConflict and removeAllConflict to honor withKeepBinary on the server.
+* Reduced temporary heap allocations when marshaling request parameters.
+
+JDBC:
+* Fixed missing SessionContext in CacheInterceptor for queries executed via JDBC.
+* Fixed thin JDBC client hangs when an SSL endpoint stops responding during the handshake.
+* Improved request marshalling to avoid an unnecessary byte-array copy.
+
+Discovery:
+* Add LocalPort metric to the io.discovery register.
+* Added SocketReadTimeoutsCount and SocketWriteTimeoutsCount metrics for TCP discovery socket timeouts.
+* Improved diagnostics when discovery message serialization or deserialization fails.
+* Improved ZooKeeper discovery serialization to reduce allocations and peak memory use.
+
+CDC:
+* Added cache conflict-resolution metrics and avoided treating repeated identical updates as resolution failures.
+* Fixed cross-version incompatibility of BinaryObject-based CDC events between Ignite 2.17 and 2.18+.
+
+Transactions:
+* Added savepoint support: SQL (SAVEPOINT name / ROLLBACK TO SAVEPOINT name in explicit pessimistic transactions), thin JDBC connections, the Key-Value API for pessimistic transactions, and optimistic transactions.
+* Added metrics that report the maximum and distribution of explicit lock hold times.
+* Added the CurrentExplicitLockHoldTime histogram metric to monitor active explicit locks. Renamed ExplicitLockHoldTimeHistogram to ReleasedExplicitLockHoldTime.
+* Fixed tx map cleanup on tx timeout during initialization.
+* Avoid boxing of cache ID and message direct type on the transactional hot path.
+
+SSL and security:
+* Added SslContextFactory.init() to reload a cached SSL context after configuration changes.
+* Added automatic TLS certificate hot reload before expiry for configured SslContextFactory instances.
+* Added automatic certificate hot reload support for custom AbstractSslContextFactory implementations.
+* Added HTTP REST HTTPS certificate hot reload: the SSL context factory of the Jetty HTTPS connector configured in the Jetty XML file now participates in the control.sh --ssl reload command and in the automatic reload before certificate expiry.
+* Added the control.sh --ssl reload command to reload TLS key and trust stores on running nodes.
+* Fixed a security issue where legacy JDBC protocol versions prior to 2.5.0 bypassed enabled authentication: such connections are now authenticated with empty credentials and rejected when authentication is configured.
+* Fixed SSL handshake timeout deadlock in the client connector.
+* Fixed SSLContextWrapper to preserve peer host and port when creating addressed SSLEngines.
+* Fixed service lifecycle methods to run using the local node's security context.
+* New TCP connections now use the current SSL context from the configured factory after reload. Removed protected TcpDiscoverySpi SSL socket-factory fields; subclasses must be adapted and rebuilt.
+
+Snapshots:
+* Added metrics reflecting the state of the snapshot check operation.
+* Fixed snapshot temporary files cleanup logic.
+* Fixed restoration of compressed cache partitions to preserve sparse disk allocation.
+* Fixed the snapshot check startTime metric to report the operation start time instead of the current time.
+* Snapshot creation metrics is now effective on each server node.
+
+System views:
+* Added explicit lock hold time to system view and diagnostic dumps.
+* Added system views for cache locks.
+* Addition of a new system view, "SYS.IGNITE_PLUGINS," to retrieve information about plugins added via org.apache.ignite.plugin.PluginProvider.
+* Added the DATA_CENTER_ID column to the CLIENT_CONNECTIONS view for thin-client connections.
+
+Monitoring and metrics:
+* Added a DataRegionMetrics metric indicating that page eviction started because of memory pressure.
+* Added cache partition-distribution metrics for caches in multi-data-center environments.
+* Added MaxRunningComputeTasksPerConnection metrics for peak active thin-client compute tasks.
+* Added StarvationEventsCount metrics for striped executors to track possible thread-pool starvation events.
+* Added failure.ignored metrics that count each failure type suppressed by the configured failure handler.
+* Added metrics for the count and maximum duration of long-running cache futures.
+* Added the JoinedClientNodes metric to track client node topology join events.
+* Added the binary.metadata NotFoundCount metric for compact-footer metadata and schema lookup failures.
+* Fix string representation of array-valued metrics.
+* Fixed repeated iterations over local partitions in cache metrics.
+* Fixed ArithmeticException (division by zero) in communication metrics calculation.
+* Fixed histogram bounds validation and restored PageTimestampHistogram configuration after cluster reactivation.
 
 Dependency changes
 ------------------
 
+Distribution layout changes (libs):
+- Calcite SQL engine module moved from libs/optional/ignite-calcite to libs/ignite-calcite: it is now on the node classpath by default and Calcite is the default SQL engine, so copying the module folder from 'optional' to 'libs' is no longer required. To keep the legacy H2-based engine, set IndexingQueryEngineConfiguration as the default engine.
+
 Updated (from -> to):
+- annotations (org.jetbrains) -- 16.0.3 -> 26.1.0 (ignite-core classpath, compress, grid-unsafe, opencensus)
+- asm (asm, asm-analysis, asm-commons, asm-tree, asm-util) -- 9.2 -> 9.10.1 (compress)
+- avatica-core -- 1.26.0 -> 1.28.0 (calcite)
+- calcite-core, calcite-linq4j -- 1.40.0 -> 1.42.0 (calcite)
 - commons-codec -- 1.20.0 -> 1.23.0 (calcite, indexing, urideploy)
-- commons-lang3 -- 3.18.0 -> 3.22.0 (calcite)
+- commons-lang3 -- 3.18.0 -> 3.21.0 (calcite)
 - commons-logging -- 1.1.1 -> 1.4.0 (ignite-jcl, ignite-spring)
-- guava -- 32.1.2-jre -> 33.8.0-jre (calcite, opencensus; + failureaccess 1.0.3)
-- jackson (core, databind, annotations) -- 2.19.0 -> 2.23.0 (calcite, json, kubernetes)
+- commons-text -- 1.11.0 -> 1.15.0 (calcite)
+- error_prone_annotations -- 2.18.0 -> 2.50.0 (opencensus)
+- failureaccess -- 1.0.1 -> 1.0.3 (opencensus; calcite stays on 1.0.1)
+- grpc-api, grpc-context -- 1.62.2 -> 1.85.0 (opencensus)
+- guava -- 32.1.2-jre -> 33.7.2-jre (calcite, opencensus)
+- j2objc-annotations -- 2.8 -> 3.1 (opencensus)
+- jackson (annotations -- 2.19.0 -> 2.22, core and databind -- 2.19.0 -> 2.22.3) (calcite, json, kubernetes)
+- jansi -- 1.18 -> 2.4.3 (sqlline; major version)
 - javassist -- 3.28.0-GA -> 3.33.0-GA (calcite)
+- jffi (+ jffi-native) -- 1.3.9 -> 1.4.0 (compress)
 - jetty -- 11.0.24 -> 12.1.15 (rest-http; major version, Jetty 12 core)
-- jna (net.java.dev.jna) -- 4.5.2 -> 5.19.1 (direct-io, sqlline; major version)
-- jnr-posix -- 3.1.15 -> 3.2.9 (compress)
+- jline (builtins, reader, style, terminal, terminal-jansi, terminal-jna) -- 3.12.1 -> 3.30.17 (sqlline)
+- jna (net.java.dev.jna) -- 4.5.2 -> 5.19.1 (direct-io), 5.3.1 -> 5.19.1 (sqlline; major version)
+- jnr-constants -- 0.10.3 -> 0.11.0 (compress)
+- jnr-ffi -- 2.2.11 -> 2.3.1 (compress)
+- jnr-posix -- 3.1.15 -> 3.2.2 (compress)
 - jts-core (org.locationtech.jts) -- 1.19.0 -> 1.20.0 (calcite)
 - log4j2 (log4j-api, log4j-core) -- 2.25.3 -> 2.26.1 (ignite-log4j2)
 - lucene (lucene-core, analyzers-common, queryparser) -- 8.11.2 -> 8.11.4 (indexing)
-- lz4-java (at.yawk.lz4) -- 1.10.1 -> 1.15.0 (compress)
-- prometheus simpleclient_httpserver (io.prometheus) -- 0.3.0 -> 0.16.0 (opencensus; runtime)
-- slf4j-api -- 1.7.36 -> 2.0.20 (slf4j, calcite, json, rest-http, zookeeper; major version)
+- lz4-java -- 1.10.1 -> 1.12.0 (compress)
+- prometheus simpleclient -- 0.6.0 -> 0.16.0, simpleclient_common and simpleclient_httpserver -- 0.3.0 -> 0.16.0 (opencensus)
+- slf4j-api -- 1.7.36 -> 2.0.19 (slf4j, calcite, json, rest-http, zookeeper; major version)
 - snappy-java -- 1.1.10.7 -> 1.1.10.12 (compress)
+- sqlline -- 1.9.0 -> 1.12.0 (sqlline)
 - spring -- 5.3.39 -> 6.2.19 (ignite-spring; major version, Spring 5 -> 6)
 - spring-core/beans/context/expression -- together with ignite-spring, same 5.3.39 -> 6.2.19
-- zookeeper (+ zookeeper-jute) -- 3.8.4 -> 3.10.0 (ignite-zookeeper)
-- zstd-jni (com.github.luben) -- 1.5.5-5 -> 1.6.0-1 (compress)
+- tomcat-servlet-api -- 9.0.63 -> 11.0.26 (ignite-web; major version, Tomcat 9 -> 11)
+- zookeeper (+ zookeeper-jute) -- 3.8.4 -> 3.9.6 (ignite-zookeeper)
+- zstd-jni (com.github.luben) -- 1.5.5-5 -> 1.5.7-24 (compress)
 
 Coordinate migrations (artifact replacement in the distribution):
 - javax.transaction:jta:1.1 -> jakarta.transaction:jakarta.transaction-api:2.0.1 (ignite-jta)
 - org.eclipse.jetty.toolchain:jetty-jakarta-servlet-api:5.0.2 -> jakarta.servlet:jakarta.servlet-api:6.1.0 (rest-http, web)
 
 Added:
-- failureaccess (com.google.guava) -- 1.0.3, calcite (Guava 33 companion)
-- jakarta.servlet-api -- 6.1.0, rest-http, web
-- jakarta.transaction-api -- 2.0.1, ignite-jta
+- jakarta.servlet-api -- 6.1.0, rest-http, web (replaces jetty-jakarta-servlet-api)
+- jakarta.transaction-api -- 2.0.1, ignite-jta (replaces jta)
 - jetty-ee11-servlet -- 12.1.15, rest-http
 - jetty-security -- 12.1.15, rest-http
 - jetty-session -- 12.1.15, rest-http
-- jline (org.jline: builtins, console, native, reader, style, terminal, terminal-jansi, terminal-jna) -- 3.30.17, sqlline (full JLine stack instead of the built-in sqlline terminal)
+- jline-console, jline-native -- 3.30.17, sqlline (new artifacts of the JLine stack)
 - joou-java-6 (org.jooq) -- 0.9.5, calcite (SQL unsigned integer arithmetic)
-- prometheus simpleclient / simpleclient_common -- 0.16.0 (transitively in ignite-opencensus via simpleclient_httpserver)
+- jspecify -- 1.0.1, opencensus (replaces checker-qual and jsr305)
+- prometheus simpleclient_tracer_common, simpleclient_tracer_otel, simpleclient_tracer_otel_agent -- 0.16.0, opencensus (new artifacts of the Prometheus simpleclient stack)
 - New distribution artifacts: ignite-thin-client-api, ignite-thin-client-impl -- thin client extracted from ignite-core into separate modules (modules/thin-client/api, modules/thin-client/impl); ignite-nio -- networking layer extracted into a separate module (modules/nio, formerly ignite-codegen2)
 
 Removed:
-- checker-qual (org.checkerframework) -- calcite
+- checker-qual (org.checkerframework) -- calcite, opencensus
 - commons-lang (2.x, commons-lang:commons-lang) -- rest-http
 - jetty-jakarta-servlet-api (org.eclipse.jetty.toolchain, 5.0.2) -- rest-http, web; replaced by jakarta.servlet:jakarta.servlet-api
+- jsr305 (com.google.code.findbugs, 3.0.2) -- opencensus; replaced by jspecify
 - jta (javax.transaction, 1.1) -- ignite-jta; replaced by jakarta.transaction:jakarta.transaction-api
 
 Apache Ignite distributed database for high-performance computing 2.18.0
