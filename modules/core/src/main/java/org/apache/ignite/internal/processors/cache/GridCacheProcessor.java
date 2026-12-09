@@ -4191,7 +4191,36 @@ public class GridCacheProcessor extends GridProcessorAdapter {
      * @return Utility cache.
      */
     public <K, V> @Nullable IgniteInternalCache<K, V> utilityCache() {
-        return cache(CU.UTILITY_CACHE_NAME);
+        return internalCacheEx(CU.UTILITY_CACHE_NAME);
+    }
+
+    /**
+     * @param name Cache name.
+     * @return Cache.
+     */
+    private <K, V> @Nullable IgniteInternalCache<K, V> internalCacheEx(String name) {
+        if (ctx.discovery().localNode().isClient()) {
+            IgniteCacheProxy<K, V> proxy = (IgniteCacheProxy<K, V>)jcacheProxy(name, true);
+
+            if (proxy == null) {
+                GridCacheAdapter<?, ?> cacheAdapter = caches.get(name);
+
+                if (cacheAdapter != null) {
+                    proxy = new IgniteCacheProxyImpl(cacheAdapter.context(), cacheAdapter, false);
+
+                    IgniteCacheProxyImpl<?, ?> prev = addjCacheProxy(name, (IgniteCacheProxyImpl<?, ?>)proxy);
+
+                    if (prev != null)
+                        proxy = (IgniteCacheProxy<K, V>)prev;
+
+                    completeProxyInitialize(proxy.getName());
+                }
+            }
+
+            return proxy == null ? null : proxy.internalProxy();
+        }
+
+        return internalCache(name);
     }
 
     /**
