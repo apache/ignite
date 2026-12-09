@@ -34,6 +34,7 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.binary.BinaryObjectException;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.failure.FailureContext;
 import org.apache.ignite.failure.FailureType;
 import org.apache.ignite.internal.IgniteClientDisconnectedCheckedException;
@@ -118,35 +119,13 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
     public static final int COMMON_MESSAGE_HANDLER_ID = 0;
 
     /** Number of retries using to send messages. */
-    private int retryCnt;
+    private final int retryCnt;
 
     /** Retry policy of {@link #send(ClusterNode, GridCacheMessage, byte)}: pings the node and retries up to {@link #retryCnt} times. */
-    private final SendRetryPolicy sendRetryPlc = (node, e, attempt) -> {
-        if (!cctx.discovery().alive(node.id()) || !cctx.discovery().pingNode(node.id()))
-            throw new ClusterTopologyCheckedException("Node left grid while sending message to: " + node.id(), e);
-
-        if (attempt > retryCnt || cctx.kernalContext().isStopping())
-            return false;
-
-        if (log.isDebugEnabled())
-            log.debug("Failed to send message to node (will retry): " + node.id());
-
-        return true;
-    };
+    private final SendRetryPolicy sendRetryPlc;
 
     /** Retry policy of {@link #sendOrderedMessage}: retries up to {@link #retryCnt} times while the node stays in topology. */
-    private final SendRetryPolicy orderedSendRetryPlc = (node, e, attempt) -> {
-        if (cctx.discovery().node(node.id()) == null)
-            throw new ClusterTopologyCheckedException("Node left grid while sending ordered message to: " + node.id(), e);
-
-        if (attempt > retryCnt)
-            return false;
-
-        if (log.isDebugEnabled())
-            log.debug("Failed to send message to node (will retry): " + node.id());
-
-        return true;
-    };
+    private final SendRetryPolicy orderedSendRetryPlc;
 
     /** */
     private final MessageHandlers cacheHandlers = new MessageHandlers();
@@ -162,10 +141,42 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
         new StripedCompositeReadWriteLock(Runtime.getRuntime().availableProcessors());
 
     /** Deployment enabled. */
-    private boolean depEnabled;
+    private final boolean depEnabled;
 
     /** */
     private final List<GridCacheMessage> pendingMsgs = new ArrayList<>(MAX_STORED_PENDING_MESSAGES);
+
+    /** */
+    public GridCacheIoManager(IgniteConfiguration cfg) {
+        depEnabled = cfg.isPeerClassLoadingEnabled();
+        retryCnt = cfg.getNetworkSendRetryCount();
+
+        sendRetryPlc = (node, e, attempt) -> {
+            if (!cctx.discovery().alive(node.id()) || !cctx.discovery().pingNode(node.id()))
+                throw new ClusterTopologyCheckedException("Node left grid while sending message to: " + node.id(), e);
+
+            if (attempt > retryCnt || cctx.kernalContext().isStopping())
+                return false;
+
+            if (log.isDebugEnabled())
+                log.debug("Failed to send message to node (will retry): " + node.id());
+
+            return true;
+        };
+
+        orderedSendRetryPlc = (node, e, attempt) -> {
+            if (cctx.discovery().node(node.id()) == null)
+                throw new ClusterTopologyCheckedException("Node left grid while sending ordered message to: " + node.id(), e);
+
+            if (attempt > retryCnt)
+                return false;
+
+            if (log.isDebugEnabled())
+                log.debug("Failed to send message to node (will retry): " + node.id());
+
+            return true;
+        };
+    }
 
     /**
      * @param sb String builder.
@@ -516,10 +527,6 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
 
     /** {@inheritDoc} */
     @Override public void start0() throws IgniteCheckedException {
-        retryCnt = cctx.gridConfig().getNetworkSendRetryCount();
-
-        depEnabled = cctx.gridDeploy().enabled();
-
         cctx.gridIO().addMessageListener(TOPIC_CACHE, lsnr);
     }
 
@@ -923,7 +930,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 req.cacheId(),
                 req.id(),
                 req.classError(),
-                cctx.deploymentEnabled());
+                cctx.gridConfig().isPeerClassLoadingEnabled());
 
             ClusterNode node = cctx.node(nodeId);
 

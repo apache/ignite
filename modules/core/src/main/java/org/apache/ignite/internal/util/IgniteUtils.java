@@ -4737,7 +4737,7 @@ public abstract class IgniteUtils extends CommonUtils {
      * @return Deployment class loader id or {@code null}.
      */
     public static IgniteUuid contextDeploymentClassLoaderId(GridKernalContext ctx) {
-        if (ctx == null || !ctx.deploy().enabled())
+        if (ctx == null || !ctx.config().isPeerClassLoadingEnabled())
             return null;
 
         if (ctx.job() != null && ctx.job().currentDeployment() != null)
@@ -4758,7 +4758,7 @@ public abstract class IgniteUtils extends CommonUtils {
      * @return Deployment class loader or {@code null}.
      */
     public static ClassLoader deploymentClassLoader(GridKernalContext ctx, IgniteUuid ldrId) {
-        if (ldrId == null || !ctx.deploy().enabled())
+        if (ldrId == null || !ctx.config().isPeerClassLoadingEnabled())
             return null;
 
         GridDeployment dep = ctx.deploy().getDeployment(ldrId);
@@ -4773,7 +4773,7 @@ public abstract class IgniteUtils extends CommonUtils {
      * @param ldrId Class loader id.
      */
     public static void restoreDeploymentContext(GridKernalContext ctx, IgniteUuid ldrId) {
-        if (ctx.deploy().enabled() && ldrId != null) {
+        if (ctx.config().isPeerClassLoadingEnabled() && ldrId != null) {
             GridDeployment dep = ctx.deploy().getDeployment(ldrId);
 
             if (dep != null) {

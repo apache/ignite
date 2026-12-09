@@ -242,7 +242,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
 
     /** Forces deployment info to be added when peer-class-loading is enabled. */
     public final void forceDeploymentInfo(GridCacheSharedContext<?, ?> ctx) {
-        if (!addDepInfo && ctx.deploymentEnabled())
+        if (!addDepInfo && ctx.gridConfig().isPeerClassLoadingEnabled())
             addDepInfo = true;
     }
 
@@ -322,7 +322,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         assert ctx != null;
 
         if (txEntries != null) {
-            boolean p2pEnabled = ctx.deploymentEnabled();
+            boolean p2pEnabled = ctx.gridConfig().isPeerClassLoadingEnabled();
 
             for (IgniteTxEntry e : txEntries) {
                 GridCacheContext<?, ?> cctx = e.context();

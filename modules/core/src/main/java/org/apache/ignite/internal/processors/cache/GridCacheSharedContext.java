@@ -411,7 +411,7 @@ public class GridCacheSharedContext<K, V> {
             walStateMgr,
             dbMgr,
             snapshotMgr,
-            new GridCacheDeploymentManager<K, V>(),
+            new GridCacheDeploymentManager<K, V>(kernalCtx.config()),
             new GridCachePartitionExchangeManager<K, V>(),
             affMgr,
             ioMgr,
@@ -620,13 +620,6 @@ public class GridCacheSharedContext<K, V> {
         long timeout = Math.max(t1, t2);
 
         return timeout < 0 ? Long.MAX_VALUE : timeout;
-    }
-
-    /**
-     * @return Deployment enabled flag.
-     */
-    public boolean deploymentEnabled() {
-        return kernalContext().deploy().enabled();
     }
 
     /**

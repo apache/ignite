@@ -1395,7 +1395,7 @@ public class GridTaskWorker<T, R> extends GridWorker implements GridTimeoutObjec
                     Map<? extends Serializable, ? extends Serializable> jobAttrs =
                         (Map<? extends Serializable, ? extends Serializable>)res.getJobContext().getAttributes();
 
-                    boolean forceLocDep = internal || !ctx.deploy().enabled();
+                    boolean forceLocDep = internal || !ctx.config().isPeerClassLoadingEnabled();
 
                     req = new GridJobExecuteRequest(
                         ses.getId(),

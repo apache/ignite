@@ -5315,7 +5315,7 @@ public abstract class GridCacheMapEntry extends GridMetadataAwareAdapter impleme
 
             IgniteThread.onEntryProcessorEntered(true);
 
-            if (invokeEntry.cctx.kernalContext().deploy().enabled() &&
+            if (invokeEntry.cctx.kernalContext().config().isPeerClassLoadingEnabled() &&
                 invokeEntry.cctx.kernalContext().deploy().isGlobalLoader(entryProc.getClass().getClassLoader())) {
                 U.restoreDeploymentContext(invokeEntry.cctx.kernalContext(), invokeEntry.cctx.kernalContext()
                     .deploy().getClassLoaderId(entryProc.getClass().getClassLoader()));

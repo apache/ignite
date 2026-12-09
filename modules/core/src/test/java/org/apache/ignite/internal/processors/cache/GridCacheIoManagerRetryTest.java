@@ -119,7 +119,7 @@ public class GridCacheIoManagerRetryTest extends GridCommonAbstractTest {
      */
     @SuppressWarnings("unchecked")
     @NotNull private static GridCacheIoManager gridCacheIoManager(GridKernalContext ctx) throws IgniteCheckedException {
-        GridCacheIoManager cacheIoMgr = new GridCacheIoManager();
+        GridCacheIoManager cacheIoMgr = new GridCacheIoManager(ctx.config());
 
         GridCacheSharedContext<?, ?> cctx = GridCacheSharedContext.builder()
             .setIoManager(cacheIoMgr)

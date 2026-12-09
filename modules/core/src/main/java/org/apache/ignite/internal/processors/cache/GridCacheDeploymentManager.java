@@ -27,6 +27,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.DeploymentMode;
+import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.events.Event;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
@@ -74,16 +75,19 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     };
 
     /** */
-    private boolean depEnabled;
+    private final boolean depEnabled;
 
     /** Class loader id for local thread. */
     private final ThreadLocal<IgniteUuid> localLdrId = new ThreadLocal<>();
 
+    /** */
+    public GridCacheDeploymentManager(IgniteConfiguration cfg) {
+        depEnabled = cfg.isPeerClassLoadingEnabled();
+    }
+
     /** {@inheritDoc} */
     @Override public void start0() throws IgniteCheckedException {
         globalLdr = new CacheClassLoader(cctx.gridConfig().getClassLoader());
-
-        depEnabled = cctx.gridDeploy().enabled();
 
         if (depEnabled) {
             discoLsnr = new GridLocalEventListener() {
@@ -132,7 +136,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
     /**
      * Gets distributed class loader. Note that
-     * {@link #p2pContext(UUID, IgniteUuid, String, DeploymentMode, Map)} must be
+     * {@link #p2pContext(UUID, IgniteUuid, String, Map)} must be
      * called from the same thread prior to using this class loader, or the
      * loading may happen for the wrong node or context.
      *
@@ -318,7 +322,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @throws IgniteCheckedException If registration failed.
      */
     public void registerClass(Class<?> cls, ClassLoader ldr) throws IgniteCheckedException {
-        assert cctx.deploymentEnabled();
+        assert depEnabled;
 
         if (cls == null || GridCacheInternal.class.isAssignableFrom(cls))
             return;
@@ -533,13 +537,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     private class CacheClassLoader extends ClassLoader implements CacheClassLoaderMarker {
         /** */
         private final String[] p2pExclude;
-
-        /**
-         * Sets context class loader as parent.
-         */
-        private CacheClassLoader() {
-            this(U.detectClassLoader(GridCacheDeploymentManager.class));
-        }
 
         /**
          * Sets context class loader.

@@ -440,7 +440,7 @@ public final class GridDhtTxPrepareFuture extends GridCacheCompoundFuture<Ignite
 
                                 IgniteThread.onEntryProcessorEntered(false);
 
-                                if (cctx.kernalContext().deploy().enabled() &&
+                                if (cctx.kernalContext().config().isPeerClassLoadingEnabled() &&
                                     cctx.kernalContext().deploy().isGlobalLoader(proc.getClass().getClassLoader())) {
                                     U.restoreDeploymentContext(cctx.kernalContext(), cctx.kernalContext()
                                         .deploy().getClassLoaderId(proc.getClass().getClassLoader()));

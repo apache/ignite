@@ -175,7 +175,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         CacheQuery<?> qry = bean.query();
 
         boolean deployFilterOrTransformer = (qry.scanFilter() != null || qry.transform() != null)
-            && cctx.gridDeploy().enabled();
+            && cctx.gridConfig().isPeerClassLoadingEnabled();
 
         return new GridCacheQueryRequest(
             cctx.cacheId(),
@@ -222,7 +222,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             qry.taskHash(),
             cctx.affinity().affinityTopologyVersion(),
             // Force deployment anyway if scan query is used.
-            qry.scanFilter() != null && cctx.gridDeploy().enabled());
+            qry.scanFilter() != null && cctx.gridConfig().isPeerClassLoadingEnabled());
     }
 
     /**

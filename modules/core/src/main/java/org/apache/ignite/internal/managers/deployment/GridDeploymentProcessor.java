@@ -66,15 +66,13 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
         perVerMode = ctx.config().getDeploymentMode() == DeploymentMode.CONTINUOUS
             || ctx.config().getDeploymentMode() == DeploymentMode.SHARED;
 
-        if (!ctx.config().isPeerClassLoadingEnabled()) {
-            locDep = new LocalDeployment(
-                    ctx.config().getClassLoader() != null ? ctx.config().getClassLoader() : U.gridClassLoader(),
-                    IgniteUuid.fromUuid(ctx.localNodeId()),
-                    ctx.userVersion(U.gridClassLoader()),
-                    String.class.getName());
-        }
-        else
-            locDep = null;
+        locDep = ctx.config().isPeerClassLoadingEnabled()
+            ? null
+            : new LocalDeployment(
+                U.resolveClassLoader(ctx.config()),
+                IgniteUuid.fromUuid(ctx.localNodeId()),
+                ctx.userVersion(U.gridClassLoader()),
+                String.class.getName());
     }
 
     /** {@inheritDoc} */
@@ -126,13 +124,6 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
     /** {@inheritDoc} */
     @Override public void onKernalStop(boolean cancel) {
         storesOnKernalStop();
-    }
-
-    /**
-     * @return {@code True} if peer class loading is enabled and deployment stores are in use.
-     */
-    public boolean enabled() {
-        return locDep == null;
     }
 
     /**
