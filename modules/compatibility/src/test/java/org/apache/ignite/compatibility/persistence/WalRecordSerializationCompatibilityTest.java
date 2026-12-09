@@ -191,7 +191,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             assertSameFields(rec.fields(), WalSampleRecordsFactory.fields(readWalAt(rec, cur.context().cache().context())));
 
             assertFalse("Record is readable without the encryption keys",
-                rec.fields().equals(WalSampleRecordsFactory.fields(readWalAt(rec, null))));
+                fieldsDiff(rec.fields(), WalSampleRecordsFactory.fields(readWalAt(rec, null))).isEmpty());
         }
     }
 
@@ -290,6 +290,14 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
     /** Each expected field must have the same value; other fields are allowed. */
     private static void assertSameFields(Map<String, String> expected, Map<String, String> actual) {
+        List<String> diff = fieldsDiff(expected, actual);
+
+        if (!diff.isEmpty())
+            fail("Fields of the WAL record differ [type=" + expected.get(WalSampleRecordsFactory.TYPE) + "]: " + diff);
+    }
+
+    /** @return Expected fields that are absent from the actual ones or have another value there. */
+    private static List<String> fieldsDiff(Map<String, String> expected, Map<String, String> actual) {
         List<String> diff = new ArrayList<>();
 
         expected.forEach((path, val) -> {
@@ -297,8 +305,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 diff.add(path + " [expected=" + val + ", actual=" + actual.getOrDefault(path, "no such field") + ']');
         });
 
-        if (!diff.isEmpty())
-            fail("Fields of the WAL record differ [type=" + expected.get(WalSampleRecordsFactory.TYPE) + "]: " + diff);
+        return diff;
     }
 
     /** @return Fields of the record read from the bytes. */
