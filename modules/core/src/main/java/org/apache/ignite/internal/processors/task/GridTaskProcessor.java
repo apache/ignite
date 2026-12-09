@@ -1603,7 +1603,7 @@ public class GridTaskProcessor extends GridProcessorAdapter implements IgniteCha
 
             ctx.security().authorize(taskCls == null ? taskName : taskCls.getName(), TASK_EXECUTE);
         }
-        else if (opts.isPublicRequest() && visorManagementTask(task, taskCls))
+        else if (visorManagementTask(task, taskCls))
             ctx.security().authorizeManagementTask(taskCls, (VisorTaskArgument<?>)arg);
     }
 
