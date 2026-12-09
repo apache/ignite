@@ -17,8 +17,8 @@
 
 package org.apache.ignite.internal.thread.context;
 
-import org.apache.ignite.internal.util.tostring.GridToStringInclude;
-import org.apache.ignite.internal.util.typedef.internal.S;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeature;
+import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.MAX_ATTRS_CNT;
 
@@ -26,21 +26,42 @@ import static org.apache.ignite.internal.thread.context.OperationContextSnapshot
  * Represents a key that is used to consistently identify {@link OperationContext} attributes across
  * all nodes in the cluster.
  *
+ * <p>A key is identified by its explicit id. The ordinals of the keys have no meaning.</p>
+ *
  * @see DistributedOperationContext
  */
-public final class DistributedAttributeKey {
+public enum DistributedAttributeKey {
     /** Key reserved for the distributed Security Context attribute. */
-    public static final DistributedAttributeKey SECURITY = new DistributedAttributeKey(0);
+    SECURITY(0);
+
+    /** Keys of all distributed attributes, by id. */
+    private static final DistributedAttributeKey[] KEYS_BY_ID = indexKeys();
 
     /** */
-    @GridToStringInclude
     private final byte id;
 
     /** */
+    @Nullable private final IgniteFeature introducedBy;
+
+    /** */
     DistributedAttributeKey(int id) {
+        this(id, null);
+    }
+
+    /** */
+    DistributedAttributeKey(int id, @Nullable IgniteFeature introducedBy) {
         assert 0 <= id && id < MAX_ATTRS_CNT : "Invalid distributed attribute id [id=" + id + ']';
 
         this.id = (byte)id;
+        this.introducedBy = introducedBy;
+    }
+
+    /** @return Key of the distributed attribute with the specified id, or {@code null} if there is none. */
+    public static @Nullable DistributedAttributeKey valueForKeyId(int id) {
+        if (id < 0 || id >= KEYS_BY_ID.length)
+            return null;
+
+        return KEYS_BY_ID[id];
     }
 
     /** @return Cluster-wide id of the attribute. */
@@ -48,24 +69,21 @@ public final class DistributedAttributeKey {
         return id;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean equals(Object o) {
-        if (this == o)
-            return true;
-
-        if (!(o instanceof DistributedAttributeKey))
-            return false;
-
-        return id == ((DistributedAttributeKey)o).id;
+    /** @return Feature that introduced the attribute. */
+    public @Nullable IgniteFeature introducedBy() {
+        return introducedBy;
     }
 
-    /** {@inheritDoc} */
-    @Override public int hashCode() {
-        return id;
-    }
+    /** */
+    private static DistributedAttributeKey[] indexKeys() {
+        DistributedAttributeKey[] res = new DistributedAttributeKey[MAX_ATTRS_CNT];
 
-    /** {@inheritDoc} */
-    @Override public String toString() {
-        return S.toString(DistributedAttributeKey.class, this);
+        for (DistributedAttributeKey key : values()) {
+            assert res[key.id] == null : "Duplicated distributed attribute id [id=" + key.id + ']';
+
+            res[key.id] = key;
+        }
+
+        return res;
     }
 }

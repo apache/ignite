@@ -25,9 +25,11 @@ import org.apache.ignite.plugin.extensions.communication.MessageFactoryProvider;
 import org.apache.ignite.plugin.extensions.communication.MessageSerializer;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.managers.communication.IgniteMessageFactoryImpl.directTypeToIndex;
 import static org.apache.ignite.internal.managers.communication.TestMessage1.TEST_MSG_1_TYPE;
 import static org.apache.ignite.internal.managers.communication.TestMessage2.TEST_MSG_2_TYPE;
 import static org.apache.ignite.internal.managers.communication.TestMessage42.TEST_MSG_42_TYPE;
+import static org.apache.ignite.testframework.GridTestUtils.getFieldValue;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -100,6 +102,13 @@ public class IgniteMessageFactoryImplTest {
         };
 
         new IgniteMessageFactoryImpl(factories);
+    }
+
+    /** */
+    public static void registerTestSerializer(MessageFactory factory, short directType, MessageSerializer<?> serializer) {
+        MessageSerializer<?>[] serializers = getFieldValue(factory, "msgSerializers");
+
+        serializers[directTypeToIndex(directType)] = serializer;
     }
 
     /**
