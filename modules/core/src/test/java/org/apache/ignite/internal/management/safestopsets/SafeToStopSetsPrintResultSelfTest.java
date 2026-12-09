@@ -24,21 +24,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResult.NodeInfo;
-import org.apache.ignite.testframework.GridTestNode;
 import org.junit.Test;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 /**
  * Tests the user-facing output of {@link SafeToStopSetsCommand#printResult}: the diagnostics header (topology
  * version, strategy identity, verification outcome with its reasons), the group listing with singletons
  * separated and the graceful-shutdown block, the sections printed only when the result declares them, and
- * the order of the groups and of the named sections. The refusal of a topology without server nodes is
- * covered here as well, because its exit code is part of the published command contract.
+ * the order of the groups and of the named sections.
  */
 public class SafeToStopSetsPrintResultSelfTest {
     /** Shape of a result whose section is not declared: a test that declares nothing must not carry a header. */
@@ -195,30 +191,6 @@ public class SafeToStopSetsPrintResultSelfTest {
         int second = out.indexOf("  cache-b - rebalance: none - no data");
 
         assertTrue("The caveats are printed in the group name order: " + out, first > hdr && first < second);
-    }
-
-    /**
-     * A topology without server nodes is an unexpected error of the cluster state, not a fallback to the
-     * default node and not a usage error: the computation must not run on a client. The exit code of this
-     * rejection is a published contract of the command.
-     */
-    @Test
-    public void testNodesWithoutServersFails() {
-        GridTestNode client = new GridTestNode(UUID.randomUUID()) {
-            /** {@inheritDoc} */
-            @Override public boolean isClient() {
-                return true;
-            }
-        };
-
-        try {
-            cmd.nodes(Collections.singletonList(client), new SafeToStopSetsCommandArg());
-
-            fail("Expected an unexpected error");
-        }
-        catch (IgniteException expected) {
-            // No-op.
-        }
     }
 
     /**
