@@ -273,12 +273,7 @@ public class CdcMain implements Runnable {
         try {
             U.initWorkDir(igniteCfg);
 
-            log = new GridLoggerProxy(
-                U.initLogger(igniteCfg, "ignite-cdc"),
-                null,
-                cdcInstanceName(igniteCfg.getIgniteInstanceName()),
-                igniteCfg.getNodeId() == null ? null : U.id8(igniteCfg.getNodeId())
-            );
+            log = new GridLoggerProxy(U.initLogger(igniteCfg, "ignite-cdc"));
         }
         catch (IgniteCheckedException e) {
             throw new IgniteException(e);

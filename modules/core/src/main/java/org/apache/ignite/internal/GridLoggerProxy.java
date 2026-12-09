@@ -62,18 +62,18 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     /** */
     private String igniteInstanceName;
 
-    /** */
-    private String id8;
+    /** Optional instance prefix for node log messages. */
+    private String logPrefix;
 
     /** */
     @GridToStringExclude
     private Object ctgr;
 
-    /** Warning messages count, shared by all loggers of a node. */
+    /** Warning message count. */
     @GridToStringExclude
     private final LongAdderMetric warnCnt;
 
-    /** Error messages count, shared by all loggers of a node. */
+    /** Error message count. */
     @GridToStringExclude
     private final LongAdderMetric errCnt;
 
@@ -90,14 +90,12 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     }
 
     /**
+     * Creates a counting proxy that forwards messages unchanged.
      *
      * @param impl Logger implementation to proxy to.
-     * @param ctgr Optional logger category.
-     * @param igniteInstanceName Ignite instance name (can be {@code null} for default grid).
-     * @param id8 Node ID.
      */
-    public GridLoggerProxy(IgniteLogger impl, @Nullable Object ctgr, @Nullable String igniteInstanceName, String id8) {
-        this(impl, ctgr, igniteInstanceName, id8,
+    public GridLoggerProxy(IgniteLogger impl) {
+        this(impl, null, null, null,
             new LongAdderMetric(metricName(LOGGING_METRICS, "WarningCount"), "Total number of WARN log messages."),
             new LongAdderMetric(metricName(LOGGING_METRICS, "ErrorCount"), "Total number of ERROR log messages."));
     }
@@ -107,6 +105,22 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @param ctgr Optional logger category.
      * @param igniteInstanceName Ignite instance name (can be {@code null} for default grid).
      * @param id8 Node ID.
+     */
+    public GridLoggerProxy(IgniteLogger impl, @Nullable Object ctgr, @Nullable String igniteInstanceName, String id8) {
+        this(impl);
+
+        this.ctgr = ctgr;
+        this.igniteInstanceName = igniteInstanceName;
+
+        if (logIgniteInstanceName)
+            logPrefix = "<" + igniteInstanceName + (id8 == null ? "" : '-' + id8) + "> ";
+    }
+
+    /**
+     * @param impl Logger implementation to proxy to.
+     * @param ctgr Optional logger category.
+     * @param igniteInstanceName Ignite instance name (can be {@code null} for default grid).
+     * @param logPrefix Optional node log prefix.
      * @param warnCnt Shared warning counter.
      * @param errCnt Shared error counter.
      */
@@ -114,7 +128,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
         IgniteLogger impl,
         @Nullable Object ctgr,
         @Nullable String igniteInstanceName,
-        String id8,
+        @Nullable String logPrefix,
         LongAdderMetric warnCnt,
         LongAdderMetric errCnt
     ) {
@@ -123,7 +137,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
         this.impl = impl;
         this.ctgr = ctgr;
         this.igniteInstanceName = igniteInstanceName;
-        this.id8 = id8;
+        this.logPrefix = logPrefix;
         this.warnCnt = warnCnt;
         this.errCnt = errCnt;
     }
@@ -143,7 +157,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     @Override public IgniteLogger getLogger(Object ctgr) {
         assert ctgr != null;
 
-        return new GridLoggerProxy(impl.getLogger(ctgr), ctgr, igniteInstanceName, id8, warnCnt, errCnt);
+        return new GridLoggerProxy(impl.getLogger(ctgr), ctgr, igniteInstanceName, logPrefix, warnCnt, errCnt);
     }
 
     /** {@inheritDoc} */
@@ -273,7 +287,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @return Enriched message or the original one.
      */
     private String enrich(@Nullable String m) {
-        return logIgniteInstanceName && m != null ? "<" + igniteInstanceName + (id8 == null ? "" : '-' + id8) + "> " + m : m;
+        return logPrefix != null && m != null ? logPrefix + m : m;
     }
 
     /** {@inheritDoc} */

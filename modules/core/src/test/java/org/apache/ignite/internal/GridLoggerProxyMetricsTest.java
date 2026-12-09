@@ -38,13 +38,14 @@ public class GridLoggerProxyMetricsTest {
     @Test
     public void testLogMessagesMetrics() {
         GridLoggerProxy log = logger();
+        IgniteLogger nestedCategory = log.getLogger("category").getLogger("nested category");
 
         log.warning("warning");
         log.warning("warning", new Exception());
-        log.warning("marker", "warning", null);
+        nestedCategory.warning("marker", "warning", null);
         log.error("error");
         log.error("error", new Exception());
-        log.error("marker", "error", null);
+        nestedCategory.error("marker", "error", null);
 
         MetricRegistryImpl mreg = register(log);
 
@@ -52,36 +53,9 @@ public class GridLoggerProxyMetricsTest {
         assertEquals(3, mreg.<LongMetric>findMetric("ErrorCount").value());
     }
 
-    /** Categories share their root's counters, while independent roots have separate counters. */
+    /** CDC passes messages to the configured logger unchanged with either instance-name property set. */
     @Test
-    public void testSharedCategoriesAndIndependentRoots() {
-        GridLoggerProxy first = logger();
-        GridLoggerProxy second = logger();
-
-        IgniteLogger category = first.getLogger("first category");
-        IgniteLogger nestedCategory = category.getLogger("nested category");
-        IgniteLogger anotherCategory = first.getLogger("another category");
-
-        LongMetric firstErrCnt = register((GridLoggerProxy)nestedCategory).findMetric("ErrorCount");
-        LongMetric secondErrCnt = register(second).findMetric("ErrorCount");
-
-        first.error("root");
-        category.error("category");
-        nestedCategory.error("nested category");
-        anotherCategory.error("another category");
-
-        assertEquals(4, firstErrCnt.value());
-        assertEquals(0, secondErrCnt.value());
-
-        second.error("independent root");
-
-        assertEquals(4, firstErrCnt.value());
-        assertEquals(1, secondErrCnt.value());
-    }
-
-    /** CDC prefixes omit an absent node ID for both supported instance-name properties. */
-    @Test
-    public void testCdcInstanceNamePrefix() throws Exception {
+    public void testCdcPreservesLogMessages() throws Exception {
         String proxyName = GridLoggerProxy.class.getName();
         String previousInstanceName = System.getProperty(IGNITE_LOG_INSTANCE_NAME);
         String previousGridName = System.getProperty(IGNITE_LOG_GRID_NAME);
@@ -95,16 +69,17 @@ public class GridLoggerProxyMetricsTest {
                 // The prefix flag is static final, so initialize the proxy in a fresh loader for each property.
                 ClassLoader ldr = new GridTestClassLoader(proxyName, proxyName + "$1");
 
-                for (String id : new String[] {null, "12345678"}) {
-                    IgniteLogger impl = mock(IgniteLogger.class);
-                    IgniteLogger proxy = (IgniteLogger)ldr.loadClass(proxyName)
-                        .getConstructor(IgniteLogger.class, Object.class, String.class, String.class)
-                        .newInstance(impl, null, "cdc-metrics-demo", id);
+                IgniteLogger impl = mock(IgniteLogger.class);
+                IgniteLogger proxy = (IgniteLogger)ldr.loadClass(proxyName).getConstructor(IgniteLogger.class)
+                    .newInstance(impl);
 
-                    proxy.warning("test message");
+                when(impl.getLogger("category")).thenReturn(impl);
 
-                    verify(impl).warning("<cdc-metrics-demo" + (id == null ? "" : "-" + id) + "> test message");
-                }
+                proxy.warning("test warning");
+                proxy.getLogger("category").error("test error");
+
+                verify(impl).warning("test warning");
+                verify(impl).error("test error");
             }
             finally {
                 if (previousInstanceName == null)

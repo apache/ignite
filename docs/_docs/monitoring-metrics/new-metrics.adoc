@@ -843,7 +843,7 @@ Register name: `logging`
 |ErrorCount | long | Number of ERROR messages passed to the logger.
 |===
 
-The counters are node-wide: they include messages from all Ignite components, starting from node startup. A message is counted when it is logged, even if the logging configuration then filters it out and it never reaches a file. The `ignite-cdc.sh` application keeps its own counters and exports them separately from the node.
+Messages are counted before the logging backend applies its filters.
 
 == Change Data Capture
 
