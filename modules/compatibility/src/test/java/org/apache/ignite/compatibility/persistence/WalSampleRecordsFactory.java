@@ -64,7 +64,11 @@ public class WalSampleRecordsFactory {
     /** Key of the record type among the field values. */
     static final String TYPE = "type()";
 
-    /** Types of the record classes that no node writes. */
+    /**
+     * Types of the record classes that no node writes: the constructors of the three B+tree records throw,
+     * {@code ENCRYPTED_RECORD} is created only by the reader when encryption keys are absent, and
+     * {@code MASTER_KEY_CHANGE_RECORD} is superseded by V2.
+     */
     static final Set<String> NOT_WRITTEN = Set.of(
         "BTREE_FORWARD_PAGE_SPLIT", "BTREE_PAGE_INNER_REPLACE", "BTREE_PAGE_MERGE", "ENCRYPTED_RECORD", "MASTER_KEY_CHANGE_RECORD");
 

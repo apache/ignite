@@ -42,6 +42,7 @@ import org.apache.ignite.internal.encryption.AbstractEncryptionTest;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
+import org.apache.ignite.internal.pagemem.wal.record.ExchangeRecord;
 import org.apache.ignite.internal.pagemem.wal.record.TxRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
@@ -122,6 +123,8 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         stopAllGrids();
 
         SerializedRecords old = U.fromBytes(Files.readAllBytes(Paths.get(file)));
+
+        assertFalse("Old node serialized no WAL records", old.bytes().isEmpty());
 
         IgniteEx cur = startGrid(0);
 
@@ -390,8 +393,10 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     private static Map<String, List<String>> enumConstants() {
         Map<String, List<String>> res = new TreeMap<>();
 
-        for (Class<? extends Enum<?>> cls : List.of(GridDhtPartitionState.class, TransactionState.class, GridCacheOperation.class))
-            res.put(cls.getSimpleName(), Stream.of(cls.getEnumConstants()).map(Enum::name).toList());
+        for (Class<? extends Enum<?>> cls : List.of(
+            GridDhtPartitionState.class, TransactionState.class, GridCacheOperation.class, ExchangeRecord.Type.class)) {
+            res.put(cls.getName(), Stream.of(cls.getEnumConstants()).map(Enum::name).toList());
+        }
 
         return res;
     }
