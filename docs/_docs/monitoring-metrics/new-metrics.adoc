@@ -839,8 +839,8 @@ Register name: `logging`
 [cols="2,1,3",opts="header"]
 |===
 |Name | Type | Description
-|WarningCount | long | Number of WARN messages passed to the logger.
 |ErrorCount | long | Number of ERROR messages passed to the logger.
+|WarningCount | long | Number of WARN messages passed to the logger.
 |===
 
 Messages are counted before the logging backend applies its filters.
