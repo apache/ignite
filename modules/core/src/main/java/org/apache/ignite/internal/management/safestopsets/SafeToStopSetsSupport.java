@@ -40,7 +40,7 @@ import org.jetbrains.annotations.Nullable;
  * deterministic: the same snapshot always produces the same result.
  * <p>
  * Safety is not a property of any single block: the greedy pass and the local search only ever return safe
- * groups (they never create a group that contains an edge), and the verification re-checks the final result
+ * sets (they never create a set that contains an edge), and the verification re-checks the final result
  * against the actual partition owners. A strategy can only affect the quality of the answer, never its safety.
  */
 @IgniteExperimental
@@ -136,9 +136,9 @@ public final class SafeToStopSetsSupport {
      *
      * @param strategy Strategy that declares the exclusions.
      * @param options Exclusion options for the strategy.
-     * @param groupInfos Configurations of the groups in scope of the command.
-     * @return Group name and the reason why it is excluded, empty when the strategy excludes nothing.
-     * @throws IllegalStateException If the declaration names an unknown group or omits the reason.
+     * @param groupInfos Configurations of the cache groups in scope of the command.
+     * @return Cache group name and the reason why it is excluded, empty when the strategy excludes nothing.
+     * @throws IllegalStateException If the declaration names an unknown cache group or omits the reason.
      */
     public static Map<String, String> applyExclusions(
         SafeToStopSetsStrategy strategy,
@@ -155,12 +155,12 @@ public final class SafeToStopSetsSupport {
 
             if (grpName == null || !groupInfos.containsKey(grpName)) {
                 throw new IllegalStateException("Strategy \"" + strategy.name() + "\" excluded an unknown cache group " +
-                    "[group=" + grpName + ", known=" + groupInfos.keySet() + ']');
+                    "[cacheGroup=" + grpName + ", known=" + groupInfos.keySet() + ']');
             }
 
             if (entry.getValue() == null || entry.getValue().trim().isEmpty()) {
                 throw new IllegalStateException("Strategy \"" + strategy.name() + "\" excluded a cache group " +
-                    "without a reason [group=" + grpName + ']');
+                    "without a reason [cacheGroup=" + grpName + ']');
             }
         }
 
@@ -187,10 +187,10 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Maximum size of safe-to-stop group calculated as the minimum of backup copies over all cache groups minus one.
+     * Maximum size of a safe-to-stop set: the minimum number of copies over all cache groups minus one.
      *
      * @param ctx Snapshot of the cluster state.
-     * @return Maximum size of a safe group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
+     * @return Maximum size of a safe-to-stop set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
      */
     public static int maxSafeGroupSize(SafeToStopSetsContext ctx) {
         if (ctx.cacheGroups().isEmpty())
@@ -212,14 +212,14 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Greedy packing of the nodes into groups: each node joins the smallest group that has room left and does not
-     * contain a whole edge after the addition, otherwise a new group is opened. No group of more than one node then
-     * holds an edge. A node whose own owner set is that node alone never shares a group with another node.
+     * Greedy packing of the nodes into sets: each node joins the smallest set that has room left and does not
+     * contain a whole edge after the addition, otherwise a new set is opened. No set of more than one node then
+     * holds an edge. A node whose own owner set is that node alone never shares a set with another node.
      *
      * @param hg Owner hypergraph.
      * @param nodes Nodes to split.
-     * @param maxGroupSize Maximum size of a group, at least {@code 1}; groups are never larger.
-     * @return Partition of the given nodes into groups, each of size no more than {@code maxGroupSize}; every group
+     * @param maxGroupSize Maximum size of a set, at least {@code 1}; sets are never larger.
+     * @return Partition of the given nodes into sets, each of size no more than {@code maxGroupSize}; every set
      *      of more than one node is safe.
      * @throws IllegalArgumentException If {@code maxGroupSize} is less than {@code 1}.
      * @throws IllegalStateException If a node from the given list is not in {@code hg}.
@@ -310,7 +310,7 @@ public final class SafeToStopSetsSupport {
      * If actual partition owners were read, the resulting split ends up in "OWNERSHIP" (successful) or "SPLIT_REJECTED"
      * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
      * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual owners
-     * to count its copies, the actual ownership matches the affinity and every group fits into
+     * to count its copies, the actual ownership matches the affinity and every set fits into
      * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
      * <p>
      * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
@@ -320,7 +320,7 @@ public final class SafeToStopSetsSupport {
      * @param grps Candidate split of the snapshot nodes.
      * @param ctx Snapshot of the cluster state.
      * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the command must
-     *      fail instead of printing the groups.
+     *      fail instead of printing the sets.
      */
     public static SafeToStopSetsVerification verify(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
         if (!ctx.partitionOwnersAvailable())
@@ -361,7 +361,7 @@ public final class SafeToStopSetsSupport {
                         Collections.singletonList(
                             "The partition owners were not read: the answer is derived from the configuration "
                                 + "only (rendezvous affinity without filters in effect, ownership matches the "
-                                + "affinity, every group within the safe size bound)"));
+                                + "affinity, every safe-to-stop set within the safe size bound)"));
 
                 return new SafeToStopSetsVerification(
                     SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
@@ -373,7 +373,7 @@ public final class SafeToStopSetsSupport {
 
             for (Map.Entry<String, String> blocker : blockers.entrySet())
                 reasons.add(
-                    "The configuration does not allow a configuration-only answer for group ["
+                    "The configuration does not allow a configuration-only answer for cache group ["
                         + blocker.getKey() + "]: " + blocker.getValue());
 
             if (!ctx.ownershipMatchesAffinity())
@@ -381,7 +381,7 @@ public final class SafeToStopSetsSupport {
                     "The actual ownership does not match the affinity assignment, the answer must be "
                         + "checked against the actual partition owners");
 
-            reasons.add("The strategy must read the partition owners, the groups produced without the read: "
+            reasons.add("The strategy must read the partition owners, the sets produced without the read: "
                 + grps);
 
             return new SafeToStopSetsVerification(
@@ -405,12 +405,12 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Checks a configuration-only split against the largest group size the configuration guarantees: a bigger
-     * group may hold all copies of a partition, which is exactly what the answer claims cannot happen.
+     * Checks a configuration-only split against the largest set size the configuration guarantees: a bigger
+     * set may hold all copies of a partition, which is exactly what the answer claims cannot happen.
      *
      * @param grps Candidate split of the snapshot nodes, already verified for the split integrity.
-     * @param maxGroupSize The largest group size the configuration guarantees.
-     * @return Empty when every group fits the bound, otherwise one human-readable reason per offending group.
+     * @param maxGroupSize The largest set size the configuration guarantees.
+     * @return Empty when every set fits the bound, otherwise one human-readable reason per offending set.
      */
     private static List<String> oversizedGroups(List<List<UUID>> grps, int maxGroupSize) {
         if (maxGroupSize == Integer.MAX_VALUE)
@@ -422,7 +422,7 @@ public final class SafeToStopSetsSupport {
             int size = grps.get(i).size();
 
             if (size > maxGroupSize)
-                res.add("Group #" + i + " of " + size + " node(s) exceeds the largest group size the configuration "
+                res.add("Set #" + i + " of " + size + " node(s) exceeds the largest set size the configuration "
                     + "guarantees (" + maxGroupSize + "): the answer was not checked against the actual "
                     + "partition owners, so the strategy must read them instead of assuming the copy count of "
                     + "the configuration");
@@ -432,8 +432,8 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * The split integrity level: the group list must be a partition of the snapshot nodes — every snapshot node
-     * in exactly one group, no empty groups, no unknown nodes.
+     * The split integrity level: the list of sets must be a partition of the snapshot nodes — every snapshot node
+     * in exactly one set, no empty sets, no unknown nodes.
      */
     private static List<String> splitIntegrityViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
         List<String> res = new ArrayList<>();
@@ -448,32 +448,32 @@ public final class SafeToStopSetsSupport {
             List<UUID> grp = grps.get(i);
 
             if (grp.isEmpty()) {
-                res.add("Group #" + i + " is empty");
+                res.add("Set #" + i + " is empty");
 
                 continue;
             }
 
             for (UUID node : grp) {
                 if (!seen.add(node))
-                    res.add("Node [" + node + "] belongs to more than one group");
+                    res.add("Node [" + node + "] belongs to more than one set");
 
                 if (!snapshot.contains(node))
-                    res.add("Group #" + i + " contains a node outside the snapshot: [" + node + "]");
+                    res.add("Set #" + i + " contains a node outside the snapshot: [" + node + "]");
             }
         }
 
         for (ClusterNode node : ctx.nodes()) {
             if (!seen.contains(node.id()))
-                res.add("Node [" + node.id() + "] is not in any group");
+                res.add("Node [" + node.id() + "] is not in any set");
         }
 
         return res;
     }
 
     /**
-     * The data safety level: no group of more than one node may contain every owner of a partition. Singletons are
+     * The data safety level: no set of more than one node may contain every owner of a partition. Singletons are
      * not stop candidates (they are printed as "cannot be stopped together with any other node without data
-     * loss"), and the task rejects an all-singletons result as "no safe group" instead.
+     * loss"), and the task rejects an all-singletons result as "no safe-to-stop set" instead.
      */
     private static List<String> dataSafetyViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
         List<String> res = new ArrayList<>();
@@ -483,7 +483,7 @@ public final class SafeToStopSetsSupport {
 
             for (List<UUID> grp : grps) {
                 if (grp.size() > 1 && grp.containsAll(set)) {
-                    res.add("Group " + grp + " fully contains the owners of partition ["
+                    res.add("Set " + grp + " fully contains the owners of partition ["
                         + owners.cacheGroupName() + '/' + owners.partition() + "]: " + owners.owners());
 
                     break;
@@ -495,14 +495,14 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Local search that merges singleton nodes into the groups of a safe split. A node either joins a group or
-     * replaces a node that then joins another group; a move is made only if no group holds a whole edge after it,
+     * Local search that merges singleton nodes into the sets of a safe split. A node either joins a set or
+     * replaces a node that then joins another set; a move is made only if no set holds a whole edge after it,
      * so the result is safe whenever the input is.
      *
-     * @param grps Initial split (typically from {@link #greedy}), all groups safe.
+     * @param grps Initial split (typically from {@link #greedy}), all sets safe.
      * @param hg Owner hypergraph.
-     * @param maxGroupSize Maximum group size, at least {@code 1}.
-     * @return Split with fewer singletons, or the input itself when no move is possible; all groups remain safe.
+     * @param maxGroupSize Maximum set size, at least {@code 1}.
+     * @return Split with fewer singletons, or the input itself when no move is possible; all sets remain safe.
      */
     public static List<List<UUID>> improve(
         List<List<UUID>> grps,
@@ -540,7 +540,7 @@ public final class SafeToStopSetsSupport {
 
                 int v = singleton.nextSetBit(0);
 
-                // Direct merge: try each group (smallest first, then by index)
+                // Direct merge: try each set (smallest first, then by index)
                 int bestDirect = -1;
                 int bestDirectSize = Integer.MAX_VALUE;
 
@@ -569,7 +569,7 @@ public final class SafeToStopSetsSupport {
                     break;
                 }
 
-                // Swap-merge: v goes to g (replacing u), u must fit in another group
+                // Swap-merge: v goes to g (replacing u), u must fit in another set
                 boolean swapped = false;
 
                 for (int gi = 0; gi < bits.size() && !swapped; gi++) {
@@ -601,7 +601,7 @@ public final class SafeToStopSetsSupport {
                         if (hg.violations(uAlone) != 0)
                             continue;
 
-                        // Try to merge u into another group
+                        // Try to merge u into another set
                         int mergeTo = -1;
                         int mergeToSize = Integer.MAX_VALUE;
 
@@ -653,13 +653,13 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Tells whether a node can join a group: it cannot if the group already holds the other owners of some edge, as
-     * the group would then hold the whole edge.
+     * Tells whether a node can join a set: it cannot if the set already holds the other owners of some edge, as
+     * the set would then hold the whole edge.
      *
      * @param requireds Edges that contain the node, each without the node itself; an empty one is an edge made of
-     *      the node alone, which no group can take.
-     * @param grp The group, as a bit set over the hypergraph nodes.
-     * @return {@code true} if the node cannot join the group.
+     *      the node alone, which no set can take.
+     * @param grp The set, as a bit set over the hypergraph nodes.
+     * @return {@code true} if the node cannot join the set.
      */
     private static boolean conflicts(List<BitSet> requireds, BitSet grp) {
         for (BitSet required : requireds) {
@@ -676,7 +676,7 @@ public final class SafeToStopSetsSupport {
 
     /**
      * @param nodes Snapshot nodes, ordered by consistent ID.
-     * @return A group of one node per snapshot node: no two nodes may be stopped together.
+     * @return A singleton set per snapshot node: no two nodes may be stopped together.
      */
     public static List<List<UUID>> singletons(List<ClusterNode> nodes) {
         List<List<UUID>> res = new ArrayList<>(nodes.size());

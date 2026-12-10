@@ -30,7 +30,7 @@ import org.apache.ignite.lang.IgniteExperimental;
  * (successful, verified against the actual partition owners) or "SPLIT_REJECTED" (failed). Otherwise, the split is
  * deduced from the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
  * <p>
- * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any groups. "NOT_READY" and
+ * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any sets. "NOT_READY" and
  * "UNSTABLE" are cluster faults, "SPLIT_REJECTED" is a strategy fault.
  */
 @IgniteExperimental
@@ -60,7 +60,7 @@ public final class SafeToStopSetsVerification {
         UNSTABLE,
         /**
          * The core cannot accept the split produced by the strategy. Any of these reasons rejects it: the split is
-         * not a split of the snapshot nodes; a group holds all owners of a partition; a group is larger than the
+         * not a split of the snapshot nodes; a set holds all owners of a partition; a set is larger than the
          * size the configuration guarantees; the strategy did not read the partition owners while the configuration
          * does not allow a configuration-only answer. Only the first reason concerns the split integrity level, the
          * others are separate levels, so the name of this constant means "the split was rejected", not "the split

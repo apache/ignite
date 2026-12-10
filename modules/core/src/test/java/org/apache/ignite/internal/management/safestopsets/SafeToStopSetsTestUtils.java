@@ -157,9 +157,9 @@ final class SafeToStopSetsTestUtils {
     }
 
     /**
-     * @param res Groups of node IDs.
+     * @param res Sets of node IDs.
      * @param id Node ID.
-     * @return The group that contains the node.
+     * @return The set that contains the node.
      */
     static List<UUID> grpOf(List<List<UUID>> res, UUID id) {
         for (List<UUID> grp : res) {
@@ -167,20 +167,20 @@ final class SafeToStopSetsTestUtils {
                 return grp;
         }
 
-        throw new AssertionError("Node [" + id + "] is not in any group: " + res);
+        throw new AssertionError("Node [" + id + "] is not in any set: " + res);
     }
 
     /**
-     * Checks that the groups partition the node list exactly: no empty group, no missing node, no node twice.
+     * Checks that the sets partition the node list exactly: no empty set, no missing node, no node twice.
      *
-     * @param res Groups of node IDs.
+     * @param res Sets of node IDs.
      * @param all Expected node IDs.
      */
     static void assertExactPartition(List<List<UUID>> res, List<UUID> all) {
         List<UUID> flat = new ArrayList<>();
 
         for (List<UUID> grp : res) {
-            assertFalse("Empty groups are not allowed", grp.isEmpty());
+            assertFalse("Empty sets are not allowed", grp.isEmpty());
             flat.addAll(grp);
         }
 

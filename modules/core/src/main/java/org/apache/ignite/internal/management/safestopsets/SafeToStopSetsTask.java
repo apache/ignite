@@ -41,7 +41,7 @@ import org.jetbrains.annotations.Nullable;
  * topology changes, so a repeated topology version check on that node is sufficient for the answer to be
  * valid. The pipeline of a job: the options of the command line are parsed and checked against the strategy,
  * the strategy declares the cache groups its answer does not cover, a read-only cluster snapshot is taken
- * without those groups, the groups are computed and the result is always verified against the snapshot by
+ * without those groups, the sets are computed and the result is always verified against the snapshot by
  * {@link SafeToStopSetsSupport}. A failed verification or a snapshot that is not usable fails the job: no
  * partial answer is ever transferred to the client.
  */
@@ -176,10 +176,10 @@ public class SafeToStopSetsTask
 
         /**
          * User rejection for the case when every cache group was excluded from the computation: there are no
-         * owners left to protect, and printing the whole cluster as one group would invite the user to stop
+         * owners left to protect, and printing the whole cluster as one set would invite the user to stop
          * every node that holds the only copy of its data.
          *
-         * @param ctx Snapshot with no groups in scope.
+         * @param ctx Snapshot with no cache groups in scope.
          * @return The user rejection, exit code 1.
          */
         private static IllegalArgumentException nothingToCompute(SafeToStopSetsContextImpl ctx) {
@@ -189,13 +189,13 @@ public class SafeToStopSetsTask
 
             return new IllegalArgumentException("Nothing to compute: every cache group was excluded from the "
                 + "computation [" + excluded + "]; re-run the command without --no-backup or with other "
-                + "--strategy-options to leave at least one group in scope");
+                + "--strategy-options to leave at least one cache group in scope");
         }
 
         /**
          * Internal error for a snapshot that cannot be used: the message carries the snapshot's reasons, with
-         * the coordinates of the affected groups and the lost partitions. The cluster state is what makes the
-         * answer impossible, the command line is not at fault, so the command handler must not blame the
+         * the coordinates of the affected cache groups and the lost partitions. The cluster state is what makes
+         * the answer impossible, the command line is not at fault, so the command handler must not blame the
          * arguments and reports an unexpected error instead.
          *
          * @param ctx Not-ready snapshot.
@@ -211,7 +211,7 @@ public class SafeToStopSetsTask
          * is not at fault, so the command handler must not blame the arguments and reports an unexpected error
          * instead.
          *
-         * @param ctx Snapshot whose nodes cannot be grouped.
+         * @param ctx Snapshot whose nodes cannot be stopped together.
          * @return The internal error, exit code 4.
          */
         private static IgniteException noSafeGroup(SafeToStopSetsContextImpl ctx) {
@@ -224,7 +224,7 @@ public class SafeToStopSetsTask
                 ? "the cluster has a single server node"
                 : "no cache group allows more than one node to be stopped together";
 
-            return new IgniteException("No safe group of more than one node exists; every node can be "
+            return new IgniteException("No safe-to-stop set of more than one node exists; every node can be "
                 + "stopped only on its own: " + singletons + " (" + reason + ')');
         }
 

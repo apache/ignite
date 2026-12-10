@@ -25,7 +25,7 @@ import org.apache.ignite.cluster.ClusterNode;
 
 /**
  * Default strategy that derives the answer from the cache group configuration: the number of copies of a partition is
- * bounded by {@code min(backups + 1, |affinityNodes|)}, so a group of no more than one copy less cannot hold all copies
+ * bounded by {@code min(backups + 1, |affinityNodes|)}, so a set of no more than one copy less cannot hold all copies
  * of any partition at once. The partition owners are read only when the actual ownership differs from the affinity
  * assignment, and the answer is then verified against those owners; in the other state the answer is derived from the
  * configuration only and marked {@code configuration-only}.
@@ -43,10 +43,10 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
 
     /**
      * @param ctx Snapshot of the cluster state.
-     * @return Partition of the snapshot nodes into groups of no more than one copy less than the smallest
-     *      group's copy bound, or singletons if no two nodes may be stopped together.
+     * @return Partition of the snapshot nodes into sets of no more than one copy less than the smallest
+     *      cache group's copy bound, or singletons if no two nodes may be stopped together.
      * @throws IllegalArgumentException If the number of copies cannot be derived from the configuration at
-     *      all: the affinity of a group is not {@code RendezvousAffinityFunction} or copy filters are set
+     *      all: the affinity of a cache group is not {@code RendezvousAffinityFunction} or copy filters are set
      *      without {@code excludeNeighbors}. Such a configuration is fixed by the user, not by reading the
      *      partition owners, so the command fails closed and suggests a strategy that reads them.
      */
@@ -68,19 +68,19 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     }
 
     /**
-     * Splits the snapshot nodes round-robin into groups: the number of groups is the ceiling of
-     * {@code nodes / maxGrpSize}, so no group exceeds the bound, the sizes differ by at most one, and the
+     * Splits the snapshot nodes round-robin into sets: the number of sets is the ceiling of
+     * {@code nodes / maxGrpSize}, so no set exceeds the bound, the sizes differ by at most one, and the
      * result is deterministic because the nodes are ordered by consistent ID.
      * <p>
-     * The bound is clamped by the cluster size before the number of groups is computed: a snapshot without a
+     * The bound is clamped by the cluster size before the number of sets is computed: a snapshot without a
      * single user cache group has no copy bound at all, so
      * {@link SafeToStopSetsSupport#maxSafeGroupSize(SafeToStopSetsContext)} returns its "no limit" value, and
-     * {@code nodes + bound - 1} would overflow into a negative group count. One group over all nodes is the
+     * {@code nodes + bound - 1} would overflow into a negative set count. One set over all nodes is the
      * correct answer there: nothing is lost by stopping them together.
      *
      * @param nodes Snapshot nodes, ordered by consistent ID.
-     * @param maxGrpSize Maximum size of a group, at least {@code 2}.
-     * @return Groups of node IDs, each of size no more than {@code maxGrpSize}.
+     * @param maxGrpSize Maximum size of a set, at least {@code 2}.
+     * @return Sets of node IDs, each of size no more than {@code maxGrpSize}.
      */
     private static List<List<UUID>> roundRobin(List<ClusterNode> nodes, int maxGrpSize) {
         int bound = Math.max(1, Math.min(maxGrpSize, nodes.size()));
@@ -102,11 +102,11 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
      * The state guard: the actual ownership is not equal to the affinity assignment yet. The partition owners are
      * read once and cached in the snapshot, so the engine and the verification reuse the same material. The
      * answer is built from them: hypergraph, greedy pass in consistent ID order, local search.
-     * The size bound is still the configuration bound, which is an upper bound on the group size that the
+     * The size bound is still the configuration bound, which is an upper bound on the set size that the
      * configuration guarantees; the hypergraph constraint enforces the actual ownership.
      *
      * @param ctx Snapshot of the cluster state.
-     * @return Partition of the snapshot nodes into safe groups built from the actual partition owners.
+     * @return Partition of the snapshot nodes into safe sets built from the actual partition owners.
      */
     private static List<List<UUID>> splitByOwners(SafeToStopSetsContext ctx) {
         ctx.partitionOwners();
@@ -124,12 +124,12 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     }
 
     /**
-     * @param blockers Group name to reason mapping of the snapshot.
-     * @return Failure message with the offending groups, the snapshot's reasons and the strategy hint.
+     * @param blockers Cache group name to reason mapping of the snapshot.
+     * @return Failure message with the offending cache groups, the snapshot's reasons and the strategy hint.
      */
     private static String configOnlyFailure(Map<String, String> blockers) {
         StringBuilder sb = new StringBuilder(
-            "The number of copies cannot be derived from the configuration of these groups:");
+            "The number of copies cannot be derived from the configuration of these cache groups:");
 
         for (Map.Entry<String, String> blocker : blockers.entrySet())
             sb.append("\n  ").append(blocker.getKey()).append(": ").append(blocker.getValue());

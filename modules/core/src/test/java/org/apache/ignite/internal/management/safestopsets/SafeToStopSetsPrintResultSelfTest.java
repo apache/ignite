@@ -63,7 +63,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         assertTrue(out.toString(), out.contains(
             "Strategy: backups-count [class=" + BackupsCountStrategy.class.getName() + "]"));
         assertTrue(out.toString(), out.contains("Verified: ownership"));
-        assertTrue(out.toString(), out.contains("Groups (stop the nodes of one group at a time, then re-run this command):"));
+        assertTrue(out.toString(), out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
         assertTrue(out.toString(), out.contains("Singletons (cannot be stopped together with any other node without data loss):"));
         assertTrue(out.toString(), out.contains("  c"));
@@ -93,14 +93,14 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * Groups are printed ordered by the consistent ID of their first node, independently of the order
+     * Sets are printed ordered by the consistent ID of their first node, independently of the order
      * the task returned them in.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testPrintResultGroupsAreOrdered() {
-        // The first group holds the nodes with the larger consistent IDs.
+    public void testPrintResultSetsAreOrdered() {
+        // The first set holds the nodes with the larger consistent IDs.
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("c", "d"), Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
@@ -111,7 +111,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         int first = out.indexOf("  [1] a, b");
         int second = out.indexOf("  [2] c, d");
 
-        assertTrue("Group 1 must be the group whose first node has the smallest consistent ID", first >= 0 && first < second);
+        assertTrue("Set 1 must be the set whose first node has the smallest consistent ID", first >= 0 && first < second);
     }
 
     /**

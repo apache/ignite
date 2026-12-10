@@ -25,7 +25,7 @@ import org.apache.ignite.lang.IgniteExperimental;
 /**
  * Base class for the strategies that read the partition owners and build the answer from them with the common
  * engine. {@link #split(SafeToStopSetsContext)} is final: a subclass defines only the source of the safety
- * constraint, the node order, the maximum group size, and whether the local search is enabled. A strategy that does
+ * constraint, the node order, the maximum set size, and whether the local search is enabled. A strategy that does
  * not fit this shape implements {@link SafeToStopSetsStrategy} directly.
  */
 @IgniteExperimental
@@ -36,7 +36,7 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
      * {@link #maxGroupSize(SafeToStopSetsContext)}, and optionally applies the local search.
      *
      * @param ctx Snapshot of the cluster state.
-     * @return Partition of the snapshot nodes into safe groups.
+     * @return Partition of the snapshot nodes into safe sets.
      * @throws IllegalArgumentException If {@link #maxGroupSize(SafeToStopSetsContext)} returns a value less
      *      than {@code 1}: the contract of the hook is violated, and a silent clamp would hide the defect.
      */
@@ -84,17 +84,17 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
     protected abstract List<ClusterNode> orderNodes(SafeToStopSetsContext ctx);
 
     /**
-     * Maximum size of a group. The default is the conservative bound the configuration alone guarantees
+     * Maximum size of a set. The default is the conservative bound the configuration alone guarantees
      * ({@link SafeToStopSetsSupport#maxSafeGroupSize}: the narrowest copy count minus one). That number is the
      * bound for a strategy that does not know the partition owners, not the limit of what is safe.
      * <p>
-     * An override may narrow it and may widen it. Safety is decided by {@link #hypergraph}: a group is rejected
+     * An override may narrow it and may widen it. Safety is decided by {@link #hypergraph}: a set is rejected
      * when it covers a whole edge {@code H(c, p)}, and an answer built from the actual partition owners is
      * verified against them. This value only tells the greedy pass how many nodes it may put together, so a strategy
      * that knows a stronger structural property widens it to use that property.
      *
      * @param ctx Snapshot of the cluster state.
-     * @return Maximum size of a group, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
+     * @return Maximum size of a set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
      */
     protected int maxGroupSize(SafeToStopSetsContext ctx) {
         return SafeToStopSetsSupport.maxSafeGroupSize(ctx);
@@ -102,7 +102,7 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
 
     /**
      * @return Whether the local search ({@link SafeToStopSetsSupport#improve}) is applied after the greedy
-     *      pass to merge singletons into existing groups.
+     *      pass to merge singletons into existing sets.
      */
     protected boolean improveEnabled() {
         return true;
