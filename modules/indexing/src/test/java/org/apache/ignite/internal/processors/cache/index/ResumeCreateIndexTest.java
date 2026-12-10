@@ -17,38 +17,64 @@
 
 package org.apache.ignite.internal.processors.cache.index;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import javax.cache.CacheException;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.IgniteException;
+import org.apache.ignite.IgniteLogger;
+import org.apache.ignite.cache.QueryEntity;
+import org.apache.ignite.cache.QueryIndex;
+import org.apache.ignite.cache.QueryIndexType;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.client.Person;
+import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.failure.NoOpFailureHandler;
+import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.cache.index.IndexingTestUtils.BreakBuildIndexConsumer;
 import org.apache.ignite.internal.processors.cache.index.IndexingTestUtils.SlowdownBuildIndexConsumer;
 import org.apache.ignite.internal.processors.cache.index.IndexingTestUtils.StopBuildIndexConsumer;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointListener;
+import org.apache.ignite.internal.processors.query.GridQueryIndexDescriptor;
 import org.apache.ignite.internal.processors.query.QueryIndexDescriptorImpl;
 import org.apache.ignite.internal.processors.query.QueryIndexKey;
 import org.apache.ignite.internal.processors.query.aware.IndexBuildStatusHolder;
 import org.apache.ignite.internal.processors.query.aware.IndexBuildStatusHolder.Status;
+import org.apache.ignite.internal.processors.query.schema.IndexRebuildCancelToken;
+import org.apache.ignite.internal.processors.query.schema.SchemaIndexCacheVisitor;
+import org.apache.ignite.internal.processors.query.schema.SchemaOperationException;
+import org.apache.ignite.internal.processors.query.schema.management.IndexDescriptor;
+import org.apache.ignite.internal.processors.query.schema.management.SchemaManager;
+import org.apache.ignite.internal.processors.query.schema.management.SortedIndexDescriptorFactory;
+import org.apache.ignite.internal.processors.query.schema.management.TableDescriptor;
 import org.apache.ignite.internal.util.future.GridFutureAdapter;
+import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.testframework.junits.WithSystemProperty;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_INDEX_REBUILD_BATCH_SIZE;
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
+import static org.apache.ignite.cluster.ClusterState.INACTIVE;
 import static org.apache.ignite.internal.processors.query.aware.IndexBuildStatusHolder.Status.COMPLETE;
 import static org.apache.ignite.internal.processors.query.aware.IndexBuildStatusHolder.Status.INIT;
 import static org.apache.ignite.internal.processors.query.aware.IndexBuildStatusStorage.KEY_PREFIX;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.getFieldValue;
 import static org.apache.ignite.testframework.GridTestUtils.runAsync;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
  * Test to check consistency when adding a new index.
@@ -170,6 +196,136 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
         enableCheckpointsAsync(n, getTestIgniteInstanceName(), true).get(getTestTimeout());
 
         checkNoStatus(n, cacheName);
+    }
+
+    /** */
+    @Test
+    public void testIndexCreationFailedOnPartOfNodes() throws Exception {
+        IgniteEx n0 = startGrid(0);
+        IgniteEx n1 = startGrid(1);
+
+        n0.cluster().setBaselineTopology(n0.cluster().topologyVersion());
+
+        QueryEntity qryEntity = new QueryEntity(Integer.class, Integer.class)
+            .setTableName("T")
+            .setValueFieldName("x")
+            .setFields(new LinkedHashMap<>(F.asMap("x", String.class.getName())));
+
+        IgniteCache<Integer, Integer> cache = n0.createCache(
+            new CacheConfiguration<Integer, Integer>("testCache").setBackups(0).setQueryEntities(F.asList(qryEntity)));
+
+        awaitPartitionMapExchange();
+
+        cache.put(1, 1);
+
+        Throwable err = assertThrows(
+            log,
+            () -> cache.query(new SqlFieldsQuery("CREATE INDEX IDX_0 ON T(x)")).getAll(),
+            CacheException.class,
+            null
+        );
+
+        assertTrue(X.hasCause(err, ClassCastException.class));
+
+        assertTrue(waitForCondition(
+            () -> !isIndexRegistered(n0, "testCache", "IDX_0") && !isIndexRegistered(n1, "testCache", "IDX_0"),
+            10_000
+        ));
+
+        runAsync(() -> cache.query(new SqlFieldsQuery("DROP INDEX IF EXISTS IDX_0")).getAll()).get(10_000);
+
+        cache.remove(1);
+
+        cache.query(new SqlFieldsQuery("CREATE INDEX IDX_0 ON T(x)")).getAll();
+
+        assertTrue(isIndexRegistered(n0, "testCache", "IDX_0"));
+        assertTrue(isIndexRegistered(n1, "testCache", "IDX_0"));
+    }
+
+    /** */
+    @Test
+    public void testCacheDestroyDuringIndexCreation() throws Exception {
+        SchemaManager.registerIndexDescriptorFactory(QueryIndexType.SORTED, new BlockingIndexDescriptorFactory(log));
+
+        IgniteEx n = prepareNodeToCreateNewIndex(DEFAULT_CACHE_NAME, 10, false);
+
+        n.getOrCreateCache(singlePartitionCacheConfiguration("testCache", null));
+
+        IgniteInternalFuture<?> idxFut = startBlockedIndexBuild(n, "testCache");
+
+        n.destroyCache("testCache");
+
+        assertThrows(log, () -> idxFut.get(10_000), SchemaOperationException.class, null);
+
+        IgniteCache<Integer, Person> cache = n.getOrCreateCache(singlePartitionCacheConfiguration("testCache", null));
+
+        populate(cache, 10);
+
+        createTestIndex(n, "testCache").get(10_000);
+
+        forceCheckpoint();
+
+        assertEquals(10, selectPersonByName(cache).size());
+    }
+
+    /** */
+    @Test
+    public void testSharedGroupCacheDestroyDuringIndexCreation() throws Exception {
+        SchemaManager.registerIndexDescriptorFactory(QueryIndexType.SORTED, new BlockingIndexDescriptorFactory(log));
+
+        IgniteEx n = prepareNodeToCreateNewIndex(DEFAULT_CACHE_NAME, 10, false);
+
+        n.getOrCreateCache(singlePartitionCacheConfiguration("cache0", "grp"));
+
+        IgniteCache<Integer, Person> cache = n.getOrCreateCache(singlePartitionCacheConfiguration("cache1", "grp"));
+
+        IgniteInternalFuture<?> idxFut = startBlockedIndexBuild(n, "cache1");
+
+        populate(cache, 100);
+
+        n.destroyCache("cache1");
+
+        assertThrows(log, () -> idxFut.get(10_000), SchemaOperationException.class, null);
+
+        cache = n.getOrCreateCache(singlePartitionCacheConfiguration("cache1", "grp"));
+
+        populate(cache, 10);
+
+        createTestIndex(n, "cache1").get(10_000);
+
+        assertEquals(10, selectPersonByName(cache).size());
+    }
+
+    /** */
+    @Test
+    public void testDeactivationDuringIndexCreation() throws Exception {
+        SchemaManager.registerIndexDescriptorFactory(QueryIndexType.SORTED, new BlockingIndexDescriptorFactory(log));
+
+        IgniteEx n = prepareNodeToCreateNewIndex(
+            DEFAULT_CACHE_NAME,
+            10,
+            false,
+            cfg -> cfg.setFailureHandler(new NoOpFailureHandler())
+        );
+
+        IgniteInternalFuture<?> idxFut = startBlockedIndexBuild(n, DEFAULT_CACHE_NAME);
+
+        populate(n.cache(DEFAULT_CACHE_NAME), 100);
+
+        n.cluster().state(INACTIVE);
+
+        assertThrows(log, () -> idxFut.get(10_000), SchemaOperationException.class, null);
+
+        n.cluster().state(ACTIVE);
+
+        IgniteCache<Integer, Person> cache = n.cache(DEFAULT_CACHE_NAME);
+
+        for (int i = 10; i < 100; i++)
+            cache.remove(i);
+
+        createTestIndex(n, DEFAULT_CACHE_NAME).get(10_000);
+
+        assertEquals(10, selectPersonByName(cache).size());
     }
 
     /**
@@ -508,5 +664,70 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
         assertNull(statuses(n).get(cacheName));
         assertNull(metaStorageOperation(n, metaStorage -> metaStorage.read(KEY_PREFIX + cacheName)));
         assertTrue(indexBuildStatusStorage(n).rebuildCompleted(cacheName));
+    }
+
+    /** */
+    private <K, V> CacheConfiguration<K, V> singlePartitionCacheConfiguration(String cacheName, @Nullable String grpName) {
+        CacheConfiguration<K, V> cfg = cacheCfg(cacheName, grpName);
+
+        return cfg.setAffinity(new RendezvousAffinityFunction(false, 1));
+    }
+
+    /** */
+    private IgniteInternalFuture<?> createTestIndex(IgniteEx n, String cacheName) {
+        return n.context().query().dynamicIndexCreate(cacheName, cacheName, "PERSON", new QueryIndex("NAME").setName("IDX_0"), false, 0);
+    }
+
+    /** */
+    private IgniteInternalFuture<?> startBlockedIndexBuild(IgniteEx n, String cacheName) throws Exception {
+        IgniteInternalFuture<?> idxFut = createTestIndex(n, cacheName);
+
+        assertTrue(BlockingIndexDescriptorFactory.idxBuildBlockedLatch.await(10_000, TimeUnit.MILLISECONDS));
+
+        return idxFut;
+    }
+
+    /** */
+    private static boolean isIndexRegistered(IgniteEx n, String cacheName, String idxName) {
+        return n.context().indexProcessor().indexes(cacheName).stream().anyMatch(idx -> idxName.equalsIgnoreCase(idx.name()));
+    }
+
+    /** */
+    private static class BlockingIndexDescriptorFactory extends SortedIndexDescriptorFactory {
+        /** */
+        private static CountDownLatch idxBuildBlockedLatch;
+
+        /** */
+        private BlockingIndexDescriptorFactory(IgniteLogger log) {
+            super(log);
+
+            idxBuildBlockedLatch = new CountDownLatch(1);
+        }
+
+        /** {@inheritDoc} */
+        @Override public IndexDescriptor create(
+            GridKernalContext ctx,
+            GridQueryIndexDescriptor idxDesc,
+            TableDescriptor tbl,
+            @Nullable SchemaIndexCacheVisitor cacheVisitor
+        ) {
+            if (cacheVisitor == null || idxBuildBlockedLatch.getCount() == 0)
+                return super.create(ctx, idxDesc, tbl, cacheVisitor);
+
+            IndexRebuildCancelToken cancelTok = getFieldValue(cacheVisitor, "cancelTok");
+
+            return super.create(ctx, idxDesc, tbl, clo -> {
+                idxBuildBlockedLatch.countDown();
+
+                try {
+                    waitForCondition(() -> cancelTok.cancelException() != null, 30_000);
+                }
+                catch (IgniteInterruptedCheckedException e) {
+                    throw new IgniteException(e);
+                }
+
+                cacheVisitor.visit(clo);
+            });
+        }
     }
 }
