@@ -34,7 +34,8 @@ import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskResu
 import org.apache.ignite.lang.IgniteExperimental;
 
 /**
- * Command that prints groups of server nodes which can be stopped simultaneously without losing data.
+ * Command that prints the safe-to-stop sets: the server nodes of one set can be stopped together
+ * without losing data.
  * <p>
  * The command is read-only and advisory: cluster, baseline and cache state are never changed.
  * <p>
@@ -46,7 +47,7 @@ import org.apache.ignite.lang.IgniteExperimental;
 public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsCommandArg, SafeToStopSetsTaskResult> {
     /** {@inheritDoc} */
     @Override public String description() {
-        return "Print groups of server nodes that can be stopped simultaneously without data loss";
+        return "Print the sets of server nodes that can be stopped together without data loss";
     }
 
     /** {@inheritDoc} */
@@ -126,7 +127,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         }
 
         if (!grpLines.isEmpty()) {
-            printer.accept("Groups (stop the nodes of one group at a time, then re-run this command):");
+            printer.accept("Safe-to-stop sets (stop the nodes of one set at a time):");
             grpLines.forEach(printer);
         }
 

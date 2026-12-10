@@ -316,7 +316,7 @@ If the file name isn't specified the output file name is: '<typeId>.bin':
       GRACEFUL         - Node will stop if and only if it does not store any unique partitions, that don't have another copies in the cluster.
 
   [EXPERIMENTAL]
-  Print groups of server nodes that can be stopped simultaneously without data loss:
+  Print the sets of server nodes that can be stopped together without data loss:
     control.(sh|bat) --safe-to-stop-sets [--strategy backups-count] [--no-backup] [--strategy-options option1,option2=value]
 
     Parameters:

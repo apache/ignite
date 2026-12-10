@@ -102,7 +102,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A 4-node cluster with a partitioned cache (backups = 2): the command completes with code 0 and
-     * prints two groups of two nodes (any pair can be stopped together with backups = 2).
+     * prints two sets of two nodes (any pair can be stopped together with backups = 2).
      *
      * @throws Exception If failed.
      */
@@ -117,38 +117,38 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Topology version: ");
         GridTestUtils.assertContains(log, out, "Strategy: " + BackupsCountStrategy.NAME);
         GridTestUtils.assertContains(log, out,
-            "Groups (stop the nodes of one group at a time, then re-run this command):");
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
 
-        // With backups = 2 and 4 rendezvous nodes the greedy pass produces exactly two groups of two.
-        int grpLines = 0;
+        // With backups = 2 and 4 rendezvous nodes the greedy pass produces exactly two sets of two.
+        int setLines = 0;
 
         for (String line : out.split("\\r?\\n")) {
             if (line.matches(" *\\[\\d+\\] \\S+, \\S+"))
-                grpLines++;
+                setLines++;
         }
 
-        assertEquals("Expected two groups of two nodes, output:\n" + out, 2, grpLines);
+        assertEquals("Expected two sets of two nodes, output:\n" + out, 2, setLines);
         assertFalse("Singletons must be absent, output:\n" + out, out.contains("Singletons"));
     }
 
     /**
      * Two nodes with a cache of {@code backups = 0} (no copies at all) and then a second cache of
-     * {@code backups = 1}: in both cases no group of more than one node can be stopped together, the
+     * {@code backups = 1}: in both cases no set of more than one node can be stopped together, the
      * command rejects with an unexpected error (exit code 4) and lists every node.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testNoSafeGroup() throws Exception {
+    public void testNoSafeSet() throws Exception {
         startGrids(2);
 
         createCache(CACHE_NAME, 0);
 
-        checkNoSafeGroup();
+        checkNoSafeSet();
 
         createCache(CACHE_NAME + "-backups-1", 1);
 
-        checkNoSafeGroup();
+        checkNoSafeSet();
     }
 
     /**
@@ -165,7 +165,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "No safe group of more than one node");
+        GridTestUtils.assertContains(log, out, "No safe-to-stop set of more than one node");
         GridTestUtils.assertContains(log, out, "the cluster has a single server node");
         assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
@@ -213,7 +213,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Verified: configuration-only");
         GridTestUtils.assertContains(log, out, "Reason: The partition owners were not read");
         GridTestUtils.assertContains(log, out,
-            "Groups (stop the nodes of one group at a time, then re-run this command):");
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
         assertFalse("ownership must be absent, output:\n" + out, out.contains("Verified: ownership"));
     }
 
@@ -235,7 +235,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         GridTestUtils.assertContains(log, out, "Verified: ownership");
         GridTestUtils.assertContains(log, out,
-            "Groups (stop the nodes of one group at a time, then re-run this command):");
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
         GridTestUtils.assertContains(log, out,
             "State caveats (the answer relies on the topology state, verify before stopping):");
         GridTestUtils.assertContains(log, out, "  " + CACHE_NAME + " - rebalance: none - ");
@@ -263,12 +263,12 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A client node lives in the topology alongside the servers: it holds no partitions, so the command
-     * succeeds, prints the groups consisting of servers only.
+     * succeeds, prints the sets consisting of servers only.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testClientNodeExcludedFromGroups() throws Exception {
+    public void testClientNodeExcludedFromSets() throws Exception {
         startGrids(4);
 
         startClientGrid(CLIENT_NODE_NAME_PREFIX);
@@ -278,7 +278,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
         GridTestUtils.assertContains(log, out,
-            "Groups (stop the nodes of one group at a time, then re-run this command):");
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
 
         SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
 
@@ -288,7 +288,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
             assertFalse("The client node must not be part of the topology snapshot", clientId.equals(node.id()));
 
         for (List<UUID> grp : res.groups())
-            assertFalse("The client node must not belong to any group", grp.contains(clientId));
+            assertFalse("The client node must not belong to any set", grp.contains(clientId));
     }
 
     /**
@@ -319,13 +319,13 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         GridTestUtils.assertContains(log, out1, "Topology version: ");
         GridTestUtils.assertContains(log, out1,
-            "Groups (stop the nodes of one group at a time, then re-run this command):");
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
     }
 
     /**
      * The computation is always mapped to the coordinator (the server node with the lowest {@code order()}),
      * so the answer must not depend on which node the command is issued against: connecting to the
-     * coordinator and to each non-coordinator yields the same topology version, the same groups and the
+     * coordinator and to each non-coordinator yields the same topology version, the same sets and the
      * same verification mode ({@code D25}).
      *
      * @throws Exception If failed.
@@ -350,16 +350,16 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
                 viaCoordinator.topVer(), res.topVer());
             assertEquals("outcome must not depend on the connection node",
                 viaCoordinator.outcome(), res.outcome());
-            assertEquals("groups must not depend on the connection node",
-                sortedGroups(viaCoordinator.groups()), sortedGroups(res.groups()));
+            assertEquals("sets must not depend on the connection node",
+                sortedSets(viaCoordinator.groups()), sortedSets(res.groups()));
         }
     }
 
     /**
-     * A cache group without backups forbids every group in split of more than one node, so any split is
-     * rejected with exit code 4 and the message "No safe group of more than one node". With {@code --no-backup} the
-     * command exits with code 0, prints the remaining groups and lists the excluded group with its reason;
-     * {@link SafeToStopSetsTaskResult#excludedGroups()} returns that group name.
+     * A cache group without backups forbids every set in a split of more than one node, so any split is
+     * rejected with exit code 4 and the message "No safe-to-stop set of more than one node". With
+     * {@code --no-backup} the command exits with code 0, prints the remaining sets and lists the excluded
+     * cache group with its reason; {@link SafeToStopSetsTaskResult#excludedGroups()} returns that group name.
      *
      * @throws Exception If failed.
      */
@@ -372,14 +372,14 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         String rejected = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, rejected, "No safe group of more than one node");
+        GridTestUtils.assertContains(log, rejected, "No safe-to-stop set of more than one node");
         assertFalse("The command line must not be blamed, output:\n" + rejected,
             rejected.contains("Check arguments."));
 
         String excluded = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS, "--no-backup");
 
         GridTestUtils.assertContains(log, excluded,
-            "Groups (stop the nodes of one group at a time, then re-run this command):");
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
         GridTestUtils.assertContains(log, excluded, "Excluded cache groups (not covered by this answer):");
         GridTestUtils.assertContains(log, excluded, "  " + NO_BACKUP_CACHE_NAME + " - has no backups");
 
@@ -407,13 +407,13 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * A copy of the groups normalized for an order-insensitive comparison: the node ids within each group
-     * are sorted, and the groups themselves are sorted by their first node.
+     * A copy of the sets normalized for an order-insensitive comparison: the node ids within each set
+     * are sorted, and the sets themselves are sorted by their first node.
      *
-     * @param grps Groups to normalize.
-     * @return The normalized groups.
+     * @param grps Sets to normalize.
+     * @return The normalized sets.
      */
-    private static List<List<UUID>> sortedGroups(List<List<UUID>> grps) {
+    private static List<List<UUID>> sortedSets(List<List<UUID>> grps) {
         List<List<UUID>> res = new ArrayList<>(grps.size());
 
         for (List<UUID> grp : grps) {
@@ -455,15 +455,15 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * Executes the command and checks the no-safe-group rejection: exit code 4 and the message that lists every
+     * Executes the command and checks the no-safe-set rejection: exit code 4 and the message that lists every
      * node as a singleton.
      *
      * @throws Exception If failed.
      */
-    private void checkNoSafeGroup() throws Exception {
+    private void checkNoSafeSet() throws Exception {
         String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "No safe group of more than one node");
+        GridTestUtils.assertContains(log, out, "No safe-to-stop set of more than one node");
         GridTestUtils.assertContains(log, out, "every node can be stopped only on its own");
         assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
