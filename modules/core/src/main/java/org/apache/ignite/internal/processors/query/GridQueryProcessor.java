@@ -62,12 +62,14 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.QueryEngineConfiguration;
 import org.apache.ignite.configuration.TransactionConfiguration;
 import org.apache.ignite.events.CacheQueryExecutedEvent;
+import org.apache.ignite.failure.FailureContext;
 import org.apache.ignite.internal.GridComponent;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.NodeStoppingException;
 import org.apache.ignite.internal.binary.BinaryMetadata;
 import org.apache.ignite.internal.cache.context.SessionContextImpl;
+import org.apache.ignite.internal.cache.query.index.IndexName;
 import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.cache.query.index.IndexQueryProcessor;
 import org.apache.ignite.internal.cache.query.index.IndexQueryResult;
@@ -169,6 +171,7 @@ import static java.util.regex.Pattern.CASE_INSENSITIVE;
 import static java.util.stream.Collectors.toSet;
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
 import static org.apache.ignite.events.EventType.EVT_CACHE_QUERY_EXECUTED;
+import static org.apache.ignite.failure.FailureType.CRITICAL_ERROR;
 import static org.apache.ignite.internal.GridTopic.TOPIC_SCHEMA;
 import static org.apache.ignite.internal.IgniteComponentType.INDEXING;
 import static org.apache.ignite.internal.binary.BinaryUtils.fieldTypeName;
@@ -2117,6 +2120,50 @@ public class GridQueryProcessor extends GridProcessorAdapter {
                 }
             }
         }
+    }
+
+    /** */
+    private void rollbackIndexCreation(SchemaProposeDiscoveryMessage proposeMsg) throws IgniteCheckedException {
+        SchemaIndexCreateOperation op = (SchemaIndexCreateOperation)proposeMsg.operation();
+
+        IgniteUuid depId = proposeMsg.deploymentId();
+
+        GridCacheContextInfo<?, ?> cacheInfo = schemaMgr.cacheInfo(op.cacheName());
+        DynamicCacheDescriptor cacheDesc = ctx.cache().cacheDescriptor(op.cacheName());
+
+        if (cacheInfo == null || !Objects.equals(depId, cacheInfo.dynamicDeploymentId()) // Cache is stopped on this node.
+            || cacheDesc == null || !Objects.equals(depId, cacheDesc.deploymentId()) // Cache is destroyed or recreated.
+            || indexExists(op.schemaName(), op.indexName()) // Index existed before the operation.
+        )
+            return;
+
+        ctx.cache().context().database().checkpointReadLock();
+
+        try {
+            schemaMgr.dropIndex(op.schemaName(), op.indexName(), true);
+
+            ctx.indexProcessor().removeIndex(new IndexName(op.cacheName(), op.schemaName(), op.tableName(), op.indexName()), false);
+
+            onLocalOperationFinished(
+                new SchemaIndexDropOperation(UUID.randomUUID(), op.cacheName(), op.schemaName(), op.indexName(), true),
+                type(op.cacheName(), op.tableName())
+            );
+        }
+        finally {
+            ctx.cache().context().database().checkpointReadUnlock();
+        }
+    }
+
+    /** */
+    private boolean indexExists(String schemaName, String idxName) {
+        return ctx.cache().cacheDescriptors().values().stream()
+            .filter(desc -> Objects.equals(
+                schemaName,
+                QueryUtils.normalizeSchemaName(desc.cacheName(), desc.cacheConfiguration().getSqlSchema())
+            ))
+            .flatMap(desc -> desc.schema().entities().stream())
+            .flatMap(entity -> entity.getIndexes().stream())
+            .anyMatch(idx -> Objects.equals(idxName, idx.getName()));
     }
 
     /**
@@ -4210,45 +4257,74 @@ public class GridQueryProcessor extends GridProcessorAdapter {
             // so we chain to operation future instead of doing synchronous unwind.
             mgr.worker().future().listen(new IgniteInClosure<IgniteInternalFuture>() {
                 @Override public void apply(IgniteInternalFuture fut) {
-                    synchronized (stateMux) {
-                        SchemaOperation op = schemaOps.remove(schemaName);
-
-                        assert op != null;
-                        assert Objects.equals(op.id(), opId);
-
-                        // Complete client future (if any).
-                        SchemaOperationClientFuture cliFut = schemaCliFuts.remove(opId);
-
-                        if (cliFut != null) {
-                            if (finishMsg.hasError())
-                                cliFut.onDone(finishMsg.error());
-                            else
-                                cliFut.onDone();
+                    if (!finishMsg.hasError() || !(proposeMsg.operation() instanceof SchemaIndexCreateOperation)) {
+                        synchronized (stateMux) {
+                            completeOperation(opId, schemaName);
                         }
 
-                        // Chain to the next operation (if any).
-                        final SchemaOperation nextOp = op.next();
-
-                        if (nextOp != null) {
-                            schemaOps.put(schemaName, nextOp);
-
-                            if (log.isDebugEnabled())
-                                log.debug("Next schema change operation started [opId=" + nextOp.id() + ']');
-
-                            assert !nextOp.started();
-
-                            // Cannot execute operation synchronously because it may cause starvation in exchange
-                            // thread under load. Hence, moving short-lived operation to separate worker.
-                            new IgniteThread(ctx.igniteInstanceName(), "schema-circuit-breaker-" + op.id(),
-                                new Runnable() {
-                                    @Override public void run() {
-                                        onSchemaPropose(nextOp.proposeMessage());
-                                    }
-                                }).start();
-                        }
+                        return;
                     }
+
+                    rollbackIndexCreationAsync(opId, schemaName);
                 }
             });
+        }
+
+        /** */
+        private void rollbackIndexCreationAsync(UUID opId, String schemaName) {
+            new IgniteThread(ctx.igniteInstanceName(), "schema-rollback-" + opId, () -> {
+                try {
+                    rollbackIndexCreation(proposeMsg);
+                }
+                catch (Throwable e) {
+                    if (!ctx.isStopping() && !X.hasCause(e, NodeStoppingException.class))
+                        ctx.failure().process(new FailureContext(CRITICAL_ERROR, e));
+                }
+                finally {
+                    synchronized (stateMux) {
+                        completeOperation(opId, schemaName);
+                    }
+                }
+            }).start();
+        }
+
+        /** */
+        private void completeOperation(UUID opId, String schemaName) {
+            SchemaOperation op = schemaOps.remove(schemaName);
+
+            assert op != null;
+            assert Objects.equals(op.id(), opId);
+
+            // Complete client future (if any).
+            SchemaOperationClientFuture cliFut = schemaCliFuts.remove(opId);
+
+            if (cliFut != null) {
+                if (finishMsg.hasError())
+                    cliFut.onDone(finishMsg.error());
+                else
+                    cliFut.onDone();
+            }
+
+            // Chain to the next operation (if any).
+            final SchemaOperation nextOp = op.next();
+
+            if (nextOp != null) {
+                schemaOps.put(schemaName, nextOp);
+
+                if (log.isDebugEnabled())
+                    log.debug("Next schema change operation started [opId=" + nextOp.id() + ']');
+
+                assert !nextOp.started();
+
+                // Cannot execute operation synchronously because it may cause starvation in exchange
+                // thread under load. Hence, moving short-lived operation to separate worker.
+                new IgniteThread(ctx.igniteInstanceName(), "schema-circuit-breaker-" + op.id(),
+                    new Runnable() {
+                        @Override public void run() {
+                            onSchemaPropose(nextOp.proposeMessage());
+                        }
+                    }).start();
+            }
         }
 
         /**
