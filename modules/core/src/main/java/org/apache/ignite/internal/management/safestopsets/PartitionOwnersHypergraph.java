@@ -35,7 +35,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Hypergraph over the server nodes of the cluster, built from the partition owners: an edge is the set of servers
- * that own one partition. A group of nodes that contains an edge entirely is not safe to stop, because stopping it
+ * that own one partition. A set of nodes that contains an edge entirely is not safe to stop, because stopping it
  * would take all the copies of that partition offline.
  * <p>
  * The default edge set is the partition owner sets {@code H(c, p)} of the snapshot, see
@@ -45,8 +45,8 @@ import org.jetbrains.annotations.Nullable;
  * <ul>
  * <li>Duplicate edges: two partitions placed on the same set of servers yield one edge.</li>
  * <li>Dominated edges: an edge that strictly contains another one is dropped, because it states a weaker
- * constraint. A group that contains the larger edge contains the smaller one as well, so the smaller edge
- * rejects that group already.</li>
+ * constraint. A set that contains the larger edge contains the smaller one as well, so the smaller edge
+ * rejects that set already.</li>
  * </ul>
  * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}.
  */
@@ -135,7 +135,7 @@ public final class PartitionOwnersHypergraph {
      * <p>
      * This is the extension point for a strategy which can bring additional constraints on partitions placement,
      * for example an "at least one copy of partition in each DC" constraint. Every owner set {@code H(c, p)}
-     * must contain a non-empty edge: {@link SafeToStopSetsSupport#greedy} sees the edges alone, so a group that
+     * must contain a non-empty edge: {@link SafeToStopSetsSupport#greedy} sees the edges alone, so a set that
      * holds all the owners of a set with no edge inside it is never rejected, and the verification fails the
      * answer, see {@link AbstractSafeToStopSetsStrategy#hypergraph(SafeToStopSetsContext)}.
      *
@@ -245,7 +245,7 @@ public final class PartitionOwnersHypergraph {
      */
     private static String emptyEdgeMsg(@Nullable List<PartitionOwners> origins, int edgeIdx) {
         if (origins == null) {
-            return "Edge #" + edgeIdx + " is empty: an empty edge is contained in any group, so no group would be "
+            return "Edge #" + edgeIdx + " is empty: an empty edge is contained in any set, so no set would be "
                 + "safe, this is a contract violation.";
         }
 
@@ -317,11 +317,11 @@ public final class PartitionOwnersHypergraph {
     }
 
     /**
-     * Counts the edges fully contained in a candidate group: the group is safe when the count is {@code 0}.
+     * Counts the edges fully contained in a candidate set: the set is safe when the count is {@code 0}.
      * This is the data safety level of the verification, and the conflict metric of the local search.
      *
-     * @param group Candidate group as a bit set over {@link #nodes()}.
-     * @return Number of edges fully contained in the group.
+     * @param group Candidate set as a bit set over {@link #nodes()}.
+     * @return Number of edges fully contained in the set.
      */
     public int violations(BitSet group) {
         int res = 0;

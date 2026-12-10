@@ -30,8 +30,8 @@ import org.apache.ignite.internal.util.typedef.internal.S;
  * The result is only formed when the verification succeeded ({@code OWNERSHIP} or {@code CONFIG_ONLY});
  * failed verifications surface as a task error instead of a partial result. It describes the cluster
  * snapshot the answer was computed for (the server nodes and the topology version they were read at),
- * the groups themselves, what the verification actually checked and the strategy that produced the
- * groups.
+ * the sets themselves, what the verification actually checked and the strategy that produced the
+ * sets.
  */
 public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     /** */
@@ -45,7 +45,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(1)
     long topVer;
 
-    /** Groups of server node ids: an exact partition of {@link #nodes}, every node in exactly one group. */
+    /** Safe-to-stop sets of server node ids: an exact partition of {@link #nodes}, every node in exactly one set. */
     @Order(2)
     List<List<UUID>> groups;
 
@@ -62,7 +62,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(4)
     List<String> configOnlySafeReasons;
 
-    /** Name of the strategy that produced the groups. */
+    /** Name of the strategy that produced the sets. */
     @Order(5)
     String strategyName;
 
@@ -70,7 +70,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(6)
     String strategyClass;
 
-    /** Nodes planned to stop gracefully (the kill set); excluded from {@link #nodes} and the groups. */
+    /** Nodes planned to stop gracefully (the kill set); excluded from {@link #nodes} and the sets. */
     @Order(7)
     List<UUID> gracefulShutdownNodes;
 
@@ -103,10 +103,10 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     /**
      * @param nodes Server nodes of the snapshot, ordered by consistent id.
      * @param topVer Topology version the snapshot was taken at.
-     * @param groups Groups of server node ids.
+     * @param groups Safe-to-stop sets of server node ids.
      * @param outcome Name of the verification outcome.
      * @param configOnlySafeReasons Reasons why a configuration-only result is safe; empty for {@code ownership}.
-     * @param strategyName Name of the strategy that produced the groups.
+     * @param strategyName Name of the strategy that produced the sets.
      * @param strategyClass Fully qualified class name of the strategy implementation.
      * @param gracefulShutdownNodes Nodes planned to stop gracefully.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
@@ -146,7 +146,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         return topVer;
     }
 
-    /** @return Groups of server node ids. */
+    /** @return Safe-to-stop sets of server node ids. */
     public List<List<UUID>> groups() {
         return groups;
     }
@@ -161,7 +161,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         return configOnlySafeReasons;
     }
 
-    /** @return Name of the strategy that produced the groups. */
+    /** @return Name of the strategy that produced the sets. */
     public String strategyName() {
         return strategyName;
     }

@@ -75,12 +75,12 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     static final String NO_BACKUP_REASON = "has no backups: every partition exists in a single copy";
 
     /** Caveat of a cache group whose topology reports the copies of the affinity plan instead of the actual ones. */
-    static final String REBALANCE_NONE_CAVEAT = "rebalance: none - the group does not rebalance on start, so every "
-        + "primary and backup is reported as owning its partitions without the data";
+    static final String REBALANCE_NONE_CAVEAT = "rebalance: none - the cache group does not rebalance on start, "
+        + "so every primary and backup is reported as owning its partitions without the data";
 
     /** Caveat of a cache group whose topology does not track the loss of a partition. */
-    static final String LOSS_POLICY_IGNORE_CAVEAT = "loss-policy: ignore - the group does not track the loss of a "
-        + "partition, so a lost partition stays reported as owning";
+    static final String LOSS_POLICY_IGNORE_CAVEAT = "loss-policy: ignore - the cache group does not track the "
+        + "loss of a partition, so a lost partition stays reported as owning";
 
     /** Ignite instance the snapshot is taken from. */
     private final IgniteEx ignite;
@@ -109,7 +109,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** Size of the affinity node set of every cache group. */
     private final Map<String, Integer> affinityNodes;
 
-    /** Reasons why the safe groups cannot be calculated by configuration only, by group name. */
+    /** Reasons why the safe-to-stop sets cannot be calculated by configuration only, by group name. */
     private final Map<String, String> configOnlyBlockers;
 
     /** Nodes that are already being stopped gracefully and are therefore excluded from {@link #nodes}. */
@@ -162,8 +162,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      *      snapshot does not interpret them, it only carries them to
      *      {@link SafeToStopSetsContext#strategyOptions()}.
      * @param strategy Strategy that declares the cache groups it does not cover, {@code null} to cover every
-     *      group that is left after the cluster-level exclusions. The declaration is applied before the snapshot
-     *      is built, so an excluded group is neither split nor verified.
+     *      cache group that is left after the cluster-level exclusions. The declaration is applied before the
+     *      snapshot is built, so an excluded cache group is neither split nor verified.
      */
     public SafeToStopSetsContextImpl(
         IgniteEx ignite,
@@ -396,7 +396,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             AffinityAssignment aff = affByGrpId.get(grp.groupId());
 
             if (aff == null)
-                throw new IgniteException("Affinity is not initialized for the cache group [group=" + grpName + ']');
+                throw new IgniteException("Affinity is not initialized for the cache group [cacheGroup=" + grpName + ']');
 
             GridDhtPartitionTopology top = grp.topology();
 
@@ -428,7 +428,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
                 if (partOwners.isEmpty()) {
                     String reason = "No owner is left after intersecting the actual owners with the snapshot nodes " +
-                        "[group=" + grpName +
+                        "[cacheGroup=" + grpName +
                         ", part=" + p +
                         ", affinityNodes=" + affNodes.size() +
                         ", snapshotNodes=" + nodes.size() +
@@ -463,9 +463,10 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      *
      * @param ignite Ignite instance.
      * @param noBackup Whether the cache groups without backups leave the snapshot.
-     * @param strategyOptions Options of this run, passed to the strategy when it declares the groups it does not
-     *      cover.
-     * @param strategy Strategy that declares the groups it does not cover, {@code null} to cover every group.
+     * @param strategyOptions Options of this run, passed to the strategy when it declares the cache groups it
+     *      does not cover.
+     * @param strategy Strategy that declares the cache groups it does not cover, {@code null} to cover every
+     *      cache group.
      * @return Collected data, possibly marked as not ready.
      */
     private static TopologySnapshot collect(
@@ -617,7 +618,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
             if (grp.persistenceEnabled() && !baselineSet) {
                 snap.reasons.add("Baseline topology is not set although persistence is enabled " +
-                    "[group=" + grpName + ']');
+                    "[cacheGroup=" + grpName + ']');
 
                 ownersAvailable = false;
 
@@ -637,7 +638,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                 affNodes.put(grpName, aff.nodes().size());
             }
             catch (IllegalStateException e) {
-                snap.reasons.add("Affinity is not initialized for the topology version [group=" + grpName +
+                snap.reasons.add("Affinity is not initialized for the topology version [cacheGroup=" + grpName +
                     ", startTopVer=" + startTopVer + ']');
 
                 ownersAvailable = false;
@@ -741,13 +742,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             top = grp.topology();
         }
         catch (IllegalStateException e) {
-            reasons.add("DHT topology is not initialized [group=" + grpName + ']');
+            reasons.add("DHT topology is not initialized [cacheGroup=" + grpName + ']');
 
             return false;
         }
 
         if (!top.initialized()) {
-            reasons.add("DHT topology is not initialized [group=" + grpName + ']');
+            reasons.add("DHT topology is not initialized [cacheGroup=" + grpName + ']');
 
             return false;
         }
@@ -755,7 +756,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         AffinityTopologyVersion rdyVer = top.readyTopologyVersion();
 
         if (rdyVer.compareTo(startTopVer) < 0) {
-            reasons.add("DHT topology is not ready for the snapshot topology version [group=" + grpName +
+            reasons.add("DHT topology is not ready for the snapshot topology version [cacheGroup=" + grpName +
                 ", readyTopVer=" + rdyVer + ", startTopVer=" + startTopVer + ']');
 
             return false;
@@ -785,8 +786,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
-     * Checks the cache configuration for the features that block a configuration-only computation of the safe stop
-     * groups, i.e. one derived without reading the actual partition owners.
+     * Checks the cache configuration for the features that block a configuration-only computation of the
+     * safe-to-stop sets, i.e. one derived without reading the actual partition owners.
      *
      * @param aff Affinity function of the group, {@code null} for the default one.
      * @return The blocking reason, or {@code null} if the configuration alone is enough.
@@ -873,7 +874,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         /** Size of the affinity node set per cache group, by group name. */
         private Map<String, Integer> affinityNodes = Collections.emptyMap();
 
-        /** Reasons why server groups cannot be calculated only by cache group configurations,
+        /** Reasons why the safe-to-stop sets cannot be calculated only by cache group configurations,
          * by cache group name. */
         private Map<String, String> cfgCalculationBlockers = Collections.emptyMap();
 

@@ -500,7 +500,7 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
                     parts.computeIfAbsent(domains.get(nodes.get(idx)), domain -> new ArrayList<>()).add(nodes.get(idx));
 
                 for (Map.Entry<Integer, List<UUID>> part : parts.entrySet()) {
-                    assertFalse("Group " + grp + " takes every copy of a partition inside the domain "
+                    assertFalse("Set " + grp + " takes every copy of a partition inside the domain "
                         + part.getKey() + ": " + part.getValue(), grp.containsAll(part.getValue()));
                 }
             }

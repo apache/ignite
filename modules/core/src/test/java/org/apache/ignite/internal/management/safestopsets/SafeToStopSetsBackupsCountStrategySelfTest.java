@@ -250,10 +250,10 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         assertTrue("The state guard must read the partition owners", ctx.ownersRead());
         assertExactPartition(res, nodes);
 
-        // No group may contain the pair {A,B}: those two nodes hold both remaining copies of three
+        // No set may contain the pair {A,B}: those two nodes hold both remaining copies of three
         // partitions.
         for (List<UUID> grp : res)
-            assertFalse("The group " + grp + " holds both copies of the drained partitions",
+            assertFalse("The set " + grp + " holds both copies of the drained partitions",
                 grp.contains(nodes.get(0)) && grp.contains(nodes.get(1)));
 
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);

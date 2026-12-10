@@ -411,7 +411,7 @@ public class SafeToStopSetsSupportSelfTest {
     /**
      * A singleton that fully contains the owners of a partition is not a data safety violation: singletons
      * are not stop candidates, they are printed as "cannot be stopped together with any other node". The
-     * all-singletons result is rejected by the task as "no safe group" instead.
+     * all-singletons result is rejected by the task as "no safe-to-stop set" instead.
      *
      * @throws Exception If failed.
      */
@@ -519,17 +519,17 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A group that exceeds the size bound of the configuration cannot be accepted as safe without reading
+     * A set that exceeds the size bound of the configuration cannot be accepted as safe without reading
      * the partition owners: the verification must refuse with {@code SPLIT_REJECTED} instead of returning a
      * valid configuration-only answer.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyConfigOnlyOversizedGroupIsSplitRejected() throws Exception {
+    public void testVerifyConfigOnlyOversizedSetIsSplitRejected() throws Exception {
         List<UUID> nodes = ids(4);
 
-        // backups = 1: copies = 2, maxSafeGroupSize = 1; a group of 4 nodes exceeds the bound.
+        // backups = 1: copies = 2, maxSafeGroupSize = 1; a set of 4 nodes exceeds the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 1);
 
         SafeToStopSetsVerification ver = assertOutcome(
@@ -538,7 +538,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         String reason = ver.violations().get(0);
 
-        assertTrue(reason, reason.contains("Group #0"));
+        assertTrue(reason, reason.contains("Set #0"));
         assertTrue(reason, reason.contains("4"));
     }
 

@@ -80,21 +80,21 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         assertNotNull(res);
         assertEquals(3, res.nodes().size());
-        assertFalse("The result must contain at least one group of size > 1", res.groups().isEmpty());
+        assertFalse("The result must contain at least one set of size > 1", res.groups().isEmpty());
 
         for (List<UUID> grp : res.groups())
-            assertTrue("Groups must not exceed the bound: " + grp, grp.size() <= 2);
+            assertTrue("Sets must not exceed the bound: " + grp, grp.size() <= 2);
     }
 
     /**
-     * A 2-node cluster with backups = 1 has no safe group of size > 1: the job fails with an
+     * A 2-node cluster with backups = 1 has no safe set of size > 1: the job fails with an
      * {@link IgniteException} (exit code 4) listing every node as a singleton, and the cause chain contains no
      * {@link IllegalArgumentException} (exit code 1).
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testNoSafeGroup() throws Exception {
+    public void testNoSafeSet() throws Exception {
         startGridsMultiThreaded(2);
 
         createCache(1);
@@ -114,13 +114,13 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
             String msg = causeChain(e);
 
-            assertTrue("Message must identify the no-safe-group case: " + msg,
-                msg.contains("No safe group of more than one node"));
+            assertTrue("Message must identify the no-safe-set case: " + msg,
+                msg.contains("No safe-to-stop set of more than one node"));
         }
     }
 
     /**
-     * A cache group without backups forbids every group of more than one node, so without {@code --no-backup} the
+     * A cache group without backups forbids every set of more than one node, so without {@code --no-backup} the
      * job fails with an {@link IgniteException} (exit code 4). With the flag caches with zero backups are filtered
      * out, and the algorithm is able to produce a usable split.
      *
@@ -143,7 +143,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         try {
             executeTask();
 
-            fail("A cache without backups must forbid every group of more than one node");
+            fail("A cache without backups must forbid every set of more than one node");
         }
         catch (Exception e) {
             assertTrue("The rejection must be an unexpected error: " + e,
@@ -153,7 +153,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
             String msg = causeChain(e);
 
-            assertTrue(msg, msg.contains("No safe group"));
+            assertTrue(msg, msg.contains("No safe-to-stop set"));
         }
 
         SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
