@@ -25,6 +25,9 @@ import java.io.ObjectOutput;
 import java.io.ObjectStreamException;
 import java.util.Collections;
 import org.apache.ignite.IgniteLogger;
+import org.apache.ignite.internal.processors.metric.GridMetricManager;
+import org.apache.ignite.internal.processors.metric.MetricRegistryImpl;
+import org.apache.ignite.internal.processors.metric.impl.LongAdderMetric;
 import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
@@ -34,6 +37,7 @@ import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_GRID_NAME;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_INSTANCE_NAME;
+import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
 
 /**
  *
@@ -41,6 +45,9 @@ import static org.apache.ignite.IgniteSystemProperties.IGNITE_LOG_INSTANCE_NAME;
 public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externalizable {
     /** */
     private static final long serialVersionUID = 0L;
+
+    /** Log messages count metrics registry name. */
+    static final String LOGGING_METRICS = "logging";
 
     /** */
     private static ThreadLocal<IgniteBiTuple<String, Object>> stash = new ThreadLocal<IgniteBiTuple<String, Object>>() {
@@ -55,12 +62,20 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     /** */
     private String igniteInstanceName;
 
-    /** */
-    private String id8;
+    /** Optional instance prefix for node log messages. */
+    private String logPrefix;
 
     /** */
     @GridToStringExclude
     private Object ctgr;
+
+    /** Warning message count. */
+    @GridToStringExclude
+    private final LongAdderMetric warnCnt;
+
+    /** Error message count. */
+    @GridToStringExclude
+    private final LongAdderMetric errCnt;
 
     /** Whether or not to log Ignite instance name. */
     private static final boolean logIgniteInstanceName = System.getProperty(IGNITE_LOG_INSTANCE_NAME) != null ||
@@ -70,23 +85,61 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * No-arg constructor is required by externalization.
      */
     public GridLoggerProxy() {
-        // No-op.
+        warnCnt = null;
+        errCnt = null;
     }
 
     /**
+     * Creates a counting proxy that forwards messages unchanged.
      *
+     * @param impl Logger implementation to proxy to.
+     */
+    public GridLoggerProxy(IgniteLogger impl) {
+        this(impl, null, null, null,
+            new LongAdderMetric(metricName(LOGGING_METRICS, "WarningCount"), "Total number of WARN log messages."),
+            new LongAdderMetric(metricName(LOGGING_METRICS, "ErrorCount"), "Total number of ERROR log messages."));
+    }
+
+    /**
      * @param impl Logger implementation to proxy to.
      * @param ctgr Optional logger category.
      * @param igniteInstanceName Ignite instance name (can be {@code null} for default grid).
      * @param id8 Node ID.
      */
     public GridLoggerProxy(IgniteLogger impl, @Nullable Object ctgr, @Nullable String igniteInstanceName, String id8) {
+        this(impl);
+
+        this.ctgr = ctgr;
+        this.igniteInstanceName = igniteInstanceName;
+
+        if (logIgniteInstanceName)
+            logPrefix = "<" + igniteInstanceName + (id8 == null ? "" : '-' + id8) + "> ";
+    }
+
+    /**
+     * @param impl Logger implementation to proxy to.
+     * @param ctgr Optional logger category.
+     * @param igniteInstanceName Ignite instance name (can be {@code null} for default grid).
+     * @param logPrefix Optional node log prefix.
+     * @param warnCnt Shared warning counter.
+     * @param errCnt Shared error counter.
+     */
+    private GridLoggerProxy(
+        IgniteLogger impl,
+        @Nullable Object ctgr,
+        @Nullable String igniteInstanceName,
+        @Nullable String logPrefix,
+        LongAdderMetric warnCnt,
+        LongAdderMetric errCnt
+    ) {
         assert impl != null;
 
         this.impl = impl;
         this.ctgr = ctgr;
         this.igniteInstanceName = igniteInstanceName;
-        this.id8 = id8;
+        this.logPrefix = logPrefix;
+        this.warnCnt = warnCnt;
+        this.errCnt = errCnt;
     }
 
     /** {@inheritDoc} */
@@ -104,7 +157,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
     @Override public IgniteLogger getLogger(Object ctgr) {
         assert ctgr != null;
 
-        return new GridLoggerProxy(impl.getLogger(ctgr), ctgr, igniteInstanceName, id8);
+        return new GridLoggerProxy(impl.getLogger(ctgr), ctgr, igniteInstanceName, logPrefix, warnCnt, errCnt);
     }
 
     /** {@inheritDoc} */
@@ -144,32 +197,56 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
 
     /** {@inheritDoc} */
     @Override public void warning(String msg) {
+        warnCnt.increment();
+
         impl.warning(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void warning(String msg, Throwable e) {
+        warnCnt.increment();
+
         impl.warning(enrich(msg), e);
     }
 
     /** {@inheritDoc} */
     @Override public void warning(@Nullable String marker, String msg, @Nullable Throwable e) {
+        warnCnt.increment();
+
         impl.warning(marker, enrich(msg), e);
     }
 
     /** {@inheritDoc} */
     @Override public void error(String msg) {
+        errCnt.increment();
+
         impl.error(enrich(msg));
     }
 
     /** {@inheritDoc} */
     @Override public void error(String msg, Throwable e) {
+        errCnt.increment();
+
         impl.error(enrich(msg), e);
     }
 
     /** {@inheritDoc} */
     @Override public void error(@Nullable String marker, String msg, @Nullable Throwable e) {
+        errCnt.increment();
+
         impl.error(marker, enrich(msg), e);
+    }
+
+    /**
+     * Registers log metrics with the metric manager of this logger's node or application.
+     *
+     * @param metricMgr Metric manager.
+     */
+    public void registerMetrics(GridMetricManager metricMgr) {
+        MetricRegistryImpl mreg = metricMgr.registry(LOGGING_METRICS);
+
+        mreg.register(warnCnt);
+        mreg.register(errCnt);
     }
 
     /** {@inheritDoc} */
@@ -210,7 +287,7 @@ public class GridLoggerProxy implements IgniteLogger, LifecycleAware, Externaliz
      * @return Enriched message or the original one.
      */
     private String enrich(@Nullable String m) {
-        return logIgniteInstanceName && m != null ? "<" + igniteInstanceName + '-' + id8 + "> " + m : m;
+        return logPrefix != null && m != null ? logPrefix + m : m;
     }
 
     /** {@inheritDoc} */
