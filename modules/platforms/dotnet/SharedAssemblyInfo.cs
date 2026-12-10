@@ -24,6 +24,6 @@ using System.Reflection;
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
 
-[assembly: AssemblyVersion("2.19.0.26145")]
-[assembly: AssemblyFileVersion("2.19.0.26145")]
+[assembly: AssemblyVersion("2.19.0.26504")]
+[assembly: AssemblyFileVersion("2.19.0.26504")]
 [assembly: AssemblyInformationalVersion("2.19.0")]
