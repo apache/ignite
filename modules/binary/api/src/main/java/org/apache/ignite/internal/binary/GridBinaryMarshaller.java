@@ -254,8 +254,13 @@ public class GridBinaryMarshaller {
         if (obj == null)
             return new byte[] { NULL };
 
+        BinaryClassDescriptor desc = ctx.cachedDescriptor(obj.getClass());
+
+        if (BinaryUtils.canUseDirectCodec(desc))
+            return BinaryUtils.binariesFactory.marshalDirectly(obj, (byte)desc.mode.typeId());
+
         try (BinaryWriterEx writer = BinaryUtils.binariesFactory.writer(ctx, failIfUnregistered)) {
-            writer.marshal(obj);
+            writer.marshal(obj, desc);
 
             return writer.out().arrayCopy();
         }
@@ -303,8 +308,16 @@ public class GridBinaryMarshaller {
             return;
         }
 
+        BinaryClassDescriptor desc = ctx.cachedDescriptor(obj.getClass());
+
+        if (BinaryUtils.canUseDirectCodec(desc)) {
+            BinaryUtils.binariesFactory.writeDirectly(obj, (byte)desc.mode.typeId(), out);
+
+            return;
+        }
+
         try (BinaryWriterEx writer = BinaryUtils.binariesFactory.writer(ctx, false)) {
-            writer.marshal(obj);
+            writer.marshal(obj, desc);
 
             BinaryOutputStream s = writer.out();
 
@@ -353,6 +366,9 @@ public class GridBinaryMarshaller {
      * @throws org.apache.ignite.binary.BinaryObjectException In case of error.
      */
     @Nullable public <T> T unwrapBinary(BinaryInputStream in, Class<?> clazz) throws BinaryObjectException {
+        if (in.remaining() > 0 && BinaryUtils.canUseDirectCodec(in.readBytePositioned(in.position())))
+            return (T)BinaryUtils.binariesFactory.readDirectly(in, in.readByte());
+
         BinaryReaderHandles hnds = new BinaryReaderHandles();
         Object obj = deserialize(in, hnds);
 
@@ -437,10 +453,15 @@ public class GridBinaryMarshaller {
         if (arr[0] == NULL)
             return null;
 
+        BinaryInputStream in = BinaryStreams.inputStream(arr);
+
+        if (BinaryUtils.canUseDirectCodec(arr[0]))
+            return (T)BinaryUtils.binariesFactory.readDirectly(in, in.readByte());
+
         BinaryContext oldCtx = pushContext(ctx);
 
         try {
-            return (T)BinaryUtils.reader(ctx, BinaryStreams.inputStream(arr), ldr, null, true).deserialize();
+            return (T)BinaryUtils.reader(ctx, in, ldr, null, true).deserialize();
         }
         finally {
             popContext(oldCtx);
