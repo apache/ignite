@@ -286,7 +286,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
                 }
             }
 
-            U.join(tasks.values(), log);
+            U.join(tasks.values(), -1L, log);
         }
 
         // Remove discovery and message listeners.
