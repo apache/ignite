@@ -45,7 +45,7 @@ import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistent;
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readWithoutNode;
+import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readWal;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeToWal;
 import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.CONSTRUCTOR_ENUM_FIELDS;
 import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.IGNITE_PKG;
@@ -171,7 +171,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Writes all generated samples to WAL on a local node and reads them back without a node, indexed by sample name. */
+    /** Writes all generated samples to WAL on a local node and reads them back from disk, indexed by sample name. */
     private Map<String, Map<String, String>> writeAndReadSamples() throws Exception {
         IgniteEx node = startGrid(0);
 
@@ -182,7 +182,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
         writeToWal(node, samples.values());
 
-        List<Map<String, String>> read = readWithoutNode();
+        List<Map<String, String>> read = readWal();
 
         assertEquals("Unexpected sample record count read from WAL", samples.size(), read.size());
 
