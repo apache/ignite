@@ -208,6 +208,9 @@ public class CdcManagerTest extends GridCommonAbstractTest {
         ByteBuffer buf0 = cdcMgr.buf;
 
         ign = startGrid(0);
+
+        ign.cluster().state(ClusterState.ACTIVE);
+
         cdcMgr = cdcMgr(ign);
 
         for (int i = 0; i < 100; i++)
