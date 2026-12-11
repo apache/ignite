@@ -325,6 +325,29 @@ public class IndexProcessor extends GridProcessorAdapter {
         }
     }
 
+    /**
+     * Removes all indexes registered for the cache.
+     *
+     * @param cacheName Cache name.
+     * @param softDelete whether it's required to delete underlying structures.
+     */
+    public void removeCacheIndexes(String cacheName, boolean softDelete) {
+        ddlLock.writeLock().lock();
+
+        try {
+            Map<String, Index> idxs = cacheToIdx.get(cacheName);
+
+            if (F.isEmpty(idxs))
+                return;
+
+            for (Index idx : new ArrayList<>(idxs.values()))
+                removeIndex(idx.indexDefinition().idxName(), softDelete);
+        }
+        finally {
+            ddlLock.writeLock().unlock();
+        }
+    }
+
     /** */
     private void updateIndexes(String cacheName, CacheDataRow newRow, CacheDataRow prevRow,
         boolean prevRowAvailable) throws IgniteCheckedException {

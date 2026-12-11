@@ -42,6 +42,7 @@ import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.managers.discovery.DiscoveryCustomMessage;
 import org.apache.ignite.internal.processors.query.GridQueryProcessor;
+import org.apache.ignite.internal.processors.query.IgniteSQLException;
 import org.apache.ignite.internal.processors.query.schema.management.IndexDescriptor;
 import org.apache.ignite.internal.processors.query.schema.message.SchemaFinishDiscoveryMessage;
 import org.apache.ignite.internal.processors.query.schema.message.SchemaOperationStatusMessage;
@@ -61,6 +62,7 @@ import static org.apache.ignite.internal.processors.query.QueryUtils.KEY_FIELD_N
 import static org.apache.ignite.internal.processors.query.schema.IndexWithSameNameTestBase.SchemaFinishListeningTcpDiscoverySpi.discoSpi;
 import static org.apache.ignite.internal.util.lang.GridFunc.asSet;
 import static org.apache.ignite.internal.util.lang.GridFunc.t;
+import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
 
 /** */
 @SuppressWarnings("deprecation")
@@ -160,6 +162,24 @@ public abstract class IndexWithSameNameTestBase extends GridCommonAbstractTest {
     }
 
     /** */
+    @Test
+    public void testFailedCreationOnOtherTable() throws Exception {
+        doTestWithRestart(qryProc -> {
+            checkIndexCreate(qryProc, t("TABLE1", CORRECT_FIELDS, /* nop */ false));
+            checkFailedIndexCreate(qryProc, "TABLE2", DUPLICATE_FIELDS);
+        });
+    }
+
+    /** */
+    @Test
+    public void testFailedCreationOnSameTable() throws Exception {
+        doTestWithRestart(qryProc -> {
+            checkIndexCreate(qryProc, t("TABLE1", CORRECT_FIELDS, /* nop */ false));
+            checkFailedIndexCreate(qryProc, "TABLE1", asSet("V1"));
+        });
+    }
+
+    /** */
     public void doTestWithRestart(ConsumerX<GridQueryProcessor> idxCreateAction) throws Exception {
         // Ensure coordinator.
         IgniteEx crd = startGrid(0);
@@ -194,6 +214,18 @@ public abstract class IndexWithSameNameTestBase extends GridCommonAbstractTest {
         startGrids(BASELINE_SIZE);
 
         assertSingleIndex(BASELINE_SIZE);
+    }
+
+    /** */
+    private void checkFailedIndexCreate(GridQueryProcessor qryProc, String tblName, Set<String> fields) {
+        String sql = String.format("CREATE INDEX %s ON %s (%s)", TEST_INDEX, tblName, String.join(",", fields));
+
+        assertThrowsAnyCause(
+            log,
+            () -> qryProc.querySqlFields(new SqlFieldsQuery(sql), true).getAll(),
+            IgniteSQLException.class,
+            "Index already exists"
+        );
     }
 
     /**
