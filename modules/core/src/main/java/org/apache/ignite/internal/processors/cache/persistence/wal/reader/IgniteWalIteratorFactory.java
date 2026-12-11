@@ -175,36 +175,51 @@ public class IgniteWalIteratorFactory {
     ) throws IgniteCheckedException, IllegalArgumentException {
         iteratorParametersBuilder.validate();
 
+        List<FileDescriptor> walFiles = resolveWalFiles(iteratorParametersBuilder);
+        IgniteLogger iterLog = iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log;
+
         if (iteratorParametersBuilder.sharedCtx == null) {
-            GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder);
+            GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder, iterLog, walFiles);
 
-            startAllComponents(sctx.kernalContext());
+            boolean ok = false;
 
-            return new StandaloneWalRecordsIterator(
-                iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log,
-                sctx,
-                iteratorParametersBuilder.ioFactory,
-                resolveWalFiles(iteratorParametersBuilder),
-                iteratorParametersBuilder.filter,
-                iteratorParametersBuilder.lowBound,
-                iteratorParametersBuilder.highBound,
-                iteratorParametersBuilder.keepBinary,
-                iteratorParametersBuilder.bufferSize,
-                iteratorParametersBuilder.strictBoundsCheck
-            ) {
-                @Override protected void onClose() throws IgniteCheckedException {
-                    super.onClose();
+            try {
+                startAllComponents(sctx.kernalContext());
 
+                StandaloneWalRecordsIterator it = new StandaloneWalRecordsIterator(
+                    iterLog,
+                    sctx,
+                    iteratorParametersBuilder.ioFactory,
+                    walFiles,
+                    iteratorParametersBuilder.filter,
+                    iteratorParametersBuilder.lowBound,
+                    iteratorParametersBuilder.highBound,
+                    iteratorParametersBuilder.keepBinary,
+                    iteratorParametersBuilder.bufferSize,
+                    iteratorParametersBuilder.strictBoundsCheck
+                ) {
+                    @Override protected void onClose() throws IgniteCheckedException {
+                        super.onClose();
+
+                        closeAllComponents(sctx.kernalContext());
+                    }
+                };
+
+                ok = true;
+
+                return it;
+            }
+            finally {
+                if (!ok)
                     closeAllComponents(sctx.kernalContext());
-                }
-            };
+            }
         }
         else {
             return new StandaloneWalRecordsIterator(
-                iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log,
+                iterLog,
                 iteratorParametersBuilder.sharedCtx,
                 iteratorParametersBuilder.ioFactory,
-                resolveWalFiles(iteratorParametersBuilder),
+                walFiles,
                 iteratorParametersBuilder.filter,
                 iteratorParametersBuilder.lowBound,
                 iteratorParametersBuilder.highBound,
@@ -387,9 +402,11 @@ public class IgniteWalIteratorFactory {
      * @return Fake shared context required for create minimal services for record reading.
      */
     @NotNull private GridCacheSharedContext prepareSharedCtx(
-        IteratorParametersBuilder iteratorParametersBuilder
+        IteratorParametersBuilder iteratorParametersBuilder,
+        IgniteLogger iterLog,
+        List<FileDescriptor> walFiles
     ) throws IgniteCheckedException {
-        GridKernalContext kernalCtx = new StandaloneGridKernalContext(log, iteratorParametersBuilder.ft) {
+        StandaloneGridKernalContext kernalCtx = new StandaloneGridKernalContext(iterLog, iteratorParametersBuilder.ft) {
             @Override protected IgniteConfiguration prepareIgniteConfiguration() {
                 IgniteConfiguration cfg = super.prepareIgniteConfiguration();
 
@@ -401,6 +418,12 @@ public class IgniteWalIteratorFactory {
                 return cfg;
             }
         };
+
+        kernalCtx.encryptionStorageParameters(
+            iteratorParametersBuilder.pageSize,
+            iteratorParametersBuilder.ioFactory,
+            walFiles
+        );
 
         StandaloneIgniteCacheDatabaseSharedManager dbMgr = new StandaloneIgniteCacheDatabaseSharedManager(kernalCtx);
 
@@ -640,6 +663,7 @@ public class IgniteWalIteratorFactory {
          */
         public IteratorParametersBuilder copy() {
             return new IteratorParametersBuilder()
+                .log(log)
                 .filesOrDirs(filesOrDirs)
                 .pageSize(pageSize)
                 .bufferSize(bufferSize)
@@ -647,6 +671,7 @@ public class IgniteWalIteratorFactory {
                 .ioFactory(ioFactory)
                 .fileTree(ft)
                 .sharedContext(sharedCtx)
+                .igniteConfigurationModifier(ignCfgMod)
                 .from(lowBound)
                 .to(highBound)
                 .filter(filter)

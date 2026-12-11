@@ -142,8 +142,8 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /**
-     * Sample records with an encrypted cache written on the old node, then decrypted and read with encryption keys on
-     * a started current-version node identically to the old node.
+     * Sample records with an encrypted cache written on the old node, then decrypted and read directly from WAL files
+     * with encryption keys without starting a current-version node.
      */
     @Test
     public void testOldEncryptedRecordsReadWithKeys() throws Exception {
@@ -163,22 +163,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             assertFalse("Expected all data entries to be decrypted when reading with keys",
                 hasUndecryptedDataEntries(read));
 
-            // Move the checkpoint mark past segments 1..2 so current-node startup does not replay synthetic records.
-            checkpoint(oldNode);
-
             return read;
         });
 
-        IgniteEx curNode = startCurrentEncryptedNode();
-
-        List<Map<String, String>> readByCur = readWalWithKeys(curNode);
+        List<Map<String, String>> readByCur = readWalWithKeys();
 
         assertSameRecords(readByOld, readByCur);
-    }
-
-    /** Forces a checkpoint on {@code node} and waits for it to finish. */
-    private static void checkpoint(Ignite node) throws IgniteCheckedException {
-        ((IgniteEx)node).context().cache().context().database().waitForCheckpoint("WAL compatibility test");
     }
 
     /** Writes {@code walRecords} across dedicated WAL segments {@link #FIRST_SEGMENT}..{@link #LAST_SEGMENT}. */
@@ -199,7 +189,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             int switchAt = walRecords.size() / 2;
 
             for (WALRecord rec : walRecords) {
-                // Dedicated segments isolate test records from startup noise in segment 0 and later checkpoints;
+                // Dedicated segments isolate test records from node startup and shutdown records;
                 // rolling over halfway exercises SWITCH_SEGMENT_RECORD and HEADER_RECORD.
                 RolloverType rollover = RolloverType.NONE;
 
@@ -231,23 +221,35 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     static List<Map<String, String>> readWal() throws Exception {
         NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
 
-        return readSegments(ft, null);
+        return readSegments(ft, null, false);
     }
 
-    /** @return Dedicated WAL segments decrypted and read with {@code node}'s encryption keys. */
+    /** @return Dedicated WAL segments decrypted and read directly from WAL files without starting a node. */
+    private static List<Map<String, String>> readWalWithKeys() throws Exception {
+        NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
+
+        return readSegments(ft, null, true);
+    }
+
+    /**
+     * @return Dedicated WAL segments decrypted via {@code node}'s context; released versions before 2.20 cannot load
+     *      encryption keys offline.
+     */
     private static List<Map<String, String>> readWalWithKeys(Ignite node) throws Exception {
         IgniteEx nodeEx = (IgniteEx)node;
 
         return readSegments(
             nodeEx.context().pdsFolderResolver().fileTree(),
-            nodeEx.context().cache().context()
+            nodeEx.context().cache().context(),
+            true
         );
     }
 
     /** Reads dedicated WAL segments {@link #FIRST_SEGMENT}..{@link #LAST_SEGMENT} and extracts fields of every record. */
     private static List<Map<String, String>> readSegments(
         NodeFileTree ft,
-        @Nullable GridCacheSharedContext<?, ?> cctx
+        @Nullable GridCacheSharedContext<?, ?> cctx,
+        boolean withKeys
     ) throws Exception {
         IteratorParametersBuilder params = new IteratorParametersBuilder()
             .filesOrDirs(ft.wal(), ft.walArchive())
@@ -257,8 +259,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
         if (cctx != null)
             params.sharedContext(cctx);
-        else
+        else {
             params.fileTree(ft);
+
+            if (withKeys)
+                params.igniteConfigurationModifier(cfg -> cfg.setEncryptionSpi(keystoreEncryptionSpi()));
+        }
 
         List<Map<String, String>> res = new ArrayList<>();
 
@@ -267,7 +273,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 res.add(WalSampleRecordsFactory.fields(tup.get2()));
         }
         catch (Exception e) {
-            String mode = cctx == null ? "without keys" : "with keys";
+            String mode = withKeys ? "with keys" : "without keys";
 
             throw new IgniteCheckedException("Failed to read WAL record #" + res.size() + ' ' + mode, e);
         }
@@ -393,26 +399,18 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
     /** Makes the node persistent and configures keystore encryption. */
     private static void persistentEncrypted(IgniteConfiguration cfg) {
+        persistent(cfg);
+
+        cfg.setEncryptionSpi(keystoreEncryptionSpi());
+    }
+
+    /** @return Keystore encryption SPI configured with the test keystore. */
+    private static KeystoreEncryptionSpi keystoreEncryptionSpi() {
         KeystoreEncryptionSpi encSpi = new KeystoreEncryptionSpi();
 
         encSpi.setKeyStorePath(AbstractEncryptionTest.KEYSTORE_PATH);
         encSpi.setKeyStorePassword(AbstractEncryptionTest.KEYSTORE_PASSWORD.toCharArray());
 
-        persistent(cfg);
-
-        cfg.setEncryptionSpi(encSpi);
-    }
-
-    /** Starts and activates a current-version node on the shared persistent store with keystore encryption. */
-    private IgniteEx startCurrentEncryptedNode() throws Exception {
-        IgniteConfiguration cfg = getConfiguration(getTestIgniteInstanceName(0));
-
-        persistentEncrypted(cfg);
-
-        IgniteEx node = startGrid(cfg);
-
-        node.cluster().state(ClusterState.ACTIVE);
-
-        return node;
+        return encSpi;
     }
 }

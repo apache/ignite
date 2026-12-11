@@ -60,10 +60,12 @@ import org.apache.ignite.internal.processors.affinity.GridAffinityProcessor;
 import org.apache.ignite.internal.processors.cache.GridCacheProcessor;
 import org.apache.ignite.internal.processors.cache.binary.CacheObjectBinaryProcessorImpl;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.IgniteDefragmentation;
+import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
 import org.apache.ignite.internal.processors.cache.persistence.filename.PdsFolderSettings;
 import org.apache.ignite.internal.processors.cache.persistence.filename.PdsFoldersResolver;
 import org.apache.ignite.internal.processors.cache.persistence.filename.SharedFileTree;
+import org.apache.ignite.internal.processors.cache.persistence.wal.FileDescriptor;
 import org.apache.ignite.internal.processors.cacheobject.IgniteCacheObjectProcessor;
 import org.apache.ignite.internal.processors.closure.GridClosureProcessor;
 import org.apache.ignite.internal.processors.cluster.ClusterProcessor;
@@ -112,6 +114,8 @@ import org.apache.ignite.maintenance.MaintenanceRegistry;
 import org.apache.ignite.plugin.PluginNotFoundException;
 import org.apache.ignite.plugin.PluginProvider;
 import org.apache.ignite.plugin.extensions.communication.MessageFactory;
+import org.apache.ignite.spi.encryption.EncryptionSpi;
+import org.apache.ignite.spi.encryption.noop.NoopEncryptionSpi;
 import org.apache.ignite.spi.metric.noop.NoopMetricExporterSpi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -171,6 +175,18 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
     /** */
     @Nullable private final CompressionProcessor compressProc;
+
+    /** Standalone encryption manager when {@link EncryptionSpi} is configured. */
+    @Nullable private final GridEncryptionManager encMgr;
+
+    /** Page size used when loading offline encryption keys. */
+    private int encPageSize;
+
+    /** File I/O factory used when loading offline encryption keys. */
+    private FileIOFactory encIoFactory;
+
+    /** Explicit WAL files passed to the standalone reader, if any. */
+    @Nullable private List<FileDescriptor> encWalFiles;
 
     /** */
     private final IgniteSecurity secProc;
@@ -241,6 +257,37 @@ public class StandaloneGridKernalContext implements GridKernalContext {
         marsh.setContext(marshallerCtx);
 
         this.compressProc = compressProc;
+
+        DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
+        encPageSize = dsCfg != null && dsCfg.getPageSize() != 0
+            ? dsCfg.getPageSize()
+            : DataStorageConfiguration.DFLT_PAGE_SIZE;
+        encIoFactory = dsCfg != null && dsCfg.getFileIOFactory() != null
+            ? dsCfg.getFileIOFactory()
+            : new DataStorageConfiguration().getFileIOFactory();
+
+        EncryptionSpi encSpi = cfg.getEncryptionSpi();
+
+        if (encSpi != null && !(encSpi instanceof NoopEncryptionSpi)) {
+            encMgr = new StandaloneEncryptionManager();
+
+            comps.add(encMgr);
+        }
+        else
+            encMgr = null;
+    }
+
+    /**
+     * Configures storage parameters used when loading offline encryption keys on {@link #startAllComponents}.
+     *
+     * @param pageSize Page size.
+     * @param ioFactory File I/O factory.
+     * @param walFiles Resolved WAL files.
+     */
+    void encryptionStorageParameters(int pageSize, FileIOFactory ioFactory, @Nullable List<FileDescriptor> walFiles) {
+        encPageSize = pageSize;
+        encIoFactory = ioFactory;
+        encWalFiles = walFiles;
     }
 
     /**
@@ -581,7 +628,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
     /** {@inheritDoc} */
     @Override public GridEncryptionManager encryption() {
-        return null;
+        return encMgr;
     }
 
     /** {@inheritDoc} */
@@ -794,5 +841,26 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     public static void closeAllComponents(GridKernalContext kctx) throws IgniteCheckedException {
         for (GridComponent comp : kctx)
             comp.stop(true);
+    }
+
+    /** Offline encryption manager that loads persisted keys on startup without modifying storage files. */
+    private final class StandaloneEncryptionManager extends GridEncryptionManager {
+        /** */
+        private StandaloneEncryptionManager() {
+            super(StandaloneGridKernalContext.this);
+        }
+
+        /** {@inheritDoc} */
+        @Override public void start() throws IgniteCheckedException {
+            super.start();
+
+            StandaloneEncryptionKeysLoader.loadKeys(
+                StandaloneGridKernalContext.this,
+                ft,
+                encPageSize,
+                encIoFactory,
+                encWalFiles
+            );
+        }
     }
 }

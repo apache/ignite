@@ -260,8 +260,25 @@ public class CheckpointMarkersStorage {
      * @return Read checkpoint status.
      * @throws IgniteCheckedException If failed to read checkpoint status page.
      */
-    @SuppressWarnings("TooBroadScope")
     public CheckpointStatus readCheckpointStatus() throws IgniteCheckedException {
+        return readCheckpointStatus(ft, ioFactory, log);
+    }
+
+    /**
+     * Reads latest checkpoint status from {@code ft} without creating or modifying checkpoint files.
+     *
+     * @param ft Node file tree.
+     * @param ioFactory File I/O factory.
+     * @param log Logger.
+     * @return Read checkpoint status.
+     * @throws IgniteCheckedException If failed to read checkpoint marker file.
+     */
+    @SuppressWarnings("TooBroadScope")
+    public static CheckpointStatus readCheckpointStatus(
+        NodeFileTree ft,
+        FileIOFactory ioFactory,
+        IgniteLogger log
+    ) throws IgniteCheckedException {
         long lastStartTs = 0;
         long lastEndTs = 0;
 
@@ -307,10 +324,10 @@ public class CheckpointMarkersStorage {
         buf.order(ByteOrder.nativeOrder());
 
         if (startFile != null)
-            startPtr = readPointer(startFile, buf);
+            startPtr = readPointer(startFile, ioFactory, buf);
 
         if (endFile != null)
-            endPtr = readPointer(endFile, buf);
+            endPtr = readPointer(endFile, ioFactory, buf);
 
         if (log.isInfoEnabled())
             log.info("Read checkpoint status [startMarker=" + startFile + ", endMarker=" + endFile + ']');
@@ -370,19 +387,25 @@ public class CheckpointMarkersStorage {
         long cpTs = Long.parseLong(matcher.group(1));
         UUID cpId = UUID.fromString(matcher.group(2));
 
-        WALPointer ptr = readPointer(file, buf);
+        WALPointer ptr = readPointer(file, ioFactory, buf);
 
         return createCheckPointEntry(cpTs, ptr, cpId, null, CheckpointEntryType.START);
     }
 
     /**
-     * Loads WAL pointer from CP file
+     * Loads WAL pointer from CP file.
      *
      * @param cpMarkerFile Checkpoint mark file.
+     * @param ioFactory File I/O factory.
+     * @param buf Buffer to read into.
      * @return WAL pointer.
-     * @throws IgniteCheckedException If failed to read mignite-put-get-exampleark file.
+     * @throws IgniteCheckedException If failed to read mark file.
      */
-    private WALPointer readPointer(File cpMarkerFile, ByteBuffer buf) throws IgniteCheckedException {
+    private static WALPointer readPointer(
+        File cpMarkerFile,
+        FileIOFactory ioFactory,
+        ByteBuffer buf
+    ) throws IgniteCheckedException {
         buf.position(0);
 
         try (FileIO io = ioFactory.create(cpMarkerFile, READ)) {
