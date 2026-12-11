@@ -236,8 +236,8 @@ public abstract class GridCacheValueConsistencyAbstractSelfTest extends GridCach
 
             final AtomicInteger iters = new AtomicInteger();
 
-            multithreadedAsync(new Callable<Object>() {
-                @Override public Object call() throws Exception {
+            multithreadedAsync(new Callable<>() {
+                @Override public Object call() {
                     Random rnd = new Random();
 
                     int g = threadId.getAndIncrement();
