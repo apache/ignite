@@ -173,7 +173,7 @@ import org.apache.ignite.internal.suggestions.GridPerformanceSuggestions;
 import org.apache.ignite.internal.suggestions.JvmConfigurationSuggestions;
 import org.apache.ignite.internal.suggestions.OsConfigurationSuggestions;
 import org.apache.ignite.internal.systemview.ConfigurationViewWalker;
-import org.apache.ignite.internal.thread.context.OperationContextDispatcher;
+import org.apache.ignite.internal.thread.context.DistributedOperationContext;
 import org.apache.ignite.internal.util.TimeBag;
 import org.apache.ignite.internal.util.future.GridCompoundFuture;
 import org.apache.ignite.internal.util.future.GridFinishedFuture;
@@ -442,8 +442,8 @@ public class IgniteKernal implements IgniteEx, Externalizable {
     /** Core message factory. */
     private MessageFactory msgFactory;
 
-    /** Distributed operation context dispatcher. */
-    private OperationContextDispatcher operationCtxDispatcher;
+    /** Distributed operation context. */
+    private DistributedOperationContext distrOpCtx;
 
     /**
      * No-arg constructor is required by externalization.
@@ -926,7 +926,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
                 longJVMPauseDetector
             );
 
-            operationCtxDispatcher = new OperationContextDispatcher();
+            distrOpCtx = new DistributedOperationContext();
 
             startProcessor(new DiagnosticProcessor(ctx));
 
@@ -1085,6 +1085,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
                 startProcessor(new GridTaskProcessor(ctx));
                 startProcessor((GridProcessor)SCHEDULE.createOptional(ctx));
                 startProcessor(createComponent(IgniteRestProcessor.class, ctx));
+                startProcessor(ctx.ssl());
                 startProcessor(new DataStreamProcessor(ctx));
                 startProcessor(new GridContinuousProcessor(ctx));
                 startProcessor(new DataStructuresProcessor(ctx));
@@ -1144,7 +1145,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
             // All components exept Discovery are started, time to check if maintenance is still needed.
             mntcProc.prepareAndExecuteMaintenance();
 
-            operationCtxDispatcher.finishRegistration();
+            distrOpCtx.finishRegistration();
 
             gw.writeLock();
 
@@ -1977,32 +1978,6 @@ public class IgniteKernal implements IgniteEx, Externalizable {
     }
 
     /** {@inheritDoc} */
-    @Override public boolean eventUserRecordable(int type) {
-        guard();
-
-        try {
-            return ctx.event().isUserRecordable(type);
-        }
-        finally {
-            unguard();
-        }
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean allEventsUserRecordable(int[] types) {
-        A.notNull(types, "types");
-
-        guard();
-
-        try {
-            return ctx.event().isAllUserRecordable(types);
-        }
-        finally {
-            unguard();
-        }
-    }
-
-    /** {@inheritDoc} */
     @Override public IgniteTransactions transactions() {
         guard();
 
@@ -2093,8 +2068,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
 
             ctx.cache().dynamicStartCaches(cacheCfgs,
                 true,
-                true,
-                false).get();
+                true).get();
 
             List<IgniteCache> createdCaches = new ArrayList<>(cacheCfgs.size());
 
@@ -2189,8 +2163,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
 
             ctx.cache().dynamicStartCaches(cacheCfgs,
                 false,
-                true,
-                false).get();
+                true).get();
 
             List<IgniteCache> createdCaches = new ArrayList<>(cacheCfgs.size());
 
@@ -2415,7 +2388,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
         try {
             checkClusterState();
 
-            return ctx.cache().dynamicDestroyCache(cacheName, sql, checkThreadTx, false, null);
+            return ctx.cache().dynamicDestroyCache(cacheName, sql, checkThreadTx);
         }
         finally {
             unguard();
@@ -3016,9 +2989,9 @@ public class IgniteKernal implements IgniteEx, Externalizable {
         return msgFactory;
     }
 
-    /** @return Distributed operation context dispatcher. */
-    OperationContextDispatcher operationContextDispatcher() {
-        return operationCtxDispatcher;
+    /** @return Distributed operation context. */
+    DistributedOperationContext distributedOperationContext() {
+        return distrOpCtx;
     }
 
     /**

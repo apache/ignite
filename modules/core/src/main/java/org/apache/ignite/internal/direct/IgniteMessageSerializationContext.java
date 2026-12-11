@@ -29,9 +29,11 @@ import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.MessageSerializationContext;
 import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteComponentFeatureSet;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteCoreFeature;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeature;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeatureSet;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteNodeFeatureSet;
+import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.spi.discovery.tcp.internal.UnsupportedNodeVersionException;
@@ -45,14 +47,25 @@ public class IgniteMessageSerializationContext implements MessageSerializationCo
     @GridToStringInclude
     private final Map<String, ComponentMessageSerializationContext> ctxByComponent;
 
+    /** Core component context, kept to skip the map lookup. */
+    @GridToStringExclude
+    private final ComponentMessageSerializationContext coreCtx;
+
+    /** Checked for every message, so resolved once. */
+    @GridToStringExclude
+    private final boolean includeRawFields;
+
     /** */
     private IgniteMessageSerializationContext(Map<String, ComponentMessageSerializationContext> ctxByComponent) {
         this.ctxByComponent = ctxByComponent;
+
+        coreCtx = ctxByComponent.get(IgniteCoreFeature.COMPONENT_NAME);
+        includeRawFields = includeFieldIntroducedBy(RAW_FIELDS_FEATURE);
     }
 
     /** {@inheritDoc} */
     @Override public boolean includeRawFields() {
-        return includeFieldIntroducedBy(RAW_FIELDS_FEATURE);
+        return includeRawFields;
     }
 
     /** {@inheritDoc} */
@@ -67,7 +80,9 @@ public class IgniteMessageSerializationContext implements MessageSerializationCo
 
     /** */
     private ComponentMessageSerializationContext componentContext(String cmpName) {
-        ComponentMessageSerializationContext cmpCtx = ctxByComponent.get(cmpName);
+        ComponentMessageSerializationContext cmpCtx = cmpName == IgniteCoreFeature.COMPONENT_NAME
+            ? coreCtx
+            : ctxByComponent.get(cmpName);
 
         if (cmpCtx == null) {
             throw new IllegalStateException("A field is gated by a feature of an undeclared component" +
@@ -136,29 +151,23 @@ public class IgniteMessageSerializationContext implements MessageSerializationCo
 
         int c = locCmpFeatures.version().compareTo(rmtCmpFeatures.version());
 
-        if (c == 0) {
-            assert locCmpFeatures.features().equals(rmtCmpFeatures.features());
+        IgniteComponentFeatureSet src = c <= 0 ? locCmpFeatures : rmtCmpFeatures;
+        IgniteComponentFeatureSet target = c <= 0 ? rmtCmpFeatures : locCmpFeatures;
 
-            // Both newly introduced and deprecated fields are included. During an RU, a node builds messages according
-            // to both the old logical version (while RU is in progress, deprecated fields are used and newly introduced
-            // fields are not) and the new logical version (after RU is finished, newly introduced fields are used and
-            // deprecated fields are not).
-            return new ComponentMessageSerializationContext(null, rmtCmpFeatures.features());
+        assert c != 0 || src.features().equals(target.features());
+
+        if (!src.isUpgradableTo(target)) {
+            throw new UnsupportedNodeVersionException("Remote node component versions are not supported" +
+                " [component=" + cmpName +
+                ", locComponent=" + locCmpFeatures +
+                ", rmtComponent=" + rmtCmpFeatures + ']');
         }
-        else {
-            IgniteComponentFeatureSet src = c < 0 ? locCmpFeatures : rmtCmpFeatures;
-            IgniteComponentFeatureSet target = c < 0 ? rmtCmpFeatures : locCmpFeatures;
 
-            if (!src.isUpgradableTo(target)) {
-                throw new UnsupportedNodeVersionException("Remote node component versions are not supported" +
-                    " [component=" + cmpName +
-                    ", locComponent=" + locCmpFeatures +
-                    ", rmtComponent=" + rmtCmpFeatures + ']');
-            }
-
-            // The old version dictates the serialization rules.
-            return new ComponentMessageSerializationContext(src.features(), src.features());
-        }
+        // The older version dictates the serialization rules, either one when the versions are equal. Fields introduced
+        // by its features are included in the positional part, fields deprecated by its features are excluded from it.
+        // If a field excluded from the positional part holds a non-default value, it is written to the raw-field suffix
+        // instead.
+        return new ComponentMessageSerializationContext(src.features(), src.features());
     }
 
     /** {@inheritDoc} */

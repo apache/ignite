@@ -43,7 +43,6 @@ import org.apache.ignite.transactions.TransactionConcurrency;
 import org.apache.ignite.transactions.TransactionIsolation;
 import org.jetbrains.annotations.Nullable;
 
-import static org.apache.ignite.internal.jdbc.thin.JdbcThinUtils.nullableBooleanFromByte;
 import static org.apache.ignite.internal.processors.odbc.ClientListenerNioListener.JDBC_CLIENT;
 
 /**
@@ -51,19 +50,19 @@ import static org.apache.ignite.internal.processors.odbc.ClientListenerNioListen
  */
 public class JdbcConnectionContext extends ClientListenerAbstractConnectionContext {
     /** Version 2.1.0. */
-    private static final ClientListenerProtocolVersion VER_2_1_0 = ClientListenerProtocolVersion.create(2, 1, 0);
+    public static final ClientListenerProtocolVersion VER_2_1_0 = ClientListenerProtocolVersion.create(2, 1, 0);
 
     /** Version 2.1.5: added "lazy" flag. */
-    private static final ClientListenerProtocolVersion VER_2_1_5 = ClientListenerProtocolVersion.create(2, 1, 5);
+    public static final ClientListenerProtocolVersion VER_2_1_5 = ClientListenerProtocolVersion.create(2, 1, 5);
 
     /** Version 2.3.1: added "multiple statements query" feature. */
-    static final ClientListenerProtocolVersion VER_2_3_0 = ClientListenerProtocolVersion.create(2, 3, 0);
+    public static final ClientListenerProtocolVersion VER_2_3_0 = ClientListenerProtocolVersion.create(2, 3, 0);
 
     /** Version 2.4.0: adds default values for columns feature. */
-    static final ClientListenerProtocolVersion VER_2_4_0 = ClientListenerProtocolVersion.create(2, 4, 0);
+    public static final ClientListenerProtocolVersion VER_2_4_0 = ClientListenerProtocolVersion.create(2, 4, 0);
 
     /** Version 2.5.0: adds precision and scale for columns feature. */
-    static final ClientListenerProtocolVersion VER_2_5_0 = ClientListenerProtocolVersion.create(2, 5, 0);
+    public static final ClientListenerProtocolVersion VER_2_5_0 = ClientListenerProtocolVersion.create(2, 5, 0);
 
     /** Version 2.7.0: adds maximum length for columns feature.*/
     static final ClientListenerProtocolVersion VER_2_7_0 = ClientListenerProtocolVersion.create(2, 7, 0);
@@ -191,12 +190,12 @@ public class JdbcConnectionContext extends ClientListenerAbstractConnectionConte
                 throw new IgniteCheckedException("Nested transactions are not supported!");
         }
 
-        Boolean dataPageScanEnabled = null;
         Integer updateBatchSize = null;
         EnumSet<JdbcThinFeature> features = EnumSet.noneOf(JdbcThinFeature.class);
 
         if (ver.compareTo(VER_2_8_0) >= 0) {
-            dataPageScanEnabled = nullableBooleanFromByte(reader.readByte());
+            // Reserved byte (formerly the data page scan flag), read to keep the handshake format.
+            reader.readByte();
 
             updateBatchSize = JdbcUtils.readNullableInteger(reader);
         }
@@ -231,10 +230,10 @@ public class JdbcConnectionContext extends ClientListenerAbstractConnectionConte
             lb = reader.readString();
         }
 
-        if (ver.compareTo(VER_2_5_0) >= 0) {
-            String user = null;
-            String passwd = null;
+        String user = null;
+        String passwd = null;
 
+        if (ver.compareTo(VER_2_5_0) >= 0) {
             try {
                 if (reader.available() > 0) {
                     user = reader.readString();
@@ -244,9 +243,11 @@ public class JdbcConnectionContext extends ClientListenerAbstractConnectionConte
             catch (Exception e) {
                 throw new IgniteCheckedException("Handshake error: " + e.getMessage(), e);
             }
-
-            authenticate(ses, user, passwd);
         }
+
+        // Must be performed for all protocol versions: the handshake of versions prior to 2.5.0 carries no credentials,
+        // so such clients are authenticated with empty ones and are rejected if the security does not accept them.
+        authenticate(ses, user, passwd);
 
         protoCtx = new JdbcProtocolContext(ver, features, true);
 
@@ -269,9 +270,7 @@ public class JdbcConnectionContext extends ClientListenerAbstractConnectionConte
 
         handler = new JdbcRequestHandler(busyLock, snd, maxCursors, distributedJoins, enforceJoinOrder,
             collocated, replicatedOnly, autoCloseCursors, loc, skipReducerOnUpdate, qryEngine,
-            dataPageScanEnabled, updateBatchSize,
-            concurrency, isolation, timeout, lb,
-            ver, this);
+            updateBatchSize, concurrency, isolation, timeout, lb, ver, this);
     }
 
     /** {@inheritDoc} */

@@ -36,6 +36,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -46,6 +47,7 @@ import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteDataStreamer;
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.IgniteIllegalStateException;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.BaselineNode;
@@ -60,11 +62,14 @@ import org.apache.ignite.internal.NodeStoppingException;
 import org.apache.ignite.internal.binary.BinaryContext;
 import org.apache.ignite.internal.binary.BinaryUtils;
 import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
+import org.apache.ignite.internal.management.api.NoArg;
 import org.apache.ignite.internal.management.cache.CacheFilterEnum;
 import org.apache.ignite.internal.management.cache.CacheIdleVerifyCommandArg;
 import org.apache.ignite.internal.management.cache.IdleVerifyResult;
 import org.apache.ignite.internal.management.cache.PartitionKey;
 import org.apache.ignite.internal.management.cache.VerifyBackupPartitionsTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperationStatus;
 import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheGroupContext;
@@ -96,6 +101,7 @@ import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.metric.MetricRegistry;
 import org.apache.ignite.spi.metric.BooleanMetric;
@@ -109,6 +115,7 @@ import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.configuration.IgniteConfiguration.DFLT_SNAPSHOT_THREAD_POOL_SIZE;
+import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
 import static org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion.NONE;
 import static org.apache.ignite.internal.processors.cache.GridCacheUtils.TTL_ETERNAL;
 import static org.apache.ignite.internal.processors.cache.persistence.partstate.GroupPartitionId.getTypeByPartId;
@@ -123,7 +130,9 @@ import static org.apache.ignite.testframework.GridTestUtils.assertNotContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
+import static org.apache.ignite.testframework.GridTestUtils.waitForNextClockTick;
 import static org.junit.Assume.assumeFalse;
+import static org.junit.Assume.assumeTrue;
 
 /**
  * Cluster-wide snapshot check procedure tests.
@@ -177,6 +186,67 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
     /** {@inheritDoc} */
     @Override protected <K, V> CacheConfiguration<K, V> txCacheConfig(CacheConfiguration<K, V> ccfg) {
         return super.txCacheConfig(ccfg).setAffinity(new RendezvousAffinityFunction(false, CACHE_PARTS_CNT));
+    }
+
+    /** Tests snapshot check statuses are sorted by start time and then by snapshot name. */
+    @Test
+    public void testSnapshotCheckStatusesOrder() throws Exception {
+        IgniteEx ignite = startGridsWithCache(3, dfltCacheCfg, CACHE_KEYS_RANGE);
+
+        List<String> snapshotNames = List.of("a_snapshot", "b_snapshot", "c_snapshot");
+
+        for (String snapshotName : snapshotNames)
+            snp(ignite).createSnapshot(snapshotName).get(getTestTimeout());
+
+        for (int i = 0; i < 3; i++) {
+            spi(grid(i)).blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm &&
+                snm.type() == CHECK_SNAPSHOT_METAS.ordinal());
+        }
+
+        List<IgniteInternalFuture<SnapshotPartitionsVerifyResult>> checkFuts = new ArrayList<>();
+
+        Collection<UUID> nodes = ignite.cluster().nodes().stream().map(ClusterNode::id).toList();
+
+        VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(nodes, new NoArg(), false);
+
+        try {
+            for (int i = 0; i < snapshotNames.size(); i++)
+                checkFuts.add(snp(ignite).checkSnapshot(snapshotNames.get(i), null));
+
+            AtomicReference<Collection<SnapshotOperationStatus>> resultsHldr = new AtomicReference<>();
+
+            assertTrue(waitForCondition(() -> {
+                try {
+                    resultsHldr.set((Collection<SnapshotOperationStatus>)ignite.compute()
+                        .execute(SnapshotStatusTask.class, arg).result());
+
+                    return resultsHldr.get().size() == snapshotNames.size();
+                }
+                catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }, getTestTimeout()));
+
+            SnapshotOperationStatus prev = null;
+
+            for (SnapshotOperationStatus status : resultsHldr.get()) {
+                if (prev != null) {
+                    assertTrue(prev.startTime() >= status.startTime());
+
+                    if (prev.startTime() == status.startTime())
+                        assertTrue(prev.name().compareTo(status.name()) <= 0);
+                }
+
+                prev = status;
+            }
+        }
+        finally {
+            for (int i = 0; i < 3; i++)
+                spi(grid(i)).stopBlock();
+
+            for (IgniteInternalFuture<SnapshotPartitionsVerifyResult> checkFut : checkFuts)
+                checkFut.get(getTestTimeout());
+        }
     }
 
     /** @throws Exception If fails. */
@@ -744,7 +814,7 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
 
             long blockedMills = U.currentTimeMillis();
 
-            assertTrue(waitForCondition(() -> U.currentTimeMillis() > blockedMills, getTestTimeout()));
+            waitForNextClockTick();
 
             for (int i = 0; i < G.allGrids().size(); ++i) {
                 if (stoppedNodes0.contains(i))
@@ -1207,6 +1277,39 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
         );
     }
 
+    /** */
+    @Test
+    public void testConcurrentSnapshotDeleteAndCheckOperations() throws Exception {
+        String snapshotName = caseInsensitiveFs ? SNAPSHOT_NAME.toLowerCase() : SNAPSHOT_NAME;
+
+        doConcurrentSnapshotOperationWhenDeletionIsActive(
+            () -> prepareGridsAndSnapshot(4, 3, 1, false),
+            () -> snp(grid(2)).checkSnapshot(snapshotName, null).get(),
+            e -> e.getMessage().contains("Delete operation of snapshot '%s' is in progress".formatted(snapshotName)),
+            true
+        );
+    }
+
+    /** */
+    @Test
+    public void testConcurrentSnapshotDeleteAndCheckOperationsWithDifferentPath() throws Exception {
+        // The test uses thread blocking.
+        assumeTrue(snpThrdPoolSz > 1);
+
+        String snpPath = new File(U.defaultWorkDirectory(), "ex_snapshots").getAbsolutePath();
+
+        doConcurrentSnapshotOperationWhenDeletionIsActive(
+            () -> {
+                prepareGridsAndSnapshot(4, 3, 1, false);
+
+                snp(grid(0)).createSnapshot(SNAPSHOT_NAME, snpPath, false, false).get(getTestTimeout());
+            },
+            () -> snp(grid(2)).checkSnapshot(SNAPSHOT_NAME, snpPath).get(),
+            null,
+            false
+        );
+    }
+
     /** Tests that concurrent snapshot full check is declined when the same snapshot is being fully restored (checked). */
     @Test
     public void testConcurrentTheSameSnpFullCheckWhenFullyRestoringDeclined() throws Exception {
@@ -1415,8 +1518,8 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
     /**
      * Tests concurrent snapshot operations related to the snapshot checking.
      *
-     * @param originatorOp First snapshot operation on an originator node.
-     * @param trierOp Second concurrent snapshot operation on a trier node.
+     * @param firstOp First snapshot operation on an originator node.
+     * @param secondOp Second concurrent snapshot operation on a trier node.
      * @param firstDelay First distributed process full message of {@code originatorOp} to delay on the coordinator
      *                            to launch {@code trierOp}.
      * @param secondDelay Second distributed process full message of {@code originatorOp} to delay on the coordinator
@@ -1428,8 +1531,8 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
      * @param cleaner If not {@code null}, is executed at the end.
      */
     private void doTestConcurrentSnpCheckOperations(
-        Supplier<IgniteFuture<?>> originatorOp,
-        Supplier<IgniteFuture<?>> trierOp,
+        Supplier<IgniteFuture<?>> firstOp,
+        Supplier<IgniteFuture<?>> secondOp,
         DistributedProcess.DistributedProcessType firstDelay,
         @Nullable DistributedProcess.DistributedProcessType secondDelay,
         boolean expectFailure,
@@ -1446,17 +1549,17 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
                     && ((FullMessage<?>)msg).type() == firstDelay.ordinal()
                     && (waitForBothFirstDelays || firstDelayed.compareAndSet(false, true)));
 
-            IgniteFuture<?> fut = originatorOp.get();
+            IgniteFuture<?> fut = firstOp.get();
 
             discoSpi(grid(0)).waitBlocked(getTestTimeout());
 
-            IgniteFuture<?> fut2 = trierOp.get();
+            IgniteFuture<?> fut2 = secondOp.get();
 
             if (expectFailure) {
                 assertThrowsAnyCause(
                     log,
                     fut2::get,
-                    IllegalStateException.class,
+                    IgniteIllegalStateException.class,
                     "Validation of snapshot '" + SNAPSHOT_NAME + "' has already started"
                 );
 
@@ -1479,7 +1582,7 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
                 assertThrowsAnyCause(
                     log,
                     fut2::get,
-                    IllegalStateException.class,
+                    IgniteIllegalStateException.class,
                     "Validation of snapshot '" + SNAPSHOT_NAME + "' has already started"
                 );
 

@@ -36,7 +36,6 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.util.GridBoundedLinkedHashSet;
 import org.apache.ignite.internal.util.GridByteArrayList;
@@ -118,9 +117,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     /** User version. */
     private final String usrVer;
 
-    /** Deployment mode. */
-    private final DeploymentMode depMode;
-
     /** {@code True} to omit any output to INFO or higher. */
     private boolean quiet;
 
@@ -138,17 +134,12 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
      * method is invoked. This may result in a security exception.
      *
      * @param id Class loader ID.
-     * @param usrVer User version.
-     * @param depMode Deployment mode.
+     * @param meta Deployment metadata.
      * @param singleNode {@code True} for single node.
      * @param ctx Kernal context.
      * @param parent Parent class loader.
-     * @param clsLdrId Remote class loader identifier.
-     * @param nodeId ID of node that have initiated task.
      * @param comm Communication manager loader will work through.
-     * @param p2pTimeout Timeout for class-loading requests.
      * @param log Logger.
-     * @param p2pExclude List of P2P loaded packages.
      * @param missedResourcesCacheSize Size of the missed resources cache.
      * @param clsBytesCacheEnabled Flag to enable class byte cache.
      * @param quiet {@code True} to omit output to log.
@@ -158,48 +149,40 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
      */
     GridDeploymentClassLoader(
         IgniteUuid id,
-        String usrVer,
-        DeploymentMode depMode,
+        GridDeploymentMetadata meta,
         boolean singleNode,
         GridKernalContext ctx,
         ClassLoader parent,
-        IgniteUuid clsLdrId,
-        UUID nodeId,
         GridDeploymentCommunication comm,
-        long p2pTimeout,
         IgniteLogger log,
-        String[] p2pExclude,
         int missedResourcesCacheSize,
         boolean clsBytesCacheEnabled,
         boolean quiet) throws SecurityException {
         super(parent);
 
         assert id != null;
-        assert depMode != null;
         assert ctx != null;
         assert comm != null;
-        assert p2pTimeout > 0;
+        assert ctx.config().getNetworkTimeout() > 0;
         assert log != null;
-        assert clsLdrId != null;
-        assert nodeId.equals(clsLdrId.globalId());
+        assert meta.senderNodeId().equals(meta.classLoaderId().globalId());
 
         this.id = id;
-        this.usrVer = usrVer;
-        this.depMode = depMode;
+        this.usrVer = meta.userVersion();
         this.singleNode = singleNode;
         this.ctx = ctx;
         this.comm = comm;
-        this.p2pTimeout = p2pTimeout;
+        this.p2pTimeout = ctx.config().getNetworkTimeout();
         this.log = log;
-        this.p2pExclude = p2pExclude;
+        this.p2pExclude = ctx.config().getPeerClassLoadingLocalClassPathExclude();
 
         nodeList = new LinkedList<>();
 
-        nodeList.add(nodeId);
+        nodeList.add(meta.senderNodeId());
 
         Map<UUID, IgniteUuid> map = U.newHashMap(1);
 
-        map.put(nodeId, clsLdrId);
+        map.put(meta.senderNodeId(), meta.classLoaderId());
 
         nodeLdrMap = singleNode ? Collections.unmodifiableMap(map) : map;
 
@@ -219,17 +202,12 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
      * method is invoked. This may result in a security exception.
      *
      * @param id Class loader ID.
-     * @param usrVer User version.
-     * @param depMode Deployment mode.
+     * @param meta Deployment metadata (user version and deployment mode).
      * @param singleNode {@code True} for single node.
      * @param ctx Kernal context.
      * @param parent Parent class loader.
-     * @param participants Participating nodes class loader map.
      * @param comm Communication manager loader will work through.
-     * @param p2pTimeout Timeout for class-loading requests.
      * @param log Logger.
-     * @param p2pExclude List of P2P loaded packages.
-     * @param missedResourcesCacheSize Size of the missed resources cache.
      * @param clsBytesCacheEnabled Flag to enable class byte cache.
      * @param quiet {@code True} to omit output to log.
      * @throws SecurityException If a security manager exists and its
@@ -238,45 +216,38 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
      */
     GridDeploymentClassLoader(
         IgniteUuid id,
-        String usrVer,
-        DeploymentMode depMode,
+        GridDeploymentMetadata meta,
         boolean singleNode,
         GridKernalContext ctx,
         ClassLoader parent,
-        Map<UUID, IgniteUuid> participants,
         GridDeploymentCommunication comm,
-        long p2pTimeout,
         IgniteLogger log,
-        String[] p2pExclude,
-        int missedResourcesCacheSize,
         boolean clsBytesCacheEnabled,
         boolean quiet) throws SecurityException {
         super(parent);
 
         assert id != null;
-        assert depMode != null;
         assert ctx != null;
         assert comm != null;
-        assert p2pTimeout > 0;
+        assert ctx.config().getNetworkTimeout() > 0;
         assert log != null;
-        assert participants != null;
+        assert meta.participants() != null;
 
         this.id = id;
-        this.usrVer = usrVer;
-        this.depMode = depMode;
+        this.usrVer = meta.userVersion();
         this.singleNode = singleNode;
         this.ctx = ctx;
         this.comm = comm;
-        this.p2pTimeout = p2pTimeout;
+        this.p2pTimeout = ctx.config().getNetworkTimeout();
         this.log = log;
-        this.p2pExclude = p2pExclude;
+        this.p2pExclude = ctx.config().getPeerClassLoadingLocalClassPathExclude();
 
-        nodeList = new LinkedList<>(participants.keySet());
+        nodeList = new LinkedList<>(meta.participants().keySet());
 
-        nodeLdrMap = new HashMap<>(participants);
+        nodeLdrMap = new HashMap<>(meta.participants());
 
-        missedRsrcs = missedResourcesCacheSize > 0 ?
-            new GridBoundedLinkedHashSet<String>(missedResourcesCacheSize) : null;
+        missedRsrcs = ctx.config().getPeerClassLoadingMissedResourcesCacheSize() > 0 ?
+            new GridBoundedLinkedHashSet<String>(ctx.config().getPeerClassLoadingMissedResourcesCacheSize()) : null;
 
         byteMap = clsBytesCacheEnabled ? new ConcurrentHashMap<String, byte[]>() : null;
 
@@ -286,11 +257,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     /** {@inheritDoc} */
     @Override public IgniteUuid classLoaderId() {
         return id;
-    }
-
-    /** {@inheritDoc} */
-    @Override public DeploymentMode deployMode() {
-        return depMode;
     }
 
     /** {@inheritDoc} */
@@ -319,6 +285,19 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
      * @param ldrId Participating class loader id.
      */
     void register(UUID nodeId, IgniteUuid ldrId) {
+        register(nodeId, ldrId, true);
+    }
+
+    /**
+     * Adds new node and remote class loader id to this class loader.
+     * Class loader will ask all associated nodes for the class/resource
+     * until find it.
+     *
+     * @param nodeId Participating node ID.
+     * @param ldrId Participating class loader id.
+     * @param first {@code True} to ask the node first, {@code false} to ask it after the already registered nodes.
+     */
+    void register(UUID nodeId, IgniteUuid ldrId, boolean first) {
         assert nodeId != null;
         assert ldrId != null;
         assert nodeId.equals(ldrId.globalId());
@@ -328,16 +307,14 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
             if (missedRsrcs != null)
                 missedRsrcs.clear();
 
-            /*
-             * We need to put passed in node into the
-             * first position in the list.
-             */
-
             // 1. Remove passed in node if any.
             nodeList.remove(nodeId);
 
-            // 2. Add passed in node to the first position.
-            nodeList.addFirst(nodeId);
+            // 2. Add passed in node to the requested position.
+            if (first)
+                nodeList.addFirst(nodeId);
+            else
+                nodeList.addLast(nodeId);
 
             // 3. Put to map.
             nodeLdrMap.put(nodeId, ldrId);
@@ -385,16 +362,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     }
 
     /**
-     * @param nodeId Node ID.
-     * @return Class loader ID for node ID.
-     */
-    IgniteUuid registeredClassLoaderId(UUID nodeId) {
-        synchronized (mux) {
-            return nodeLdrMap.get(nodeId);
-        }
-    }
-
-    /**
      * Checks if node is participating in deployment.
      *
      * @param nodeId Node ID to check.
@@ -423,25 +390,6 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
         }
     }
 
-    /**
-     * @param name Name of the class.
-     * @return {@code True} if locally excluded.
-     */
-    private boolean isLocallyExcluded(String name) {
-        if (p2pExclude != null) {
-            for (String path : p2pExclude) {
-                // Remove star (*) at the end.
-                if (path.endsWith("*"))
-                    path = path.substring(0, path.length() - 1);
-
-                if (name.startsWith(path))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
     /** {@inheritDoc} */
     @Override public Class<?> loadClass(String name) throws ClassNotFoundException {
         assert !Thread.holdsLock(mux);
@@ -453,7 +401,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
         try {
             if (!"org.apache.ignite.compute.ComputeJob".equals(name)) {
-                if (isLocallyExcluded(name))
+                if (U.isLocallyExcluded(p2pExclude, name))
                     // P2P loaded class.
                     cls = p2pLoadClass(name, true);
             }
@@ -514,7 +462,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     @Nullable @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
         assert !Thread.holdsLock(mux);
 
-        if (!isLocallyExcluded(name)) {
+        if (!U.isLocallyExcluded(p2pExclude, name)) {
             // This is done for URI deployment in which case the parent loader
             // does not have the requested resource, but it is still locally
             // available.
@@ -610,6 +558,8 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
         List<IgniteException> clsReqExceptions = new ArrayList<>();
 
+        boolean notFound = false;
+
         for (UUID nodeId : nodeListCp) {
             if (nodeId.equals(ctx.discovery().localNode().id()))
                 // Skip local node as it is already used as parent class loader.
@@ -632,21 +582,18 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
                 if (res.success())
                     return res.byteSource();
                 else {
-                    // In case of shared resources/classes all nodes should have it.
-                    String msg = "Failed to find class on remote node [class=" + name + ", nodeId=" + node.id() +
-                        ", clsLdrId=" + ldrId + ", classLoadersHierarchy=" + clsLdrHierarchy +
+                    // Participants of a shared deployment are not guaranteed to have the same class path (a node joins
+                    // the deployment as soon as it is able to load one of its classes), so keep asking the other nodes.
+                    String msg = "Failed to find class on remote node (will try other nodes, if any) [class=" + name +
+                        ", nodeId=" + node.id() + ", clsLdrId=" + ldrId + ", classLoadersHierarchy=" + clsLdrHierarchy +
                         ", reason=" + res.errorMessage() + ']';
 
-                    LT.warn(log, msg);
+                    if (log.isDebugEnabled())
+                        log.debug(msg);
 
                     clsReqExceptions.add(new IgniteException(msg));
 
-                    synchronized (mux) {
-                        if (missedRsrcs != null)
-                            missedRsrcs.add(path);
-                    }
-
-                    break;
+                    notFound = true;
                 }
             }
             catch (IgniteCheckedException e) {
@@ -685,6 +632,14 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
                 clsReqExceptions.add(new IgniteException("Failed to send class-loading request to node (is node alive?) " +
                     "[node=" + node.id() + ", clsName=" + name + ", clsPath=" + path + ", clsLdrId=" + ldrId +
                     ", clsLoadersHierarchy=" + clsLdrHierarchy + ']', e));
+            }
+        }
+
+        // Cache the miss only after none of the nodes was able to provide the class.
+        if (notFound) {
+            synchronized (mux) {
+                if (missedRsrcs != null)
+                    missedRsrcs.add(path);
             }
         }
 
@@ -782,6 +737,8 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
             nodeLdrMapCp = singleNode ? nodeLdrMap : new HashMap<>(nodeLdrMap);
         }
 
+        boolean notFound = false;
+
         for (UUID nodeId : nodeListCp) {
             if (nodeId.equals(ctx.discovery().localNode().id()))
                 // Skip local node as it is already used as parent class loader.
@@ -807,16 +764,10 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
                         res.byteSource().size());
                 }
                 else {
-                    synchronized (mux) {
-                        // Cache unsuccessfully loaded resource.
-                        if (missedRsrcs != null)
-                            missedRsrcs.add(name);
-                    }
-
                     // Some frameworks like Spring often ask for the resources
                     // just in case - none will happen if there are no such
                     // resources. So we print out INFO level message.
-                    String msg = "Failed to get resource from node [" +
+                    String msg = "Failed to get resource from node (will try other nodes, if any) [" +
                         "nodeId=" + node.id() +
                         ", clsLdrId=" + ldrId +
                         ", resName=" + name +
@@ -825,8 +776,9 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
                     LT.info(log, msg);
 
-                    // Do not ask other nodes in case of shared mode all of them should have the resource.
-                    return null;
+                    // Participants of a shared deployment are not guaranteed to have the same class path,
+                    // so keep asking the other nodes.
+                    notFound = true;
                 }
             }
             catch (IgniteCheckedException | TimeoutException e) {
@@ -854,6 +806,14 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
                 if (e instanceof TimeoutException)
                     throw (TimeoutException)e;
+            }
+        }
+
+        // Cache the miss only after none of the nodes was able to provide the resource.
+        if (notFound) {
+            synchronized (mux) {
+                if (missedRsrcs != null)
+                    missedRsrcs.add(name);
             }
         }
 

@@ -19,6 +19,7 @@ package org.apache.ignite.internal.processors.cache.persistence.snapshot;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,6 +75,8 @@ import org.apache.ignite.internal.processors.cache.distributed.dht.topology.Grid
 import org.apache.ignite.internal.processors.cache.persistence.CacheStripedExecutor;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointProgress;
+import org.apache.ignite.internal.processors.cache.persistence.file.FileIO;
+import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStore;
 import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStoreManager;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileVersionCheckingFactory;
@@ -99,6 +102,9 @@ import org.apache.ignite.metric.MetricRegistry;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.jetbrains.annotations.Nullable;
 
+import static java.nio.file.StandardOpenOption.CREATE;
+import static java.nio.file.StandardOpenOption.READ;
+import static java.nio.file.StandardOpenOption.WRITE;
 import static java.util.Optional.ofNullable;
 import static org.apache.ignite.internal.pagemem.PageIdAllocator.INDEX_PARTITION;
 import static org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree.partId;
@@ -269,7 +275,7 @@ public class SnapshotRestoreProcess {
 
             DiscoveryDataClusterState clusterState = ctx.state().clusterState();
 
-            if (clusterState.state() != ClusterState.ACTIVE || clusterState.transition())
+            if (clusterState.state() != ClusterState.ACTIVE)
                 throw new IgniteException(OP_REJECT_MSG + "The cluster should be active.");
 
             if (!clusterState.hasBaselineTopology())
@@ -322,7 +328,7 @@ public class SnapshotRestoreProcess {
 
         snpMgr.recordSnapshotEvent(snpName, msg, EventType.EVT_CLUSTER_SNAPSHOT_RESTORE_STARTED);
 
-        snpMgr.checkSnapshot(snpName, snpPath, cacheGrpNames, incIdx < 1, incIdx, check).listen(f -> {
+        snpMgr.checkSnapshot(snpName, snpPath, cacheGrpNames, incIdx < 1, incIdx, check, fut.rqId).listen(f -> {
             if (f.error() != null) {
                 finishProcess(fut0.rqId, f.error());
 
@@ -658,6 +664,11 @@ public class SnapshotRestoreProcess {
 
             if (snpMgr.isSnapshotCreating())
                 throw new IgniteCheckedException(OP_REJECT_MSG + "A cluster snapshot operation is in progress.");
+
+            if (snpMgr.isSnapshotDeleting(req.snapshotName(), req.snapshotPath())) {
+                throw new IgniteCheckedException(OP_REJECT_MSG + "Delete operation of '" + req.snapshotName() +
+                    "' is in progress.");
+            }
 
             if (ctx.encryption().isMasterKeyChangeInProgress()) {
                 return new GridFinishedFuture<>(new IgniteCheckedException(OP_REJECT_MSG + "Master key changing " +
@@ -1284,7 +1295,7 @@ public class SnapshotRestoreProcess {
 
         // We set the topology node IDs required to successfully start the cache, if any of the required nodes leave
         // the cluster during the cache startup, the whole procedure will be rolled back.
-        return ctx.cache().dynamicStartCachesByStoredConf(ccfgs, true, true, false, IgniteUuid.fromUuid(req.requestId()))
+        return ctx.cache().dynamicStartCachesByStoredConf(ccfgs, true, true, IgniteUuid.fromUuid(req.requestId()))
             .chain(fut -> {
                 if (fut.error() != null)
                     throw F.wrap(fut.error());
@@ -1759,29 +1770,13 @@ public class SnapshotRestoreProcess {
                     ", snpDir=" + snpFile.getAbsolutePath() + ", name=" + snpFile.getName() + ']');
             }
 
-            IgniteSnapshotManager.copy(snapMgr.ioFactory(), snpFile, tmpPartFile, snpFile.length());
+            if (opCtx.isGroupCompressed(grpId))
+                copyCompressed(opCtx, grpId, snpFile, tmpPartFile);
+            else
+                IgniteSnapshotManager.copy(snapMgr.ioFactory(), snpFile, tmpPartFile, snpFile.length());
 
             return tmpPartFile.toPath();
         }, snapMgr.snapshotExecutorService());
-
-        if (opCtx.isGroupCompressed(grpId)) {
-            copyPartFut = copyPartFut.thenComposeAsync(
-                p -> {
-                    IgniteCompletableFuture<Path> result = new IgniteCompletableFuture<>();
-
-                    try {
-                        punchHole(grpId, partFut.partId, tmpPartFile);
-
-                        result.complete(tmpPartFile.toPath());
-                    }
-                    catch (Throwable t) {
-                        result.completeExceptionally(t);
-                    }
-                    return result;
-                },
-                snapMgr.snapshotExecutorService()
-            );
-        }
 
         copyPartFut.whenComplete((r, t) -> opCtx.errHnd.accept(t))
             .whenComplete((r, t) -> {
@@ -1790,6 +1785,60 @@ public class SnapshotRestoreProcess {
                 else
                     partFut.completeExceptionally(t);
             });
+    }
+
+    /**
+     * Copies a partition of a compressed cache group page by page writing only the compressed bytes of each page, so the
+     * rest of the page is left unallocated by the file system and the copy is sparse without punching holes in it.
+     */
+    private void copyCompressed(SnapshotRestoreContext opCtx, int grpId, File from, File to) {
+        FileIOFactory ioFactory = ctx.cache().context().snapshotMgr().ioFactory();
+        FilePageStoreManager storeMgr = (FilePageStoreManager)ctx.cache().context().pageStore();
+        int pageSize = ctx.cache().context().database().pageSize();
+
+        try (FileIO src = ioFactory.create(from, READ); FileIO dest = ioFactory.create(to, CREATE, WRITE)) {
+            long len = src.size();
+
+            // The file gets its final size first: XFS preallocates blocks on extending writes, and those between the pages
+            // would stay allocated, see "speculative preallocation" in https://xfs.org/index.php/XFS_FAQ.
+            try (RandomAccessFile file = new RandomAccessFile(to, "rw")) {
+                file.setLength(len);
+            }
+
+            ByteBuffer buf = locBuff.get();
+
+            buf.clear();
+            src.readFully(buf, 0);
+            buf.flip();
+
+            buf.getLong(); // Signature.
+
+            int hdrSize = storeMgr.getPageStoreFactory(grpId, null).headerSize(buf.getInt());
+
+            buf.rewind();
+            buf.limit(hdrSize);
+            dest.writeFully(buf, 0);
+
+            for (long off = hdrSize; off < len; off += pageSize) {
+                if (opCtx.stopChecker.getAsBoolean())
+                    throw new IgniteInterruptedException("The operation has been stopped on copy file: " + from.getAbsolutePath());
+
+                if (Thread.interrupted())
+                    throw new IgniteInterruptedException("Thread has been interrupted: " + Thread.currentThread().getName());
+
+                buf.clear();
+                src.readFully(buf, off);
+                buf.flip();
+
+                if (PageIO.getCompressionType(buf) != CompressionProcessor.UNCOMPRESSED_PAGE)
+                    buf.limit(PageIO.getCompressedSize(buf));
+
+                dest.writeFully(buf, off);
+            }
+        }
+        catch (IOException e) {
+            throw new IgniteException(e);
+        }
     }
 
     /** */

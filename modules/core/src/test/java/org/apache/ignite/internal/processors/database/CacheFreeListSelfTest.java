@@ -42,11 +42,11 @@ import org.apache.ignite.internal.pagemem.impl.PageMemoryNoStoreImpl;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
+import org.apache.ignite.internal.processors.cache.eviction.paged.NoOpPageEvictionTracker;
 import org.apache.ignite.internal.processors.cache.persistence.CacheDataRow;
 import org.apache.ignite.internal.processors.cache.persistence.DataRegion;
 import org.apache.ignite.internal.processors.cache.persistence.DataRegionMetricsImpl;
 import org.apache.ignite.internal.processors.cache.persistence.diagnostic.pagelocktracker.PageLockTrackerManager;
-import org.apache.ignite.internal.processors.cache.persistence.evict.NoOpPageEvictionTracker;
 import org.apache.ignite.internal.processors.cache.persistence.freelist.CacheFreeList;
 import org.apache.ignite.internal.processors.cache.persistence.freelist.FreeList;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.CacheVersionIO;
@@ -605,6 +605,11 @@ public class CacheFreeListSelfTest extends GridCommonAbstractTest {
             len += value().valueBytesLength(null) + CacheVersionIO.size(version(), false) + 8;
 
             return len + (cacheId() != 0 ? 4 : 0);
+        }
+
+        /** {@inheritDoc} */
+        @Override public boolean storeCacheId() {
+            return cacheId() != 0;
         }
 
         /** {@inheritDoc} */

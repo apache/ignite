@@ -85,6 +85,7 @@ import org.apache.ignite.internal.management.api.OfflineCommand;
 import org.apache.ignite.internal.management.cache.FindAndDeleteGarbageInPersistenceTaskResult;
 import org.apache.ignite.internal.management.cache.IdleVerifyDumpTask;
 import org.apache.ignite.internal.management.cache.VerifyBackupPartitionsTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusCommand;
 import org.apache.ignite.internal.management.tx.TxInfo;
 import org.apache.ignite.internal.management.tx.TxTaskResult;
 import org.apache.ignite.internal.managers.communication.GridIoMessage;
@@ -109,6 +110,7 @@ import org.apache.ignite.internal.processors.cache.persistence.snapshot.Snapshot
 import org.apache.ignite.internal.processors.cache.transactions.IgniteInternalTx;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry;
 import org.apache.ignite.internal.processors.cache.transactions.TransactionProxyImpl;
+import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.cache.warmup.BlockedWarmUpConfiguration;
 import org.apache.ignite.internal.processors.cache.warmup.BlockedWarmUpStrategy;
 import org.apache.ignite.internal.processors.cache.warmup.WarmUpTestPluginProvider;
@@ -121,6 +123,7 @@ import org.apache.ignite.internal.util.GridConcurrentHashSet;
 import org.apache.ignite.internal.util.distributed.DistributedProcess;
 import org.apache.ignite.internal.util.distributed.SingleNodeMessage;
 import org.apache.ignite.internal.util.future.IgniteFinishedFutureImpl;
+import org.apache.ignite.internal.util.future.IgniteFutureImpl;
 import org.apache.ignite.internal.util.lang.GridAbsPredicate;
 import org.apache.ignite.internal.util.lang.GridFunc;
 import org.apache.ignite.internal.util.typedef.F;
@@ -147,6 +150,7 @@ import org.apache.ignite.testframework.junits.WithSystemProperty;
 import org.apache.ignite.transactions.Transaction;
 import org.apache.ignite.transactions.TransactionRollbackException;
 import org.apache.ignite.transactions.TransactionTimeoutException;
+import org.apache.maven.surefire.shared.utils.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Assume;
 import org.junit.Test;
@@ -182,6 +186,9 @@ import static org.apache.ignite.internal.processors.cache.verify.IdleVerifyUtili
 import static org.apache.ignite.internal.processors.diagnostic.DiagnosticProcessor.DEFAULT_TARGET_FOLDER;
 import static org.apache.ignite.internal.processors.job.GridJobProcessor.JOBS_VIEW;
 import static org.apache.ignite.internal.processors.task.GridTaskProcessor.TASKS_VIEW;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_METAS;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_PARTS;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.RESTORE_CACHE_GROUP_SNAPSHOT_PREPARE;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertNotContains;
@@ -697,12 +704,22 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         IgniteEx igniteEx,
         String clusterName
     ) {
-        deactivateWithCheckClusterNameInConfirmation(igniteEx, clusterName);
+        String prompt = "Warning: the command will deactivate a cluster \"" + clusterName + "\".";
+
+        deactivateWithCheckClusterNameInConfirmation(igniteEx, prompt, "--deactivate");
 
         igniteEx.cluster().state(ACTIVE);
         assertTrue(igniteEx.cluster().state().active());
 
-        deactivateWithCheckClusterNameInConfirmation(igniteEx, clusterName);
+        deactivateWithCheckClusterNameInConfirmation(igniteEx, prompt, "--deactivate");
+
+        igniteEx.cluster().state(ACTIVE);
+
+        deactivateWithCheckClusterNameInConfirmation(
+            igniteEx,
+            "Warning: the command will change state of cluster with name \"" + clusterName + "\" to INACTIVE.",
+            "--set-state", "INACTIVE"
+        );
     }
 
     /**
@@ -710,23 +727,19 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
      * confirmation.
      *
      * @param igniteEx Node.
-     * @param clusterName Cluster name to check in the confirmation message.
+     * @param prompt Confirmation message with the cluster name.
+     * @param cmd Deactivation command.
      * */
-    private void deactivateWithCheckClusterNameInConfirmation(IgniteEx igniteEx, String clusterName) {
+    private void deactivateWithCheckClusterNameInConfirmation(IgniteEx igniteEx, String prompt, String... cmd) {
         autoConfirmation = false;
         injectTestSystemOut();
         injectTestSystemIn(CONFIRM_MSG);
 
-        assertEquals(EXIT_CODE_OK, execute("--deactivate"));
+        assertEquals(EXIT_CODE_OK, execute(cmd));
         assertFalse(igniteEx.cluster().state().active());
 
-        if (cliCommandHandler()) {
-            assertContains(
-                log,
-                testOut.toString(),
-                "Warning: the command will deactivate a cluster \"" + clusterName + "\"."
-            );
-        }
+        if (cliCommandHandler())
+            assertContains(log, testOut.toString(), prompt);
     }
 
     /**
@@ -1779,6 +1792,14 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         U.awaitQuiet(lockLatch);
 
+        UUID client0Id = clients[0].cluster().localNode().id();
+
+        GridCacheVersion client0TxVer = ((IgniteEx)prim).context().cache().context().tm().activeTransactions().stream()
+            .filter(tx -> client0Id.equals(tx.originatingNodeId()))
+            .findFirst()
+            .get()
+            .xidVersion();
+
         commitLatch.countDown();
 
         primSpi.waitForBlocked(clients.length);
@@ -1792,7 +1813,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
                 if (m instanceof GridDhtTxFinishRequest) {
                     GridDhtTxFinishRequest r = (GridDhtTxFinishRequest)m;
 
-                    return !r.nearNodeId().equals(clients[0].cluster().localNode().id());
+                    return !r.version().equals(client0TxVer);
                 }
 
                 return true;
@@ -2746,7 +2767,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         assertEquals(EXIT_CODE_OK, ret);
         assertContains(log, testOut.toString(), "Encryption key identifiers for cache: " + DEFAULT_CACHE_NAME);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "0 (active)"));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "0 (active)"));
 
         ret = execute("--encryption", CHANGE_CACHE_GROUP_KEY, DEFAULT_CACHE_NAME);
 
@@ -2758,12 +2779,12 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         assertEquals(testOut.toString(), EXIT_CODE_OK, ret);
         assertContains(log, testOut.toString(), "Encryption key identifiers for cache: " + DEFAULT_CACHE_NAME);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "1 (active)"));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "1 (active)"));
 
         GridTestUtils.waitForCondition(() -> {
             execute("--encryption", REENCRYPTION_STATUS, DEFAULT_CACHE_NAME);
 
-            return srvNodes == countSubstrs(testOut.toString(),
+            return srvNodes == StringUtils.countMatches(testOut.toString(),
                 "re-encryption will be completed after the next checkpoint");
         }, getTestTimeout());
 
@@ -2773,7 +2794,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         GridTestUtils.waitForCondition(() -> {
             execute("--encryption", REENCRYPTION_STATUS, DEFAULT_CACHE_NAME);
 
-            return srvNodes == countSubstrs(testOut.toString(), "re-encryption completed or not required");
+            return srvNodes == StringUtils.countMatches(testOut.toString(), "re-encryption completed or not required");
         }, getTestTimeout());
     }
 
@@ -2791,26 +2812,26 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         int ret = execute("--encryption", REENCRYPTION_RATE);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "re-encryption rate is not limited."));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "re-encryption rate is not limited."));
 
         double newRate = 0.01;
 
         ret = execute("--encryption", REENCRYPTION_RATE, Double.toString(newRate));
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             String.format("re-encryption rate has been limited to %.2f MB/s.", newRate)));
 
         ret = execute("--encryption", REENCRYPTION_RATE);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             String.format("re-encryption rate is limited to %.2f MB/s.", newRate)));
 
         ret = execute("--encryption", REENCRYPTION_RATE, "0");
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(), "re-encryption rate is not limited."));
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(), "re-encryption rate is not limited."));
     }
 
     /** @throws Exception If failed. */
@@ -2834,50 +2855,52 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         assertTrue(isReencryptionStarted(DEFAULT_CACHE_NAME));
 
-        int ret = execute("--encryption", REENCRYPTION_STATUS, DEFAULT_CACHE_NAME);
-
-        assertEquals(EXIT_CODE_OK, ret);
-
         Pattern ptrn = Pattern.compile("(?m)Node [-0-9a-f]{36}:\n\\s+(?<left>\\d+) KB of data.+");
-        Matcher matcher = ptrn.matcher(testOut.toString());
-        int matchesCnt = 0;
 
-        while (matcher.find()) {
-            assertEquals(1, matcher.groupCount());
+        // Pages left are counted asynchronously after the key change, so the status may report zero at first.
+        assertTrue(waitForCondition(() -> {
+            assertEquals(EXIT_CODE_OK, execute("--encryption", REENCRYPTION_STATUS, DEFAULT_CACHE_NAME));
 
-            int pagesLeft = Integer.parseInt(matcher.group("left"));
+            Matcher matcher = ptrn.matcher(testOut.toString());
+            int matchesCnt = 0;
 
-            assertTrue(pagesLeft > 0);
+            while (matcher.find()) {
+                assertEquals(1, matcher.groupCount());
 
-            matchesCnt++;
-        }
+                int pagesLeft = Integer.parseInt(matcher.group("left"));
 
-        assertEquals(srvNodes, matchesCnt);
+                assertTrue(pagesLeft > 0);
 
-        ret = execute("--encryption", REENCRYPTION_SUSPEND, DEFAULT_CACHE_NAME);
+                matchesCnt++;
+            }
+
+            return matchesCnt == srvNodes;
+        }, getTestTimeout()));
+
+        int ret = execute("--encryption", REENCRYPTION_SUSPEND, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has been suspended."));
         assertFalse(isReencryptionStarted(DEFAULT_CACHE_NAME));
 
         ret = execute("--encryption", REENCRYPTION_SUSPEND, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has already been suspended."));
 
         ret = execute("--encryption", REENCRYPTION_RESUME, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has been resumed."));
         assertTrue(isReencryptionStarted(DEFAULT_CACHE_NAME));
 
         ret = execute("--encryption", REENCRYPTION_RESUME, DEFAULT_CACHE_NAME);
 
         assertEquals(EXIT_CODE_OK, ret);
-        assertEquals(srvNodes, countSubstrs(testOut.toString(),
+        assertEquals(srvNodes, StringUtils.countMatches(testOut.toString(),
             "re-encryption of the cache group \"" + DEFAULT_CACHE_NAME + "\" has already been resumed."));
     }
 
@@ -3653,9 +3676,236 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         assertTrue(ctxDisposed);
 
         assertEquals(EXIT_CODE_OK, execute("--snapshot", "status"));
-        assertContains(log, testOut.toString(), "There is no create or restore snapshot operation in progress.");
+        assertContains(log, testOut.toString(), SnapshotStatusCommand.NO_SNP_OP_IN_PROGRESS_MSG);
 
         assertNull(ig.cache(DEFAULT_CACHE_NAME));
+    }
+
+    /** Tests that snapshot status isn't empty when being restored snapshot waits for the check process. */
+    @Test
+    public void testRestoreSnapshotStatusAtStart() throws Exception {
+        startGrids(3).cluster().state(ClusterState.ACTIVE);
+
+        createCacheAndPreload(grid(1), 100);
+
+        IgniteSnapshotManager snpMgr = (IgniteSnapshotManager)grid(0).snapshot();
+
+        snpMgr.createSnapshot("test_snapshot").get(getTestTimeout());
+
+        grid(0).destroyCache(DEFAULT_CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        TestRecordingCommunicationSpi cm = ((TestRecordingCommunicationSpi)grid(1).configuration().getCommunicationSpi());
+
+        cm.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> sm
+            && (sm.type() == CHECK_SNAPSHOT_METAS.ordinal()));
+
+        IgniteFutureImpl<Void> restoreFut = snpMgr.restoreSnapshot("test_snapshot", null, null, 0, true);
+
+        assertTrue(waitForCondition(cm::hasBlockedMessages, getTestTimeout()));
+
+        injectTestSystemOut();
+
+        int code = execute("--snapshot", "status");
+
+        assertEquals("Unexpected exit code", EXIT_CODE_OK, code);
+
+        String out = testOut.toString();
+
+        assertContains(log, out, "Check snapshot operation is in progress");
+        assertContains(log, out, "Snapshot name: test_snapshot");
+        assertContains(log, out, "Estimated operation progress:");
+        assertContains(log, out, "unknown");
+
+        assertFalse("Snapshot future has finished", restoreFut.isDone());
+
+        cm.stopBlock();
+
+        restoreFut.get(getTestTimeout());
+    }
+
+    /** */
+    @Test
+    public void testOneSnapshotCheckStatus() throws Exception {
+        doTestSnapshotsChecksStatus(false, false);
+    }
+
+    /** */
+    @Test
+    public void testOneIncrementalSnapshotCheckStatus() throws Exception {
+        doTestSnapshotsChecksStatus(false, true);
+    }
+
+    /** */
+    @Test
+    public void testTwoSnapshotsChecksStatus() throws Exception {
+        doTestSnapshotsChecksStatus(true, false);
+    }
+
+    /** */
+    @Test
+    public void testTwoIncrementalsSnapshotsChecksStatus() throws Exception {
+        doTestSnapshotsChecksStatus(true, true);
+    }
+
+    /** */
+    private void doTestSnapshotsChecksStatus(boolean twoSnapshots, boolean incremental) throws Exception {
+        walCompactionEnabled(incremental);
+
+        startGrids(3).cluster().state(ClusterState.ACTIVE);
+
+        IgniteSnapshotManager snpMgr = (IgniteSnapshotManager)grid(0).snapshot();
+
+        createCacheAndPreload(grid(1), DEFAULT_CACHE_NAME, 100, 32, null);
+        snpMgr.createSnapshot("testSnapshot0").get(getTestTimeout());
+
+        if (incremental) {
+            try (IgniteDataStreamer<Object, Object> streamer = grid(0).dataStreamer(DEFAULT_CACHE_NAME)) {
+                for (int i = 100; i < 110; i++)
+                    streamer.addData(i, i);
+            }
+
+            snpMgr.createIncrementalSnapshot("testSnapshot0").get(getTestTimeout());
+        }
+
+        if (twoSnapshots) {
+            snpMgr.createSnapshot("testSnapshot1").get(getTestTimeout());
+
+            if (incremental) {
+                try (IgniteDataStreamer<Object, Object> streamer = grid(0).dataStreamer(DEFAULT_CACHE_NAME)) {
+                    for (int i = 110; i < 120; i++)
+                        streamer.addData(i, i);
+                }
+
+                snpMgr.createIncrementalSnapshot("testSnapshot1").get(getTestTimeout());
+            }
+        }
+
+        TestRecordingCommunicationSpi cm = ((TestRecordingCommunicationSpi)grid(1).configuration().getCommunicationSpi());
+
+        cm.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> sm &&
+            (sm.type() == CHECK_SNAPSHOT_PARTS.ordinal()));
+
+        IgniteInternalFuture<?> checkFut0 = runAsync(() -> incremental
+            ? execute("--snapshot", "check", "testSnapshot0", "--increment", "1")
+            : execute("--snapshot", "check", "testSnapshot0"));
+
+        IgniteInternalFuture<?> checkFut1 = twoSnapshots
+            ? runAsync(() -> incremental
+                             ? execute("--snapshot", "check", "testSnapshot1", "--increment", "1")
+                             : execute("--snapshot", "check", "testSnapshot1"))
+            : null;
+
+        assertTrue(waitForCondition(() -> cm.blockedMessages().stream().filter(m ->
+                m.ioMessage().message() instanceof SingleNodeMessage<?> sm
+                    && sm.type() == CHECK_SNAPSHOT_PARTS.ordinal()).count() == (twoSnapshots ? 2 : 1),
+            getTestTimeout()
+        ));
+
+        injectTestSystemOut();
+
+        assertEquals("Unexpected exit code", EXIT_CODE_OK, execute("--snapshot", "status"));
+
+        String out = testOut.toString();
+
+        assertEquals(out, twoSnapshots ? 2 : 1, StringUtils.countMatches(out, "Check snapshot operation is in progress"));
+        assertContains(log, out, "Snapshot name: testSnapshot0");
+        assertContains(log, out, "Estimated operation progress:");
+
+        if (incremental)
+            assertEquals(out, twoSnapshots ? 2 : 1, StringUtils.countMatches(out, "Increment index: 1"));
+
+        if (twoSnapshots) {
+            assertContains(log, out, "Snapshot name: testSnapshot0");
+            assertContains(log, out, "Snapshot name: testSnapshot1");
+        }
+
+        cm.stopBlock();
+
+        checkFut0.get();
+
+        if (twoSnapshots)
+            checkFut1.get();
+    }
+
+    /** */
+    @Test
+    public void testSnapshotCheckStatusWithParallelCreate() throws Exception {
+        doTestSnapshotsChecksStatusWithParallelCreate(false);
+    }
+
+    /** */
+    @Test
+    public void testTwoSnapshotsChecksStatusWithParallelCreate() throws Exception {
+        doTestSnapshotsChecksStatusWithParallelCreate(true);
+    }
+
+    /** */
+    private void doTestSnapshotsChecksStatusWithParallelCreate(boolean twoChecks) throws Exception {
+        startGrids(3).cluster().state(ClusterState.ACTIVE);
+
+        IgniteSnapshotManager snpMgr = (IgniteSnapshotManager)grid(0).snapshot();
+
+        createCacheAndPreload(grid(1), DEFAULT_CACHE_NAME, 100, 32, null);
+        snpMgr.createSnapshot("testSnapshot0").get(getTestTimeout());
+
+        if (twoChecks) {
+            createCacheAndPreload(grid(1), "cache2", 100, 32, null);
+            snpMgr.createSnapshot("testSnapshot1").get(getTestTimeout());
+        }
+
+        createCacheAndPreload(grid(1), "cache3", 100, 32, null);
+
+        TestRecordingCommunicationSpi cm = ((TestRecordingCommunicationSpi)grid(1).configuration().getCommunicationSpi());
+
+        cm.blockMessages((node, msg) ->
+            msg instanceof SingleNodeMessage<?> sm && (sm.type() == CHECK_SNAPSHOT_PARTS.ordinal()
+                || sm.type() == END_SNAPSHOT.ordinal()));
+
+        IgniteFuture<?> createFut = snpMgr.createSnapshot("testSnapshot2");
+
+        IgniteInternalFuture<?> checkFut0 = runAsync(() -> execute("--snapshot", "check", "testSnapshot0"));
+        IgniteInternalFuture<?> checkFut1 = twoChecks ? runAsync(() -> execute("--snapshot", "check", "testSnapshot1")) : null;
+
+        // Wait for the creation gets blocked.
+        assertTrue(waitForCondition(() -> cm.blockedMessages().stream().anyMatch(m ->
+                m.ioMessage().message() instanceof SingleNodeMessage<?> sm && sm.type() == END_SNAPSHOT.ordinal()),
+            getTestTimeout()
+        ));
+
+        // Wait for the checks get blocked.
+        assertTrue(waitForCondition(() -> cm.blockedMessages().stream().filter(m ->
+                m.ioMessage().message() instanceof SingleNodeMessage<?> sm
+                    && sm.type() == CHECK_SNAPSHOT_PARTS.ordinal()).count() == (twoChecks ? 2 : 1),
+            getTestTimeout()
+        ));
+
+        injectTestSystemOut();
+
+        assertEquals("Unexpected exit code", EXIT_CODE_OK, execute("--snapshot", "status"));
+
+        String out = testOut.toString();
+
+        assertTrue(out.contains("Create snapshot operation is in progress"));
+        assertTrue(out.contains("Snapshot name: testSnapshot2"));
+
+        assertEquals(out, twoChecks ? 2 : 1,
+            StringUtils.countMatches(out, "Check snapshot operation is in progress"));
+        assertContains(log, out, "Snapshot name: testSnapshot0");
+
+        if (twoChecks) {
+            assertContains(log, out, "Snapshot name: testSnapshot0");
+            assertContains(log, out, "Snapshot name: testSnapshot1");
+        }
+
+        cm.stopBlock();
+
+        createFut.get();
+        checkFut0.get();
+
+        if (twoChecks)
+            checkFut1.get();
     }
 
     /** @throws Exception If fails. */
@@ -3785,7 +4035,7 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         assertEquals(out, EXIT_CODE_OK, status);
 
         if (!isCreating && !isRestoring) {
-            assertContains(log, out, "There is no create or restore snapshot operation in progress.");
+            assertContains(log, out, SnapshotStatusCommand.NO_SNP_OP_IN_PROGRESS_MSG);
 
             return;
         }
@@ -3952,20 +4202,6 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         hnd.execute(args);
 
         return hnd.getLastOperationResult();
-    }
-
-    /**
-     * @param str String.
-     * @param substr Substring to find in the specified string.
-     * @return The number of substrings found in the specified string.
-     */
-    private int countSubstrs(String str, String substr) {
-        int cnt = 0;
-
-        for (int off = 0; (off = str.indexOf(substr, off)) != -1; off++)
-            ++cnt;
-
-        return cnt;
     }
 
     /** Test IO factory that slows down file creation. */

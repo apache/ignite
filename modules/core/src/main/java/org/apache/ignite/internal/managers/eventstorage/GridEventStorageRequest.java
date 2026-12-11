@@ -61,10 +61,10 @@ public class GridEventStorageRequest extends AbstractMessage implements Deferred
      * @param filter Query filter.
      * @param depInfo Deployment of the filter classes.
      */
-    GridEventStorageRequest(IgniteUuid resTopicId, IgnitePredicate<?> filter, GridDeploymentInfo depInfo) {
+    GridEventStorageRequest(IgniteUuid resTopicId, IgnitePredicate<?> filter, GridDeploymentInfoMessage depInfo) {
         this.resTopicId = resTopicId;
         this.filter = filter;
-        this.depInfo = new GridDeploymentInfoMessage(depInfo);
+        this.depInfo = depInfo;
 
         filterClsName = filter.getClass().getName();
     }

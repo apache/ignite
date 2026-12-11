@@ -159,6 +159,13 @@
         </dependency>
 
         <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
             <groupId>org.eclipse.jetty.ee11</groupId>
             <artifactId>jetty-ee11-servlets</artifactId>
             <version>${jetty.version}</version>
@@ -175,7 +182,7 @@
         <dependency>
             <groupId>com.esotericsoftware.kryo</groupId>
             <artifactId>kryo</artifactId>
-            <version>2.20</version>
+            <version>2.24.0</version>
             <scope>test</scope>
         </dependency>
 
@@ -243,7 +250,7 @@
         <dependency>
             <groupId>com.google.testing.compile</groupId>
             <artifactId>compile-testing</artifactId>
-            <version>0.23.0</version>
+            <version>0.24.0</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

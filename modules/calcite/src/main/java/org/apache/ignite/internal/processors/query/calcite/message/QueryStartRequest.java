@@ -104,7 +104,7 @@ public class QueryStartRequest extends AbstractMessage implements DeferredUnmars
         this.schema = schema;
         this.root = root;
         this.ver = ver;
-        this.fragmentDesc = fragmentDesc.preparedToSend();
+        this.fragmentDesc = fragmentDesc;
         this.totalFragmentsCnt = totalFragmentsCnt;
         this.params = params;
         this.paramsBytes = paramsBytes; // If we already have marshalled params, use it.
@@ -147,7 +147,12 @@ public class QueryStartRequest extends AbstractMessage implements DeferredUnmars
      * @return Fragment description.
      */
     public FragmentDescription fragmentDescription() {
-        return fragmentDesc.received();
+        return fragmentDesc;
+    }
+
+    /** Restores fragment assignments after this request is received from another node. */
+    public void afterReceive() {
+        fragmentDesc.afterReceive();
     }
 
     /**

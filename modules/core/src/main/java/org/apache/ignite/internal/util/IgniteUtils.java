@@ -85,7 +85,6 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -125,6 +124,7 @@ import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+import javax.cache.configuration.Factory;
 import javax.management.DynamicMBean;
 import javax.management.JMException;
 import javax.management.MBeanRegistrationException;
@@ -937,7 +937,10 @@ public abstract class IgniteUtils extends CommonUtils {
 
         ThreadInfo threadInfo = mxBean.getThreadInfo(threadId, Integer.MAX_VALUE);
 
-        printThreadInfo(threadInfo, sb, Collections.<Long>emptySet());
+        if (threadInfo == null)
+            sb.a("Thread [id=").a(threadId).a("] is not alive or is a virtual thread").a(NL);
+        else
+            printThreadInfo(threadInfo, sb, Collections.<Long>emptySet());
     }
 
     /**
@@ -3554,28 +3557,6 @@ public abstract class IgniteUtils extends CommonUtils {
     }
 
     /**
-     * @param in Input.
-     * @return Deserialized set.
-     * @throws IOException If deserialization failed.
-     * @throws ClassNotFoundException If deserialized class could not be found.
-     */
-    @Nullable public static <E> LinkedHashSet<E> readLinkedSet(ObjectInput in)
-        throws IOException, ClassNotFoundException {
-        int size = in.readInt();
-
-        // Check null flag.
-        if (size == -1)
-            return null;
-
-        LinkedHashSet<E> set = new LinkedHashSet<>(size);
-
-        for (int i = 0; i < size; i++)
-            set.add((E)in.readObject());
-
-        return set;
-    }
-
-    /**
      * Writes enum to output stream accounting for {@code null} values.
      * Note: method writes only one byte for every enum. Therefore, this method
      * only for Enums with maximum count of values equals to 128.
@@ -4801,7 +4782,6 @@ public abstract class IgniteUtils extends CommonUtils {
                         dep.classLoaderId().globalId(),
                         dep.classLoaderId(),
                         dep.userVersion(),
-                        dep.deployMode(),
                         dep.participants()
                     );
                 }
@@ -7727,7 +7707,7 @@ public abstract class IgniteUtils extends CommonUtils {
     /**
      * Creates an SSL NIO filter, wiring its metrics from the given registry.
      *
-     * @param sslCtx SSL context.
+     * @param sslCtxFactory Configured SSL context factory.
      * @param directBuf Direct buffer flag.
      * @param order Byte order.
      * @param log Logger to use.
@@ -7735,12 +7715,15 @@ public abstract class IgniteUtils extends CommonUtils {
      * @return SSL NIO filter.
      */
     public static GridNioSslFilter sslFilter(
-        SSLContext sslCtx,
+        Factory<SSLContext> sslCtxFactory,
         boolean directBuf,
         ByteOrder order,
         IgniteLogger log,
         @Nullable MetricRegistryImpl mreg
     ) {
+        // Initialize caching factories before NIO threads start, and fail fast if the context cannot be created.
+        sslCtxFactory.create();
+
         LongConsumer handshakeDuration = mreg == null ? null : mreg.histogram(
             GridNioSslFilter.SSL_HANDSHAKE_DURATION_HISTOGRAM_METRIC_NAME,
             new long[] {250, 500, 1000},
@@ -7750,6 +7733,25 @@ public abstract class IgniteUtils extends CommonUtils {
             GridNioSslFilter.SSL_REJECTED_SESSIONS_CNT_METRIC_NAME,
             "TCP sessions count that were rejected due to SSL errors.")::increment;
 
-        return new GridNioSslFilter(sslCtx, directBuf, order, log, handshakeDuration, rejectedSesCnt);
+        return new GridNioSslFilter(sslCtxFactory, directBuf, order, log, handshakeDuration, rejectedSesCnt);
+    }
+
+    /**
+     * @param name Name of the class.
+     * @return {@code True} if locally excluded.
+     */
+    public static boolean isLocallyExcluded(String[] p2pExclude, String name) {
+        if (p2pExclude != null) {
+            for (String path : p2pExclude) {
+                // Remove star (*) at the end.
+                if (path.endsWith("*"))
+                    path = path.substring(0, path.length() - 1);
+
+                if (name.startsWith(path))
+                    return true;
+            }
+        }
+
+        return false;
     }
 }

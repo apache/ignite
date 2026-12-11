@@ -74,6 +74,7 @@ import org.apache.ignite.internal.util.GridStringBuilder;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.SB;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.h2.api.ErrorCode;
 import org.h2.engine.Session;
 import org.h2.index.Index;
 import org.h2.jdbc.JdbcConnection;
@@ -81,6 +82,7 @@ import org.h2.result.Row;
 import org.h2.result.SortOrder;
 import org.h2.table.IndexColumn;
 import org.h2.util.LocalDateTimeUtils;
+import org.h2.util.StringUtils;
 import org.h2.value.CompareMode;
 import org.h2.value.DataType;
 import org.h2.value.Value;
@@ -145,9 +147,6 @@ public class H2Utils {
     /** Spatial index factory class name. */
     private static final String SPATIAL_IDX_FACTORY_CLS =
         "org.apache.ignite.internal.processors.query.h2.opt.GeoSpatialUtils";
-
-    /** Quotation character. */
-    private static final char ESC_CH = '\"';
 
     /**
      * @param c1 First column.
@@ -253,8 +252,8 @@ public class H2Utils {
     }
 
     /**
-     * Generate {@code CREATE INDEX} SQL statement for given params.
-     * @param schemaName <b>Quoted</b> schema name.
+     * Generate {@code DROP INDEX} SQL statement for given params.
+     * @param schemaName Schema name.
      * @param idxName Index name.
      * @param ifExists Quietly skip index drop if it exists.
      * @return Statement string.
@@ -299,13 +298,13 @@ public class H2Utils {
     }
 
     /**
-     * Add quotes around the name.
+     * Quotes an identifier, doubling quotes inside it.
      *
-     * @param str String.
-     * @return String with quotes.
+     * @param str Identifier.
+     * @return Quoted identifier.
      */
     public static String withQuotes(String str) {
-        return ESC_CH + str + ESC_CH;
+        return StringUtils.quoteIdentifier(str);
     }
 
     /**
@@ -1048,6 +1047,40 @@ public class H2Utils {
         field.setAccessible(true);
 
         return new Setter<>(field);
+    }
+
+    /**
+     * Maps H2 error code to the matching Ignite query error code when possible.
+     *
+     * @param h2ErrCode H2 error code.
+     * @return Ignite query error code, or the default parsing code when there is no more specific counterpart.
+     */
+    public static int h2ErrorCode(int h2ErrCode) {
+        switch (h2ErrCode) {
+            case ErrorCode.TABLE_OR_VIEW_ALREADY_EXISTS_1:
+                return IgniteQueryErrorCode.TABLE_ALREADY_EXISTS;
+
+            case ErrorCode.TABLE_OR_VIEW_NOT_FOUND_1:
+                return IgniteQueryErrorCode.TABLE_NOT_FOUND;
+
+            case ErrorCode.INDEX_ALREADY_EXISTS_1:
+                return IgniteQueryErrorCode.INDEX_ALREADY_EXISTS;
+
+            case ErrorCode.INDEX_NOT_FOUND_1:
+                return IgniteQueryErrorCode.INDEX_NOT_FOUND;
+
+            case ErrorCode.DUPLICATE_COLUMN_NAME_1:
+                return IgniteQueryErrorCode.COLUMN_ALREADY_EXISTS;
+
+            case ErrorCode.COLUMN_NOT_FOUND_1:
+                return IgniteQueryErrorCode.COLUMN_NOT_FOUND;
+
+            case ErrorCode.SCHEMA_NOT_FOUND_1:
+                return IgniteQueryErrorCode.SCHEMA_NOT_FOUND;
+
+            default:
+                return IgniteQueryErrorCode.PARSING;
+        }
     }
 
     /**

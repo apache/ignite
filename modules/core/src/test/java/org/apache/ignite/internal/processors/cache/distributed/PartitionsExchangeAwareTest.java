@@ -32,7 +32,9 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
+import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsSingleMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.PartitionsExchangeAware;
 import org.apache.ignite.internal.util.lang.GridAbsPredicate;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
@@ -92,6 +94,8 @@ public class PartitionsExchangeAwareTest extends GridCommonAbstractTest {
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
         cfg.setDiscoverySpi(new TcpDiscoverySpi().setIpFinder(IP_FINDER));
+
+        cfg.setCommunicationSpi(new TestRecordingCommunicationSpi());
 
         cfg.setDataStorageConfiguration(new DataStorageConfiguration().setDefaultDataRegionConfiguration(
             new DataRegionConfiguration().setMaxSize(100 * 1024 * 1024)));
@@ -212,6 +216,8 @@ public class PartitionsExchangeAwareTest extends GridCommonAbstractTest {
         ig0.context().cache().context().exchange().registerExchangeAwareComponent(exchangeAware);
         ig1.context().cache().context().exchange().registerExchangeAwareComponent(exchangeAware);
 
+        TestRecordingCommunicationSpi.spi(ig1).blockMessages(GridDhtPartitionsSingleMessage.class, ig0.name());
+
         GridTestUtils.runAsync(() -> startGrid(2));
 
         assertTrue(initBeforeLockReachedLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
@@ -221,6 +227,8 @@ public class PartitionsExchangeAwareTest extends GridCommonAbstractTest {
 
         assertTrue(initAfterLockReachedLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
         assertUpdateIsPossible(atomicCache, txCache, false);
+
+        TestRecordingCommunicationSpi.spi(ig1).stopBlock();
 
         initAfterLockWaitLatch.countDown();
 

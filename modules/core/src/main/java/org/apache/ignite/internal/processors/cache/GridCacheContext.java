@@ -145,9 +145,6 @@ public class GridCacheContext<K, V> implements Externalizable {
         }
     };
 
-    /** Empty cache version array. */
-    private static final GridCacheVersion[] EMPTY_VERSION = new GridCacheVersion[0];
-
     /** @see IgniteSystemProperties#IGNITE_READ_LOAD_BALANCING */
     public static final boolean DFLT_READ_LOAD_BALANCING = true;
 
@@ -222,9 +219,6 @@ public class GridCacheContext<K, V> implements Externalizable {
 
     /** Cache ID. */
     private int cacheId;
-
-    /** Cache ID. */
-    private Integer cacheIdBoxed;
 
     /** Cache type. */
     private CacheType cacheType;
@@ -403,8 +397,6 @@ public class GridCacheContext<K, V> implements Externalizable {
         cacheName = cacheCfg.getName();
 
         cacheId = CU.cacheId(cacheName);
-
-        cacheIdBoxed = cacheId;
 
         plc = cacheType.ioPolicy();
 
@@ -594,13 +586,6 @@ public class GridCacheContext<K, V> implements Externalizable {
      */
     public int cacheId() {
         return cacheId;
-    }
-
-    /**
-     * @return Cache ID.
-     */
-    public Integer cacheIdBoxed() {
-        return cacheIdBoxed;
     }
 
     /**
@@ -1214,13 +1199,6 @@ public class GridCacheContext<K, V> implements Externalizable {
     }
 
     /**
-     * @return Empty cache version array.
-     */
-    public GridCacheVersion[] emptyVersion() {
-        return EMPTY_VERSION;
-    }
-
-    /**
      * Sets cache object context.
      *
      * @param cacheObjCtx Cache object context.
@@ -1589,6 +1567,9 @@ public class GridCacheContext<K, V> implements Externalizable {
             cache().metrics0().incrementResolverRejectedCount();
         else
             cache().metrics0().incrementResolverMergedCount();
+
+        if (ctx.isResolveFailed())
+            cache().metrics0().incrementResolverFailedCount();
 
         if (ctx.isManualResolve())
             drMgr.onReceiveCacheConflictResolved(ctx.isUseNew(), ctx.isUseOld(), ctx.isMerge());

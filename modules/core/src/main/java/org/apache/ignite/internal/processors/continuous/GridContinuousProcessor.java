@@ -935,7 +935,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
                 if (dep0 == null)
                     throw new IgniteDeploymentCheckedException("Failed to deploy projection predicate: " + nodeFilter);
 
-                dep = new GridDeploymentInfoMessage(dep0);
+                dep = new GridDeploymentInfoMessage(dep0, ctx.config().getDeploymentMode());
             }
         }
 

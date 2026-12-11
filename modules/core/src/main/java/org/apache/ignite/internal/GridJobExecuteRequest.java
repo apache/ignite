@@ -185,7 +185,7 @@ public class GridJobExecuteRequest extends AbstractMessage implements ExecutorAw
             IgniteUuid sesId,
             IgniteUuid jobId,
             String taskName,
-            GridDeploymentInfo depInfo,
+            GridDeploymentInfoMessage depInfo,
             String taskClsName,
             ComputeJob job,
             long startTaskTime,
@@ -217,7 +217,7 @@ public class GridJobExecuteRequest extends AbstractMessage implements ExecutorAw
         this.sesId = sesId;
         this.jobId = jobId;
         this.taskName = taskName;
-        this.depInfo = new GridDeploymentInfoMessage(depInfo);
+        this.depInfo = depInfo;
         this.taskClsName = taskClsName;
         this.job = job;
         this.startTaskTime = startTaskTime;

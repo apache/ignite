@@ -293,9 +293,6 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
     /** {@code True} if attempted to use partition preloading on not mapped node. */
     private volatile boolean partPreloadNotMappedWarned;
 
-    /** Active. */
-    private volatile boolean active;
-
     /** {@inheritDoc} */
     @Override public String name() {
         return cacheCfg.getName();
@@ -434,20 +431,6 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
     }
 
     /**
-     *
-     */
-    public boolean active() {
-        return active;
-    }
-
-    /**
-     * @param active Active.
-     */
-    public void active(boolean active) {
-        this.active = active;
-    }
-
-    /**
      * @return Preloader.
      */
     public abstract GridCachePreloader preloader();
@@ -545,8 +528,6 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
      * @param tx Transaction.
      * @param isRead {@code True} for read operations.
      * @param retval Flag to return value.
-     * @param isolation Transaction isolation.
-     * @param invalidate Invalidate flag.
      * @param createTtl TTL for create operation.
      * @param accessTtl TTL for read operation.
      * @return Locks future.
@@ -558,8 +539,6 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
         IgniteTxLocalEx tx,
         boolean isRead,
         boolean retval,
-        TransactionIsolation isolation,
-        boolean invalidate,
         long createTtl,
         long accessTtl);
 
@@ -742,7 +721,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
 
                 IgniteCacheOffheapManager offheapMgr = ctx.isNear() ? ctx.near().dht().context().offheap() : ctx.offheap();
 
-                its.add(offheapMgr.cacheEntriesIterator(ctx, modes.primary, modes.backup, topVer, ctx.keepBinary(), null));
+                its.add(offheapMgr.cacheEntriesIterator(ctx, modes.primary, modes.backup, topVer, ctx.keepBinary()));
             }
         }
         else if (modes.heap) {
@@ -2618,7 +2597,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
 
         do {
             Iterator<CacheDataRow> it = ctx.offheap().cacheIterator(ctx.cacheId(),
-                true, true, null, null);
+                true, true, null);
 
             while (it.hasNext() && keys.size() < REMOVE_ALL_KEYS_BATCH)
                 keys.add((K)it.next().key());
@@ -3163,8 +3142,6 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             tx,
             /*isRead*/true,
             /*retval*/false,
-            tx.isolation(),
-            /*invalidate*/false,
             /*createTtl*/0L,
             /*accessTtl*/0L);
 
@@ -3814,7 +3791,6 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             null,
             keepBinary,
             false,
-            null,
             txChanges.changedKeys()
         ).executeScanQuery(txChanges.newAndUpdatedEntries());
 
@@ -6129,6 +6105,9 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
      *
      */
     protected abstract static class UpdateTimeStatClosure<T> implements CI1<IgniteInternalFuture<T>> {
+        /** The value equal to computed by JVM for 2.18.0. Keep it to provide compatibility. */
+        private static final long serialVersionUID = 3734584972859205191L;
+
         /** */
         protected final CacheMetricsImpl metrics;
 

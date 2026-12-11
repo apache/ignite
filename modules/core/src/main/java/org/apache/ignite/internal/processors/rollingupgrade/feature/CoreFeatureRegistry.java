@@ -99,4 +99,46 @@ public class CoreFeatureRegistry {
      * positional fields of every message.
      */
     public static final IgniteFeature RAW_FIELDS_FEATURE = new IgniteCoreFeature(1);
+
+    /**
+     * Feature that deprecates the mechanism for tracking the features of the previous version under which the node operated.
+     * This mechanism was replaced by the raw-field suffix.
+     */
+    public static final IgniteFeature PREV_CLUSTER_VER_DEPRECATED_FEATURE = new IgniteCoreFeature(2);
+
+    /** Feature that introduces the snapshot deletion command. */
+    public static final IgniteFeature SNAPSHOT_DELETE_FEATURE = new IgniteCoreFeature(3);
+
+    /** Feature that introduces the snapshot list command. */
+    public static final IgniteFeature SNAPSHOT_LIST_FEATURE = new IgniteCoreFeature(4);
+
+    /** Feature that introduces the cache size estimation task for SQL statistics. */
+    public static final IgniteFeature STATISTICS_CACHE_SIZE_TASK_FEATURE = new IgniteCoreFeature(5);
+
+    /**
+     * Feature that deprecates {@code GridDistributedTxFinishRequest#threadId}, {@code GridNearTxFinishResponse#nearThreadId},
+     * {@code GridNearGetRequest#ver} and {@code GridNearGetResponse#ver}.
+     */
+    public static final IgniteFeature UNUSED_CACHE_MSG_FIELDS_DEPRECATED_FEATURE = new IgniteCoreFeature(6);
+
+    /** Feature that deprecates {@code GridDistributedTxFinishRequest#taskNameHash}. */
+    public static final IgniteFeature TX_FINISH_TASK_NAME_HASH_DEPRECATED_FEATURE = new IgniteCoreFeature(7);
+
+    /** Feature that deprecates {@code GridDhtTxFinishRequest#nearNodeId}. */
+    public static final IgniteFeature DHT_TX_FINISH_NEAR_NODE_ID_DEPRECATED_FEATURE = new IgniteCoreFeature(8);
+
+    /** Feature that deprecates {@code DynamicCacheChangeRequest#restart}. */
+    public static final IgniteFeature CACHE_RESTART_FLAG_DEPRECATED_FEATURE = new IgniteCoreFeature(9);
+
+    /** Feature that deprecates {@code DynamicCacheChangeRequest#disabledAfterStart}. */
+    public static final IgniteFeature CACHE_DISABLED_AFTER_START_DEPRECATED_FEATURE = new IgniteCoreFeature(10);
+
+    /** Feature that introduces statuses of the snapshot check operations. */
+    public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
+
+    /**
+     * Feature that deprecates {@code GridDeploymentInfoMessage#depMode}.
+     * Deployment mode is the same on all nodes, so a receiver uses its own configuration instead of the value sent.
+     */
+    public static final IgniteFeature DEPLOYMENT_INFO_MODE_DEPRECATED_FEATURE = new IgniteCoreFeature(12);
 }
