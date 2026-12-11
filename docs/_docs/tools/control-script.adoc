@@ -1210,6 +1210,49 @@ control.bat --cache indexes_rebuild_status [--node-id nodeId]
 ----
 --
 
+To see whether a rebalance is in progress and which partitions are moving between nodes, use the command below.
+
+[tabs]
+--
+tab:Unix[]
+[source,shell]
+----
+control.sh --cache rebalance_status [--node-id nodeId]
+----
+tab:Window[]
+[source,shell]
+----
+control.bat --cache rebalance_status [--node-id nodeId]
+----
+--
+
+If `--node-id` is omitted, the report covers all server nodes. With `--node-id`, the report lists partitions that node
+is still receiving. Partitions that node is only sending are not listed.
+A node that is not receiving prints `There is no rebalance in progress.`
+
+A rebalance that is still waiting for the rebalance delay is not in progress.
+
+A group waiting for an earlier group in the rebalance chain is not in progress.
+
+A partition is listed when the receiving node's rebalance has started and that partition is still left to receive.
+
+Output when no partition is listed:
+
+[source,text]
+----
+There is no rebalance in progress.
+----
+
+Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is demanded from.
+`demander` is the node that receives it. Lines are ordered by cache group, then partition id, then supplier node id, then demander node id.
+
+[source,text]
+----
+Rebalance is in progress.
+
+grp=<cacheGroup>, part=<partitionId>, supplier=<consistentId> (<nodeId>), demander=<consistentId> (<nodeId>)
+grp=<cacheGroup>, part=<partitionId>, supplier=<consistentId> (<nodeId>), demander=<consistentId> (<nodeId>)
+----
 
 To trigger the rebuild process of all indexes for the specified caches or the cache groups, use the command:
 

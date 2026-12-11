@@ -253,6 +253,13 @@ public class GridDhtPartitionDemander {
     }
 
     /**
+     * @return Supplier node id to partition ids of a started rebalance. Empty otherwise.
+     */
+    public Map<UUID, Set<Integer>> remainingPartitions() {
+        return rebalanceFut.remainingPartitions();
+    }
+
+    /**
      * @return Rebalance future.
      */
     IgniteInternalFuture<Boolean> forceRebalance() {
@@ -1339,6 +1346,19 @@ public class GridDhtPartitionDemander {
          */
         public boolean isInitial() {
             return topVer == null;
+        }
+
+        /** */
+        private synchronized Map<UUID, Set<Integer>> remainingPartitions() {
+            if (state != RebalanceFutureState.STARTED || isDone() || remaining.isEmpty())
+                return Collections.emptyMap();
+
+            Map<UUID, Set<Integer>> snap = new HashMap<>(remaining.size());
+
+            for (Map.Entry<UUID, IgniteDhtDemandedPartitionsMap> e : remaining.entrySet())
+                snap.put(e.getKey(), new HashSet<>(e.getValue().all()));
+
+            return snap;
         }
 
         /**
