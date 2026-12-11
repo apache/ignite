@@ -328,7 +328,7 @@ public final class SafeToStopSetsSupport {
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList(
                     "The partition owners are not available: the cluster topology or the affinity is not "
-                        + "ready, no answer can be formed"),
+                        + "ready, or a partition has no copy that holds the whole data, no answer can be formed"),
                 Collections.emptyList());
 
         if (!ctx.topologyStable())

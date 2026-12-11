@@ -522,6 +522,8 @@ Once the safe-to-stop sets are computed, they are verified against the cluster s
 | `configuration-only`| The actual partition distribution was not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution matches the affinity, and every safe-to-stop set is within the safe size bound.
 |===
 
+An owner is a copy in the `OWNING` state: a copy that is still loading or is already being cleared holds a part of the data or none at all, so the command never counts it as a survivor.
+
 A configuration-only answer is safe by construction, so it carries no warning: the configuration of every cache group
 in scope proves the sets. A warning appears only when the partition distribution of a cache group does not describe the
 actual copies, which only an answer verified against the cluster can report:
@@ -571,7 +573,7 @@ the cluster state does not allow the computation or the answer violates the data
 | `1`| `Nothing to compute`| Every cache group was excluded from the computation by the command line options.
 | `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
 | `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
-| `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner, or the cluster is not active. The message carries the reasons, the affected cache groups, and the lost partitions.
+| `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner or no copy that holds the whole data (the copies are still loading or are already being cleared), or the cluster is not active. The message carries the reasons, the affected cache groups, the lost partitions, and the state of every copy of such a partition.
 | `4`| `No safe-to-stop set of more than one node exists`| No cache group allows two nodes to be stopped together: every node is listed as a singleton, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
 | `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, or the configuration does not guarantee a safe answer, or the topology changed between the snapshot and the verification: the answer is void and the reasons are printed instead of the sets.
 | `4`| `The command requires at least one server node in the topology`| The topology has no server nodes: a client node sees no partition owner, so the computation is not started.

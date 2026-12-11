@@ -52,8 +52,8 @@ public final class SafeToStopSetsVerification {
          */
         CONFIG_ONLY,
         /**
-         * The partition owners are not available: a cache group is not ready at the snapshot topology version or its
-         * affinity is not initialized. No answer can be formed.
+         * The partition owners are not available: a cache group is not ready at the snapshot topology version, its
+         * affinity is not initialized, or a partition has no copy that holds the whole data. No answer can be formed.
          */
         NOT_READY,
         /**
