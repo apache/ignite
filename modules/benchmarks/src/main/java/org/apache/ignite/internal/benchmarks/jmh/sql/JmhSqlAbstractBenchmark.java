@@ -130,6 +130,11 @@ public abstract class JmhSqlAbstractBenchmark {
         }
     }
 
+    /** */
+    protected IgniteCache<?, ?> cliCache() {
+        return cache;
+    }
+
     /**
      * Stop Ignite instance.
      */

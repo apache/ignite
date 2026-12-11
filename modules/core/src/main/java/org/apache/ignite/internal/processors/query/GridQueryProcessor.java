@@ -3326,19 +3326,39 @@ public class GridQueryProcessor extends GridProcessorAdapter {
             if (userTx != null)
                 userTx.suspend();
 
+            Throwable err = null;
+
             try {
                 return supplier.apply();
             }
             catch (IgniteCheckedException e) {
-                throw new CacheException(e);
+                err = new CacheException(e);
+
+                throw (CacheException)err;
+            }
+            catch (Throwable e) {
+                err = e;
+
+                throw e;
             }
             finally {
                 curCache.set(oldCctx);
 
                 busyLock.leaveBusy();
 
-                if (userTx != null)
-                    userTx.resume();
+                if (userTx != null) {
+                    try {
+                        userTx.resume();
+                    }
+                    catch (IgniteCheckedException e) {
+                        // The transaction can be invalidated by the failed query (for example, marked as rollback only),
+                        // in this case the query error must not be replaced with the transaction state error.
+                        if (err == null)
+                            throw e;
+
+                        err.addSuppressed(e);
+                    }
+                }
             }
         }
         catch (IgniteCheckedException e) {

@@ -115,7 +115,7 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
     }
 
     /** */
-    private static String createInsertStatement() {
+    static String createInsertStatement() {
         /** */
         String insertQryTemplate = "insert into %s(%s, %s) values(?, %s)";
 

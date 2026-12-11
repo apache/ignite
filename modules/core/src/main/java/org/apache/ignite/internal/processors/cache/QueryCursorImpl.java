@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.function.Supplier;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cache.query.FieldsQueryCursor;
@@ -29,6 +30,7 @@ import org.apache.ignite.internal.processors.cache.query.QueryCursorEx;
 import org.apache.ignite.internal.processors.query.GridQueryCancel;
 import org.apache.ignite.internal.processors.query.GridQueryFieldMetadata;
 import org.apache.ignite.internal.sql.optimizer.affinity.PartitionResult;
+import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.internal.processors.cache.QueryCursorImpl.State.CLOSED;
 import static org.apache.ignite.internal.processors.cache.QueryCursorImpl.State.COMPLETED;
@@ -56,7 +58,7 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
     private volatile State state = IDLE;
 
     /** */
-    private List<GridQueryFieldMetadata> fieldsMeta;
+    private @Nullable Supplier<List<GridQueryFieldMetadata>> fieldsMeta;
 
     /** */
     private final GridQueryCancel cancel;
@@ -177,21 +179,24 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
      * @param fieldsMeta SQL Fields query result metadata.
      */
     public void fieldsMeta(List<GridQueryFieldMetadata> fieldsMeta) {
+        this.fieldsMeta = fieldsMeta == null ? null : () -> fieldsMeta;
+    }
+
+    /** @param fieldsMeta SQL Fields query result metadata supplier. */
+    public void fieldsMeta(Supplier<List<GridQueryFieldMetadata>> fieldsMeta) {
         this.fieldsMeta = fieldsMeta;
     }
 
-    /**
-     * @return SQL Fields query result metadata.
-     */
+    /** @return SQL Fields query result metadata. */
     @Override public List<GridQueryFieldMetadata> fieldsMeta() {
-        return fieldsMeta;
+        return fieldsMeta == null ? null : fieldsMeta.get();
     }
 
     /** {@inheritDoc} */
     @Override public String getFieldName(int idx) {
         assert this.fieldsMeta != null;
 
-        GridQueryFieldMetadata metadata = fieldsMeta.get(idx);
+        GridQueryFieldMetadata metadata = fieldsMeta.get().get(idx);
 
         return metadata.fieldName();
     }
@@ -200,7 +205,7 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
     @Override public int getColumnsCount() {
         assert this.fieldsMeta != null;
 
-        return fieldsMeta.size();
+        return fieldsMeta.get().size();
     }
 
     /** Query cursor state */
