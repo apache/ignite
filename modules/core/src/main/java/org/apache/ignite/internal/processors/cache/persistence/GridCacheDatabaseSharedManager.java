@@ -919,6 +919,8 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
 
         super.onDeActivate(kctx);
 
+        checkpointedDataRegions.clear();
+
         /* Must be here, because after deactivate we can invoke activate and file lock must be already configured */
         checkpointManager.unblockCheckpointLock();
     }
