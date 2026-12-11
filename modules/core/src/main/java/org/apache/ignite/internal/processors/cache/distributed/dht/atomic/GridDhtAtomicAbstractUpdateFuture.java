@@ -487,8 +487,10 @@ public abstract class GridDhtAtomicAbstractUpdateFuture extends GridCacheFutureA
                 try {
                     GridDhtCacheEntry entry = (GridDhtCacheEntry)cctx.cache().peekEx(key);
 
+                    // If the key was updated after this update, the report is outdated: the near node could have been
+                    // registered as a reader again by its own update, and it reports the newer update separately.
                     if (entry != null)
-                        entry.removeReader(nodeId, res.messageId());
+                        entry.removeReader(nodeId, res.messageId(), writeVer);
                 }
                 catch (GridCacheEntryRemovedException e) {
                     if (log.isDebugEnabled())
