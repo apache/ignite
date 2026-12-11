@@ -556,6 +556,31 @@ public class GridDhtCacheEntry extends GridDistributedCacheEntry {
     }
 
     /**
+     * Removes the reader unless the entry was updated after the given version.
+     *
+     * @param nodeId Reader to remove.
+     * @param msgId Message ID.
+     * @param updVer Version of the update the reader reported as missed.
+     * @return {@code True} if reader was removed as a result of this operation.
+     * @throws GridCacheEntryRemovedException If entry was removed.
+     */
+    public boolean removeReader(UUID nodeId, long msgId, GridCacheVersion updVer) throws GridCacheEntryRemovedException {
+        lockEntry();
+
+        try {
+            checkObsolete();
+
+            if (ver.compareTo(updVer) > 0)
+                return false;
+
+            return removeReader(nodeId, msgId);
+        }
+        finally {
+            unlockEntry();
+        }
+    }
+
+    /**
      * @param nodeId Reader to remove.
      * @param msgId Message ID.
      * @return {@code True} if reader was removed as a result of this operation.

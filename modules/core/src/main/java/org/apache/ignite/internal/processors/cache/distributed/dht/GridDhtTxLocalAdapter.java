@@ -456,18 +456,19 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
     }
 
     /**
-     * @param msgId Message ID.
+     * Adds an entry to the transaction. The near node is registered as the entry reader later, in
+     * {@link GridDhtTxPrepareFuture}, once the entry is locked: a reader added before the lock is acquired can be
+     * wiped by a concurrently committing remove of the same key.
+     *
      * @param e Entry to add.
-     * @return Future for active transactions for the time when reader was added.
      * @throws IgniteCheckedException If failed.
      */
-    @Nullable public IgniteInternalFuture<Boolean> addEntry(long msgId, IgniteTxEntry e) throws IgniteCheckedException {
+    public void addEntry(IgniteTxEntry e) throws IgniteCheckedException {
         init();
 
         TransactionState state = state();
 
-        assert state == PREPARING : "Invalid tx state for " +
-            "adding entry [msgId=" + msgId + ", e=" + e + ", tx=" + this + ']';
+        assert state == PREPARING : "Invalid tx state for adding entry [e=" + e + ", tx=" + this + ']';
 
         e.initializeContext(cctx, topVer, false);
 
@@ -517,8 +518,6 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
                 if (log.isDebugEnabled())
                     log.debug("Added entry to transaction: " + existing);
             }
-
-            return addReader(msgId, dhtCache.entryExx(existing.key()), existing, topologyVersion());
         }
         catch (GridDhtInvalidPartitionException ex) {
             throw new IgniteCheckedException(ex);

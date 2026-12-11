@@ -27,7 +27,6 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.NearCacheConfiguration;
 import org.apache.ignite.testframework.GridTestUtils.SF;
-import org.junit.Assume;
 import org.junit.Test;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_ATOMIC_CACHE_DELETE_HISTORY_SIZE;
@@ -226,8 +225,6 @@ public abstract class GridCacheValueConsistencyAbstractSelfTest extends GridCach
      */
     @Test
     public void testPutConsistencyMultithreaded() throws Exception {
-        Assume.assumeFalse("https://issues.apache.org/jira/browse/IGNITE-627", nearEnabled());
-
         for (int i = 0; i < 20; i++) {
             log.info("Iteration: " + i);
 
@@ -239,8 +236,8 @@ public abstract class GridCacheValueConsistencyAbstractSelfTest extends GridCach
 
             final AtomicInteger iters = new AtomicInteger();
 
-            multithreadedAsync(new Callable<Object>() {
-                @Override public Object call() throws Exception {
+            multithreadedAsync(new Callable<>() {
+                @Override public Object call() {
                     Random rnd = new Random();
 
                     int g = threadId.getAndIncrement();
@@ -279,8 +276,6 @@ public abstract class GridCacheValueConsistencyAbstractSelfTest extends GridCach
      */
     @Test
     public void testPutRemoveConsistencyMultithreaded() throws Exception {
-        Assume.assumeFalse("https://issues.apache.org/jira/browse/IGNITE-627", nearEnabled());
-
         for (int i = 0; i < SF.applyLB(10, 2); i++) {
             log.info("Iteration: " + i);
 

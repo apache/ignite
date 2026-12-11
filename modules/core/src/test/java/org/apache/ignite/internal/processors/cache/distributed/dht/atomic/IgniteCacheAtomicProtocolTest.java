@@ -17,20 +17,25 @@
 
 package org.apache.ignite.internal.processors.cache.distributed.dht.atomic;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.cache.processor.MutableEntry;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.CacheEntryProcessor;
+import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.cache.CacheWriteSynchronizationMode;
 import org.apache.ignite.cache.affinity.Affinity;
+import org.apache.ignite.cache.eviction.fifo.FifoEvictionPolicyFactory;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
@@ -39,7 +44,11 @@ import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteKernal;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.processors.cache.GridCacheConcurrentMap;
+import org.apache.ignite.internal.processors.cache.GridCacheContext;
+import org.apache.ignite.internal.processors.cache.GridCacheEntryRemovedException;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
+import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtCacheEntry;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
 import org.apache.ignite.internal.thread.pool.IgniteStripedExecutor;
 import org.apache.ignite.internal.util.typedef.F;
@@ -48,10 +57,13 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.plugin.extensions.communication.Message;
+import org.apache.ignite.testframework.junits.WithSystemProperty;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static org.apache.ignite.IgniteSystemProperties.IGNITE_ATOMIC_CACHE_DELETE_HISTORY_SIZE;
 import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
 import static org.apache.ignite.cache.CacheRebalanceMode.ASYNC;
 import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_ASYNC;
@@ -927,6 +939,340 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
     }
 
     /**
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRacePut() throws Exception {
+        nearEntryUpdateRace(null, cache -> cache.put(0, 1), F.asMap(0, 2));
+    }
+
+    /**
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRacePutIfAbsent() throws Exception {
+        nearEntryUpdateRace(null, cache -> assertTrue(cache.putIfAbsent(0, 1)), F.asMap(0, 2));
+    }
+
+    /**
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRaceReplace() throws Exception {
+        nearEntryUpdateRace(F.asMap(0, 0), cache -> assertTrue(cache.replace(0, 1)), F.asMap(0, 2));
+    }
+
+    /**
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRaceInvoke() throws Exception {
+        nearEntryUpdateRace(null, cache -> cache.invoke(0, new SetValueEntryProcessor(1)), F.asMap(0, 2));
+    }
+
+    /**
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRacePutAll() throws Exception {
+        Map<Integer, Integer> initVals = new HashMap<>();
+        Map<Integer, Integer> newVals = new HashMap<>();
+
+        for (int i = 0; i < 100; i++) {
+            initVals.put(i, i);
+            newVals.put(i, i + 10_000);
+        }
+
+        nearEntryUpdateRace(null, cache -> cache.putAll(initVals), newVals);
+    }
+
+    /**
+     * Near update whose response is overtaken by the update of the same key from the primary node: the near cache
+     * must not keep the stale value of its own update, and must be able to cache the key again afterwards.
+     *
+     * @param initVals Values put from the primary node before the race, if any.
+     * @param nearOp Near cache update.
+     * @param newVals Concurrent update from the primary node that must win.
+     * @throws Exception If failed.
+     */
+    private void nearEntryUpdateRace(
+        @Nullable Map<Integer, Integer> initVals,
+        Consumer<IgniteCache<Integer, Integer>> nearOp,
+        Map<Integer, Integer> newVals
+    ) throws Exception {
+        // FULL_ASYNC is not covered: in this mode the primary node does not send GridNearAtomicUpdateResponse
+        // to the near node at all, so there is nothing to reorder (see testNearUpdateFullAsync).
+        for (CacheWriteSynchronizationMode writeSync : new CacheWriteSynchronizationMode[] {FULL_SYNC, PRIMARY_SYNC}) {
+            log.info("Check near update race [writeSync=" + writeSync + ']');
+
+            ccfg = cacheConfiguration(1, writeSync);
+
+            Ignite srv0 = startGrid(0);
+
+            IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+            if (initVals != null)
+                srvCache.putAll(initVals);
+
+            ccfg = null;
+
+            Ignite client1 = startClientGrid(1);
+
+            IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+
+            testSpi(srv0).blockMessages(GridNearAtomicUpdateResponse.class, client1.name());
+
+            IgniteInternalFuture<?> nearOpFut = runAsync(() -> nearOp.accept(nearCache));
+
+            testSpi(srv0).waitForBlocked();
+
+            // The near node is registered as a reader for the keys; this update is sent to it before the response.
+            srvCache.putAll(newVals);
+
+            // The near node has no entries for the keys yet, so it reports them as evicted and is unregistered.
+            waitForReadersRemoved(srv0, client1, newVals.keySet());
+
+            assertFalse(nearOpFut.isDone());
+
+            testSpi(srv0).stopBlock();
+
+            nearOpFut.get();
+
+            for (Map.Entry<Integer, Integer> e : newVals.entrySet()) {
+                // The late response must not have installed the stale value of the near update.
+                assertNull(nearCache.localPeek(e.getKey(), CachePeekMode.NEAR));
+
+                assertEquals(e.getValue(), nearCache.get(e.getKey()));
+
+                // The key is cached again and the near node is a reader again.
+                assertEquals(e.getValue(), nearCache.localPeek(e.getKey(), CachePeekMode.NEAR));
+            }
+
+            checkData(newVals);
+
+            Map<Integer, Integer> newVals2 = new HashMap<>();
+
+            for (Map.Entry<Integer, Integer> e : newVals.entrySet())
+                newVals2.put(e.getKey(), e.getValue() + 1);
+
+            srvCache.putAll(newVals2);
+
+            for (Map.Entry<Integer, Integer> e : newVals2.entrySet()) {
+                Integer key = e.getKey();
+
+                assertTrue("Reader update was not delivered to near node [key=" + key + ']',
+                    waitForCondition(
+                        () -> e.getValue().equals(nearCache.localPeek(key, CachePeekMode.NEAR)), 5_000));
+            }
+
+            checkData(newVals2);
+
+            stopAllGrids();
+        }
+    }
+
+    /**
+     * The near node misses a reader update while its own update is in flight and reports the key as evicted. One more
+     * reader update reaches it before the primary node handles the report and drops the reader: the near node must not
+     * cache its value, otherwise it is left with a value nobody updates.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRaceDelayedEvictionReport() throws Exception {
+        for (CacheWriteSynchronizationMode writeSync : new CacheWriteSynchronizationMode[] {FULL_SYNC, PRIMARY_SYNC}) {
+            log.info("Check near update race with delayed eviction report [writeSync=" + writeSync + ']');
+
+            ccfg = cacheConfiguration(1, writeSync);
+
+            Ignite srv0 = startGrid(0);
+
+            IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+            ccfg = null;
+
+            Ignite client1 = startClientGrid(1);
+
+            IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+
+            testSpi(srv0).blockMessages(GridNearAtomicUpdateResponse.class, client1.name());
+
+            IgniteInternalFuture<?> nearOpFut = runAsync(() -> nearCache.put(0, 1));
+
+            testSpi(srv0).waitForBlocked();
+
+            testSpi(client1).blockMessages(GridDhtAtomicUpdateResponse.class, srv0.name());
+
+            // The near node has no entry yet: it reports the key as evicted, the report is delayed.
+            srvCache.put(0, 2);
+
+            testSpi(client1).waitForBlocked();
+
+            // The near node is still registered as a reader, so this update is sent to it as well.
+            srvCache.put(0, 3);
+
+            testSpi(client1).waitForBlocked(2);
+
+            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            testSpi(client1).stopBlock();
+
+            waitForReadersRemoved(srv0, client1, F.asList(0));
+
+            testSpi(srv0).stopBlock();
+
+            nearOpFut.get();
+
+            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            srvCache.put(0, 4);
+
+            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            assertEquals((Integer)4, nearCache.get(0));
+            assertEquals((Integer)4, nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            srvCache.put(0, 5);
+
+            assertTrue(waitForCondition(
+                () -> Integer.valueOf(5).equals(nearCache.localPeek(0, CachePeekMode.NEAR)), 5_000));
+
+            checkData(F.asMap(0, 5));
+
+            stopAllGrids();
+        }
+    }
+
+    /**
+     * In FULL_ASYNC mode the primary node does not reply to the near node, so the near node's own updates never
+     * populate the near cache and cannot be reordered with reader updates. Checks that the near node still observes
+     * the concurrent update from the primary node.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearUpdateFullAsync() throws Exception {
+        ccfg = cacheConfiguration(1, FULL_ASYNC);
+
+        Ignite srv0 = startGrid(0);
+
+        IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+        ccfg = null;
+
+        Ignite client1 = startClientGrid(1);
+
+        IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+
+        nearCache.put(0, 1);
+
+        assertTrue(waitForCondition(() -> Integer.valueOf(1).equals(srvCache.get(0)), 5_000));
+
+        assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+        srvCache.put(0, 2);
+
+        // The near node holds no entry and is unregistered as a reader; wait for that before re-registering by a read,
+        // otherwise the late eviction report could drop the reader registered by the read.
+        waitForReadersRemoved(srv0, client1, F.asList(0));
+
+        assertEquals((Integer)2, nearCache.get(0));
+        assertEquals((Integer)2, nearCache.localPeek(0, CachePeekMode.NEAR));
+
+        srvCache.put(0, 3);
+
+        assertTrue(waitForCondition(
+            () -> Integer.valueOf(3).equals(nearCache.localPeek(0, CachePeekMode.NEAR)), 5_000));
+    }
+
+    /**
+     * Reader updates for keys the near node does not hold leave versioned tombstones behind. Checks that they are
+     * bounded by the delete history like any other removed near entry and do not accumulate.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    @WithSystemProperty(key = IGNITE_ATOMIC_CACHE_DELETE_HISTORY_SIZE, value = "40")
+    public void testNearMissedUpdateTombstonesArePurged() throws Exception {
+        ccfg = cacheConfiguration(1, FULL_SYNC);
+
+        Ignite srv0 = startGrid(0);
+
+        IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+        ccfg = null;
+
+        Ignite client1 = startClientGrid(1);
+
+        IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE,
+            new NearCacheConfiguration<Integer, Integer>()
+                .setNearEvictionPolicyFactory(new FifoEvictionPolicyFactory<>(1, 1, 0)));
+
+        final int keys = 100;
+
+        Map<Integer, Integer> vals = new HashMap<>();
+
+        for (int i = 0; i < keys; i++)
+            vals.put(i, i);
+
+        // The near node is registered as a reader for all keys, but keeps only one of them.
+        nearCache.putAll(vals);
+
+        assertEquals(1, nearCache.localSize(CachePeekMode.NEAR));
+
+        Set<Integer> evictedKeys = new HashSet<>();
+
+        for (int i = 0; i < keys; i++) {
+            if (nearCache.localPeek(i, CachePeekMode.NEAR) == null)
+                evictedKeys.add(i);
+
+            vals.put(i, i + 10_000);
+        }
+
+        assertEquals(keys - 1, evictedKeys.size());
+
+        // Every reader update for an evicted key misses the near entry and leaves a tombstone.
+        srvCache.putAll(vals);
+
+        waitForReadersRemoved(srv0, client1, evictedKeys);
+
+        GridCacheConcurrentMap nearMap = ((IgniteKernal)client1).internalCache(TEST_CACHE).context().near().map();
+
+        // Remove queue capacity is ceilPow2(historySize / 10) = 4: older tombstones must have been purged.
+        assertTrue("Unexpected near map size: " + nearMap.internalSize(), nearMap.internalSize() <= 1 + 4);
+
+        assertTrue(nearCache.localSize(CachePeekMode.NEAR) <= 1);
+
+        checkData(vals);
+    }
+
+    /**
+     * @param srv Primary node.
+     * @param nearNode Near node.
+     * @param keys Keys.
+     * @throws Exception If failed.
+     */
+    private void waitForReadersRemoved(Ignite srv, Ignite nearNode, Collection<Integer> keys) throws Exception {
+        GridCacheContext<Object, Object> cctx = ((IgniteKernal)srv).internalCache(TEST_CACHE).context();
+
+        UUID nearNodeId = nearNode.cluster().localNode().id();
+
+        for (Integer key : keys) {
+            assertTrue("Near node was not removed from readers [key=" + key + ']',
+                waitForCondition(() -> {
+                    GridDhtCacheEntry entry = (GridDhtCacheEntry)cctx.dht().peekEx(cctx.toCacheKeyObject(key));
+
+                    try {
+                        return entry == null || !entry.readers().contains(nearNodeId);
+                    }
+                    catch (GridCacheEntryRemovedException e) {
+                        return true;
+                    }
+                }, 5_000));
+        }
+    }
+
+    /**
      * @param expData Expected cache data.
      */
     private void checkData(Map<Integer, Integer> expData) {
@@ -1007,7 +1353,7 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
             U.awaitQuiet(unblockedLatch);
         });
 
-        assertTrue(blockedLatch.await(getTestTimeout(), TimeUnit.MILLISECONDS));
+        assertTrue(blockedLatch.await(getTestTimeout(), MILLISECONDS));
 
         return unblockedLatch;
     }
