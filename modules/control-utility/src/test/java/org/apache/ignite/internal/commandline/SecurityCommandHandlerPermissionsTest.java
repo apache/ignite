@@ -100,6 +100,9 @@ public class SecurityCommandHandlerPermissionsTest extends GridCommandHandlerAbs
     /** */
     public static final String DEFAULT_PWD = "pwd";
 
+    /** Name of the cache that makes the safe-to-stop-sets command produce a non-empty answer. */
+    private static final String SAFE_TO_STOP_SETS_CACHE_NAME = "safe-to-stop-sets-cache";
+
     /** */
     @Parameterized.Parameters(name = "cmdHnd={0}")
     public static List<String> commandHandlers() {
@@ -153,6 +156,34 @@ public class SecurityCommandHandlerPermissionsTest extends GridCommandHandlerAbs
         );
 
         List<String> cmdArgs = asList("--ssl", "reload");
+
+        assertEquals(EXIT_CODE_UNEXPECTED_ERROR, executeOnBehalf(cmdArgs, TEST_NO_PERMISSIONS_LOGIN));
+        assertTrue(testOut.toString().contains("Authorization failed"));
+
+        assertEquals(EXIT_CODE_OK, executeOnBehalf(cmdArgs, TEST_LOGIN));
+    }
+
+    /** */
+    @Test
+    public void testSafeToStopSetsRequiresAdminOps() throws Exception {
+        Ignite ignite = startGrid(
+            0,
+            userData(TEST_NO_PERMISSIONS_LOGIN, NO_PERMISSIONS),
+            userData(TEST_LOGIN, systemPermissions(ADMIN_OPS))
+        );
+
+        for (int i = 1; i < 4; i++) {
+            startGrid(
+                i,
+                userData(TEST_NO_PERMISSIONS_LOGIN, NO_PERMISSIONS),
+                userData(TEST_LOGIN, systemPermissions(ADMIN_OPS))
+            );
+        }
+
+        // The command needs a cache group with a backup to produce a non-empty answer.
+        ignite.createCache(new CacheConfiguration<>(SAFE_TO_STOP_SETS_CACHE_NAME).setBackups(2));
+
+        List<String> cmdArgs = asList("--safe-to-stop-sets");
 
         assertEquals(EXIT_CODE_UNEXPECTED_ERROR, executeOnBehalf(cmdArgs, TEST_NO_PERMISSIONS_LOGIN));
         assertTrue(testOut.toString().contains("Authorization failed"));

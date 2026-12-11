@@ -432,6 +432,153 @@ control.bat --baseline auto_adjust disable
 --
 
 
+== Safe-to-Stop Sets
+
+[WARNING]
+====
+[discrete]
+===  Experimental feature
+
+The command is experimental and may change in future releases.
+
+Command execution MUST be checked on the test environment using the data/configuration similar to the production before the execution on the real production environment.
+====
+
+The `--safe-to-stop-sets` command reports the safe-to-stop sets so that no data is lost: the nodes of one set can be
+stopped simultaneously, and the sets are processed one at a time. The command is advisory
+and read-only: it does not modify the state of the cluster. The command requires `ADMIN_OPS` permission when security
+is enabled.
+
+The command is experimental, so it requires the `--enable-experimental` option:
+
+[tabs]
+--
+tab:Unix[]
+[source,shell,subs="verbatim,quotes"]
+----
+control.sh --enable-experimental --safe-to-stop-sets
+----
+
+tab:Windows[]
+[source,shell,subs="verbatim,quotes"]
+----
+control.bat --enable-experimental --safe-to-stop-sets
+----
+--
+
+The output contains the topology version the answer is valid for, the safe-to-stop sets, and,
+if some node cannot be paired with any other node, the list of such nodes:
+
+[source, shell]
+----
+Command [SAFE_TO_STOP_SETS] started
+Arguments: --enable-experimental --safe-to-stop-sets
+--------------------------------------------------------------------------------
+Topology version: 8
+Strategy: backups-count [class=org.apache.ignite.internal.management.safestopsets.BackupsCountStrategy]
+Verified: partition distribution
+Safe-to-stop sets (stop the nodes of one set at a time):
+  [1] node1, node3
+  [2] node2, node4
+Singletons (cannot be stopped together with any other node without data loss):
+  node5
+--------------------------------------------------------------------------------
+Command [SAFE_TO_STOP_SETS] finished with code: 0
+Control utility has completed execution at: 2019-12-24T16:53:08.392865
+Execution time: 412 ms
+----
+
+Parameters:
+
+[cols="1,3",opts="header"]
+|===
+| Parameter | Description
+| `--strategy`| Name of the strategy that computes the safe-to-stop sets. The only strategy included in the distribution is `backups-count`, which is used by default.
+| `--strategy-options`| Comma-separated options of the strategy, each one a `name` or a `name=value` pair. The command verifies the syntax of the options and that the strategy supports the given names. The `backups-count` strategy supports no options.
+| `--no-backup`| Excludes the cache groups that have no backups from the computation and reports them with the reason. By default, a cache group that exists in a single copy allows no node to be stopped together with another node.
+|===
+
+The excluded caches and cache groups are listed, so the operator sees which data the answer does not cover:
+
+[source, text]
+----
+Excluded caches or cache groups:
+  audit - has no backups: every partition exists in a single copy
+----
+
+If every cache group is excluded, the command fails with `Nothing to compute`: with no cache group in scope there are no
+partition owners to protect, and printing the whole cluster as one set would invite the user to stop every node
+that holds the only copy of its data.
+
+=== How the Answer Is Verified
+
+Once the safe-to-stop sets are computed, they are verified against the cluster state, and the result is printed in the
+`Verified:` line:
+
+[cols="1,3",opts="header"]
+|===
+| Value | Description
+| `partition distribution`| The sets were verified against the partition distribution: the actual owners of every partition, read from the cluster. A cache group can weaken this verification, and then the answer carries a warning, see below.
+| `configuration-only`| The actual partition distribution was not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution matches the affinity, and every safe-to-stop set is within the safe size bound.
+|===
+
+An owner is a copy in the `OWNING` state: a copy that is still loading or is already being cleared holds a part of the data or none at all, so the command never counts it as a survivor.
+
+A configuration-only answer is safe by construction, so it carries no warning: the configuration of every cache group
+in scope proves the sets. A warning appears only when the partition distribution of a cache group does not describe the
+actual copies, which only an answer verified against the cluster can report:
+
+[source, text]
+----
+Verified: configuration-only
+  Reason: The actual partition distribution was not read from the cluster: the answer is derived from the configuration only (rendezvous affinity without filters in effect, the partition distribution matches the affinity, every safe-to-stop set within the safe size bound)
+----
+
+[source, text]
+----
+Verified: partition distribution
+Partition distribution warnings:
+  accounts - rebalance: none - the cache group does not rebalance on start, so the partition distribution lists every primary and backup, although they hold no data
+  audit - loss-policy: ignore - the cache group does not track the loss of a partition, so the partition distribution still looks complete after a partition is lost
+----
+
+=== Rolling Restart
+
+To run a rolling restart:
+
+. Run the command and take the first set.
+. Stop the nodes of the set with the link:starting-nodes[graceful shutdown] procedure. The nodes being stopped
+gracefully are excluded from the next computation and are listed under `Nodes being stopped gracefully (excluded from the
+computation)`.
+. Start the nodes back.
+. Run the command again and repeat for the next set.
+
+[NOTE]
+====
+The answer covers the server nodes that exist at the printed topology version: client nodes are not part of the sets,
+and the operations executed in the cluster at the moment of the execution are not taken into account. Use the command as
+a plan for the shutdown, not as a proof of consistency: the partition checksums are verified by the
+link:#consistency-check-and-repair-commands[consistency check commands].
+====
+
+=== Exit Codes
+
+The command refuses to answer with exit code `1` when the options leave nothing to compute, and with exit code `4` when
+the cluster state does not allow the computation or the answer violates the data safety rules. Every message of exit code
+`1` is printed after the `Check arguments.` prefix.
+
+[cols="1,1,3",opts="header"]
+|===
+| Exit code | Message | Meaning
+| `1`| `Nothing to compute`| Every cache group was excluded from the computation by the command line options.
+| `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
+| `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
+| `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner or no copy that holds the whole data (the copies are still loading or are already being cleared), or the cluster is not active. The message carries the reasons, the affected cache groups, the lost partitions, and the state of every copy of such a partition.
+| `4`| `No safe-to-stop set of more than one node exists`| No cache group allows two nodes to be stopped together: every node is listed as a singleton, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
+| `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, or the configuration does not guarantee a safe answer, or the topology changed between the snapshot and the verification: the answer is void and the reasons are printed instead of the sets.
+| `4`| `The command requires at least one server node in the topology`| The topology has no server nodes: a client node sees no partition owner, so the computation is not started.
+|===
+
 == Transaction Management
 
 The control script allows you to get the information about the transactions being executed in the cluster.

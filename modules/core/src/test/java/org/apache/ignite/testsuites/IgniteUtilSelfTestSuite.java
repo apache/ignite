@@ -19,6 +19,14 @@ package org.apache.ignite.testsuites;
 
 import org.apache.ignite.internal.IgniteVersionUtilsSelfTest;
 import org.apache.ignite.internal.management.api.CommandUtilsSelfTest;
+import org.apache.ignite.internal.management.safestopsets.PartitionOwnersHypergraphExtensionSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsAbstractStrategySelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsBackupsCountStrategySelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsContextSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsPrintResultSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsStrategyLoaderSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsSupportSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTaskSelfTest;
 import org.apache.ignite.internal.pagemem.impl.PageIdUtilsSelfTest;
 import org.apache.ignite.internal.thread.GridThreadTest;
 import org.apache.ignite.internal.thread.pool.DataStreamerStarvationMetricTest;
@@ -145,7 +153,17 @@ import org.junit.runners.Suite;
     BasicRateLimiterTest.class,
 
     HostAndPortRangeTest.class,
-    CommandUtilsSelfTest.class
+    CommandUtilsSelfTest.class,
+
+    // Safe-to-stop sets.
+    PartitionOwnersHypergraphExtensionSelfTest.class,
+    SafeToStopSetsAbstractStrategySelfTest.class,
+    SafeToStopSetsBackupsCountStrategySelfTest.class,
+    SafeToStopSetsContextSelfTest.class,
+    SafeToStopSetsPrintResultSelfTest.class,
+    SafeToStopSetsStrategyLoaderSelfTest.class,
+    SafeToStopSetsSupportSelfTest.class,
+    SafeToStopSetsTaskSelfTest.class
 })
 public class IgniteUtilSelfTestSuite {
 }
