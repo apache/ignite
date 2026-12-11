@@ -27,32 +27,40 @@ function parse(text) {
         if (!line)
             continue;
 
-        const [area, key, value = '', flags = '', location = ''] = line.split('\t');
+        const [area, key, value = '', flags = '', location = '', deprecation = ''] = line.split('\t');
 
-        res.set(area + '\t' + key, { area, key, value, flags: flags.split(',').filter(Boolean), location });
+        res.set(area + '\t' + key, { area, key, value, flags: flags.split(',').filter(Boolean), location, deprecation });
     }
 
     return res;
 }
 
 /**
- * @return Declarations added, removed or changed by the PR. A removed deprecated declaration has its own kind: the reviewer
- *      decides whether it needs an RFC. A removed declaration points at its location on the target branch, any other at its
- *      location in the PR.
+ * @return Declarations added, removed or changed by the PR. A removed deprecated declaration and a change within
+ *      experimental API have their own kinds: the reviewer decides whether they need an RFC. Removing the experimental
+ *      mark promotes the declaration into the stable contract and needs an RFC. Each finding keeps the declaration's own
+ *      location; a removed deprecated declaration also carries the location of the annotation that deprecates it.
  */
 function compare(baseText, mergeText) {
     const base = parse(baseText);
     const merge = parse(mergeText);
     const res = [];
 
-    const finding = (b, m) => res.push({
-        area: (b || m).area,
-        key: (b || m).key,
-        before: b ? b.value : null,
-        after: m ? m.value : null,
-        kind: !m && b.flags.includes('deprecated') ? 'deprecated-removal' : 'contract',
-        location: (m || b).location,
-    });
+    const finding = (b, m) => {
+        const kind = !m && b.flags.includes('deprecated') ? 'deprecated-removal'
+            : (!b || b.flags.includes('experimental')) && (!m || m.flags.includes('experimental')) ? 'experimental'
+            : 'contract';
+
+        res.push({
+            area: (b || m).area,
+            key: (b || m).key,
+            before: b ? b.value : null,
+            after: m ? m.value : null,
+            kind,
+            location: (m || b).location,
+            ...(kind === 'deprecated-removal' && b.deprecation ? { deprecation: b.deprecation } : {}),
+        });
+    };
 
     for (const [id, b] of base) {
         const m = merge.get(id);

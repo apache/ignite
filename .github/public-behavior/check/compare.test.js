@@ -68,3 +68,37 @@ test('a description with fewer columns, from an older version of the check, is r
     assert.deepStrictEqual(compare(line('Configuration', 'k', 'v').split('\t').slice(0, 3).join('\t'), '').map(f => [f.kind, f.location]),
         [['contract', '']]);
 });
+
+test('removing a deprecated declaration and changing experimental API are left to the reviewer', () => {
+    const api = (key, value, flags) => line('Java API', key, value, flags);
+    const base = [api('org.apache.ignite.Old#run()', 'public void run()', 'deprecated'),
+        api('org.apache.ignite.Exp#run()', 'public void run()', 'experimental')].join('\n');
+    const merge = [api('org.apache.ignite.Exp#run()', 'public int run()', 'experimental'),
+        api('org.apache.ignite.Exp#stop()', 'public void stop()', 'experimental')].join('\n');
+
+    assert.deepStrictEqual(compare(base, merge).map(f => [f.key, f.kind]), [
+        ['org.apache.ignite.Exp#run()', 'experimental'],
+        ['org.apache.ignite.Exp#stop()', 'experimental'],
+        ['org.apache.ignite.Old#run()', 'deprecated-removal'],
+    ]);
+});
+
+test('deprecating a declaration, changing a deprecated one, marking stable API experimental or stabilizing experimental API needs an RFC', () => {
+    const api = (value, flags) => line('Java API', 'org.apache.ignite.A#run()', value, flags);
+    const deprecated = api('@Deprecated public void run()', 'deprecated');
+    const experimental = api('@IgniteExperimental public void run()', 'experimental');
+
+    assert.strictEqual(compare(api('public void run()'), deprecated)[0].kind, 'contract');
+    assert.strictEqual(compare(deprecated, api('@Deprecated public int run()', 'deprecated'))[0].kind, 'contract');
+    assert.strictEqual(compare(api('public void run()'), experimental)[0].kind, 'contract');
+    assert.strictEqual(compare(experimental, api('public void run()'))[0].kind, 'contract');
+});
+
+test('a removed deprecated declaration keeps its own location and carries the annotation location separately', () => {
+    const removed = deprecation => line('Java API', 'org.apache.ignite.Old#run()', 'public void run()', 'deprecated', 'Old.java:7',
+        deprecation);
+
+    assert.deepStrictEqual(compare(removed('Old.java:2'), '').map(f => [f.kind, f.location, f.deprecation]),
+        [['deprecated-removal', 'Old.java:7', 'Old.java:2']]);
+    assert.deepStrictEqual(compare(removed(''), '').map(f => [f.location, f.deprecation]), [['Old.java:7', undefined]]);
+});
