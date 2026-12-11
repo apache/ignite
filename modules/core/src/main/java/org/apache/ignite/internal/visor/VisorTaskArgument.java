@@ -24,11 +24,20 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import org.apache.ignite.IgniteIllegalStateException;
+import org.apache.ignite.internal.IgnitionEx;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.processors.metastorage.persistence.DistributedMetaStorageVersion;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteComponentFeatureSet;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteCoreFeature;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteCoreFeatureSet;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteNodeFeatureSet;
+import org.apache.ignite.internal.thread.context.OperationContext;
+import org.apache.ignite.internal.thread.context.Scope;
 import org.apache.ignite.internal.util.typedef.internal.S;
+
+import static org.apache.ignite.internal.processors.rollingupgrade.RollingUpgradeProcessor.OP_FEATURES_ATTR;
 
 /**
  * Visor tasks argument.
@@ -48,7 +57,7 @@ public class VisorTaskArgument<A> extends IgniteDataTransferObject {
     private static final int MAGIC = 0xBAA55F5E;
 
     /** */
-    transient IgniteCoreFeatureSet cmdInitiatorFeatures = IgniteCoreFeatureSet.local();
+    transient IgniteNodeFeatureSet cmdInitiatorFeatures = new IgniteNodeFeatureSet(IgniteCoreFeatureSet.local());
 
     /** Node IDs task should be mapped to. */
     @Order(0)
@@ -116,6 +125,11 @@ public class VisorTaskArgument<A> extends IgniteDataTransferObject {
         this(node, null, debug);
     }
 
+    /** */
+    public IgniteNodeFeatureSet initiatorFeatures() {
+        return cmdInitiatorFeatures;
+    }
+
     /**
      * @return Node IDs task should be mapped to.
      */
@@ -137,18 +151,15 @@ public class VisorTaskArgument<A> extends IgniteDataTransferObject {
         return debug;
     }
 
-    /** */
-    public IgniteCoreFeatureSet initiatorFeatures() {
-        return cmdInitiatorFeatures;
-    }
-
     /** {@inheritDoc} */
     @Override public void writeExternal(ObjectOutput out) throws IOException {
         out.writeInt(MAGIC);
 
-        cmdInitiatorFeatures.writeExternal(out);
+        cmdInitiatorFeatures.componentFeatures(IgniteCoreFeature.COMPONENT_NAME).writeExternal(out);
 
-        writeIgniteDataTransferObject(out);
+        try (Scope ignored = OperationContext.set(OP_FEATURES_ATTR, cmdInitiatorFeatures)) {
+            writeIgniteDataTransferObject(out);
+        }
     }
 
     /** {@inheritDoc} */
@@ -163,18 +174,34 @@ public class VisorTaskArgument<A> extends IgniteDataTransferObject {
             );
         }
 
-        cmdInitiatorFeatures = new IgniteCoreFeatureSet();
-        cmdInitiatorFeatures.readExternal(in);
+        IgniteCoreFeatureSet initiatorCoreFeatures = new IgniteCoreFeatureSet();
+        initiatorCoreFeatures.readExternal(in);
 
-        if (!cmdInitiatorFeatures.isUpgradableTo(IgniteCoreFeatureSet.local())) {
+        IgniteComponentFeatureSet locCoreFeatures = localCoreFeatures();
+
+        if (!initiatorCoreFeatures.isUpgradableTo(locCoreFeatures)) {
             throw new IOException("Failed to deserialize the Ignite Management API command argument. The data was" +
                 " serialized by an incompatible Ignite version" +
-                " [remoteVersion=" + cmdInitiatorFeatures.version() +
-                ", localVersion=" + IgniteCoreFeatureSet.local().version() + ']'
+                " [remoteVersion=" + initiatorCoreFeatures.version() +
+                ", localVersion=" + locCoreFeatures.version() + ']'
             );
         }
 
-        readIgniteDataTransferObject(in);
+        cmdInitiatorFeatures = new IgniteNodeFeatureSet(initiatorCoreFeatures);
+
+        try (Scope ignored = OperationContext.set(OP_FEATURES_ATTR, cmdInitiatorFeatures)) {
+            readIgniteDataTransferObject(in);
+        }
+    }
+
+    /** */
+    private static IgniteComponentFeatureSet localCoreFeatures() {
+        try {
+            return IgnitionEx.localIgnite().context().localNodeFeatures().componentFeatures(IgniteCoreFeature.COMPONENT_NAME);
+        }
+        catch (IllegalArgumentException | IgniteIllegalStateException ignored) {
+            return IgniteCoreFeatureSet.local();
+        }
     }
 
     /** {@inheritDoc} */

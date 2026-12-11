@@ -82,7 +82,7 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
     /** {@inheritDoc} */
     @Override protected Collection<UUID> jobNodes(VisorTaskArgument<NoArg> arg) {
         featureEnabled = ignite.context().rollingUpgrade().features().isActive(SNAPSHOT_CHECK_STATUS_FEATURE) &&
-            arg.initiatorFeatures().contains(SNAPSHOT_CHECK_STATUS_FEATURE.id());;
+            arg.initiatorFeatures().contains(SNAPSHOT_CHECK_STATUS_FEATURE);
 
         return nodeIds(ignite.cluster().forServers().nodes());
     }
