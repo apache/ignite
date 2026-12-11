@@ -230,12 +230,37 @@ public class GridEncryptionManager extends GridManagerAdapter<EncryptionSpi> imp
     public GridEncryptionManager(GridKernalContext ctx) {
         super(ctx, ctx.config().getEncryptionSpi());
 
-        ctx.internalSubscriptionProcessor().registerMetastorageListener(this);
+        if (ctx.internalSubscriptionProcessor() != null)
+            ctx.internalSubscriptionProcessor().registerMetastorageListener(this);
+    }
+
+    /**
+     * @param key MetaStorage key.
+     * @return {@code True} if {@code key} stores encryption state read by {@link #onReadyForRead(ReadOnlyMetastorage)}.
+     */
+    public static boolean isEncryptionMetastorageKey(@Nullable String key) {
+        return key != null && (key.equals(MASTER_KEY_NAME_PREFIX)
+            || isGroupEncryptionMetastorageKey(key)
+            || key.equals(REENCRYPTED_WAL_SEGMENTS));
+    }
+
+    /**
+     * @param key MetaStorage key.
+     * @return {@code True} if {@code key} stores encrypted cache group keys.
+     */
+    public static boolean isGroupEncryptionMetastorageKey(@Nullable String key) {
+        return key != null && (key.startsWith(ENCRYPTION_KEYS_PREFIX) || key.startsWith(ENCRYPTION_KEY_PREFIX));
     }
 
     /** {@inheritDoc} */
     @Override public void start() throws IgniteCheckedException {
         startSpi();
+
+        grpKeys = new CacheGroupEncryptionKeys(getSpi());
+
+        // Offline utilities use StandaloneGridKernalContext without cluster or background services.
+        if (ctx.internalSubscriptionProcessor() == null)
+            return;
 
         ctx.event().addDiscoveryEventListener(discoLsnr = (evt, discoCache) -> {
             UUID leftNodeId = evt.eventNode().id();
@@ -311,7 +336,6 @@ public class GridEncryptionManager extends GridManagerAdapter<EncryptionSpi> imp
         performMKChangeProc = new DistributedProcess<>(ctx, MASTER_KEY_CHANGE_FINISH, this::performMasterKeyChange,
             this::finishPerformMasterKeyChange);
 
-        grpKeys = new CacheGroupEncryptionKeys(getSpi());
         pageScanner = new CacheGroupPageScanner(ctx);
         grpKeyChangeProc = new GroupKeyChangeProcess(ctx, grpKeys);
     }
@@ -320,7 +344,8 @@ public class GridEncryptionManager extends GridManagerAdapter<EncryptionSpi> imp
     @Override public void stop(boolean cancel) throws IgniteCheckedException {
         stopSpi();
 
-        pageScanner.stop();
+        if (pageScanner != null)
+            pageScanner.stop();
     }
 
     /** {@inheritDoc} */
