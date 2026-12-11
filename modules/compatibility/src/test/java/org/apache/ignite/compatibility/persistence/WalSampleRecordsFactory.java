@@ -106,13 +106,13 @@ class WalSampleRecordsFactory {
     /** Longs already given out: the reader of {@code BTREE_META_PAGE_INIT_ROOT} asserts that two page ids of a record differ. */
     private final Set<Long> usedLongs = new HashSet<>();
 
-    /** Primary cache id assigned to cache-group-aware WAL records. */
+    /** Cache id assigned to cache-group-aware WAL records. */
     private final int cacheId;
 
     /** Cache object processor for creating keys and values. */
     private final IgniteCacheObjectProcessor co;
 
-    /** Cache object context of the primary cache for marshaling generated keys and values. */
+    /** Cache object context for marshaling generated keys and values. */
     private final CacheObjectContext coCtx;
 
     /** Sample data entries shared by data records. */
@@ -139,26 +139,18 @@ class WalSampleRecordsFactory {
         return new WalSampleRecordsFactory(node, cacheName).createSamples();
     }
 
-    /**
-     * @return Subset of {@link #samples} that Ignite encrypts on disk when {@code encryptedCache} has encryption
-     *      enabled: cache-group records of {@code encryptedCache} ({@code ENCRYPTED_RECORD_V2}) and the
-     *      {@link DataRecord} mixing {@code encryptedCache} and {@code plainCache} entries
-     *      ({@code ENCRYPTED_DATA_RECORD_V3}).
-     */
-    static List<WALRecord> encryptedCacheSamples(
-        Ignite node,
-        String encryptedCache,
-        String plainCache
-    ) throws Exception {
-        int encCacheId = CU.cacheId(encryptedCache);
-        List<WALRecord> res = new ArrayList<>();
+    /** @return Sample cache-group WAL records belonging to {@code cacheName}. */
+    static List<WALRecord> cacheGroupSamples(Ignite node, String cacheName) throws Exception {
+        int grpId = CU.cacheId(cacheName);
 
-        for (WALRecord rec : new WalSampleRecordsFactory(node, encryptedCache, plainCache).createSamples().values()) {
-            if (isEncryptedOnDisk(rec, encCacheId))
-                res.add(rec);
-        }
+        return samples(node, cacheName).values().stream()
+            .filter(rec -> rec instanceof WalRecordCacheGroupAware grpRec && grpRec.groupId() == grpId)
+            .toList();
+    }
 
-        return res;
+    /** @return Sample {@link DataRecord} populated with random entries for each cache in {@code cacheNames}. */
+    static DataRecord dataRecordSample(Ignite node, String... cacheNames) throws Exception {
+        return (DataRecord)new WalSampleRecordsFactory(node, cacheNames).create(DataRecord.class);
     }
 
     /** @return Sample key for {@code constant} stored under {@code fieldName} of {@code recCls}. */
@@ -228,14 +220,6 @@ class WalSampleRecordsFactory {
         }
 
         return res;
-    }
-
-    /** @return {@code True} if the WAL serializer encrypts {@code rec} on disk for {@code encCacheId}. */
-    private static boolean isEncryptedOnDisk(WALRecord rec, int encCacheId) {
-        if (rec instanceof WalRecordCacheGroupAware grpRec)
-            return grpRec.groupId() == encCacheId;
-
-        return rec.type() == RecordType.DATA_RECORD_V2;
     }
 
     /** @return Cache object context for {@code cacheId}. */

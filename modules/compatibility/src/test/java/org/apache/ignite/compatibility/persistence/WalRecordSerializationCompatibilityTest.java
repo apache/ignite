@@ -124,8 +124,11 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             oldNode.createCache(new CacheConfiguration<>(ENCRYPTED_CACHE).setEncryptionEnabled(true));
             oldNode.createCache(DEFAULT_CACHE_NAME);
 
-            List<WALRecord> samples =
-                WalSampleRecordsFactory.encryptedCacheSamples(oldNode, ENCRYPTED_CACHE, DEFAULT_CACHE_NAME);
+            // Ignite encrypts cache-group records of an encrypted cache (ENCRYPTED_RECORD_V2)
+            // and any DataRecord containing entries of an encrypted cache (ENCRYPTED_DATA_RECORD_V3).
+            List<WALRecord> samples = new ArrayList<>();
+            samples.addAll(WalSampleRecordsFactory.cacheGroupSamples(oldNode, ENCRYPTED_CACHE));
+            samples.add(WalSampleRecordsFactory.dataRecordSample(oldNode, ENCRYPTED_CACHE, DEFAULT_CACHE_NAME));
 
             writeToWal(oldNode, samples);
 
@@ -154,8 +157,9 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             oldNode.createCache(new CacheConfiguration<>(ENCRYPTED_CACHE).setEncryptionEnabled(true));
             oldNode.createCache(DEFAULT_CACHE_NAME);
 
-            List<WALRecord> samples =
-                WalSampleRecordsFactory.encryptedCacheSamples(oldNode, ENCRYPTED_CACHE, DEFAULT_CACHE_NAME);
+            List<WALRecord> samples = new ArrayList<>();
+            samples.addAll(WalSampleRecordsFactory.cacheGroupSamples(oldNode, ENCRYPTED_CACHE));
+            samples.add(WalSampleRecordsFactory.dataRecordSample(oldNode, ENCRYPTED_CACHE, DEFAULT_CACHE_NAME));
 
             writeToWal(oldNode, samples);
 
