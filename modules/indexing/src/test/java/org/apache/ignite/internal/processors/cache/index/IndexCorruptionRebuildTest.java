@@ -57,6 +57,8 @@ import org.apache.ignite.internal.processors.query.schema.management.SchemaManag
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.maintenance.MaintenanceRegistry;
 import org.apache.ignite.maintenance.MaintenanceTask;
+import org.apache.ignite.testframework.ListeningTestLogger;
+import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
@@ -97,6 +99,9 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
     /** */
     private static final String TABLE_NAME_2 = "test2";
 
+    /** Listening test logger. */
+    private final ListeningTestLogger listeningLog = new ListeningTestLogger(log);
+
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String gridName) throws Exception {
         IgniteConfiguration cfg = super.getConfiguration(gridName);
@@ -111,6 +116,10 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
         cfg.setDataStorageConfiguration(new DataStorageConfiguration().setDefaultDataRegionConfiguration(
             new DataRegionConfiguration().setPersistenceEnabled(true)
         ));
+
+        cfg.setMetricsLogFrequency(1000);
+
+        cfg.setGridLogger(listeningLog);
 
         return cfg;
     }
@@ -188,6 +197,12 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
 
         MaintenanceTask task = registry.requestedTask(INDEX_REBUILD_MNTC_TASK_NAME);
 
+        LogListener listener = LogListener.matches(
+            "^-- Unregistered [name=indexRebuildMaintenanceTask, description=Corrupted index found, params=[" +
+                task.parameters() + "], executedActions=[rebuild=ACTIVE->COMPLETED]]").build();
+
+        listeningLog.registerListener(listener);
+
         List<MaintenanceRebuildIndexTarget> targets = parseMaintenanceTaskParameters(task.parameters());
 
         // Map cache id -> set of corrupted indexes' names
@@ -214,6 +229,8 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
         ));
 
         checkCacheToCorruptedIndexMap(idxTasksByCache);
+
+        assertTrue(listener.check(10000));
 
         stopGrid(0);
 
