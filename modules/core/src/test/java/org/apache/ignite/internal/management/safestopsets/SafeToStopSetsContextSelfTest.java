@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteException;
@@ -39,12 +40,18 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.events.Event;
+import org.apache.ignite.events.EventType;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.affinity.AffinityAssignment;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheGroupContext;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtLocalPartition;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionTopology;
 import org.apache.ignite.internal.util.typedef.internal.CU;
+import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
@@ -85,6 +92,10 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
         cfg.setCommunicationSpi(new TestRecordingCommunicationSpi());
+
+        // The test freezes the clearing of a partition copy through its unload event, so the event must be
+        // recorded on the node that holds the copy.
+        cfg.setIncludeEventTypes(EventType.EVT_CACHE_REBALANCE_OBJECT_UNLOADED);
 
         if (inactiveOnStart) {
             cfg.setClusterStateOnStart(ClusterState.INACTIVE);
@@ -615,7 +626,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             fail("A partition without a single copy must not be reported as owned [lost=" + lost + ']');
         }
         catch (IgniteException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("No owner is left"));
+            assertTrue(expected.getMessage(),
+                expected.getMessage().contains("No copy of the partition holds the whole data"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("copyStates"));
             assertTrue(expected.getMessage(), expected.getMessage().contains("lostPartitions"));
         }
 
@@ -735,13 +748,14 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * The copies that are in the {@code MOVING} and {@code RENTING} states are the part of the owner set even
-     * when the node that holds them is no longer an affinity node of the partition.
+     * A copy that is still loading is not an owner: a {@code MOVING} copy holds no data yet, so it cannot replace
+     * a copy that is stopped. A complete copy that stays on a node which is no longer an affinity node of the
+     * partition is an owner, because it holds the whole data.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testOwnersIncludeMovingCopies() throws Exception {
+    public void testOwnersExcludeIncompleteCopies() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(partitionedCache(CACHE_NAME, 1));
@@ -779,7 +793,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         AffinityAssignment aff = affinity(CU.cacheId(CACHE_NAME), ctx.affinityTopologyVersion());
 
-        boolean movingOwnerFound = false;
+        GridDhtPartitionTopology top = grid(0).context().cache().cacheGroup(grpId).topology();
+
+        boolean loadingOwnerFound = false;
         boolean extraOwnerFound = false;
 
         for (PartitionOwners partOwners : owners) {
@@ -788,6 +804,10 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
                 .collect(Collectors.toList()));
 
             for (UUID owner : partOwners.owners()) {
+                assertEquals("A copy that holds a part of the data must not be an owner [part="
+                        + partOwners.partition() + ']',
+                    GridDhtPartitionState.OWNING, top.partitionState(owner, partOwners.partition()));
+
                 if (affIds.contains(owner))
                     continue;
 
@@ -795,14 +815,186 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             }
 
             if (partOwners.owners().contains(grid(3).localNode().id()))
-                movingOwnerFound = true;
+                loadingOwnerFound = true;
         }
 
-        assertTrue("The joining node is missing in the owner sets", movingOwnerFound);
-        assertTrue("Extra copies of the previous owners are missing in the owner sets", extraOwnerFound);
+        assertFalse("The joining node is loading its copies and must not be an owner", loadingOwnerFound);
+        assertTrue("Complete copies of the previous owners are missing in the owner sets", extraOwnerFound);
 
         for (int i = 0; i < 3; i++)
             TestRecordingCommunicationSpi.spi(grid(i)).stopBlock();
+    }
+
+    /**
+     * A copy that is being cleared is not an owner: it holds a part of the data, and it cannot serve a read any
+     * more, so it cannot replace a complete copy that is stopped. The clearing is frozen in the middle, exactly
+     * the moment when the partition distribution still lists the copy.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testOwnersExcludeClearingCopies() throws Exception {
+        startGridsMultiThreaded(3);
+
+        createCache(partitionedCache(CACHE_NAME, 1));
+
+        fillCache(CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        // The listener blocks the threads that clear the surplus copies, so a copy stays in the RENTING state
+        // with a part of the data already gone instead of finishing the clear in a moment.
+        CountDownLatch clearLatch = new CountDownLatch(1);
+
+        IgnitePredicate<Event> unloadBlocker = evt -> {
+            try {
+                clearLatch.await();
+            }
+            catch (InterruptedException ignore) {
+                Thread.currentThread().interrupt();
+            }
+
+            return true;
+        };
+
+        for (int i = 0; i < 2; i++)
+            grid(i).events().localListen(unloadBlocker, EventType.EVT_CACHE_REBALANCE_OBJECT_UNLOADED);
+
+        try {
+            stopGrid(2);
+
+            awaitPartitionMapExchange();
+
+            // The rejoined node takes its affinity partitions back and loads them from the two remaining nodes.
+            startGrid(2);
+
+            awaitPartitionMapExchange();
+
+            grid(2).events().localListen(unloadBlocker, EventType.EVT_CACHE_REBALANCE_OBJECT_UNLOADED);
+
+            // The eviction check runs on an exchange, and the rejoined node finishes loading only after the
+            // previous exchange: one more exchange lets the nodes see that the returned partitions are owned,
+            // so the copies that are not needed any more start clearing.
+            startClientGrid(3);
+
+            int[] rentingNode = {-1};
+            int[] clearing = {-1};
+
+            boolean found = GridTestUtils.waitForCondition(() -> {
+                for (int i = 0; i < 3; i++) {
+                    GridDhtPartitionTopology nodeTop = topology(i);
+
+                    UUID nodeId = grid(i).localNode().id();
+
+                    for (int p = 0; p < PARTS; p++) {
+                        if (nodeTop.partitionState(nodeId, p) == GridDhtPartitionState.RENTING) {
+                            rentingNode[0] = i;
+                            clearing[0] = p;
+
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }, 30_000);
+
+            assertTrue("No copy is being cleared: " + dumpStates(), found);
+
+            int idx = rentingNode[0];
+            int part = clearing[0];
+
+            GridDhtPartitionTopology top = topology(idx);
+
+            GridDhtLocalPartition loc = top.localPartition(part, top.readyTopologyVersion(), false, true);
+
+            assertNotNull(loc);
+            assertEquals(GridDhtPartitionState.RENTING, loc.state());
+
+            // The copy is not visible to the readers of the node any more.
+            assertNull(top.localPartition(part, top.readyTopologyVersion(), false));
+
+            long complete = -1;
+
+            for (int i = 0; i < 3; i++) {
+                if (i == idx)
+                    continue;
+
+                GridDhtPartitionTopology other = topology(i);
+
+                GridDhtLocalPartition completePart =
+                    other.localPartition(part, other.readyTopologyVersion(), false, true);
+
+                if (completePart != null)
+                    complete = Math.max(complete, completePart.fullSize());
+            }
+
+            assertTrue("The clearing copy must have lost a part of its data [part=" + part + ", size="
+                + loc.fullSize() + ", complete=" + complete + ']', loc.fullSize() < complete);
+
+            UUID locId = grid(idx).localNode().id();
+
+            SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(idx));
+
+            assertTrue(ctx.notReadyReasons().toString(), ctx.partitionOwnersAvailable());
+
+            PartitionOwners partOwners = null;
+
+            for (PartitionOwners owners : groupOwners(ctx, CACHE_NAME)) {
+                if (owners.partition() == part)
+                    partOwners = owners;
+            }
+
+            assertNotNull(partOwners);
+            assertFalse("A copy that is being cleared must not be an owner", partOwners.owners().contains(locId));
+            assertFalse(partOwners.owners().toString(), partOwners.owners().isEmpty());
+        }
+        finally {
+            clearLatch.countDown();
+        }
+    }
+
+    /**
+     * Only a copy in the {@code OWNING} state holds the whole partition data: every other state is either loading,
+     * already cleared or lost.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testOnlyOwningCopyIsComplete() throws Exception {
+        for (GridDhtPartitionState state : GridDhtPartitionState.values())
+            assertEquals(String.valueOf(state), state == GridDhtPartitionState.OWNING,
+                SafeToStopSetsContextImpl.completeCopy(state));
+    }
+
+    /**
+     * @param nodeIdx Node index.
+     * @return DHT topology of the test cache group on the node.
+     */
+    private GridDhtPartitionTopology topology(int nodeIdx) {
+        return grid(nodeIdx).context().cache().cacheGroup(CU.cacheId(CACHE_NAME)).topology();
+    }
+
+    /**
+     * @return Number of the partitions of the test cache group in every state on every server node.
+     */
+    private String dumpStates() {
+        StringBuilder sb = new StringBuilder();
+
+        for (int i = 0; i < 3; i++) {
+            GridDhtPartitionTopology nodeTop = topology(i);
+
+            UUID nodeId = grid(i).localNode().id();
+
+            Map<GridDhtPartitionState, Integer> cnt = new LinkedHashMap<>();
+
+            for (int p = 0; p < PARTS; p++)
+                cnt.merge(nodeTop.partitionState(nodeId, p), 1, Integer::sum);
+
+            sb.append(grid(i).name()).append('=').append(cnt).append(' ');
+        }
+
+        return sb.toString();
     }
 
     /**

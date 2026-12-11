@@ -111,9 +111,11 @@ public interface SafeToStopSetsContext {
 
     /**
      * Actual partition owners of every cache group at {@link #topologyVersion()}: the primary owner first, the
-     * duplicates removed, the result intersected with {@link #nodes()}. Cached in the topology snapshot and reused
-     * by the hypergraph, the greedy pass and the verification. An empty owner set of a partition makes the safety
-     * invariant unsatisfiable, so the topology snapshot refuses to produce it.
+     * duplicates removed, the result intersected with {@link #nodes()}. An owner is a node with a copy that holds
+     * the whole partition data: a copy that is still loading or is already being cleared is not an owner, even
+     * when the partition distribution lists it. Cached in the topology snapshot and reused by the hypergraph, the
+     * greedy pass and the verification. An empty owner set of a partition makes the safety invariant
+     * unsatisfiable, so the topology snapshot refuses to produce it.
      *
      * @return Owned partitions, ordered by group name and partition number.
      * @throws org.apache.ignite.IgniteException If the owners are not available or a partition has no owner left.
@@ -132,7 +134,9 @@ public interface SafeToStopSetsContext {
     /**
      * Whether the actual ownership of every group equals its affinity assignment at {@link #topologyVersion()}.
      * The only state-level precondition that makes the number of copies {@code backups + 1}: rebalance enabled and
-     * finished, loss policy not {@code IGNORE}, no moving and no lost partitions.
+     * finished, loss policy not {@code IGNORE}, no moving and no lost partitions. The state of the copies is not
+     * a part of this check: it decides whether the number of copies can be counted from the configuration, while
+     * {@link #partitionOwners()} reports the copies that hold the data.
      *
      * @return {@code True} if the configuration-only derivation of the number of copies is sound.
      */
