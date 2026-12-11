@@ -23,6 +23,7 @@ import java.util.List;
 import javax.cache.configuration.FactoryBuilder;
 import javax.cache.event.CacheEntryEvent;
 import org.apache.ignite.IgniteCache;
+import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.query.ContinuousQueryWithTransformer;
@@ -36,7 +37,7 @@ import org.junit.Test;
 
 /**
  * Checks that {@link ContinuousQueryWithTransformer} on an ATOMIC cache delivers events transformed on a remote node
- * when the class of the transformer result is not registered yet.
+ * or locally when the class of the transformer result is not registered yet.
  */
 public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCommonAbstractTest {
 
@@ -70,6 +71,8 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
         super.beforeTestsStarted();
 
         startGrids(DFLT_SERVER_NODE_CNT);
+
+        awaitPartitionMapExchange();
     }
 
     /** {@inheritDoc} */
@@ -117,6 +120,81 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
     }
 
     /** */
+    @Test
+    public void testUnregisteredResultClassOfLocalEventOnKeepBinaryQuery() throws Exception {
+        List<Object> received = Collections.synchronizedList(new ArrayList<>());
+
+        ContinuousQueryWithTransformer<Integer, Object, LocalPerson> qry = new ContinuousQueryWithTransformer<>();
+
+        qry.setRemoteTransformerFactory(FactoryBuilder.factoryOf(new ToLocalPerson()));
+
+        qry.setLocalListener(evts -> {
+            for (Object e : evts)
+                received.add(e);
+        });
+
+        IgniteCache<Integer, Object> cache = grid(0).cache(DEFAULT_CACHE_NAME);
+
+        // Primary on node 0, where the query runs: its result is converted to binary there, under the topology lock.
+        int locKey = primaryKey(cache);
+
+        try (QueryCursor<?> ignored = cache.withKeepBinary().query(qry)) {
+            cache.put(locKey, 1);
+            cache.put(locKey, 2);
+            cache.put(locKey, 3);
+
+            boolean allReceived = GridTestUtils.waitForCondition(() -> received.size() == 3, 5_000);
+
+            assertTrue("Received: " + received, allReceived);
+
+            for (int i = 0; i < received.size(); i++) {
+                Object o = received.get(i);
+
+                assertTrue("Unexpected class: " + o.getClass().getName(), o instanceof BinaryObject);
+
+                assertEquals(i + 1, (int)((BinaryObject)o).field("id"));
+            }
+        }
+    }
+
+    /** */
+    @Test
+    public void testUnregisteredResultClassOfLocalOnlyQueryEvent() throws Exception {
+        List<Object> received = Collections.synchronizedList(new ArrayList<>());
+
+        ContinuousQueryWithTransformer<Integer, Object, LocalOnlyPerson> qry = new ContinuousQueryWithTransformer<>();
+
+        qry.setRemoteTransformerFactory(FactoryBuilder.factoryOf(new ToLocalOnlyPerson()));
+
+        qry.setLocal(true);
+
+        qry.setLocalListener(evts -> {
+            for (Object e : evts)
+                received.add(e);
+        });
+
+        IgniteCache<Integer, Object> cache = grid(0).cache(DEFAULT_CACHE_NAME);
+
+        // Primary on node 0, where the query runs: its result is converted to binary there, under the topology lock.
+        int locKey = primaryKey(cache);
+
+        try (QueryCursor<?> ignored = cache.withKeepBinary().query(qry)) {
+            // One event only: a local-only query has no ordering step, so a later event could arrive before it.
+            cache.put(locKey, 1);
+
+            boolean evtReceived = GridTestUtils.waitForCondition(() -> received.size() == 1, 5_000);
+
+            assertTrue("Received: " + received, evtReceived);
+
+            Object o = received.get(0);
+
+            assertTrue("Unexpected class: " + o.getClass().getName(), o instanceof BinaryObject);
+
+            assertEquals(1, (int)((BinaryObject)o).field("id"));
+        }
+    }
+
+    /** */
     private static class Person {
         /** */
         final int id;
@@ -132,6 +210,45 @@ public class CacheContinuousWithTransformerUnregisteredClassTest extends GridCom
         /** {@inheritDoc} */
         @Override public Person apply(CacheEntryEvent<? extends Integer, ?> evt) {
             return new Person((Integer)evt.getValue());
+        }
+    }
+
+    /** Result class only for the local test, so that it is not registered by the other test. */
+    private static class LocalPerson {
+        /** */
+        final int id;
+
+        /** */
+        LocalPerson(int id) {
+            this.id = id;
+        }
+    }
+
+    /** */
+    private static class ToLocalPerson implements IgniteClosure<CacheEntryEvent<? extends Integer, ?>, LocalPerson> {
+        /** {@inheritDoc} */
+        @Override public LocalPerson apply(CacheEntryEvent<? extends Integer, ?> evt) {
+            return new LocalPerson((Integer)evt.getValue());
+        }
+    }
+
+    /** Result class only for the local-only test, so that it is not registered by the other tests. */
+    private static class LocalOnlyPerson {
+        /** */
+        final int id;
+
+        /** */
+        LocalOnlyPerson(int id) {
+            this.id = id;
+        }
+    }
+
+    /** */
+    private static class ToLocalOnlyPerson
+        implements IgniteClosure<CacheEntryEvent<? extends Integer, ?>, LocalOnlyPerson> {
+        /** {@inheritDoc} */
+        @Override public LocalOnlyPerson apply(CacheEntryEvent<? extends Integer, ?> evt) {
+            return new LocalOnlyPerson((Integer)evt.getValue());
         }
     }
 }
