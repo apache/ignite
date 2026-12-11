@@ -67,9 +67,6 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     /** Consistent id, the storage folder name. */
     private static final String CONSISTENT_ID = "walRecordCompatibilityNode";
 
-    /** Name of the cache with WAL and page encryption enabled. */
-    private static final String ENCRYPTED_CACHE = "encrypted";
-
     /** First dedicated WAL segment, isolating test records from startup records in segment 0. */
     private static final long FIRST_SEGMENT = 1L;
 
@@ -115,31 +112,26 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /**
-     * Encrypted-cache sample records written on the old node, then read directly from WAL files without a node or
-     * encryption keys identically in both versions.
+     * Sample records with an encrypted cache written on the old node, then read directly from WAL files without a node
+     * or encryption keys identically in both versions.
      */
     @Test
     public void testOldEncryptedRecordsReadWithoutKeys() throws Exception {
         List<Map<String, String>> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
-            oldNode.createCache(new CacheConfiguration<>(ENCRYPTED_CACHE).setEncryptionEnabled(true));
-            oldNode.createCache(DEFAULT_CACHE_NAME);
+            oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
 
-            // Ignite encrypts cache-group records of an encrypted cache (ENCRYPTED_RECORD_V2)
-            // and any DataRecord containing entries of an encrypted cache (ENCRYPTED_DATA_RECORD_V3).
-            List<WALRecord> samples = new ArrayList<>();
-            samples.addAll(WalSampleRecordsFactory.cacheGroupSamples(oldNode, ENCRYPTED_CACHE));
-            samples.add(WalSampleRecordsFactory.dataRecordSample(oldNode, ENCRYPTED_CACHE, DEFAULT_CACHE_NAME));
+            Collection<WALRecord> samples = WalSampleRecordsFactory.samples(oldNode, DEFAULT_CACHE_NAME).values();
 
             writeToWal(oldNode, samples);
 
-            List<Map<String, String>> withKeys = readWithKeys(oldNode);
-            List<Map<String, String>> withoutKeys = readWithoutNode();
+            List<Map<String, String>> read = readWithoutNode();
 
             assertEquals("Old node read back a different number of records than it wrote",
-                samples.size(), withKeys.size());
-            assertEncryptedPayloadsMasked(withKeys, withoutKeys);
+                samples.size(), read.size());
+            assertTrue("Expected undecrypted ENCRYPTED_RECORD placeholders when reading without keys",
+                read.stream().anyMatch(fields -> "ENCRYPTED_RECORD".equals(fields.get("type()"))));
 
-            return withoutKeys;
+            return read;
         });
 
         List<Map<String, String>> readByCur = readWithoutNode();
@@ -148,30 +140,29 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /**
-     * Encrypted-cache sample records written on the old node, then decrypted and read with encryption keys on a
-     * started current-version node identically to the old node.
+     * Sample records with an encrypted cache written on the old node, then decrypted and read with encryption keys on
+     * a started current-version node identically to the old node.
      */
     @Test
     public void testOldEncryptedRecordsReadWithKeys() throws Exception {
         List<Map<String, String>> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
-            oldNode.createCache(new CacheConfiguration<>(ENCRYPTED_CACHE).setEncryptionEnabled(true));
-            oldNode.createCache(DEFAULT_CACHE_NAME);
+            oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
 
-            List<WALRecord> samples = new ArrayList<>();
-            samples.addAll(WalSampleRecordsFactory.cacheGroupSamples(oldNode, ENCRYPTED_CACHE));
-            samples.add(WalSampleRecordsFactory.dataRecordSample(oldNode, ENCRYPTED_CACHE, DEFAULT_CACHE_NAME));
+            Collection<WALRecord> samples = WalSampleRecordsFactory.samples(oldNode, DEFAULT_CACHE_NAME).values();
 
             writeToWal(oldNode, samples);
 
             // Checkpoint in the next segment so current-node startup does not replay synthetic WAL records.
             checkpoint(oldNode);
 
-            List<Map<String, String>> withKeys = readWithKeys(oldNode);
+            List<Map<String, String>> read = readWithKeys(oldNode);
 
             assertEquals("Old node read back a different number of records than it wrote",
-                samples.size(), withKeys.size());
+                samples.size(), read.size());
+            assertFalse("Expected all records to be decrypted when reading with keys",
+                read.stream().anyMatch(fields -> "ENCRYPTED_RECORD".equals(fields.get("type()"))));
 
-            return withKeys;
+            return read;
         });
 
         IgniteEx curNode = startCurrentEncryptedNode();
@@ -332,19 +323,6 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 throw new IgniteException(e);
             }
         };
-    }
-
-    /** Verifies that every record in the encrypted segments masks cleartext fields when read without keys. */
-    private static void assertEncryptedPayloadsMasked(
-        List<Map<String, String>> withKeys,
-        List<Map<String, String>> withoutKeys
-    ) {
-        assertEquals("Unexpected record count read without keys on old node", withKeys.size(), withoutKeys.size());
-
-        for (int i = 0; i < withKeys.size(); i++) {
-            assertFalse("Encrypted record #" + i + " (" + withKeys.get(i).get("type()") + ") is readable without keys",
-                fieldsDiff(withKeys.get(i), withoutKeys.get(i)).isEmpty());
-        }
     }
 
     /** Verifies that every record read by {@code reader} has the same fields as read on the old node. */

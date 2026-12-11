@@ -47,6 +47,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteException;
+import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.pagemem.FullPageId;
 import org.apache.ignite.internal.pagemem.wal.record.CacheState;
@@ -109,6 +110,9 @@ class WalSampleRecordsFactory {
     /** Cache id assigned to cache-group-aware WAL records. */
     private final int cacheId;
 
+    /** Whether the target cache has WAL and page encryption enabled. */
+    private final boolean encryptedCache;
+
     /** Cache object processor for creating keys and values. */
     private final IgniteCacheObjectProcessor co;
 
@@ -119,16 +123,14 @@ class WalSampleRecordsFactory {
     private final List<DataEntry> entries;
 
     /** */
-    private WalSampleRecordsFactory(Ignite node, String... cacheNames) throws Exception {
+    private WalSampleRecordsFactory(Ignite node, String cacheName) throws Exception {
         IgniteEx nodeEx = (IgniteEx)node;
 
-        cacheId = CU.cacheId(cacheNames[0]);
+        cacheId = CU.cacheId(cacheName);
+        encryptedCache = node.cache(cacheName).getConfiguration(CacheConfiguration.class).isEncryptionEnabled();
         co = nodeEx.context().cacheObjects();
-        coCtx = cacheObjectContext(nodeEx, cacheId);
-        entries = new ArrayList<>();
-
-        for (String cacheName : cacheNames)
-            entries.addAll(createDataEntries(nodeEx, CU.cacheId(cacheName)));
+        coCtx = nodeEx.context().cache().context().cacheContext(cacheId).cacheObjectContext();
+        entries = createDataEntries();
     }
 
     /**
@@ -137,20 +139,6 @@ class WalSampleRecordsFactory {
      */
     static Map<String, WALRecord> samples(Ignite node, String cacheName) throws Exception {
         return new WalSampleRecordsFactory(node, cacheName).createSamples();
-    }
-
-    /** @return Sample cache-group WAL records belonging to {@code cacheName}. */
-    static List<WALRecord> cacheGroupSamples(Ignite node, String cacheName) throws Exception {
-        int grpId = CU.cacheId(cacheName);
-
-        return samples(node, cacheName).values().stream()
-            .filter(rec -> rec instanceof WalRecordCacheGroupAware grpRec && grpRec.groupId() == grpId)
-            .toList();
-    }
-
-    /** @return Sample {@link DataRecord} populated with random entries for each cache in {@code cacheNames}. */
-    static DataRecord dataRecordSample(Ignite node, String... cacheNames) throws Exception {
-        return (DataRecord)new WalSampleRecordsFactory(node, cacheNames).create(DataRecord.class);
     }
 
     /** @return Sample key for {@code constant} stored under {@code fieldName} of {@code recCls}. */
@@ -220,11 +208,6 @@ class WalSampleRecordsFactory {
         }
 
         return res;
-    }
-
-    /** @return Cache object context for {@code cacheId}. */
-    private static CacheObjectContext cacheObjectContext(IgniteEx node, int cacheId) {
-        return node.context().cache().context().cacheContext(cacheId).cacheObjectContext();
     }
 
     /** @return Names of the classes located with {@link WALRecord}. */
@@ -441,6 +424,10 @@ class WalSampleRecordsFactory {
             if (type == RecordType.HEADER_RECORD || type == RecordType.SWITCH_SEGMENT_RECORD)
                 continue;
 
+            // Ignite forbids CDC on encrypted caches, and RecordDataV2Serializer does not read encrypted CDC_DATA_RECORD entries.
+            if (encryptedCache && type == RecordType.CDC_DATA_RECORD)
+                continue;
+
             res.put(type.name(), create(cls));
 
             addEnumSamples(cls, res);
@@ -523,11 +510,19 @@ class WalSampleRecordsFactory {
                 randomBytes(IgniteProductVersion.REV_HASH_SIZE));
         }
 
-        if (cls == KeyCacheObject.class)
-            return keyCacheObject(coCtx);
+        if (cls == KeyCacheObject.class) {
+            KeyCacheObject key = co.toCacheKeyObject(coCtx, null, value(int.class), false);
+            key.valueBytes(coCtx);
 
-        if (cls == CacheObject.class)
-            return cacheObject(coCtx);
+            return key;
+        }
+
+        if (cls == CacheObject.class) {
+            CacheObject val = co.toCacheObject(coCtx, value(String.class), false);
+            val.valueBytes(coCtx);
+
+            return val;
+        }
 
         // Partitions must ascend.
         if (cls == CacheState.class) {
@@ -543,27 +538,8 @@ class WalSampleRecordsFactory {
         return null;
     }
 
-    /** @return Random marshaled cache key for {@code ctx}. */
-    private KeyCacheObject keyCacheObject(CacheObjectContext ctx) throws Exception {
-        KeyCacheObject key = co.toCacheKeyObject(ctx, null, value(int.class), false);
-
-        key.valueBytes(ctx);
-
-        return key;
-    }
-
-    /** @return Random marshaled cache value for {@code ctx}. */
-    private CacheObject cacheObject(CacheObjectContext ctx) throws Exception {
-        CacheObject val = co.toCacheObject(ctx, value(String.class), false);
-
-        val.valueBytes(ctx);
-
-        return val;
-    }
-
     /** @return Random {@link DataEntry} samples for all four WAL-allowed {@link GridCacheOperation}s. */
-    private List<DataEntry> createDataEntries(IgniteEx node, int entryCacheId) throws Exception {
-        CacheObjectContext ctx = cacheObjectContext(node, entryCacheId);
+    private List<DataEntry> createDataEntries() throws Exception {
         List<DataEntry> res = new ArrayList<>();
 
         for (GridCacheOperation op : List.of(
@@ -571,9 +547,9 @@ class WalSampleRecordsFactory {
             boolean del = op == GridCacheOperation.DELETE;
 
             res.add(new DataEntry(
-                entryCacheId,
-                keyCacheObject(ctx),
-                del ? null : cacheObject(ctx),
+                cacheId,
+                (KeyCacheObject)value(KeyCacheObject.class),
+                del ? null : (CacheObject)value(CacheObject.class),
                 op,
                 del ? null : (GridCacheVersion)value(GridCacheVersion.class),
                 (GridCacheVersion)value(del ? GridCacheVersionEx.class : GridCacheVersion.class),
