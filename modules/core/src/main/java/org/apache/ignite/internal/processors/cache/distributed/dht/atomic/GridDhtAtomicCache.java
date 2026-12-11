@@ -74,6 +74,7 @@ import org.apache.ignite.internal.processors.cache.binary.CacheObjectBinaryProce
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtCacheAdapter;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtCacheEntry;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtFuture;
+import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTopologyFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridPartitionedGetFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridPartitionedSingleGetFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtForceKeysRequest;
@@ -1872,9 +1873,17 @@ public class GridDhtAtomicCache<K, V> extends GridDhtCacheAdapter<K, V> {
                                 deleted = updDhtRes.deleted();
                                 expiry = updDhtRes.expiryPolicy();
                             }
-                            else
-                                // Should remap all keys.
-                                res.remapTopologyVersion(top.lastTopologyChangeVersion());
+                            else {
+                                GridDhtTopologyFuture topFut = topology().topologyVersionFuture();
+
+                                if (topFut.error() == null)
+                                    res.remapTopologyVersion(top.lastTopologyChangeVersion());
+                                else {
+                                    completeWithTopologyError(req, res, topFut, completionCb);
+
+                                    return;
+                                }
+                            }
                         }
                         finally {
                             top.readUnlock();
@@ -1944,7 +1953,17 @@ public class GridDhtAtomicCache<K, V> extends GridDhtCacheAdapter<K, V> {
             if (log.isDebugEnabled())
                 log.debug("Caught invalid partition exception for cache entry (will remap update request): " + req);
 
-            res.remapTopologyVersion(ctx.topology().lastTopologyChangeVersion());
+            GridDhtPartitionTopology top = ctx.topology();
+
+            GridDhtTopologyFuture topFut = top.topologyVersionFuture();
+
+            if (topFut.error() == null)
+                res.remapTopologyVersion(top.lastTopologyChangeVersion());
+            else {
+                completeWithTopologyError(req, res, topFut, completionCb);
+
+                return;
+            }
         }
         catch (Throwable e) {
             if (e == reserveErr && X.hasCause(e, IgniteOutOfMemoryException.class)) {
@@ -1989,6 +2008,18 @@ public class GridDhtAtomicCache<K, V> extends GridDhtCacheAdapter<K, V> {
             req.cleanup(!node.isLocal());
 
         sendTtlUpdateRequest(expiry);
+    }
+
+    /** */
+    private void completeWithTopologyError(
+        GridNearAtomicAbstractUpdateRequest req,
+        GridNearAtomicUpdateResponse res,
+        GridDhtTopologyFuture failedTopFut,
+        UpdateReplyClosure completionCb
+    ) {
+        res.addFailedKeys(req.keys(), CU.topologyUnavailableError(failedTopFut, req.topologyVersion()));
+
+        completionCb.apply(req, res);
     }
 
     /**

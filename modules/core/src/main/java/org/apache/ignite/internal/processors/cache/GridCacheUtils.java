@@ -75,6 +75,7 @@ import org.apache.ignite.internal.cluster.ClusterTopologyServerNotFoundException
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.distributed.GridDistributedLockCancelledException;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtCacheAdapter;
+import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTopologyFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtInvalidPartitionException;
 import org.apache.ignite.internal.processors.cache.distributed.near.GridNearCacheAdapter;
 import org.apache.ignite.internal.processors.cache.distributed.near.GridNearTxLocal;
@@ -1124,6 +1125,18 @@ public class GridCacheUtils {
      */
     public static long expireTimeInPast() {
         return U.currentTimeMillis() - 1L;
+    }
+
+    /** */
+    public static ClusterTopologyCheckedException topologyUnavailableError(
+        GridDhtTopologyFuture failedTopFut,
+        AffinityTopologyVersion reqVer
+    ) {
+        assert failedTopFut.error() != null : failedTopFut;
+
+        return new ClusterTopologyCheckedException(
+            "Failed to obtain the current topology version [reqVer=" + reqVer + ", exchangeVer=" + failedTopFut.initialVersion() + ']',
+            failedTopFut.error());
     }
 
     /**
