@@ -1074,10 +1074,7 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
      *
      */
     public void clearGroupHoldersAndRegistry() {
-        for (int grpId : grpHolders.keySet())
-            cctx.io().removeHandler(true, grpId, GridDhtAffinityAssignmentResponse.class);
-
-        grpHolders.clear();
+        removeGroupHolders();
 
         cachesRegistry.unregisterAll();
     }
