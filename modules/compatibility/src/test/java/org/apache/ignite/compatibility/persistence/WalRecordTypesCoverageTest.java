@@ -162,9 +162,9 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
                 String fieldName = CONSTRUCTOR_ENUM_FIELDS.getOrDefault(recCls, Map.of()).get(enumCls);
 
-                assertNotNull("Uncovered enum on WAL record: map its decoded field in CONSTRUCTOR_ENUM_FIELDS, " +
-                    "or exclude it in this test if it is not stored in the WAL [record=" + recCls.getSimpleName() +
-                    ", enum=" + enumCls.getName() + ']', fieldName);
+                assertNotNull("Uncovered enum on WAL record: cover its constants in WalSampleRecordsFactory " +
+                    "(or CONSTRUCTOR_ENUM_FIELDS), or exclude it in this test if it is not stored in the WAL " +
+                    "[record=" + recCls.getSimpleName() + ", enum=" + enumCls.getName() + ']', fieldName);
 
                 assertEnumFieldCovered(readSamples, recCls, enumCls, fieldName);
             }

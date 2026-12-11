@@ -108,7 +108,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
         List<Map<String, String>> readByCur = readWal();
 
-        assertSameRecords("current version", readByOld, readByCur);
+        assertSameRecords(readByOld, readByCur);
     }
 
     /**
@@ -129,14 +129,16 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             assertEquals("Old node read back a different number of records than it wrote",
                 samples.size(), read.size());
             assertTrue("Expected undecrypted ENCRYPTED_RECORD placeholders when reading without keys",
-                read.stream().anyMatch(fields -> "ENCRYPTED_RECORD".equals(fields.get("type()"))));
+                hasUndecryptedRecords(read));
+            assertTrue("Expected undecrypted data-entry placeholders when reading without keys",
+                hasUndecryptedDataEntries(read));
 
             return read;
         });
 
         List<Map<String, String>> readByCur = readWal();
 
-        assertSameRecords("current version without keys", readByOld, readByCur);
+        assertSameRecords(readByOld, readByCur);
     }
 
     /**
@@ -156,8 +158,10 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             assertEquals("Old node read back a different number of records than it wrote",
                 samples.size(), read.size());
-            assertFalse("Expected all records to be decrypted when reading with keys",
-                read.stream().anyMatch(fields -> "ENCRYPTED_RECORD".equals(fields.get("type()"))));
+            assertFalse("Expected all ENCRYPTED_RECORD records to be decrypted when reading with keys",
+                hasUndecryptedRecords(read));
+            assertFalse("Expected all data entries to be decrypted when reading with keys",
+                hasUndecryptedDataEntries(read));
 
             // Move the checkpoint mark past segments 1..2 so current-node startup does not replay synthetic records.
             checkpoint(oldNode);
@@ -169,7 +173,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
         List<Map<String, String>> readByCur = readWalWithKeys(curNode);
 
-        assertSameRecords("current version with keys", readByOld, readByCur);
+        assertSameRecords(readByOld, readByCur);
     }
 
     /** Forces a checkpoint on {@code node} and waits for it to finish. */
@@ -227,7 +231,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     static List<Map<String, String>> readWal() throws Exception {
         NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
 
-        return readSegments("WAL reader", ft, null);
+        return readSegments(ft, null);
     }
 
     /** @return Dedicated WAL segments decrypted and read with {@code node}'s encryption keys. */
@@ -235,7 +239,6 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         IgniteEx nodeEx = (IgniteEx)node;
 
         return readSegments(
-            "WAL reader with keys of node " + nodeEx.version(),
             nodeEx.context().pdsFolderResolver().fileTree(),
             nodeEx.context().cache().context()
         );
@@ -243,7 +246,6 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
     /** Reads dedicated WAL segments {@link #FIRST_SEGMENT}..{@link #LAST_SEGMENT} and extracts fields of every record. */
     private static List<Map<String, String>> readSegments(
-        String reader,
         NodeFileTree ft,
         @Nullable GridCacheSharedContext<?, ?> cctx
     ) throws Exception {
@@ -265,10 +267,23 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 res.add(WalSampleRecordsFactory.fields(tup.get2()));
         }
         catch (Exception e) {
-            throw new IgniteCheckedException("Failed to read WAL record #" + res.size() + " by " + reader, e);
+            String mode = cctx == null ? "without keys" : "with keys";
+
+            throw new IgniteCheckedException("Failed to read WAL record #" + res.size() + ' ' + mode, e);
         }
 
         return res;
+    }
+
+    /** @return {@code true} if {@code records} contain undecrypted {@code ENCRYPTED_RECORD} placeholders. */
+    private static boolean hasUndecryptedRecords(List<Map<String, String>> records) {
+        return records.stream().anyMatch(fields -> "ENCRYPTED_RECORD".equals(fields.get("type()")));
+    }
+
+    /** @return {@code true} if {@code records} contain undecrypted {@code DATA_RECORD_V2} entry placeholders. */
+    private static boolean hasUndecryptedDataEntries(List<Map<String, String>> records) {
+        return records.stream().anyMatch(
+            fields -> "DATA_RECORD_V2".equals(fields.get("type()")) && "null".equals(fields.get("writeEntries[0].key")));
     }
 
     /**
@@ -325,16 +340,15 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         };
     }
 
-    /** Verifies that every record read by {@code reader} has the same fields as read on the old node. */
+    /** Verifies that every record read by the current version has the same fields as read on the old node. */
     private static void assertSameRecords(
-        String reader,
         List<Map<String, String>> readByOld,
         List<Map<String, String>> readByCur
     ) {
         assertFalse("No WAL records were read on the old node", readByOld.isEmpty());
 
         if (readByOld.size() != readByCur.size()) {
-            fail("Record count read by " + reader + " differs from old node [expected=" + readByOld.size() +
+            fail("Record count read by current version differs from old node [expected=" + readByOld.size() +
                 ", actual=" + readByCur.size() +
                 ", oldTypes=" + readByOld.stream().map(m -> m.get("type()")).toList() +
                 ", curTypes=" + readByCur.stream().map(m -> m.get("type()")).toList() + ']');
@@ -351,7 +365,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         }
 
         if (!diffs.isEmpty())
-            fail("Fields of WAL records read by " + reader + " differ from old node:\n" + String.join("\n", diffs));
+            fail("Fields of WAL records read by current version differ from old node:\n" + String.join("\n", diffs));
     }
 
     /**
