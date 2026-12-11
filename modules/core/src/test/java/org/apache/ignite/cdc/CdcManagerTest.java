@@ -38,6 +38,7 @@ import org.apache.ignite.internal.cdc.CdcUtilityActiveCdcManager;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.CheckpointRecord;
 import org.apache.ignite.internal.pagemem.wal.record.RolloverType;
+import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedManagerAdapter;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.IgniteCacheDatabaseSharedManager;
@@ -339,8 +340,15 @@ public class CdcManagerTest extends GridCommonAbstractTest {
 
         walBuf = ByteBuffer.wrap(Files.readAllBytes(segs.get(1).toPath()));
         cdcBuf = ByteBuffer.wrap(cdcMgr.buf.array());
-        cdcBuf.position(firstSegActLen + 1);
-        cdcBuf.limit(firstSegActLen + 1 + WAL_SEG_SIZE);
+
+        // One-byte end marker. WAL omits it when fewer than two bytes remain in the segment.
+        int cdcPos = firstSegActLen;
+
+        if (cdcBuf.get(cdcPos) == (byte)(WALRecord.RecordType.SWITCH_SEGMENT_RECORD.index() + 1))
+            cdcPos++;
+
+        cdcBuf.position(cdcPos);
+        cdcBuf.limit(cdcPos + WAL_SEG_SIZE);
 
         assertEquals(0, walBuf.compareTo(cdcBuf));
     }
