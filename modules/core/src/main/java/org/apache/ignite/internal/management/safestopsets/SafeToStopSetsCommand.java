@@ -78,7 +78,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         printer.accept("Strategy: " + res.strategyName() + " [class=" + res.strategyClass() + "]");
 
         if (SafeToStopSetsVerification.Outcome.OWNERSHIP.name().equals(res.outcome()))
-            printer.accept("Verified: ownership");
+            printer.accept("Verified: partition distribution");
         else {
             printer.accept("Verified: configuration-only");
 
@@ -87,16 +87,16 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         }
 
         if (!res.caveats().isEmpty()) {
-            printer.accept("State caveats (the answer relies on the topology state, verify before stopping):");
+            printer.accept("Partition distribution warnings:");
 
             for (Map.Entry<String, String> e : new TreeMap<>(res.caveats()).entrySet())
                 printer.accept(CommandUtils.INDENT + e.getKey() + " - " + e.getValue());
         }
 
-        if (!res.excludedGroups().isEmpty()) {
-            printer.accept("Excluded cache groups (not covered by this answer):");
+        if (!res.excludedCacheGroups().isEmpty()) {
+            printer.accept("Excluded caches or cache groups:");
 
-            for (Map.Entry<String, String> e : new TreeMap<>(res.excludedGroups()).entrySet())
+            for (Map.Entry<String, String> e : new TreeMap<>(res.excludedCacheGroups()).entrySet())
                 printer.accept(CommandUtils.INDENT + e.getKey() + " - " + e.getValue());
         }
 
@@ -105,7 +105,7 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         for (NodeInfo node : res.nodes())
             consistentId.put(node.id(), node.consistentId());
 
-        List<List<UUID>> grps = new ArrayList<>(res.groups());
+        List<List<UUID>> grps = new ArrayList<>(res.safeToStopSets());
 
         grps.sort(Comparator.comparing(grp -> consistentId.get(grp.get(0))));
 

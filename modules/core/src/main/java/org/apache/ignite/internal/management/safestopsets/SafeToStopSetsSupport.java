@@ -136,16 +136,16 @@ public final class SafeToStopSetsSupport {
      *
      * @param strategy Strategy that declares the exclusions.
      * @param options Exclusion options for the strategy.
-     * @param groupInfos Configurations of the cache groups in scope of the command.
+     * @param cacheGroupInfos Configurations of the cache groups in scope of the command.
      * @return Cache group name and the reason why it is excluded, empty when the strategy excludes nothing.
      * @throws IllegalStateException If the declaration names an unknown cache group or omits the reason.
      */
     public static Map<String, String> applyExclusions(
         SafeToStopSetsStrategy strategy,
         Map<String, String> options,
-        Map<String, CacheGroupInfo> groupInfos
+        Map<String, CacheGroupInfo> cacheGroupInfos
     ) {
-        Map<String, String> grpsExcludedByStrategy = strategy.excludeGroups(options, groupInfos);
+        Map<String, String> grpsExcludedByStrategy = strategy.excludeCacheGroups(options, cacheGroupInfos);
 
         if (grpsExcludedByStrategy.isEmpty())
             return Collections.emptyMap();
@@ -153,9 +153,9 @@ public final class SafeToStopSetsSupport {
         for (Map.Entry<String, String> entry : grpsExcludedByStrategy.entrySet()) {
             String grpName = entry.getKey();
 
-            if (grpName == null || !groupInfos.containsKey(grpName)) {
+            if (grpName == null || !cacheGroupInfos.containsKey(grpName)) {
                 throw new IllegalStateException("Strategy \"" + strategy.name() + "\" excluded an unknown cache group " +
-                    "[cacheGroup=" + grpName + ", known=" + groupInfos.keySet() + ']');
+                    "[cacheGroup=" + grpName + ", known=" + cacheGroupInfos.keySet() + ']');
             }
 
             if (entry.getValue() == null || entry.getValue().trim().isEmpty()) {
@@ -166,7 +166,7 @@ public final class SafeToStopSetsSupport {
 
         Map<String, String> res = new LinkedHashMap<>();
 
-        for (String grpName : groupInfos.keySet()) {
+        for (String grpName : cacheGroupInfos.keySet()) {
             String reason = grpsExcludedByStrategy.get(grpName);
 
             if (reason != null)
@@ -192,7 +192,7 @@ public final class SafeToStopSetsSupport {
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe-to-stop set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
      */
-    public static int maxSafeGroupSize(SafeToStopSetsContext ctx) {
+    public static int maxSafeSetSize(SafeToStopSetsContext ctx) {
         if (ctx.cacheGroups().isEmpty())
             return Integer.MAX_VALUE;
 
@@ -218,19 +218,19 @@ public final class SafeToStopSetsSupport {
      *
      * @param hg Owner hypergraph.
      * @param nodes Nodes to split.
-     * @param maxGroupSize Maximum size of a set, at least {@code 1}; sets are never larger.
-     * @return Partition of the given nodes into sets, each of size no more than {@code maxGroupSize}; every set
+     * @param maxSetSize Maximum size of a set, at least {@code 1}; sets are never larger.
+     * @return Partition of the given nodes into sets, each of size no more than {@code maxSetSize}; every set
      *      of more than one node is safe.
-     * @throws IllegalArgumentException If {@code maxGroupSize} is less than {@code 1}.
+     * @throws IllegalArgumentException If {@code maxSetSize} is less than {@code 1}.
      * @throws IllegalStateException If a node from the given list is not in {@code hg}.
      */
     public static List<List<UUID>> greedy(
         PartitionOwnersHypergraph hg,
         List<ClusterNode> nodes,
-        int maxGroupSize
+        int maxSetSize
     ) {
-        if (maxGroupSize < 1)
-            throw new IllegalArgumentException("maxGroupSize must be >= 1, got " + maxGroupSize);
+        if (maxSetSize < 1)
+            throw new IllegalArgumentException("maxSetSize must be >= 1, got " + maxSetSize);
 
         List<BitSet> requireds = new ArrayList<>();
         List<List<Integer>> grps = new ArrayList<>();
@@ -260,7 +260,7 @@ public final class SafeToStopSetsSupport {
             int bestSize = Integer.MAX_VALUE;
 
             for (int i = 0; i < grps.size(); i++) {
-                if (closed.get(i) || grpBits.get(i).cardinality() >= maxGroupSize)
+                if (closed.get(i) || grpBits.get(i).cardinality() >= maxSetSize)
                     continue;
 
                 if (conflicts(requireds, grpBits.get(i)))
@@ -311,7 +311,7 @@ public final class SafeToStopSetsSupport {
      * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
      * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual owners
      * to count its copies, the actual ownership matches the affinity and every set fits into
-     * {@link #maxSafeGroupSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
+     * {@link #maxSafeSetSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
      * <p>
      * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
      * during the verification) states are failures too.
@@ -352,16 +352,17 @@ public final class SafeToStopSetsSupport {
             Map<String, String> blockers = ctx.configOnlyBlockers();
 
             if (blockers.isEmpty() && ctx.ownershipMatchesAffinity()) {
-                List<String> oversized = oversizedGroups(grps, maxSafeGroupSize(ctx));
+                List<String> oversized = oversizedSets(grps, maxSafeSetSize(ctx));
 
                 if (oversized.isEmpty())
                     return new SafeToStopSetsVerification(
                         SafeToStopSetsVerification.Outcome.CONFIG_ONLY,
                         Collections.emptyList(),
                         Collections.singletonList(
-                            "The partition owners were not read: the answer is derived from the configuration "
-                                + "only (rendezvous affinity without filters in effect, ownership matches the "
-                                + "affinity, every safe-to-stop set within the safe size bound)"));
+                            "The actual partition distribution was not read from the cluster: the answer is "
+                                + "derived from the configuration only (rendezvous affinity without filters in "
+                                + "effect, the partition distribution matches the affinity, every safe-to-stop "
+                                + "set within the safe size bound)"));
 
                 return new SafeToStopSetsVerification(
                     SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
@@ -378,7 +379,7 @@ public final class SafeToStopSetsSupport {
 
             if (!ctx.ownershipMatchesAffinity())
                 reasons.add(
-                    "The actual ownership does not match the affinity assignment, the answer must be "
+                    "The actual partition distribution does not match the affinity assignment, the answer must be "
                         + "checked against the actual partition owners");
 
             reasons.add("The strategy must read the partition owners, the sets produced without the read: "
@@ -409,11 +410,11 @@ public final class SafeToStopSetsSupport {
      * set may hold all copies of a partition, which is exactly what the answer claims cannot happen.
      *
      * @param grps Candidate split of the snapshot nodes, already verified for the split integrity.
-     * @param maxGroupSize The largest set size the configuration guarantees.
+     * @param maxSetSize The largest set size the configuration guarantees.
      * @return Empty when every set fits the bound, otherwise one human-readable reason per offending set.
      */
-    private static List<String> oversizedGroups(List<List<UUID>> grps, int maxGroupSize) {
-        if (maxGroupSize == Integer.MAX_VALUE)
+    private static List<String> oversizedSets(List<List<UUID>> grps, int maxSetSize) {
+        if (maxSetSize == Integer.MAX_VALUE)
             return Collections.emptyList();
 
         List<String> res = new ArrayList<>();
@@ -421,9 +422,9 @@ public final class SafeToStopSetsSupport {
         for (int i = 0; i < grps.size(); i++) {
             int size = grps.get(i).size();
 
-            if (size > maxGroupSize)
+            if (size > maxSetSize)
                 res.add("Set #" + i + " of " + size + " node(s) exceeds the largest set size the configuration "
-                    + "guarantees (" + maxGroupSize + "): the answer was not checked against the actual "
+                    + "guarantees (" + maxSetSize + "): the answer was not checked against the actual "
                     + "partition owners, so the strategy must read them instead of assuming the copy count of "
                     + "the configuration");
         }
@@ -501,13 +502,13 @@ public final class SafeToStopSetsSupport {
      *
      * @param grps Initial split (typically from {@link #greedy}), all sets safe.
      * @param hg Owner hypergraph.
-     * @param maxGroupSize Maximum set size, at least {@code 1}.
+     * @param maxSetSize Maximum set size, at least {@code 1}.
      * @return Split with fewer singletons, or the input itself when no move is possible; all sets remain safe.
      */
     public static List<List<UUID>> improve(
         List<List<UUID>> grps,
         PartitionOwnersHypergraph hg,
-        int maxGroupSize
+        int maxSetSize
     ) {
         int n = hg.nodes().size();
         int maxIterations = 10 * n * n;
@@ -550,7 +551,7 @@ public final class SafeToStopSetsSupport {
 
                     BitSet target = bits.get(gi);
 
-                    if (target.cardinality() >= maxGroupSize)
+                    if (target.cardinality() >= maxSetSize)
                         continue;
 
                     BitSet candidate = (BitSet)target.clone();
@@ -611,7 +612,7 @@ public final class SafeToStopSetsSupport {
 
                             BitSet other = bits.get(mi);
 
-                            if (other.cardinality() >= maxGroupSize)
+                            if (other.cardinality() >= maxSetSize)
                                 continue;
 
                             BitSet cand = (BitSet)other.clone();

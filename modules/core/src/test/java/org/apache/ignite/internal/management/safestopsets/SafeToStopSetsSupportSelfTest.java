@@ -494,7 +494,7 @@ public class SafeToStopSetsSupportSelfTest {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList("The partition owners are not available"),
-                Collections.singletonList("The partition owners were not read"));
+                Collections.singletonList("The partition distribution was not read"));
         }, "configOnlySafeReasons must be present");
     }
 
@@ -512,7 +512,7 @@ public class SafeToStopSetsSupportSelfTest {
     public void testVerifyConfigOnly() throws Exception {
         List<UUID> nodes = ids(4);
 
-        // backups = 3: copies = 4, maxSafeGroupSize = 3; groups of 2 are within the bound.
+        // backups = 3: copies = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 3);
 
         assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
@@ -529,7 +529,7 @@ public class SafeToStopSetsSupportSelfTest {
     public void testVerifyConfigOnlyOversizedSetIsSplitRejected() throws Exception {
         List<UUID> nodes = ids(4);
 
-        // backups = 1: copies = 2, maxSafeGroupSize = 1; a set of 4 nodes exceeds the bound.
+        // backups = 1: copies = 2, maxSafeSetSize = 1; a set of 4 nodes exceeds the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 1);
 
         SafeToStopSetsVerification ver = assertOutcome(
@@ -556,7 +556,7 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes,
             Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), Collections.emptyList());
 
-        // copies = |affinityNodes| = 4, maxSafeGroupSize = 3; groups of 2 are within the bound.
+        // copies = |affinityNodes| = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
         assertOutcome(
             Arrays.asList(
                 Arrays.asList(nodes.get(0), nodes.get(1)),
@@ -825,12 +825,12 @@ public class SafeToStopSetsSupportSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override public Map<String, String> excludeGroups(
+        @Override public Map<String, String> excludeCacheGroups(
             Map<String, String> options,
-            Map<String, CacheGroupInfo> groups
+            Map<String, CacheGroupInfo> cacheGroupInfos
         ) {
             seenOptions = options;
-            seenGroups = groups;
+            seenGroups = cacheGroupInfos;
 
             return declared;
         }

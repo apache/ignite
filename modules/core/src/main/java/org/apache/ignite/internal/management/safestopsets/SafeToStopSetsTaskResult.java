@@ -47,7 +47,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
 
     /** Safe-to-stop sets of server node ids: an exact partition of {@link #nodes}, every node in exactly one set. */
     @Order(2)
-    List<List<UUID>> groups;
+    List<List<UUID>> safeToStopSets;
 
     /**
      * Name of the verification outcome: {@link SafeToStopSetsVerification.Outcome#OWNERSHIP} or
@@ -79,9 +79,9 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * was excluded. The answer does not cover these groups.
      */
     @Order(8)
-    Map<String, String> excludedGroups;
+    Map<String, String> excludedCacheGroups;
 
-    /** Cache groups whose topology state cannot be trusted, mapped to the caveat text, ordered by name. */
+    /** Cache groups whose partition distribution does not describe the actual copies, mapped to the warning text. */
     @Order(9)
     Map<String, String> caveats;
 
@@ -103,36 +103,38 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     /**
      * @param nodes Server nodes of the snapshot, ordered by consistent id.
      * @param topVer Topology version the snapshot was taken at.
-     * @param groups Safe-to-stop sets of server node ids.
+     * @param safeToStopSets Safe-to-stop sets of server node ids.
      * @param outcome Name of the verification outcome.
-     * @param configOnlySafeReasons Reasons why a configuration-only result is safe; empty for {@code ownership}.
+     * @param configOnlySafeReasons Reasons why a configuration-only result is safe; empty unless the outcome is
+     *      {@code CONFIG_ONLY}.
      * @param strategyName Name of the strategy that produced the sets.
      * @param strategyClass Fully qualified class name of the strategy implementation.
      * @param gracefulShutdownNodes Nodes planned to stop gracefully.
-     * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
-     * @param caveats Cache groups whose topology state cannot be trusted, mapped to the caveat text.
+     * @param excludedCacheGroups Cache groups excluded from the computation, mapped to the reason why.
+     * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
+     *      warning text.
      */
     public SafeToStopSetsTaskResult(
         List<NodeInfo> nodes,
         long topVer,
-        List<List<UUID>> groups,
+        List<List<UUID>> safeToStopSets,
         String outcome,
         List<String> configOnlySafeReasons,
         String strategyName,
         String strategyClass,
         List<UUID> gracefulShutdownNodes,
-        Map<String, String> excludedGroups,
+        Map<String, String> excludedCacheGroups,
         Map<String, String> caveats
     ) {
         this.nodes = nodes;
         this.topVer = topVer;
-        this.groups = groups;
+        this.safeToStopSets = safeToStopSets;
         this.outcome = outcome;
         this.configOnlySafeReasons = configOnlySafeReasons;
         this.strategyName = strategyName;
         this.strategyClass = strategyClass;
         this.gracefulShutdownNodes = gracefulShutdownNodes;
-        this.excludedGroups = excludedGroups;
+        this.excludedCacheGroups = excludedCacheGroups;
         this.caveats = caveats;
     }
 
@@ -147,8 +149,8 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     }
 
     /** @return Safe-to-stop sets of server node ids. */
-    public List<List<UUID>> groups() {
-        return groups;
+    public List<List<UUID>> safeToStopSets() {
+        return safeToStopSets;
     }
 
     /** @return Name of the verification outcome. */
@@ -177,11 +179,14 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     }
 
     /** @return Cache groups excluded from the computation, mapped to the reason why, ordered by name. */
-    public Map<String, String> excludedGroups() {
-        return excludedGroups;
+    public Map<String, String> excludedCacheGroups() {
+        return excludedCacheGroups;
     }
 
-    /** @return Cache groups whose topology state cannot be trusted, mapped to the caveat text, ordered by name. */
+    /**
+     * @return Cache groups whose partition distribution does not describe the actual copies, mapped to the warning
+     *      text, ordered by name.
+     */
     public Map<String, String> caveats() {
         return caveats;
     }

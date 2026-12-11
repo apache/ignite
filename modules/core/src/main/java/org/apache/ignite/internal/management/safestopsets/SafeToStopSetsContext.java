@@ -71,7 +71,7 @@ public interface SafeToStopSetsContext {
     /**
      * Cache group configurations in scope of the answer, ordered by group name. The cheapest input: no partition
      * data is read. A group excluded by the user under {@code --no-backup} or by the strategy via
-     * {@link SafeToStopSetsStrategy#excludeGroups(Map, Map)} is absent from every view of the topology snapshot.
+     * {@link SafeToStopSetsStrategy#excludeCacheGroups(Map, Map)} is absent from every view of the topology snapshot.
      *
      * @return Cache group name to configuration mapping.
      */

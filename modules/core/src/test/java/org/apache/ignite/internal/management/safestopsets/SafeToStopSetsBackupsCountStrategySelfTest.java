@@ -73,7 +73,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
-        // copies = 2, maxGroupSize = 1.
+        // copies = 2, maxSetSize = 1.
         assertEquals(nodes, singletons(res));
         assertFalse("The partition owners must not be read on the configuration path", ctx.ownersRead());
     }
@@ -98,7 +98,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
-        // maxGroupSize = 3 - 1 = 2: 7 nodes over 4 groups, sizes 2, 2, 2, 1.
+        // maxSetSize = 3 - 1 = 2: 7 nodes over 4 sets, sizes 2, 2, 2, 1.
         assertEquals(4, res.size());
         assertEquals(Arrays.asList(nodes.get(0), nodes.get(4)), res.get(0));
         assertEquals(Arrays.asList(nodes.get(1), nodes.get(5)), res.get(1));
@@ -141,7 +141,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
-        // copies = |affinityNodes| = 3, maxGroupSize = 2: three groups of two nodes.
+        // copies = |affinityNodes| = 3, maxSetSize = 2: three sets of two nodes.
         assertEquals(3, res.size());
         assertEquals(Arrays.asList(nodes.get(0), nodes.get(3)), res.get(0));
         assertEquals(Arrays.asList(nodes.get(1), nodes.get(4)), res.get(1));
@@ -216,7 +216,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
             nodes, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
 
         assertEquals("No user cache group means no copy bound", Integer.MAX_VALUE,
-            SafeToStopSetsSupport.maxSafeGroupSize(ctx));
+            SafeToStopSetsSupport.maxSafeSetSize(ctx));
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 

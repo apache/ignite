@@ -305,16 +305,16 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         /** Edges the strategy declares as its safety constraint. */
         private final List<List<UUID>> edges;
 
-        /** Maximum size of a group. */
-        private final int maxGroupSize;
+        /** Maximum size of a set. */
+        private final int maxSetSize;
 
         /**
          * @param edges Edges the strategy declares as its safety constraint.
-         * @param maxGroupSize Maximum size of a group.
+         * @param maxSetSize Maximum size of a set.
          */
-        FixedEdgesStrategy(List<List<UUID>> edges, int maxGroupSize) {
+        FixedEdgesStrategy(List<List<UUID>> edges, int maxSetSize) {
             this.edges = edges;
-            this.maxGroupSize = maxGroupSize;
+            this.maxSetSize = maxSetSize;
         }
 
         /** {@inheritDoc} */
@@ -333,8 +333,8 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected int maxGroupSize(SafeToStopSetsContext ctx) {
-            return maxGroupSize;
+        @Override protected int maxSetSize(SafeToStopSetsContext ctx) {
+            return maxSetSize;
         }
 
         /** {@inheritDoc} */
@@ -347,14 +347,14 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
      * Strategy that does not override the hook: the safety constraint is the owner hypergraph of the snapshot.
      */
     private static class DefaultHypergraphStrategy extends AbstractSafeToStopSetsStrategy {
-        /** Maximum size of a group. */
-        private final int maxGroupSize;
+        /** Maximum size of a set. */
+        private final int maxSetSize;
 
         /**
-         * @param maxGroupSize Maximum size of a group.
+         * @param maxSetSize Maximum size of a set.
          */
-        DefaultHypergraphStrategy(int maxGroupSize) {
-            this.maxGroupSize = maxGroupSize;
+        DefaultHypergraphStrategy(int maxSetSize) {
+            this.maxSetSize = maxSetSize;
         }
 
         /** {@inheritDoc} */
@@ -368,8 +368,8 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected int maxGroupSize(SafeToStopSetsContext ctx) {
-            return maxGroupSize;
+        @Override protected int maxSetSize(SafeToStopSetsContext ctx) {
+            return maxSetSize;
         }
     }
 
@@ -382,16 +382,16 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         /** Node ID to domain index mapping, a partition of the snapshot nodes. */
         private final Map<UUID, Integer> domains;
 
-        /** Maximum size of a group. */
-        private final int maxGroupSize;
+        /** Maximum size of a set. */
+        private final int maxSetSize;
 
         /**
          * @param domains Node ID to domain index mapping.
-         * @param maxGroupSize Maximum size of a group.
+         * @param maxSetSize Maximum size of a set.
          */
-        DomainEdgesStrategy(Map<UUID, Integer> domains, int maxGroupSize) {
+        DomainEdgesStrategy(Map<UUID, Integer> domains, int maxSetSize) {
             this.domains = domains;
-            this.maxGroupSize = maxGroupSize;
+            this.maxSetSize = maxSetSize;
         }
 
         /** {@inheritDoc} */
@@ -421,8 +421,8 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected int maxGroupSize(SafeToStopSetsContext ctx) {
-            return maxGroupSize;
+        @Override protected int maxSetSize(SafeToStopSetsContext ctx) {
+            return maxSetSize;
         }
 
         /** {@inheritDoc} */

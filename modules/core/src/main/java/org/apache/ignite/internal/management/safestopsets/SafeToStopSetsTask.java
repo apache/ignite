@@ -154,7 +154,7 @@ public class SafeToStopSetsTask
                     + String.join("; ", verification.violations()));
 
             if (grps.stream().noneMatch(grp -> grp.size() > 1))
-                throw noSafeGroup(ctx);
+                throw noSafeSet(ctx);
 
             List<NodeInfo> nodes = ctx.nodes().stream()
                 .map(SafeToStopSetsTask::nodeInfo)
@@ -214,7 +214,7 @@ public class SafeToStopSetsTask
          * @param ctx Snapshot whose nodes cannot be stopped together.
          * @return The internal error, exit code 4.
          */
-        private static IgniteException noSafeGroup(SafeToStopSetsContextImpl ctx) {
+        private static IgniteException noSafeSet(SafeToStopSetsContextImpl ctx) {
             List<String> singletons = new ArrayList<>(ctx.nodes().size());
 
             for (ClusterNode node : ctx.nodes())
