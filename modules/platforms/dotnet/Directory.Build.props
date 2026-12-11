@@ -21,6 +21,7 @@
 
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <WarningsAsErrors/>
+        <WarningsNotAsErrors>NU1900</WarningsNotAsErrors>
 
         <Company>Apache Software Foundation</Company>
         <Authors>Apache Ignite</Authors>
