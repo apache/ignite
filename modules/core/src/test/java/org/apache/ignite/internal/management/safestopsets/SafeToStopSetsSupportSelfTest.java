@@ -409,6 +409,38 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
+     * A set that stops both complete copies of a partition is rejected even when a third node still lists the
+     * partition: a copy that is being cleared is not an owner, so it cannot cover the stopped copies. The same set
+     * would pass the verification if the incomplete copy widened the owner set, and that is the hazard the reader
+     * of the partition owners rules out.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testVerifyRejectsStoppingBothCompleteCopies() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        List<List<UUID>> split = Arrays.asList(
+            Arrays.asList(nodes.get(0), nodes.get(3)),
+            Arrays.asList(nodes.get(1), nodes.get(2)));
+
+        // Partition 0 has complete copies on A and D, and B holds a copy that is being cleared.
+        TestSafeToStopSetsContext completeOnly = ctx(nodes, ownersFor(nodes, new int[][] {{0, 3}}));
+
+        assertEquals("The owners must be read for the ownership to be verified", 1,
+            completeOnly.partitionOwners().size());
+
+        assertOutcome(split, completeOnly, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+
+        // An incomplete copy in the owner set would make the very same split pass, so it must never be an owner.
+        TestSafeToStopSetsContext withIncomplete = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1, 3}}));
+
+        assertEquals(1, withIncomplete.partitionOwners().size());
+
+        assertOutcome(split, withIncomplete, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+    }
+
+    /**
      * A singleton that fully contains the owners of a partition is not a data safety violation: singletons
      * are not stop candidates, they are printed as "cannot be stopped together with any other node". The
      * all-singletons result is rejected by the task as "no safe-to-stop set" instead.

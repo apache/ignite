@@ -57,7 +57,7 @@ import org.jetbrains.annotations.Nullable;
  * baseline) are executed against it.
  * <p>
  * The snapshot fails closed: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
- * shutdown set and a partition without owners after the intersection with the snapshot nodes all make
+ * shutdown set and a partition without a copy that holds the whole data all make
  * {@link #partitionOwnersAvailable()} return {@code false} (or {@link #partitionOwners()} throw) instead of
  * producing a partial answer. {@link #notReadyReasons()} explains what exactly is not ready.
  */
@@ -374,11 +374,28 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
+     * Checks that a partition copy holds the whole data of the partition: only a copy in the {@code OWNING}
+     * state does. A {@code MOVING} copy is still loading, a {@code RENTING} copy is already losing its data, and
+     * a lost or an evicted copy has no data at all, so none of them can replace an owner that is stopped.
+     *
+     * @param state Partition state on the node.
+     * @return {@code True} if the copy holds the whole partition data.
+     */
+    static boolean completeCopy(GridDhtPartitionState state) {
+        return state == GridDhtPartitionState.OWNING;
+    }
+
+    /**
      * Reads the actual owners of every partition of every cache group.
      * <p>
      * For a replicated group the affinity node set is the whole copy set; for a partitioned group
      * {@link GridDhtPartitionTopology#nodes(int, AffinityAssignment, List)} adds the current extra owners in the
      * {@code OWNING}, {@code MOVING} and {@code RENTING} states.
+     * <p>
+     * Only a complete copy is an owner, see {@link #completeCopy(GridDhtPartitionState)}: the partition
+     * distribution lists the copies that are still loading and the copies that are already cleared as well. A
+     * partition with no complete copy among the snapshot nodes makes the snapshot unusable, and the reason
+     * names the state of every copy.
      *
      * @return Owned partitions, ordered by group name and partition number.
      */
@@ -415,27 +432,41 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
                 LinkedHashSet<UUID> partOwners = new LinkedHashSet<>(responsible.size());
 
+                Map<String, GridDhtPartitionState> incomplete = null;
+
                 for (ClusterNode node : responsible) {
                     if (node.order() > startTopVer.topologyVersion() || !srvIds.contains(node.id()))
                         continue;
 
                     GridDhtPartitionState state = top.partitionState(node.id(), p);
 
-                    // Filter out nodes where partition is in EVICTED or LOST state as these nodes
-                    // don't actually hold partition data.
-                    if (state == GridDhtPartitionState.EVICTED || state == GridDhtPartitionState.LOST)
-                        continue;
+                    if (completeCopy(state)) {
+                        partOwners.add(node.id());
 
-                    partOwners.add(node.id());
+                        continue;
+                    }
+
+                    if (incomplete == null)
+                        incomplete = new LinkedHashMap<>(responsible.size());
+
+                    incomplete.put(String.valueOf(node.consistentId()), state);
                 }
 
                 if (partOwners.isEmpty()) {
-                    String reason = "No owner is left after intersecting the actual owners with the snapshot nodes " +
-                        "[cacheGroup=" + grpName +
-                        ", part=" + p +
-                        ", affinityNodes=" + affNodes.size() +
-                        ", snapshotNodes=" + nodes.size() +
-                        ", lostPartitions=" + top.lostPartitions() + ']';
+                    String reason = incomplete == null
+                        ? "No owner is left after intersecting the actual owners with the snapshot nodes " +
+                            "[cacheGroup=" + grpName +
+                            ", part=" + p +
+                            ", affinityNodes=" + affNodes.size() +
+                            ", snapshotNodes=" + nodes.size() +
+                            ", lostPartitions=" + top.lostPartitions() + ']'
+                        : "No copy of the partition holds the whole data, so the partition has no owner " +
+                            "[cacheGroup=" + grpName +
+                            ", part=" + p +
+                            ", affinityNodes=" + affNodes.size() +
+                            ", snapshotNodes=" + nodes.size() +
+                            ", lostPartitions=" + top.lostPartitions() +
+                            ", copyStates=" + incomplete + ']';
 
                     markNotReady(reason);
 

@@ -28,6 +28,10 @@ import org.apache.ignite.internal.util.typedef.internal.S;
  * <p>
  * The set is the {@code H} of the safety invariant, already restricted to the nodes of the snapshot: the
  * owners that have left the topology or that were excluded from the snapshot are dropped.
+ * <p>
+ * An owner is a node with a copy in the {@code OWNING} state, that is, a copy that holds the whole partition
+ * data. A copy that is still loading or is already being cleared holds a part of the data or none at all, so it
+ * is not an owner: it cannot replace a copy that is stopped.
  */
 public final class PartitionOwners {
     /** Cache group name. */
