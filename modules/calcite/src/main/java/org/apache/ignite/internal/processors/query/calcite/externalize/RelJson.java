@@ -20,6 +20,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -28,7 +29,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
@@ -92,6 +92,7 @@ import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.SqlSelectKeyword;
 import org.apache.calcite.sql.SqlSyntax;
 import org.apache.calcite.sql.SqlWindow;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.fun.SqlTrimFunction;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.SqlTypeFamily;
@@ -116,6 +117,7 @@ import org.apache.ignite.internal.processors.query.calcite.type.IgniteTypeFactor
 import org.apache.ignite.internal.processors.query.calcite.util.Commons;
 import org.apache.ignite.internal.processors.query.calcite.util.RexUtils;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.internal.U;
 
 /**
  * Utilities for converting {@link RelNode} into JSON format.
@@ -170,6 +172,9 @@ class RelJson {
     /** */
     private static final ImmutableMap<String, Enum<?>> ENUM_BY_NAME;
 
+    /** Reversed {@link #ENUM_BY_NAME}, allows to skip building of the enum key on each serialization. */
+    private static final Map<Enum<?>, String> NAME_BY_ENUM;
+
     /** */
     static {
         // Build a mapping from enum constants (e.g. LEADING) to the enum
@@ -199,6 +204,12 @@ class RelJson {
         register(enumByName, Spool.Type.class);
         register(enumByName, RexWindowExclusion.class);
         ENUM_BY_NAME = enumByName.build();
+
+        Map<Enum<?>, String> nameByEnum = new HashMap<>(U.capacity(ENUM_BY_NAME.size()));
+
+        ENUM_BY_NAME.forEach((name, val) -> nameByEnum.put(val, name));
+
+        NAME_BY_ENUM = nameByEnum;
     }
 
     /** */
@@ -235,6 +246,9 @@ class RelJson {
 
     /** Query context. */
     private final BaseQueryContext qctx;
+
+    /** Types resolved by this instance (by JSON representation), the same type is usually referenced many times within a plan. */
+    private final Map<Map<String, Object>, RelDataType> typeCache = new HashMap<>();
 
     /** */
     RelJson(BaseQueryContext qctx) {
@@ -324,9 +338,10 @@ class RelJson {
         if (jsonFieldCollations == null)
             return RelCollations.EMPTY;
 
-        List<RelFieldCollation> fieldCollations = jsonFieldCollations.stream()
-            .map(this::toFieldCollation)
-            .collect(Collectors.toList());
+        List<RelFieldCollation> fieldCollations = new ArrayList<>(jsonFieldCollations.size());
+
+        for (Map<String, Object> jsonFieldCollation : jsonFieldCollations)
+            fieldCollations.add(toFieldCollation(jsonFieldCollation));
 
         return RelCollations.of(fieldCollations);
     }
@@ -368,67 +383,79 @@ class RelJson {
         }
         else if (o instanceof Map) {
             Map<String, Object> map = (Map<String, Object>)o;
-            String clazz = (String)map.get("class");
 
-            if (clazz != null) {
-                RelDataType type = typeFactory.createJavaType(classForName(clazz, false));
+            // Parsed JSON tree is not modified, so its node can be used as a key without copying.
+            RelDataType cached = typeCache.get(map);
 
-                if (Boolean.TRUE == map.get("nullable"))
-                    type = typeFactory.createTypeWithNullability(type, true);
+            if (cached == null)
+                typeCache.put(map, cached = toType0(typeFactory, map));
 
-                return type;
-            }
-
-            Object fields = map.get("fields");
-
-            if (fields != null)
-                return toType(typeFactory, fields);
-            else {
-                SqlTypeName sqlTypeName = toEnum(map.get("type"));
-                Integer precision = (Integer)map.get("precision");
-                Integer scale = (Integer)map.get("scale");
-                RelDataType type = null;
-
-                if (SqlTypeName.INTERVAL_TYPES.contains(sqlTypeName)) {
-                    TimeUnit startUnit = sqlTypeName.getStartUnit();
-                    TimeUnit endUnit = sqlTypeName.getEndUnit();
-                    type = typeFactory.createSqlIntervalType(
-                        new SqlIntervalQualifier(startUnit, endUnit, SqlParserPos.ZERO));
-                }
-                else if (sqlTypeName == SqlTypeName.ARRAY) {
-                    type = typeFactory.createArrayType(toType(typeFactory, map.get("elementType")), -1);
-
-                    if (Boolean.TRUE == map.get("nullable"))
-                        type = typeFactory.createTypeWithNullability(type, true);
-                }
-                else if (sqlTypeName == SqlTypeName.MAP)
-                    type = typeFactory.createMapType(
-                        toType(typeFactory, map.get("keyType")),
-                        toType(typeFactory, map.get("valueType"))
-                    );
-                else if (sqlTypeName == SqlTypeName.ANY) {
-                    String customType = (String)map.get("customType");
-
-                    if (customType != null)
-                        type = ((IgniteTypeFactory)typeFactory).createCustomType(classForName(customType, false));
-                }
-                else if (precision == null)
-                    type = typeFactory.createSqlType(sqlTypeName);
-                else if (scale == null)
-                    type = typeFactory.createSqlType(sqlTypeName, precision);
-
-                if (type == null)
-                    type = typeFactory.createSqlType(sqlTypeName, precision, scale);
-
-                if (Boolean.TRUE == map.get("nullable"))
-                    type = typeFactory.createTypeWithNullability(type, true);
-
-                return type;
-            }
+            return cached;
         }
         else {
             SqlTypeName sqlTypeName = toEnum(o);
             return typeFactory.createSqlType(sqlTypeName);
+        }
+    }
+
+    /** */
+    private RelDataType toType0(RelDataTypeFactory typeFactory, Map<String, Object> map) {
+        String clazz = (String)map.get("class");
+
+        if (clazz != null) {
+            RelDataType type = typeFactory.createJavaType(classForName(clazz, false));
+
+            if (Boolean.TRUE == map.get("nullable"))
+                type = typeFactory.createTypeWithNullability(type, true);
+
+            return type;
+        }
+
+        Object fields = map.get("fields");
+
+        if (fields != null)
+            return toType(typeFactory, fields);
+        else {
+            SqlTypeName sqlTypeName = toEnum(map.get("type"));
+            Integer precision = (Integer)map.get("precision");
+            Integer scale = (Integer)map.get("scale");
+            RelDataType type = null;
+
+            if (SqlTypeName.INTERVAL_TYPES.contains(sqlTypeName)) {
+                TimeUnit startUnit = sqlTypeName.getStartUnit();
+                TimeUnit endUnit = sqlTypeName.getEndUnit();
+                type = typeFactory.createSqlIntervalType(
+                    new SqlIntervalQualifier(startUnit, endUnit, SqlParserPos.ZERO));
+            }
+            else if (sqlTypeName == SqlTypeName.ARRAY) {
+                type = typeFactory.createArrayType(toType(typeFactory, map.get("elementType")), -1);
+
+                if (Boolean.TRUE == map.get("nullable"))
+                    type = typeFactory.createTypeWithNullability(type, true);
+            }
+            else if (sqlTypeName == SqlTypeName.MAP)
+                type = typeFactory.createMapType(
+                    toType(typeFactory, map.get("keyType")),
+                    toType(typeFactory, map.get("valueType"))
+                );
+            else if (sqlTypeName == SqlTypeName.ANY) {
+                String customType = (String)map.get("customType");
+
+                if (customType != null)
+                    type = ((IgniteTypeFactory)typeFactory).createCustomType(classForName(customType, false));
+            }
+            else if (precision == null)
+                type = typeFactory.createSqlType(sqlTypeName);
+            else if (scale == null)
+                type = typeFactory.createSqlType(sqlTypeName, precision);
+
+            if (type == null)
+                type = typeFactory.createSqlType(sqlTypeName, precision, scale);
+
+            if (Boolean.TRUE == map.get("nullable"))
+                type = typeFactory.createTypeWithNullability(type, true);
+
+            return type;
         }
     }
 
@@ -556,16 +583,17 @@ class RelJson {
         List<SqlOperator> operators = new ArrayList<>();
 
         qctx.opTable().lookupOperatorOverloads(
-            new SqlIdentifier(List.of(name.split("\\.")), new SqlParserPos(0, 0)),
+            new SqlIdentifier(List.of(name.split("\\.")), SqlParserPos.ZERO),
             null,
             sqlSyntax,
             operators,
             SqlNameMatchers.liberal()
         );
 
-        for (SqlOperator operator : operators)
+        for (SqlOperator operator : operators) {
             if (operator.kind == sqlKind)
                 return operator;
+        }
         String cls_ = (String)map.get("class");
         if (cls_ != null)
             return AvaticaUtils.instantiatePlugin(SqlOperator.class, cls_);
@@ -622,7 +650,7 @@ class RelJson {
         if (order == null)
             return null;
 
-        List<RexFieldCollation> list = new ArrayList<>();
+        List<RexFieldCollation> list = new ArrayList<>(order.size());
         for (Map<String, Object> o : order) {
             RexNode expr = toRex(relInput, o.get("expr"));
             Set<SqlKind> directions = new HashSet<>();
@@ -670,7 +698,7 @@ class RelJson {
 
     /** */
     private List<RexNode> toRexList(RelInput relInput, List<?> operands) {
-        List<RexNode> list = new ArrayList<>();
+        List<RexNode> list = new ArrayList<>(operands.size());
         for (Object operand : operands)
             list.add(toRex(relInput, operand));
         return list;
@@ -704,7 +732,12 @@ class RelJson {
         if (bounds == null)
             return null;
 
-        return bounds.stream().map(b -> toSearchBound(input, b)).collect(Collectors.toList());
+        List<SearchBounds> res = new ArrayList<>(bounds.size());
+
+        for (Map<String, Object> bound : bounds)
+            res.add(toSearchBound(input, bound));
+
+        return res;
     }
 
     /** */
@@ -751,9 +784,9 @@ class RelJson {
 
     /** */
     private Object toJson(Enum<?> enum0) {
-        String key = enum0.getDeclaringClass().getSimpleName() + "#" + enum0.name();
+        String key = NAME_BY_ENUM.get(enum0);
 
-        if (ENUM_BY_NAME.get(key) == enum0)
+        if (key != null)
             return key;
 
         Map<String, Object> map = map();
@@ -841,9 +874,6 @@ class RelJson {
 
     /** */
     private Object toJson(RexNode node) {
-        // Removes calls to SEARCH and the included Sarg and converts them to comparisons.
-        node = RexUtils.expandSearchNullableRecursive(Commons.emptyCluster().getRexBuilder(), null, node);
-
         Map<String, Object> map;
         switch (node.getKind()) {
             case FIELD_ACCESS:
@@ -891,6 +921,12 @@ class RelJson {
             default:
                 if (node instanceof RexCall) {
                     RexCall call = (RexCall)node;
+
+                    // Removes call to SEARCH and the included Sarg and converts them to comparisons. The expansion is done
+                    // lazily, when SEARCH is met, instead of rewriting of the whole expression tree on each nesting level.
+                    if (call.getOperator() == SqlStdOperatorTable.SEARCH)
+                        return toJson(RexUtils.expandSearchNullable(Commons.emptyCluster().getRexBuilder(), null, call));
+
                     map = map();
                     map.put("op", toJson(call.getOperator()));
                     List<Object> list = list();
@@ -1018,6 +1054,7 @@ class RelJson {
         map.put("name", operator.getNameAsId().toString());
         map.put("kind", toJson(operator.kind));
         map.put("syntax", toJson(operator.getSyntax()));
+
         return map;
     }
 
