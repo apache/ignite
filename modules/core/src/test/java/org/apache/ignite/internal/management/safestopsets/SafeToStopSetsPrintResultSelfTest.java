@@ -46,7 +46,7 @@ public class SafeToStopSetsPrintResultSelfTest {
     /**
      * An {@code ownership} result prints the topology version, the strategy identity, the groups in a
      * stable order and the singletons in a separate block. A section the result does not declare — the
-     * graceful shutdown, the exclusions, the caveats — carries no header at all.
+     * graceful shutdown, the exclusions, the warnings — carries no header at all.
      *
      * @throws Exception If failed.
      */
@@ -62,13 +62,14 @@ public class SafeToStopSetsPrintResultSelfTest {
         assertTrue(out.toString(), out.contains("Topology version: 7"));
         assertTrue(out.toString(), out.contains(
             "Strategy: backups-count [class=" + BackupsCountStrategy.class.getName() + "]"));
-        assertTrue(out.toString(), out.contains("Verified: ownership"));
+        assertTrue(out.toString(), out.contains("Verified: partition distribution"));
         assertTrue(out.toString(), out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
         assertTrue(out.toString(), out.contains("Singletons (cannot be stopped together with any other node without data loss):"));
         assertTrue(out.toString(), out.contains("  c"));
 
-        for (String hdr : Arrays.asList("Excluded cache groups", "State caveats", "stopped gracefully"))
+        for (String hdr : Arrays.asList("Excluded caches or cache groups", "Partition distribution warnings",
+            "stopped gracefully"))
             assertFalse(hdr + " must not be printed: " + out, out.stream().anyMatch(line -> line.contains(hdr)));
     }
 
@@ -82,14 +83,14 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(),
-            Arrays.asList("The partition owners were not read", "The ownership does not match the affinity"),
+            Arrays.asList("The partition distribution was not read", "The partition distribution does not match"),
             Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
         assertTrue(out.toString(), out.contains("Verified: configuration-only"));
-        assertTrue(out.toString(), out.contains("  Reason: The partition owners were not read"));
-        assertTrue(out.toString(), out.contains("  Reason: The ownership does not match the affinity"));
+        assertTrue(out.toString(), out.contains("  Reason: The partition distribution was not read"));
+        assertTrue(out.toString(), out.contains("  Reason: The partition distribution does not match"));
     }
 
     /**
@@ -154,7 +155,7 @@ public class SafeToStopSetsPrintResultSelfTest {
 
         List<String> out = print(res);
 
-        assertTrue(out.toString(), out.contains("Excluded cache groups (not covered by this answer):"));
+        assertTrue(out.toString(), out.contains("Excluded caches or cache groups:"));
 
         int first = out.indexOf("  cache-a - not covered by the strategy");
         int second = out.indexOf("  cache-b - has no backups");
@@ -163,9 +164,9 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * A group whose topology state cannot be trusted is printed with the caveat text before the excluded groups:
-     * the answer still covers the group, so the warning has to stand next to the answer, not next to the
-     * exclusions. The order of the caveats is the group name order.
+     * A group whose partition distribution does not describe the actual copies is printed with the warning text
+     * before the excluded groups: the answer still covers the group, so the warning has to stand next to the
+     * answer, not next to the exclusions. The order of the warnings is the group name order.
      *
      * @throws Exception If failed.
      */
@@ -183,14 +184,14 @@ public class SafeToStopSetsPrintResultSelfTest {
 
         List<String> out = print(res);
 
-        int hdr = out.indexOf("State caveats (the answer relies on the topology state, verify before stopping):");
+        int hdr = out.indexOf("Partition distribution warnings:");
 
         assertTrue(out.toString(), hdr >= 0);
 
         int first = out.indexOf("  cache-a - loss-policy: ignore - loss is not tracked");
         int second = out.indexOf("  cache-b - rebalance: none - no data");
 
-        assertTrue("The caveats are printed in the group name order: " + out, first > hdr && first < second);
+        assertTrue("The warnings are printed in the group name order: " + out, first > hdr && first < second);
     }
 
     /**
@@ -221,7 +222,8 @@ public class SafeToStopSetsPrintResultSelfTest {
      * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
      * @param gracefulShutdownNodes Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
-     * @param caveats Cache groups whose topology state cannot be trusted, mapped to the caveat text.
+     * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
+     *      warning text.
      * @return The result.
      */
     private static SafeToStopSetsTaskResult result(

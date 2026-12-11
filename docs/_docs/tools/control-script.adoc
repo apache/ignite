@@ -476,7 +476,7 @@ Arguments: --enable-experimental --safe-to-stop-sets
 --------------------------------------------------------------------------------
 Topology version: 8
 Strategy: backups-count [class=org.apache.ignite.internal.management.safestopsets.BackupsCountStrategy]
-Verified: ownership
+Verified: partition distribution
 Safe-to-stop sets (stop the nodes of one set at a time):
   [1] node1, node3
   [2] node2, node4
@@ -498,11 +498,11 @@ Parameters:
 | `--no-backup`| Excludes the cache groups that have no backups from the computation and reports them with the reason. By default, a cache group that exists in a single copy allows no node to be stopped together with another node.
 |===
 
-The excluded cache groups are listed, so the operator sees which data the answer does not cover:
+The excluded caches and cache groups are listed, so the operator sees which data the answer does not cover:
 
 [source, text]
 ----
-Excluded cache groups (not covered by this answer):
+Excluded caches or cache groups:
   audit - has no backups: every partition exists in a single copy
 ----
 
@@ -518,20 +518,26 @@ Once the safe-to-stop sets are computed, they are verified against the cluster s
 [cols="1,3",opts="header"]
 |===
 | Value | Description
-| `ownership`| The sets were verified against the ownership: the actual owners of every partition, read from the cluster.
-| `configuration-only`| The owners were not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the actual ownership matches the affinity assignment, and every safe-to-stop set is within the safe size bound.
+| `partition distribution`| The sets were verified against the partition distribution: the actual owners of every partition, read from the cluster. A cache group can weaken this verification, and then the answer carries a warning, see below.
+| `configuration-only`| The actual partition distribution was not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution matches the affinity, and every safe-to-stop set is within the safe size bound.
 |===
 
-The reason of a configuration-only answer and the caveats of the cache groups whose topology state does not describe the
-actual copies are printed with the answer:
+A configuration-only answer is safe by construction, so it carries no warning: the configuration of every cache group
+in scope proves the sets. A warning appears only when the partition distribution of a cache group does not describe the
+actual copies, which only an answer verified against the cluster can report:
 
 [source, text]
 ----
 Verified: configuration-only
-  Reason: The partition owners were not read: the answer is derived from the configuration only (rendezvous affinity without filters in effect, ownership matches the affinity, every safe-to-stop set within the safe size bound)
-State caveats (the answer relies on the topology state, verify before stopping):
-  accounts - rebalance: none - the cache group does not rebalance on start, so every primary and backup is reported as owning its partitions without the data
-  audit - loss-policy: ignore - the cache group does not track the loss of a partition, so a lost partition stays reported as owning
+  Reason: The actual partition distribution was not read from the cluster: the answer is derived from the configuration only (rendezvous affinity without filters in effect, the partition distribution matches the affinity, every safe-to-stop set within the safe size bound)
+----
+
+[source, text]
+----
+Verified: partition distribution
+Partition distribution warnings:
+  accounts - rebalance: none - the cache group does not rebalance on start, so the partition distribution lists every primary and backup, although they hold no data
+  audit - loss-policy: ignore - the cache group does not track the loss of a partition, so the partition distribution still looks complete after a partition is lost
 ----
 
 === Rolling Restart

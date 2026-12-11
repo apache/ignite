@@ -36,8 +36,8 @@ import static org.junit.Assert.fail;
 
 /**
  * Tests the consumption contract of {@link AbstractSafeToStopSetsStrategy}: a strategy that only needs its own
- * visiting order overrides {@link AbstractSafeToStopSetsStrategy#orderNodes} alone, and the group bound is the
- * one {@link SafeToStopSetsSupport#maxSafeGroupSize(SafeToStopSetsContext)} derives from the configuration.
+ * visiting order overrides {@link AbstractSafeToStopSetsStrategy#orderNodes} alone, and the set size bound is the
+ * one {@link SafeToStopSetsSupport#maxSafeSetSize(SafeToStopSetsContext)} derives from the configuration.
  * <p>
  * The bound formula over the real configurations is covered through {@link BackupsCountStrategy} by
  * {@link SafeToStopSetsBackupsCountStrategySelfTest}; this class only pins the contract of the hook itself.
@@ -78,7 +78,7 @@ public class SafeToStopSetsAbstractStrategySelfTest {
         }
 
         /** {@inheritDoc} */
-        @Override protected int maxGroupSize(SafeToStopSetsContext ctx) {
+        @Override protected int maxSetSize(SafeToStopSetsContext ctx) {
             return 0;
         }
     }
@@ -129,7 +129,7 @@ public class SafeToStopSetsAbstractStrategySelfTest {
             String msg = expected.getMessage();
 
             assertTrue(msg, msg.contains(ZeroBoundStrategy.class.getName()));
-            assertTrue(msg, msg.contains("maxGroupSize"));
+            assertTrue(msg, msg.contains("maxSetSize"));
             assertTrue(msg, msg.contains("0"));
         }
     }

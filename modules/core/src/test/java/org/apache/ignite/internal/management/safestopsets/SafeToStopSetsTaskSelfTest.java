@@ -80,9 +80,9 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         assertNotNull(res);
         assertEquals(3, res.nodes().size());
-        assertFalse("The result must contain at least one set of size > 1", res.groups().isEmpty());
+        assertFalse("The result must contain at least one set of size > 1", res.safeToStopSets().isEmpty());
 
-        for (List<UUID> grp : res.groups())
+        for (List<UUID> grp : res.safeToStopSets())
             assertTrue("Sets must not exceed the bound: " + grp, grp.size() <= 2);
     }
 
@@ -162,15 +162,15 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsTaskResult res = executeTask(arg);
 
-        assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedGroups().keySet());
+        assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedCacheGroups().keySet());
         assertEquals(Collections.singleton(SafeToStopSetsContextImpl.NO_BACKUP_REASON),
-            new HashSet<>(res.excludedGroups().values()));
-        assertTrue("The remaining groups allow a pair: " + res.groups(),
-            res.groups().stream().anyMatch(grp -> grp.size() > 1));
+            new HashSet<>(res.excludedCacheGroups().values()));
+        assertTrue("The remaining sets allow a pair: " + res.safeToStopSets(),
+            res.safeToStopSets().stream().anyMatch(grp -> grp.size() > 1));
 
-        // The remaining group has backups = 2 among 4 nodes, so a group of two is the largest safe one.
-        for (List<UUID> grp : res.groups())
-            assertTrue("Groups are bounded by the remaining group's copy bound: " + grp, grp.size() <= 2);
+        // The remaining cache group has backups = 2 among 4 nodes, so a set of two is the largest safe one.
+        for (List<UUID> grp : res.safeToStopSets())
+            assertTrue("Sets are bounded by the remaining cache group's copy bound: " + grp, grp.size() <= 2);
     }
 
     /**

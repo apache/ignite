@@ -33,11 +33,11 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
     /**
      * Builds the answer from the actual partition owners: reads them once, builds the hypergraph, runs the
      * greedy pass in the order given by {@link #orderNodes(SafeToStopSetsContext)} with the size bound from
-     * {@link #maxGroupSize(SafeToStopSetsContext)}, and optionally applies the local search.
+     * {@link #maxSetSize(SafeToStopSetsContext)}, and optionally applies the local search.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Partition of the snapshot nodes into safe sets.
-     * @throws IllegalArgumentException If {@link #maxGroupSize(SafeToStopSetsContext)} returns a value less
+     * @throws IllegalArgumentException If {@link #maxSetSize(SafeToStopSetsContext)} returns a value less
      *      than {@code 1}: the contract of the hook is violated, and a silent clamp would hide the defect.
      */
     @Override public final List<List<UUID>> split(SafeToStopSetsContext ctx) {
@@ -47,11 +47,11 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
 
         List<ClusterNode> order = orderNodes(ctx);
 
-        int maxGrpSize = maxGroupSize(ctx);
+        int maxGrpSize = maxSetSize(ctx);
 
         if (maxGrpSize < 1)
             throw new IllegalArgumentException(
-                getClass().getName() + ": maxGroupSize must be >= 1, got " + maxGrpSize);
+                getClass().getName() + ": maxSetSize must be >= 1, got " + maxGrpSize);
 
         List<List<UUID>> result = SafeToStopSetsSupport.greedy(hg, order, maxGrpSize);
 
@@ -85,7 +85,7 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
 
     /**
      * Maximum size of a set. The default is the conservative bound the configuration alone guarantees
-     * ({@link SafeToStopSetsSupport#maxSafeGroupSize}: the narrowest copy count minus one). That number is the
+     * ({@link SafeToStopSetsSupport#maxSafeSetSize}: the narrowest copy count minus one). That number is the
      * bound for a strategy that does not know the partition owners, not the limit of what is safe.
      * <p>
      * An override may narrow it and may widen it. Safety is decided by {@link #hypergraph}: a set is rejected
@@ -96,8 +96,8 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
      */
-    protected int maxGroupSize(SafeToStopSetsContext ctx) {
-        return SafeToStopSetsSupport.maxSafeGroupSize(ctx);
+    protected int maxSetSize(SafeToStopSetsContext ctx) {
+        return SafeToStopSetsSupport.maxSafeSetSize(ctx);
     }
 
     /**

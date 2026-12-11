@@ -925,8 +925,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         }
 
         /** {@inheritDoc} */
-        @Override public Map<String, String> excludeGroups(Map<String, String> options,
-            Map<String, CacheGroupInfo> groups) {
+        @Override public Map<String, String> excludeCacheGroups(Map<String, String> options,
+            Map<String, CacheGroupInfo> cacheGroupInfos) {
             return excluded;
         }
 

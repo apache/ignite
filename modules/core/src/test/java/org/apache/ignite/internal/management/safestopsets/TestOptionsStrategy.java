@@ -58,10 +58,10 @@ public class TestOptionsStrategy implements SafeToStopSetsStrategy {
      * Records the options of the run, so the test can check that they reached the strategy.
      *
      * @param options Options of this run.
-     * @param groups Configurations of the groups in scope.
+     * @param cacheGroupInfos Configurations of the cache groups in scope.
      * @return Nothing to exclude.
      */
-    @Override public Map<String, String> excludeGroups(Map<String, String> options, Map<String, CacheGroupInfo> groups) {
+    @Override public Map<String, String> excludeCacheGroups(Map<String, String> options, Map<String, CacheGroupInfo> cacheGroupInfos) {
         seenOptions = options;
 
         return Collections.emptyMap();

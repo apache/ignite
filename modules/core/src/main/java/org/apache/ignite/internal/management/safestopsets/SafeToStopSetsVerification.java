@@ -40,7 +40,10 @@ public final class SafeToStopSetsVerification {
      * {@link #OWNERSHIP} and {@link #CONFIG_ONLY} describe what was checked; the other constants describe a failure.
      */
     public enum Outcome {
-        /** The split was verified against the ownership: the actual owners of every partition, read from the cluster. */
+        /**
+         * The split was verified against the partition distribution: the actual owners of every partition, read from
+         * the cluster.
+         */
         OWNERSHIP,
         /**
          * The split was deduced from the configurations of the cache groups only, without reading the partition
@@ -81,8 +84,8 @@ public final class SafeToStopSetsVerification {
     /**
      * @param outcome How the verification ended.
      * @param violations Reasons of a failure; empty when the outcome is not a failure.
-     * @param configOnlySafeReasons Reasons why the answer is safe when the partition owners were not read; empty for
-     * any other outcome.
+     * @param configOnlySafeReasons Reasons why the answer is safe when the partition distribution was not read from
+     *      the cluster; empty for any other outcome.
      */
     public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> configOnlySafeReasons) {
         A.notNull(outcome, "outcome", violations, "violations", configOnlySafeReasons, "configOnlySafeReasons");

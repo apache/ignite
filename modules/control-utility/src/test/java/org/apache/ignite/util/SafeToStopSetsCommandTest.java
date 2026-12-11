@@ -211,16 +211,17 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
         GridTestUtils.assertContains(log, out, "Verified: configuration-only");
-        GridTestUtils.assertContains(log, out, "Reason: The partition owners were not read");
+        GridTestUtils.assertContains(log, out, "Reason: The actual partition distribution was not read");
         GridTestUtils.assertContains(log, out,
             "Safe-to-stop sets (stop the nodes of one set at a time):");
-        assertFalse("ownership must be absent, output:\n" + out, out.contains("Verified: ownership"));
+        assertFalse("partition distribution must be absent, output:\n" + out,
+            out.contains("Verified: partition distribution"));
     }
 
     /**
-     * When a cache has rebalance disabled one cannot make sure that the ownership matches the affinity.
+     * When a cache has rebalance disabled one cannot make sure that the partition distribution matches the affinity.
      * As a result, the default strategy reads the actual partition owners
-     * and the answer is verified against them: ownership, exit code 0.
+     * and the answer is verified against them: partition distribution, exit code 0.
      * Command output warns the user that the stop needs his own check.
      *
      * @throws Exception If failed.
@@ -233,11 +234,10 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Verified: ownership");
+        GridTestUtils.assertContains(log, out, "Verified: partition distribution");
         GridTestUtils.assertContains(log, out,
             "Safe-to-stop sets (stop the nodes of one set at a time):");
-        GridTestUtils.assertContains(log, out,
-            "State caveats (the answer relies on the topology state, verify before stopping):");
+        GridTestUtils.assertContains(log, out, "Partition distribution warnings:");
         GridTestUtils.assertContains(log, out, "  " + CACHE_NAME + " - rebalance: none - ");
         assertFalse("configuration-only must be absent, output:\n" + out, out.contains("Verified: configuration-only"));
     }
@@ -287,7 +287,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         for (NodeInfo node : res.nodes())
             assertFalse("The client node must not be part of the topology snapshot", clientId.equals(node.id()));
 
-        for (List<UUID> grp : res.groups())
+        for (List<UUID> grp : res.safeToStopSets())
             assertFalse("The client node must not belong to any set", grp.contains(clientId));
     }
 
@@ -351,7 +351,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
             assertEquals("outcome must not depend on the connection node",
                 viaCoordinator.outcome(), res.outcome());
             assertEquals("sets must not depend on the connection node",
-                sortedSets(viaCoordinator.groups()), sortedSets(res.groups()));
+                sortedSets(viaCoordinator.safeToStopSets()), sortedSets(res.safeToStopSets()));
         }
     }
 
@@ -359,7 +359,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      * A cache group without backups forbids every set in a split of more than one node, so any split is
      * rejected with exit code 4 and the message "No safe-to-stop set of more than one node". With
      * {@code --no-backup} the command exits with code 0, prints the remaining sets and lists the excluded
-     * cache group with its reason; {@link SafeToStopSetsTaskResult#excludedGroups()} returns that group name.
+     * cache group with its reason; {@link SafeToStopSetsTaskResult#excludedCacheGroups()} returns that group name.
      *
      * @throws Exception If failed.
      */
@@ -380,12 +380,12 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         GridTestUtils.assertContains(log, excluded,
             "Safe-to-stop sets (stop the nodes of one set at a time):");
-        GridTestUtils.assertContains(log, excluded, "Excluded cache groups (not covered by this answer):");
+        GridTestUtils.assertContains(log, excluded, "Excluded caches or cache groups:");
         GridTestUtils.assertContains(log, excluded, "  " + NO_BACKUP_CACHE_NAME + " - has no backups");
 
         SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
 
-        assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedGroups().keySet());
+        assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedCacheGroups().keySet());
     }
 
     /**

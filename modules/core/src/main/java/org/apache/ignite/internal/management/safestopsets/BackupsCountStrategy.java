@@ -56,7 +56,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
         if (!blockers.isEmpty())
             throw new IllegalArgumentException(configOnlyFailure(blockers));
 
-        int maxGrpSize = SafeToStopSetsSupport.maxSafeGroupSize(ctx);
+        int maxGrpSize = SafeToStopSetsSupport.maxSafeSetSize(ctx);
 
         if (!ctx.ownershipMatchesAffinity())
             return splitByOwners(ctx);
@@ -74,7 +74,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
      * <p>
      * The bound is clamped by the cluster size before the number of sets is computed: a snapshot without a
      * single user cache group has no copy bound at all, so
-     * {@link SafeToStopSetsSupport#maxSafeGroupSize(SafeToStopSetsContext)} returns its "no limit" value, and
+     * {@link SafeToStopSetsSupport#maxSafeSetSize(SafeToStopSetsContext)} returns its "no limit" value, and
      * {@code nodes + bound - 1} would overflow into a negative set count. One set over all nodes is the
      * correct answer there: nothing is lost by stopping them together.
      *
@@ -113,7 +113,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
 
         PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
-        int maxGrpSize = SafeToStopSetsSupport.maxSafeGroupSize(ctx);
+        int maxGrpSize = SafeToStopSetsSupport.maxSafeSetSize(ctx);
 
         if (maxGrpSize < 2)
             return SafeToStopSetsSupport.singletons(ctx.nodes());

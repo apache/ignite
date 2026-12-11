@@ -74,13 +74,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** Reason why a cache group without backups is excluded from the snapshot on the user's request. */
     static final String NO_BACKUP_REASON = "has no backups: every partition exists in a single copy";
 
-    /** Caveat of a cache group whose topology reports the copies of the affinity plan instead of the actual ones. */
+    /** Warning of a cache group whose partition distribution lists the affinity plan, not the actual copies. */
     static final String REBALANCE_NONE_CAVEAT = "rebalance: none - the cache group does not rebalance on start, "
-        + "so every primary and backup is reported as owning its partitions without the data";
+        + "so the partition distribution lists every primary and backup, although they hold no data";
 
-    /** Caveat of a cache group whose topology does not track the loss of a partition. */
-    static final String LOSS_POLICY_IGNORE_CAVEAT = "loss-policy: ignore - the cache group does not track the "
-        + "loss of a partition, so a lost partition stays reported as owning";
+    /** Warning of a cache group whose partition distribution does not track the loss of a partition. */
+    static final String LOSS_POLICY_IGNORE_CAVEAT = "loss-policy: ignore - the cache group does not track the loss "
+        + "of a partition, so the partition distribution still looks complete after a partition is lost";
 
     /** Ignite instance the snapshot is taken from. */
     private final IgniteEx ignite;
@@ -118,9 +118,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /**
      * Cache groups that were excluded from the snapshot, mapped to the exclusion reason.
      */
-    private final Map<String, String> excludedGroups;
+    private final Map<String, String> excludedCacheGroups;
 
-    /** Cache groups whose topology state is unreliable, with the caveat text. */
+    /** Cache groups whose partition distribution does not describe the actual copies, with the warning text. */
     private final Map<String, String> caveats;
 
     /** Whether the actual partition owners can be read. */
@@ -193,7 +193,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.affinityNodes = snap.affinityNodes;
         this.configOnlyBlockers = snap.cfgCalculationBlockers;
         this.gracefulShutdownNodes = snap.gracefulShutdownNodes;
-        this.excludedGroups = snap.excludedGroups;
+        this.excludedCacheGroups = snap.excludedCacheGroups;
         this.caveats = snap.caveats;
         this.ownersAvailable = snap.ownersAvailable;
         this.reasons = new ArrayList<>(snap.reasons);
@@ -345,10 +345,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      *      are not part of {@link #partitionOwners()}.
      */
     Map<String, String> excludedCacheGroups() {
-        return excludedGroups;
+        return excludedCacheGroups;
     }
 
-    /** @return Cache groups whose topology state cannot be trusted, mapped to the caveat text, ordered by name. */
+    /**
+     * @return Cache groups whose partition distribution does not describe the actual copies, mapped to the warning
+     *      text, ordered by name.
+     */
     Map<String, String> caveats() {
         return caveats;
     }
@@ -553,7 +556,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         grps.sort(Comparator.comparing(CacheGroupContext::cacheOrGroupName));
 
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
-        // the exclusions made by strategies. Each excluded group in mentioned in output with the exclusion reason.
+        // the exclusions made by strategies. Each excluded group is shown in the output with the exclusion reason.
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
         Map<String, String> cfgOnlyBlockers = new LinkedHashMap<>();
 
@@ -594,9 +597,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             }
         }
 
-        snap.excludedGroups = Collections.unmodifiableMap(new TreeMap<>(exclGrps));
+        snap.excludedCacheGroups = Collections.unmodifiableMap(new TreeMap<>(exclGrps));
 
-        // The caveats are taken after the exclusions: a group outside the answer cannot weaken it.
+        // The warnings are taken after the exclusions: a group outside the answer cannot weaken it.
         Map<String, String> caveats = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
@@ -771,7 +774,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * and a group that ignores the partition loss.
      *
      * @param grp Cache group context.
-     * @return The caveat text, or {@code null} if the state of the group describes its actual copies.
+     * @return The warning text, or {@code null} if the state of the group describes its actual copies.
      */
     private static String checkForUntrastedConfiguration(CacheGroupContext grp) {
         // The partitions of the affinity plan are seeded as OWNING, so a copy looks live whatever it holds.
@@ -882,9 +885,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         private List<UUID> gracefulShutdownNodes = Collections.emptyList();
 
         /** Cache groups excluded from the snapshot, by group name, with the exclusion reason. */
-        private Map<String, String> excludedGroups = Collections.emptyMap();
+        private Map<String, String> excludedCacheGroups = Collections.emptyMap();
 
-        /** Cache groups whose topology state cannot be trusted, by group name, with the caveat text. */
+        /** Cache groups whose partition distribution does not describe the actual copies, with the warning text. */
         private Map<String, String> caveats = Collections.emptyMap();
 
         /** Whether the actual partition owners can be read. */
