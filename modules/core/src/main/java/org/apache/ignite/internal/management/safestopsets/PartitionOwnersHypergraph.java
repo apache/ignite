@@ -320,14 +320,14 @@ public final class PartitionOwnersHypergraph {
      * Counts the edges fully contained in a candidate set: the set is safe when the count is {@code 0}.
      * This is the data safety level of the verification, and the conflict metric of the local search.
      *
-     * @param group Candidate set as a bit set over {@link #nodes()}.
+     * @param set Candidate set as a bit set over {@link #nodes()}.
      * @return Number of edges fully contained in the set.
      */
-    public int violations(BitSet group) {
+    public int violations(BitSet set) {
         int res = 0;
 
         for (BitSet edge : edges)
-            if (contains(edge, group))
+            if (contains(edge, set))
                 res++;
 
         return res;

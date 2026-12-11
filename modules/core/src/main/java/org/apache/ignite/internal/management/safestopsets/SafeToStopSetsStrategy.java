@@ -37,7 +37,7 @@ import org.jetbrains.annotations.NotNull;
  * alone, but the core accepts such an answer only if two conditions hold: {@code ctx.configOnlyBlockers()} is
  * empty, i.e. no cache group needs the partition owners for its copy count, and
  * {@code ctx.ownershipMatchesAffinity()} is true, i.e. the actual ownership equals the affinity assignment.
- * Every set is then limited by {@code SafeToStopSetsSupport.maxSafeGroupSize(ctx)}. A strategy that has read
+ * Every set is then limited by {@code SafeToStopSetsSupport.maxSafeSetSize(ctx)}. A strategy that has read
  * the owners may produce bigger sets: only the actual partition owners can justify them.
  * <p>
  * An exception other than the declared one is reported as an internal error (exit code 4) and must be reserved
@@ -77,14 +77,14 @@ public interface SafeToStopSetsStrategy {
      *
      * @param options Options of this run, as given on the command line and validated against
      *      {@link #supportedOptions()}.
-     * @param groups Configurations of the cache groups in scope, ordered by group name.
+     * @param cacheGroupInfos Configurations of the cache groups in scope, ordered by group name.
      * @return Cache group name and the reason why it is excluded, empty when the strategy excludes nothing.
      * @throws IllegalArgumentException If the strategy refuses to answer for the given options; the message is
      *      reported to the user with exit code 1.
      */
-    @NotNull default Map<String, String> excludeGroups(
+    @NotNull default Map<String, String> excludeCacheGroups(
         Map<String, String> options,
-        Map<String, CacheGroupInfo> groups
+        Map<String, CacheGroupInfo> cacheGroupInfos
     ) {
         return Collections.emptyMap();
     }
