@@ -110,7 +110,8 @@ control.bat --property set --name 'statistics.usage.state' --val 'NO_UPDATE'
 
 == Obtaining a Better Execution Plan Using Statistics
 
-The steps below show an example of obtaining an optimized execution plan for basic query.
+This example uses the link:SQL/sql-calcite#legacy-h2-engine[H2-based engine]. It shows how collecting
+statistics changes the index chosen for a query with two range conditions.
 
 . Create a table and insert data into it:
 +
@@ -138,9 +139,10 @@ CREATE INDEX st_col2 ON statistics_test(col2);
 CREATE INDEX st_col3 ON statistics_test(col3);
 ----
 +
-. Get execution plan for basic query:
+. Inspect the execution plan before collecting statistics.
 +
-Note that the `col2` value is less than the max value in the table, while the `col3` value is higher than the maximum one. So it is highly probable that the second condition returns no result, which makes its selectivity higher. Therefore the database should use `st_col3` index.
+Several rows satisfy `col2 > 'val2'`. The latest date in the sample data is November 1, 2020,
+so no row satisfies `col3 > DATE '2020-12-01'`. An index lookup on `col3` could rule out all rows.
 +
 [source, sql]
 ----
@@ -156,16 +158,17 @@ WHERE ("__Z0"."COL2" > 'val2')
 AND ("__Z0"."COL3" > DATE '2020-12-01')
 ----
 +
-Note that without collected statistics the database does not have enough information to choose the right index (as both indexes have the same selectivity from the planner's point of view). This issue is fixed below.
+In this plan, the comment on `STATISTICS_TEST` shows that H2 uses `ST_COL2`. At this point
+the optimizer has no column statistics to tell it that the date falls outside the stored range.
 +
-. Collect statistics for `statistics_test table`:
+. Collect statistics for the `statistics_test` table.
 +
 [source, sql]
 ----
 ANALYZE statistics_test;
 ----
 +
-. Get execution plan again and make sure that `st_col3 index` is chosen:
+. Inspect the execution plan after collecting statistics.
 +
 [source, sql]
 ----
@@ -180,3 +183,9 @@ FROM "PUBLIC"."STATISTICS_TEST" "__Z0"
 WHERE ("__Z0"."COL2" > 'val2')
 AND ("__Z0"."COL3" > DATE '2020-12-01')
 ----
+
+After `ANALYZE`, the optimizer can compare the date literal with the recorded maximum of `col3`.
+The plan now shows a lookup on `ST_COL3`. If the application writes `col3 > ?`, the statistics
+still describe the same data, but the range estimate can no longer compare a literal from the query
+with that maximum. For a JDBC example, see
+link:perf-and-troubleshooting/sql-tuning#comparing-plans-with-dynamic-parameters[Comparing Plans with Dynamic Parameters].
