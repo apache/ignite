@@ -1072,6 +1072,78 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
     }
 
     /**
+     * The near node misses a reader update while its own update is in flight and reports the key as evicted. One more
+     * reader update reaches it before the primary node handles the report and drops the reader: the near node must not
+     * cache its value, otherwise it is left with a value nobody updates.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEntryUpdateRaceDelayedEvictionReport() throws Exception {
+        for (CacheWriteSynchronizationMode writeSync : new CacheWriteSynchronizationMode[] {FULL_SYNC, PRIMARY_SYNC}) {
+            log.info("Check near update race with delayed eviction report [writeSync=" + writeSync + ']');
+
+            ccfg = cacheConfiguration(1, writeSync);
+
+            Ignite srv0 = startGrid(0);
+
+            IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+            ccfg = null;
+
+            Ignite client1 = startClientGrid(1);
+
+            IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+
+            testSpi(srv0).blockMessages(GridNearAtomicUpdateResponse.class, client1.name());
+
+            IgniteInternalFuture<?> nearOpFut = runAsync(() -> nearCache.put(0, 1));
+
+            testSpi(srv0).waitForBlocked();
+
+            testSpi(client1).blockMessages(GridDhtAtomicUpdateResponse.class, srv0.name());
+
+            // The near node has no entry yet: it reports the key as evicted, the report is delayed.
+            srvCache.put(0, 2);
+
+            testSpi(client1).waitForBlocked();
+
+            // The near node is still registered as a reader, so this update is sent to it as well.
+            srvCache.put(0, 3);
+
+            testSpi(client1).waitForBlocked(2);
+
+            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            testSpi(client1).stopBlock();
+
+            waitForReadersRemoved(srv0, client1, F.asList(0));
+
+            testSpi(srv0).stopBlock();
+
+            nearOpFut.get();
+
+            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            srvCache.put(0, 4);
+
+            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            assertEquals((Integer)4, nearCache.get(0));
+            assertEquals((Integer)4, nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            srvCache.put(0, 5);
+
+            assertTrue(waitForCondition(
+                () -> Integer.valueOf(5).equals(nearCache.localPeek(0, CachePeekMode.NEAR)), 5_000));
+
+            checkData(F.asMap(0, 5));
+
+            stopAllGrids();
+        }
+    }
+
+    /**
      * In FULL_ASYNC mode the primary node does not reply to the near node, so the near node's own updates never
      * populate the near cache and cannot be reordered with reader updates. Checks that the near node still observes
      * the concurrent update from the primary node.

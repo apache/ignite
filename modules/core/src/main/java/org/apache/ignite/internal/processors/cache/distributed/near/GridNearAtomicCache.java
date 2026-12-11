@@ -334,11 +334,14 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
                     try {
                         GridCacheEntryEx entry = peekEx(key);
 
-                        if (entry == null) {
-                            // The entry is missing either because it was evicted, or because this node's own update
-                            // of the key is still in flight and its response was overtaken by this request. The reader
-                            // is dropped as before, but a versioned tombstone is left behind so that the late response,
-                            // carrying an older version, fails the version check instead of installing a stale value.
+                        if (entry == null || entry.deleted()) {
+                            // The local node holds no value for the key: the entry was evicted or removed, or this
+                            // node's own update of the key is still in flight and its response was overtaken by this
+                            // request. The key is reported as evicted, so the primary node drops the reader, and a
+                            // versioned tombstone is left behind so that the late response, carrying an older version,
+                            // fails the version check instead of installing a stale value. The value must not be
+                            // cached here even if the tombstone already exists: the primary node may be about to drop
+                            // the reader because of the previous report, and later updates would not be delivered.
                             fenceMissedUpdate(nodeId, key, ver, req.topologyVersion());
 
                             if (nearEvicted == null)
@@ -417,7 +420,7 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
     }
 
     /**
-     * Leaves a deleted near entry carrying the version of an update this node missed because it holds no entry for
+     * Leaves a deleted near entry carrying the version of an update this node missed because it holds no value for
      * the key. Any older update of the same key that is still in flight (the reordered response to this node's own
      * update, see IGNITE-627) then fails the version check and cannot install a stale value. The tombstone is a
      * regular deferred-delete entry: it is transparent to reads and is purged through the remove queue like any other
