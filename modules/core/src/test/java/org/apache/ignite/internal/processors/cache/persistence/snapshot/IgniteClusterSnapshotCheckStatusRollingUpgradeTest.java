@@ -23,14 +23,15 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteDataStreamer;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
+import org.apache.ignite.client.ClientConnectionException;
 import org.apache.ignite.client.Config;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
@@ -52,13 +53,17 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.internal.visor.VisorTaskResult;
 import org.apache.ignite.lang.IgniteFuture;
+import org.apache.ignite.lang.IgniteProductVersion;
+import org.apache.ignite.testframework.ListeningTestLogger;
+import org.apache.ignite.testframework.LogListener;
 import org.junit.Test;
 
 import static java.nio.file.Files.newDirectoryStream;
 import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
-import static org.apache.ignite.internal.processors.rollingupgrade.feature.ManagementApiVersionValidationTest.withCoreVersion;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.AbstractRollingUpgradeManagementApiTest.withCoreVersion;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_METAS;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
+import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** */
@@ -71,6 +76,11 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
     /** */
     private static final String SNP_NAME = "testSnapshot";
+
+    /** */
+    private static final LogListener DESERIALIZATION_FAILED_LSNR = LogListener.builder().andMatches(
+        "Failed to deserialize the Ignite Management API command argument"
+    ).build();
 
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
@@ -111,6 +121,8 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
         cfg.setWorkDirectory(new File(U.defaultWorkDirectory(), igniteInstanceName).getAbsolutePath());
 
+        cfg.setGridLogger(new ListeningTestLogger(log, DESERIALIZATION_FAILED_LSNR));
+
         return cfg;
     }
 
@@ -122,8 +134,19 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
     /** */
     @Test
-    public void testClientOfTheNextVersionWithCreateInProgress() throws Exception {
-        doTestDifferentClusterAndClientVersions("2.18.0", MASTER_VER_REF);
+    public void testClientOfTheNextVersionRejected() throws Exception {
+        for (int i = 0; i < ALL_GRIDS - CLIENTS; i++)
+            startGrid(i, "2.18.0", false);
+
+        DESERIALIZATION_FAILED_LSNR.reset();
+
+        assertThrowsAnyCause(
+            log,
+            () -> snapshotStatusTaskWithClient(MASTER_VER_REF, nodeId(0)),
+            ClientConnectionException.class,
+            "Channel is closed");
+
+        DESERIALIZATION_FAILED_LSNR.check(getTestTimeout());
     }
 
     /** */
@@ -152,11 +175,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
             assertTrue(waitForCondition(
                 () -> snp(checkNodeIdx).isSnapshotCreating() && snp(checkNodeIdx).isSnapshotChecking("testSnapshotToCheck"), 10_000L));
 
-            Collection<UUID> nodes = Collections.singleton(nodeId(0));
-
-            VisorTaskArgument<NoArg> vtArg = withCoreVersion(clientVer, () -> new VisorTaskArgument<>(nodes, new NoArg(), false));
-
-            SnapshotStatusTask.SnapshotStatus status = snapshotStatusTaskWithClient(vtArg);
+            SnapshotStatusTask.SnapshotStatus status = snapshotStatusTaskWithClient(clientVer, nodeId(0));
 
             assertEquals(SnapshotOperation.CREATE, status.operation());
             assertEquals(SNP_NAME, status.name());
@@ -217,6 +236,18 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
         assertTrue(waitForCondition(() -> spi(grid(blockNodeIdx)).hasBlockedMessages(), getTestTimeout()));
 
         for (Ignite ig : G.allGrids()) {
+            IgniteProductVersion initiatorVer = ig.cluster().localNode().version();
+
+            if (F.exist(ig.cluster().forServers().nodes(), srv -> srv.version().compareTo(initiatorVer) < 0)) {
+                assertThrowsAnyCause(
+                    log,
+                    () -> snapshotStatusTaskWithGrid(ig),
+                    IgniteException.class,
+                    "Retry the operation after the Rolling Upgrade has completed");
+
+                continue;
+            }
+
             Serializable rawRes = snapshotStatusTaskWithGrid(ig);
 
             if (supports) {
@@ -233,21 +264,27 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
     }
 
     /** */
-    private static <T extends Serializable> T snapshotStatusTaskWithGrid(Ignite grid) throws Exception {
+    private <T extends Serializable> T snapshotStatusTaskWithGrid(Ignite grid) throws Exception {
         Collection<UUID> nodes = grid.cluster().nodes().stream().map(ClusterNode::id).toList();
 
-        VisorTaskArgument<NoArg> vtArg = new VisorTaskArgument<>(nodes, new NoArg(), false);
+        return withCoreVersion(nodeComponentVersions(grid), () -> {
+            VisorTaskArgument<NoArg> vtArg = new VisorTaskArgument<>(nodes, new NoArg(), false);
 
-        return (T)grid.compute().execute(SnapshotStatusTask.class, vtArg).result();
+            return (T)grid.compute().execute(SnapshotStatusTask.class, vtArg).result();
+        });
     }
 
     /** */
-    private static <T> T snapshotStatusTaskWithClient(VisorTaskArgument<NoArg> vtArg) throws Exception {
-        try (IgniteClient cli = Ignition.startClient(new ClientConfiguration().setAddresses(Config.SERVER))) {
-            VisorTaskResult<T> vtRes = cli.compute().execute(SnapshotStatusTask.class.getName(), vtArg);
+    private static <T> T snapshotStatusTaskWithClient(String cliVer, UUID connNode) throws Exception {
+        return withCoreVersion(cliVer, () -> {
+            try (IgniteClient cli = Ignition.startClient(new ClientConfiguration().setAddresses(Config.SERVER))) {
+                VisorTaskResult<T> vtRes = cli.compute().execute(
+                    SnapshotStatusTask.class.getName(),
+                    new VisorTaskArgument<>(connNode, new NoArg(), false));
 
-            return vtRes.result();
-        }
+                return vtRes.result();
+            }
+        });
     }
 
     /** */
