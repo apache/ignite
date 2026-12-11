@@ -187,7 +187,7 @@ public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMes
     /**
      * @param directType Direct type.
      */
-    private static int directTypeToIndex(short directType) {
+    static int directTypeToIndex(short directType) {
         return directType + OFF;
     }
 

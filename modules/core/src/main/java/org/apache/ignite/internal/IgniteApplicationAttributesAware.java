@@ -59,7 +59,6 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.NearCacheConfiguration;
 import org.apache.ignite.internal.cluster.IgniteClusterEx;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
-import org.apache.ignite.internal.processors.cache.GridCacheUtilityKey;
 import org.apache.ignite.internal.processors.cache.IgniteCacheProxy;
 import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTransactionsImpl;
@@ -207,11 +206,6 @@ public class IgniteApplicationAttributesAware implements IgniteEx {
     /** {@inheritDoc} */
     @Override public IgniteConfiguration configuration() {
         return delegate.configuration();
-    }
-
-    /** {@inheritDoc} */
-    @Override public <K extends GridCacheUtilityKey, V> IgniteInternalCache<K, V> utilityCache() {
-        return delegate.utilityCache();
     }
 
     /** {@inheritDoc} */

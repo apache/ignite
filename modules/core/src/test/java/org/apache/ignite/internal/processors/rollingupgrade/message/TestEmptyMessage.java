@@ -15,30 +15,15 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache;
+package org.apache.ignite.internal.processors.rollingupgrade.message;
 
-import java.io.Serializable;
+import java.util.function.Predicate;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeature;
 
-/**
- * Key for system utility cache.
- */
-public abstract class GridCacheUtilityKey<K extends GridCacheUtilityKey> implements GridCacheInternal, Serializable {
-    /** */
-    private static final long serialVersionUID = 0L;
-
+/** */
+public class TestEmptyMessage extends TestDiscoveryMessage {
     /** {@inheritDoc} */
-    @Override public final boolean equals(Object obj) {
-        return obj == this || obj != null && obj.getClass() == getClass() && equalsx((K)obj);
+    @Override public void fill(Predicate<IgniteFeature> featureStatusProvider) {
+        // No-op.
     }
-
-    /**
-     * Child-specific equals method.
-     *
-     * @param key Key.
-     * @return {@code True} if equals.
-     */
-    protected abstract boolean equalsx(K key);
-
-    /** {@inheritDoc} */
-    @Override public abstract int hashCode();
 }
