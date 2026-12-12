@@ -341,7 +341,6 @@ public class CdcManagerTest extends GridCommonAbstractTest {
         walBuf = ByteBuffer.wrap(Files.readAllBytes(segs.get(1).toPath()));
         cdcBuf = ByteBuffer.wrap(cdcMgr.buf.array());
 
-        // One-byte end marker. WAL omits it when fewer than two bytes remain in the segment.
         int cdcPos = firstSegActLen;
 
         if (cdcBuf.get(cdcPos) == (byte)(WALRecord.RecordType.SWITCH_SEGMENT_RECORD.index() + 1))
