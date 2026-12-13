@@ -43,6 +43,11 @@ public class JavaVersionCommandParserTest {
     @Parameterized.Parameters()
     public static Collection<Object[]> dataset() {
         return Arrays.asList(
+            new Object[] {
+                "Picked up JAVA_TOOL_OPTIONS: -Dexample=true\n" +
+                    "openjdk version \"23.0.2\" 2025-01-21\n",
+                23
+            },
             new Object[]{
                 "java version \"1.8.0_311\"\n" +
                     "Java(TM) SE Runtime Environment (build 1.8.0_311-b11)\n" +
