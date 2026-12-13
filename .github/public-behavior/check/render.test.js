@@ -66,7 +66,7 @@ test('a removed deprecated declaration is marked, and the review warning explain
     const md = render({ outcome: 'review', findings: [DEPRECATED], rfcs: [], invalidNames: [], badLinks: [] }, {});
 
     assert.ok(md.includes('- system property IGNITE_EVICTION_PERMITS: Integer, deprecated [deprecated] (A.java:1)'), md);
-    assert.ok(md.includes('when each declaration was deprecated'), md);
+    assert.ok(md.includes('check when it was deprecated'), md);
 });
 
 test('a long report in the comment is cut, keeps the location of a cut line and points to the check summary', () => {
@@ -112,4 +112,13 @@ test('a check that could not finish links its log in the comment', () => {
     const md = render({ outcome: 'error', step: 'result' }, { runUrl: 'https://run' });
 
     assert.ok(md.endsWith('The [check log](https://run) shows the cause.'), md);
+});
+
+test('a removed deprecated declaration shows when it was deprecated, and an experimental change is marked', () => {
+    const hinted = { ...DEPRECATED, hint: 'deprecated in 0123456789 on 2020-01-01, first release 2.9.0' };
+    const experimental = { ...CONTRACT, kind: 'experimental' };
+    const md = render({ outcome: 'review', findings: [hinted, experimental], rfcs: [], invalidNames: [], badLinks: [] }, {});
+
+    assert.ok(md.includes('Integer, deprecated [deprecated in 0123456789 on 2020-01-01, first release 2.9.0] (A.java:1)'), md);
+    assert.ok(md.includes('+ system property IGNITE_NEW: Boolean, default false [experimental] (A.java:1)'), md);
 });
