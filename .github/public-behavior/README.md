@@ -106,9 +106,10 @@ Each line is one declaration, with six columns separated by tabs:
 3. **Value**: what users rely on. The check reports a declaration whose value changed.
 4. **Flags**: `deprecated` and `experimental`, separated by commas, or empty. The reviewer decides about two kinds of
    changes: a removed declaration that is `deprecated` on the target branch, and a change where every present side is
-   `experimental`. Removing `@IgniteExperimental` promotes the declaration into the stable contract and needs an RFC. A
-   collector sets a flag only for a mark that users see, and the value of the declaration, or of the type that contains it,
-   shows that mark too: marking a declaration deprecated or experimental is a change.
+   `experimental`. Stabilizing an experimental declaration or marking a stable declaration `@IgniteExperimental` changes its
+   stability guarantee and needs an RFC. While an enclosing type has `@IgniteExperimental`, all its members remain
+   `experimental`. A collector sets a flag only for a mark that users see, and the value of the declaration, or of the type
+   that contains it, shows that mark too: marking a declaration deprecated or experimental is a change.
 5. **Location**: `path:line` of the declaration, or the path alone. The report shows it. A removed declaration shows its
    location on the target branch.
 6. **Deprecation**: `path:line` of the annotation that deprecates the declaration: its own, or that of the type that

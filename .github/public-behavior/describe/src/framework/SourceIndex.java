@@ -120,25 +120,25 @@ class SourceIndex {
 
         String file = root.relativize(src).toString();
         ParsedFile pf = parsed.computeIfAbsent(src, s -> parseOrAnalyze(s, false));
-        Map<String, List<Decl>> members = pf.classes.get(clsPath);
+        IndexedClass cls = pf.classes.get(clsPath);
 
-        if (members == null)
+        if (cls == null)
             return file;
 
         int wantArity = erasedParamCanonicalNames == null ? -1 : erasedParamCanonicalNames.size();
-        long sameArity = members.getOrDefault(member, List.of()).stream().filter(d -> d.arity == wantArity).count();
+        long sameArity = cls.members.getOrDefault(member, List.of()).stream().filter(d -> d.arity == wantArity).count();
 
         if (!pf.analyzed && (sameArity > 1
-            || (sameArity == 1 && "valueOf".equals(member) && wantArity == 1)
+            || (sameArity == 1 && mayCollideWithSyntheticMember(cls, member, wantArity))
             || (deprecation && pf.mayShadowDeprecated))) {
             pf = parseOrAnalyze(src, true);
             parsed.put(src, pf);
-            members = pf.classes.get(clsPath);
+            cls = pf.classes.get(clsPath);
         }
 
-        List<Decl> matches = new ArrayList<>();
+        List<SourceMember> matches = new ArrayList<>();
 
-        for (Decl d : members.getOrDefault(member, List.of())) {
+        for (SourceMember d : cls.members.getOrDefault(member, List.of())) {
             if (d.arity != wantArity)
                 continue;
 
@@ -154,7 +154,21 @@ class SourceIndex {
         if (matches.size() == 1)
             return file + ':' + (deprecation ? matches.get(0).deprecationLine : matches.get(0).line);
 
-        return deprecation ? file : file + ':' + members.get("").get(0).line;
+        return deprecation ? file : file + ':' + cls.members.get("").get(0).line;
+    }
+
+    /**
+     * @return {@code True} if {@code javac} synthesizes a bytecode method on {@code cls} with the same name and arity that
+     *      does not appear in the unattributed syntax tree, requiring {@link JavacTask#analyze()} to compare parameter types.
+     */
+    private static boolean mayCollideWithSyntheticMember(IndexedClass cls, String member, int arity) {
+        if (cls.kind == Tree.Kind.ENUM)
+            return "valueOf".equals(member) && arity == 1;
+
+        if (cls.kind == Tree.Kind.RECORD)
+            return cls.simpleName.equals(member) || ("equals".equals(member) && arity == 1);
+
+        return false;
     }
 
     /** @return Source file declaring {@code topBinaryName} under {@code sourceDir}, or {@code null} if external or generated. */
@@ -207,20 +221,23 @@ class SourceIndex {
                 task.analyze();
 
             Trees trees = Trees.instance(task);
-            Types types = analyze ? task.getTypes() : null;
-            String text = cu.getSourceFile().getCharContent(true).toString();
-            SourcePositions pos = trees.getSourcePositions();
+            FileIndexer indexer = new FileIndexer(
+                cu,
+                cu.getSourceFile().getCharContent(true).toString(),
+                trees.getSourcePositions(),
+                analyze ? trees : null,
+                analyze ? task.getTypes() : null
+            );
             TreePath cuPath = new TreePath(cu);
-            Map<String, Map<String, List<Decl>>> classes = new HashMap<>();
 
             for (Tree t : cu.getTypeDecls()) {
                 if (t instanceof ClassTree)
-                    indexClass(cu, text, pos, analyze ? trees : null, types, new TreePath(cuPath, t), (ClassTree)t, "", classes);
+                    indexer.indexClass(new TreePath(cuPath, t), (ClassTree)t, "");
             }
 
-            boolean mayShadow = !analyze && mayShadowDeprecated(src, cu, classes.keySet());
+            boolean mayShadow = !analyze && mayShadowDeprecated(src, cu, indexer.classes.keySet());
 
-            return new ParsedFile(classes, mayShadow, analyze);
+            return new ParsedFile(indexer.classes, mayShadow, analyze);
         }
         catch (IOException e) {
             throw new IllegalStateException(e);
@@ -247,123 +264,175 @@ class SourceIndex {
         return false;
     }
 
-    /** Indexes a class and its nested classes, attaching compiler-erased parameter types when {@code trees} is non-null. */
-    private static void indexClass(
-        CompilationUnitTree cu,
-        String text,
-        SourcePositions pos,
-        Trees trees,
-        Types types,
-        TreePath clsPathNode,
-        ClassTree cls,
-        String outer,
-        Map<String, Map<String, List<Decl>>> res
-    ) {
-        String name = cls.getSimpleName().toString();
-        String path = outer.isEmpty() ? name : outer + '.' + name;
-        Map<String, List<Decl>> members = res.computeIfAbsent(path, k -> new HashMap<>());
+    /** Indexes one parsed or attributed compilation unit into {@link IndexedClass} entries. */
+    private static final class FileIndexer {
+        /** Parsed compilation unit. */
+        private final CompilationUnitTree cu;
 
-        members.computeIfAbsent("", k -> new ArrayList<>())
-            .add(decl(cu, text, pos, trees, clsPathNode, cls.getModifiers(), null, List.of(), name, -1, null));
+        /** Full source text of {@link #cu}. */
+        private final String text;
 
-        Set<String> explicitZeroArgMethods = new HashSet<>();
+        /** AST node positions in {@link #cu}. */
+        private final SourcePositions pos;
 
-        if (cls.getKind() == Tree.Kind.RECORD) {
+        /** Attributed tree bridge, or {@code null} during syntax-only indexing. */
+        private final Trees trees;
+
+        /** Type utility when {@link #trees} is non-null. */
+        private final Types types;
+
+        /** Indexed classes of {@link #cu} keyed by in-file simple path ({@code Outer.Inner}). */
+        private final Map<String, IndexedClass> classes = new HashMap<>();
+
+        /** */
+        private FileIndexer(CompilationUnitTree cu, String text, SourcePositions pos, Trees trees, Types types) {
+            this.cu = cu;
+            this.text = text;
+            this.pos = pos;
+            this.trees = trees;
+            this.types = types;
+        }
+
+        /** Indexes {@code cls}, its members and its nested member types. */
+        private void indexClass(TreePath clsPathNode, ClassTree cls, String outer) {
+            String name = cls.getSimpleName().toString();
+            String path = outer.isEmpty() ? name : outer + '.' + name;
+            IndexedClass indexed = classes.computeIfAbsent(path, k -> new IndexedClass(cls.getKind(), name, new HashMap<>()));
+            Map<String, List<SourceMember>> members = indexed.members;
+
+            members.computeIfAbsent("", k -> new ArrayList<>()).add(typeMember(clsPathNode, cls, name));
+
+            Set<String> explicitZeroArgMethods = explicitZeroArgMethods(cls);
+
+            for (Tree t : cls.getMembers()) {
+                if (pos.getStartPosition(cu, t) < 0 || pos.getEndPosition(cu, t) < 0)
+                    continue;
+
+                TreePath memberPath = new TreePath(clsPathNode, t);
+
+                if (t instanceof ClassTree)
+                    indexClass(memberPath, (ClassTree)t, path);
+                else if (t instanceof MethodTree) {
+                    MethodTree m = (MethodTree)t;
+                    String member = m.getName().contentEquals("<init>") ? name : m.getName().toString();
+
+                    members.computeIfAbsent(member, k -> new ArrayList<>()).add(methodMember(memberPath, m, member));
+                }
+                else if (t instanceof VariableTree) {
+                    VariableTree f = (VariableTree)t;
+                    String member = f.getName().toString();
+                    SourceMember varMember = fieldMember(memberPath, f);
+
+                    members.computeIfAbsent(member, k -> new ArrayList<>()).add(varMember);
+
+                    if (cls.getKind() == Tree.Kind.RECORD
+                        && !f.getModifiers().getFlags().contains(Modifier.STATIC)
+                        && !explicitZeroArgMethods.contains(member)) {
+                        members.get(member).add(new SourceMember(
+                            0, varMember.line, varMember.deprecationLine, trees != null ? List.of() : null
+                        ));
+                    }
+                }
+            }
+        }
+
+        /** @return Zero-argument methods explicitly written in a {@code record} body. */
+        private Set<String> explicitZeroArgMethods(ClassTree cls) {
+            if (cls.getKind() != Tree.Kind.RECORD)
+                return Set.of();
+
+            Set<String> res = new HashSet<>();
+
             for (Tree t : cls.getMembers()) {
                 if (t instanceof MethodTree && pos.getEndPosition(cu, t) >= 0) {
                     MethodTree m = (MethodTree)t;
 
                     if (m.getParameters().isEmpty() && !m.getName().contentEquals("<init>"))
-                        explicitZeroArgMethods.add(m.getName().toString());
+                        res.add(m.getName().toString());
                 }
             }
+
+            return res;
         }
 
-        for (Tree t : cls.getMembers()) {
-            if (pos.getStartPosition(cu, t) < 0 || pos.getEndPosition(cu, t) < 0)
-                continue;
+        /** @return Indexed location of a type header. */
+        private SourceMember typeMember(TreePath clsPathNode, ClassTree cls, String name) {
+            long start = pos.getStartPosition(cu, cls);
+            long from = Math.max(start, pos.getEndPosition(cu, cls.getModifiers()));
 
-            TreePath memberPath = new TreePath(clsPathNode, t);
+            return locateNode(clsPathNode, cls.getModifiers(), from, name, -1, null);
+        }
 
-            if (t instanceof ClassTree)
-                indexClass(cu, text, pos, trees, types, memberPath, (ClassTree)t, path, res);
-            else if (t instanceof MethodTree) {
-                MethodTree m = (MethodTree)t;
-                String member = m.getName().contentEquals("<init>") ? name : m.getName().toString();
-                List<String> erased = null;
+        /** @return Indexed location and attributed erased parameter types of a method or constructor. */
+        private SourceMember methodMember(TreePath memberPath, MethodTree m, String member) {
+            long start = pos.getStartPosition(cu, m);
+            long from = Math.max(start, pos.getEndPosition(cu, m.getModifiers()));
+            List<? extends TypeParameterTree> typeParams = m.getTypeParameters();
 
-                if (trees != null) {
-                    Element el = trees.getElement(memberPath);
+            if (!typeParams.isEmpty())
+                from = Math.max(from, pos.getEndPosition(cu, typeParams.get(typeParams.size() - 1)));
 
-                    if (el instanceof ExecutableElement) {
-                        erased = ((ExecutableElement)el).getParameters().stream()
-                            .map(p -> BuiltTree.canonicalErasedName(types.erasure(p.asType())))
-                            .collect(Collectors.toList());
-                    }
-                }
+            if (m.getReturnType() != null)
+                from = Math.max(from, pos.getEndPosition(cu, nonArrayBaseType(m.getReturnType())));
 
-                members.computeIfAbsent(member, k -> new ArrayList<>())
-                    .add(decl(cu, text, pos, trees, memberPath, m.getModifiers(), m.getReturnType(),
-                        m.getTypeParameters(), member, m.getParameters().size(), erased));
-            }
-            else if (t instanceof VariableTree) {
-                VariableTree f = (VariableTree)t;
-                String member = f.getName().toString();
-                Decl varDecl = decl(cu, text, pos, trees, memberPath, f.getModifiers(), f.getType(), List.of(), member, -1, null);
+            List<String> erased = null;
 
-                members.computeIfAbsent(member, k -> new ArrayList<>()).add(varDecl);
+            if (trees != null) {
+                Element el = trees.getElement(memberPath);
 
-                if (cls.getKind() == Tree.Kind.RECORD
-                    && !f.getModifiers().getFlags().contains(Modifier.STATIC)
-                    && !explicitZeroArgMethods.contains(member)) {
-                    members.get(member).add(new Decl(0, varDecl.line, varDecl.deprecationLine, trees != null ? List.of() : null));
+                if (el instanceof ExecutableElement) {
+                    erased = ((ExecutableElement)el).getParameters().stream()
+                        .map(p -> BuiltTree.canonicalErasedName(types.erasure(p.asType())))
+                        .collect(Collectors.toList());
                 }
             }
+
+            return locateNode(memberPath, m.getModifiers(), from, member, m.getParameters().size(), erased);
         }
-    }
 
-    /** @return Declaration whose line is that of its identifier token outside comments, literals and annotations. */
-    private static Decl decl(
-        CompilationUnitTree cu,
-        String text,
-        SourcePositions pos,
-        Trees trees,
-        TreePath declPath,
-        ModifiersTree mods,
-        Tree type,
-        List<? extends TypeParameterTree> typeParams,
-        String name,
-        int arity,
-        List<String> erasedParams
-    ) {
-        long start = pos.getStartPosition(cu, declPath.getLeaf());
-        long end = pos.getEndPosition(cu, declPath.getLeaf());
-        long from = Math.max(start, pos.getEndPosition(cu, mods));
+        /** @return Indexed location of a field or record component. */
+        private SourceMember fieldMember(TreePath memberPath, VariableTree f) {
+            long start = pos.getStartPosition(cu, f);
+            long from = Math.max(start, pos.getEndPosition(cu, f.getModifiers()));
 
-        if (!typeParams.isEmpty())
-            from = Math.max(from, pos.getEndPosition(cu, typeParams.get(typeParams.size() - 1)));
+            if (f.getType() != null)
+                from = Math.max(from, pos.getEndPosition(cu, nonArrayBaseType(f.getType())));
 
-        if (type != null)
-            from = Math.max(from, pos.getEndPosition(cu, nonArrayBaseType(type)));
+            return locateNode(memberPath, f.getModifiers(), from, f.getName().toString(), -1, null);
+        }
 
-        int found = findIdentifier(text, (int)from, (int)Math.min(end, text.length()), name);
-        long line = cu.getLineMap().getLineNumber(found >= 0 ? found : start);
-        long depLine = -1;
-        TreePath modsPath = trees == null ? null : new TreePath(declPath, mods);
+        /** @return {@link SourceMember} whose line is that of {@code name} outside comments, literals and annotations. */
+        private SourceMember locateNode(
+            TreePath declPath,
+            ModifiersTree mods,
+            long searchFrom,
+            String name,
+            int arity,
+            List<String> erasedParams
+        ) {
+            long start = pos.getStartPosition(cu, declPath.getLeaf());
+            long end = pos.getEndPosition(cu, declPath.getLeaf());
+            int found = findIdentifier(text, (int)searchFrom, (int)Math.min(end, text.length()), name);
+            long line = cu.getLineMap().getLineNumber(found >= 0 ? found : start);
 
-        for (AnnotationTree a : mods.getAnnotations()) {
-            boolean match = trees != null
-                ? isDeprecatedMirror(trees.getTypeMirror(new TreePath(modsPath, a)))
-                : isDeprecatedSyntax(a.getAnnotationType().toString());
+            return new SourceMember(arity, line, deprecationLine(declPath, mods), erasedParams);
+        }
 
-            if (match) {
-                depLine = cu.getLineMap().getLineNumber(pos.getStartPosition(cu, a));
+        /** @return Source line of {@code java.lang.Deprecated} on {@code mods}, or {@code -1} if absent. */
+        private long deprecationLine(TreePath declPath, ModifiersTree mods) {
+            TreePath modsPath = trees == null ? null : new TreePath(declPath, mods);
 
-                break;
+            for (AnnotationTree a : mods.getAnnotations()) {
+                boolean match = trees != null
+                    ? isDeprecatedMirror(trees.getTypeMirror(new TreePath(modsPath, a)))
+                    : isDeprecatedSyntax(a.getAnnotationType().toString());
+
+                if (match)
+                    return cu.getLineMap().getLineNumber(pos.getStartPosition(cu, a));
             }
-        }
 
-        return new Decl(arity, line, depLine, erasedParams);
+            return -1;
+        }
     }
 
     /** @return {@code True} if {@code mirror} is {@code java.lang.Deprecated}. */
@@ -561,8 +630,11 @@ class SourceIndex {
     }
 
     /** Indexed declarations of one source file. */
-    private record ParsedFile(Map<String, Map<String, List<Decl>>> classes, boolean mayShadowDeprecated, boolean analyzed) {}
+    private record ParsedFile(Map<String, IndexedClass> classes, boolean mayShadowDeprecated, boolean analyzed) {}
 
-    /** Single declaration in a source file. */
-    private record Decl(int arity, long line, long deprecationLine, List<String> erasedParams) {}
+    /** Indexed class or interface within a source file. */
+    private record IndexedClass(Tree.Kind kind, String simpleName, Map<String, List<SourceMember>> members) {}
+
+    /** Single source AST member entry in an {@link IndexedClass}. */
+    private record SourceMember(int arity, long line, long deprecationLine, List<String> erasedParams) {}
 }

@@ -100,6 +100,57 @@ public class JavaApi implements Collector {
     );
 
     /**
+     * Effective stability and deprecation status of a public declaration, including marks inherited from enclosing public types.
+     *
+     * @param deprecated Whether callers see the declaration or an enclosing public type as deprecated.
+     * @param experimental Whether the declaration or an enclosing public type carries {@code @IgniteExperimental}.
+     * @param deprecation Source {@code path:line} of the governing {@code @Deprecated} annotation, or empty.
+     */
+    private record Marks(boolean deprecated, boolean experimental, String deprecation) {
+        /** Empty marks for top-level entry points before inspecting a type. */
+        static final Marks NONE = new Marks(false, false, "");
+
+        /** @return Comma-separated flag column for {@link Declarations#add}. */
+        String flags() {
+            return Declarations.flags(deprecated, experimental);
+        }
+    }
+
+    /**
+     * Public type (or accessible member type inherited from an internal supertype) queued for description.
+     *
+     * @param type Compiled type element.
+     * @param viewedType Parameterized view of {@code type} as seen through its public owner.
+     * @param publicName Qualified name under which callers reference {@code type}.
+     * @param visibleChain Visible non-static enclosing types starting at {@code type} for positional type-variable numbering.
+     * @param outerMarks Effective {@link Marks} inherited from the visible public owner.
+     */
+    private record TypeTarget(
+        TypeElement type,
+        DeclaredType viewedType,
+        String publicName,
+        List<TypeElement> visibleChain,
+        Marks outerMarks
+    ) {}
+
+    /**
+     * Resolved hierarchy and type-variable context of one {@link TypeTarget} while describing its members.
+     *
+     * @param target Type target being described.
+     * @param marks Effective {@link Marks} of {@code target.type}.
+     * @param typeVars Positional names and substituted outer arguments of enclosing type parameters.
+     * @param internalSupers Internal Ignite supertypes reachable without crossing a published API supertype.
+     * @param allMembers All members of {@code target.type} reported by {@link Elements#getAllMembers}.
+     */
+    private record TypeScope(
+        TypeTarget target,
+        Marks marks,
+        Map<Element, String> typeVars,
+        Set<TypeElement> internalSupers,
+        List<? extends Element> allMembers
+    ) {}
+
+    /**
      * Member of a public type.
      *
      * @param elem Field, enum constant, method or constructor.
@@ -115,39 +166,696 @@ public class JavaApi implements Collector {
         if (tree.elements().getTypeElement(EXPERIMENTAL_ANN) == null)
             throw new IllegalStateException("Annotation " + EXPERIMENTAL_ANN + " not found in the built tree");
 
-        Set<TypeElement> apiTypes = new LinkedHashSet<>();
+        new ApiScanner(tree, out).describe();
+    }
 
-        for (TypeElement cls : tree.bomTypes()) {
-            try {
-                if (accessibleApiType(tree, cls))
-                    apiTypes.add(cls);
+    /** Single-pass traversal over the published types of one {@link BuiltTree}. */
+    private static final class ApiScanner {
+        /** Built Ignite tree. */
+        private final BuiltTree tree;
+
+        /** Javac element utilities of {@link #tree}. */
+        private final Elements elements;
+
+        /** Javac type utilities of {@link #tree}. */
+        private final Types types;
+
+        /** Output declaration table. */
+        private final Declarations out;
+
+        /** Directly declared public and protected types in published packages of {@code ignite-bom}. */
+        private final Set<TypeElement> publishedTypes = new LinkedHashSet<>();
+
+        /** Active type elements on the current member-type recursion stack. */
+        private final Set<TypeElement> activePath = new LinkedHashSet<>();
+
+        /** */
+        private ApiScanner(BuiltTree tree, Declarations out) {
+            this.tree = tree;
+            this.elements = tree.elements();
+            this.types = tree.types();
+            this.out = out;
+        }
+
+        /** Collects all published types in {@code ignite-bom} and describes each type and its reachable members. */
+        private void describe() {
+            for (TypeElement type : tree.bomTypes()) {
+                try {
+                    if (accessiblePublishedType(type))
+                        publishedTypes.add(type);
+                }
+                catch (Exception e) {
+                    throw new IllegalStateException("Failed to inspect " + type.getQualifiedName(), e);
+                }
             }
-            catch (Exception e) {
-                throw new IllegalStateException("Failed to inspect " + cls.getQualifiedName(), e);
+
+            if (publishedTypes.isEmpty())
+                throw new IllegalStateException("No public types found in the modules of ignite-bom");
+
+            for (TypeElement type : publishedTypes) {
+                try {
+                    describeType(new TypeTarget(
+                        type,
+                        (DeclaredType)type.asType(),
+                        type.getQualifiedName().toString(),
+                        visibleEnclosingChain(type),
+                        Marks.NONE
+                    ));
+                }
+                catch (Exception e) {
+                    throw new IllegalStateException("Failed to describe " + type.getQualifiedName(), e);
+                }
             }
         }
 
-        if (apiTypes.isEmpty())
-            throw new IllegalStateException("No public types found in the modules of ignite-bom");
+        /** @return {@code True} if users can reference {@code type} from a published package and it has a source file. */
+        private boolean accessiblePublishedType(TypeElement type) throws IOException {
+            NestingKind nk = type.getNestingKind();
 
-        for (TypeElement cls : apiTypes) {
+            if (nk != NestingKind.TOP_LEVEL && nk != NestingKind.MEMBER)
+                return false;
+
+            String pkg = elements.getPackageOf(type).getQualifiedName().toString();
+
+            if (!tree.publicPackage(pkg) || tree.where(type).isEmpty())
+                return false;
+
+            Element owner = type.getEnclosingElement();
+
+            return !(owner instanceof TypeElement)
+                ? type.getModifiers().contains(Modifier.PUBLIC)
+                : accessible(type.getModifiers(), (TypeElement)owner) && accessiblePublishedType((TypeElement)owner);
+        }
+
+        /** @return {@code True} if {@code type} belongs to the Ignite build tree but is not in {@link #publishedTypes}. */
+        private boolean internalType(TypeElement type) {
+            return tree.treeType(type) && !publishedTypes.contains(type);
+        }
+
+        /** Describes {@code target}, its accessible members and any member types inherited from internal supertypes. */
+        private void describeType(TypeTarget target) throws IOException {
+            if (!activePath.add(target.type))
+                return;
+
             try {
-                javaType(
-                    tree, apiTypes, out, cls, (DeclaredType)cls.asType(), cls.getQualifiedName().toString(),
-                    visibleEnclosingChain(cls), false, false, "", new LinkedHashSet<>()
+                Marks typeMarks = resolveTypeMarks(target.type, target.outerMarks);
+                Map<Element, String> typeVars = classTypeVars(target.viewedType, target.visibleChain);
+
+                out.add(
+                    AREA,
+                    target.publicName,
+                    formatTypeDeclaration(target.type, target.viewedType, typeVars),
+                    typeMarks.flags(),
+                    tree.where(target.type),
+                    typeMarks.deprecation
                 );
+
+                TypeScope scope = openScope(target, typeMarks, typeVars);
+
+                for (Map.Entry<String, Member> e : collectMembers(scope).entrySet()) {
+                    Member m = e.getValue();
+                    Marks memberMarks = resolveMemberMarks(m.elem, typeMarks);
+
+                    out.add(
+                        AREA,
+                        target.publicName + '#' + e.getKey(),
+                        m.text,
+                        memberMarks.flags(),
+                        tree.where(m.elem),
+                        memberMarks.deprecation
+                    );
+                }
+
+                describeInheritedMemberTypes(scope);
             }
-            catch (Exception e) {
-                throw new IllegalStateException("Failed to describe " + cls.getQualifiedName(), e);
+            finally {
+                activePath.remove(target.type);
             }
+        }
+
+        /** @return Formatted header value of {@code type} as viewed through {@code viewedType}. */
+        private String formatTypeDeclaration(TypeElement type, DeclaredType viewedType, Map<Element, String> typeVars) {
+            ElementKind ek = type.getKind();
+            String kind = ek == ElementKind.ANNOTATION_TYPE ? "@interface"
+                : ek == ElementKind.INTERFACE ? "interface"
+                : ek == ElementKind.ENUM ? "enum"
+                : ek == ElementKind.RECORD ? "record" : "class";
+            List<Modifier> allowedMods = ek == ElementKind.ENUM ? ENUM_MODS : ek.isInterface() ? IFACE_MODS : CLASS_MODS;
+            List<TypeVariable> typeParams = type.getTypeParameters().stream()
+                .map(p -> (TypeVariable)p.asType())
+                .collect(Collectors.toList());
+            Set<String> supers = supertypes(ek, viewedType, typeVars);
+
+            return declaredAnnotations(type) + modifiers(type.getModifiers(), allowedMods) + kind + ' ' + type.getSimpleName()
+                + typeParams(typeParams, typeVars).stripTrailing()
+                + recordComponents(type, typeVars)
+                + (supers.isEmpty() ? "" : " : " + String.join(", ", supers))
+                + permittedSubtypes(type, typeVars)
+                + annotationUse(type);
+        }
+
+        /** @return Effective {@link Marks} of {@code type}, combining {@code outerMarks} with enclosing published types. */
+        private Marks resolveTypeMarks(TypeElement type, Marks outerMarks) throws IOException {
+            boolean deprecated = outerMarks.deprecated || hasPublishedTypeAnnotation(type, DEPRECATED_ANN);
+            boolean experimental = outerMarks.experimental || hasPublishedTypeAnnotation(type, EXPERIMENTAL_ANN);
+            String ownDepLoc = publishedTypeDeprecation(type);
+
+            return new Marks(deprecated, experimental, !ownDepLoc.isEmpty() ? ownDepLoc : outerMarks.deprecation);
+        }
+
+        /**
+         * @return Effective {@link Marks} of {@code member} inside a type with {@code typeMarks}. While an enclosing type
+         *      carries {@code @IgniteExperimental}, its members remain experimental even without their own annotation.
+         */
+        private Marks resolveMemberMarks(Element member, Marks typeMarks) throws IOException {
+            boolean ownDeprecated = hasAnnotation(member, DEPRECATED_ANN);
+            boolean experimental = typeMarks.experimental || hasAnnotation(member, EXPERIMENTAL_ANN);
+            String depLoc = ownDeprecated ? tree.deprecationWhere(member) : typeMarks.deprecation;
+
+            return new Marks(typeMarks.deprecated || ownDeprecated, experimental, depLoc);
+        }
+
+        /**
+         * @return {@code True} if {@code type} or an enclosing type in {@link #publishedTypes} carries {@code qualifiedName}.
+         *      Marks on packages or non-public enclosing types are ignored because callers do not see them on the public type.
+         */
+        private boolean hasPublishedTypeAnnotation(TypeElement type, String qualifiedName) {
+            for (Element e = type; e instanceof TypeElement && (e == type || publishedTypes.contains(e)); e = e.getEnclosingElement()) {
+                if (hasAnnotation(e, qualifiedName))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /** @return Source location of the {@code @Deprecated} annotation on {@code type} or an enclosing published type. */
+        private String publishedTypeDeprecation(TypeElement type) throws IOException {
+            for (Element e = type; e instanceof TypeElement && (e == type || publishedTypes.contains(e)); e = e.getEnclosingElement()) {
+                if (hasAnnotation(e, DEPRECATED_ANN))
+                    return tree.deprecationWhere(e);
+            }
+
+            return "";
+        }
+
+        /** Opens the member-resolution {@link TypeScope} of {@code target}. */
+        private TypeScope openScope(TypeTarget target, Marks marks, Map<Element, String> typeVars) {
+            return new TypeScope(
+                target,
+                marks,
+                typeVars,
+                internalSupertypes(target.type),
+                elements.getAllMembers(target.type)
+            );
+        }
+
+        /** Collects accessible constructors, methods and fields of {@code scope}. */
+        private Map<String, Member> collectMembers(TypeScope scope) {
+            Map<String, Member> members = new LinkedHashMap<>();
+
+            describeConstructors(scope, members);
+            describeMethods(scope, members);
+            describeFields(scope, members);
+
+            return members;
+        }
+
+        /** @return Sorted public and external supertypes of {@code start}, looking through internal Ignite supertypes. */
+        private Set<String> supertypes(ElementKind originKind, TypeMirror start, Map<Element, String> vars) {
+            Set<String> res = new TreeSet<>();
+
+            collectSupertypes(originKind, start, vars, res);
+
+            return res;
+        }
+
+        /** Recursively appends public and external supertypes of {@code cur} into {@code res}. */
+        private void collectSupertypes(ElementKind originKind, TypeMirror cur, Map<Element, String> vars, Set<String> res) {
+            for (TypeMirror sup : types.directSupertypes(cur)) {
+                if (!(sup instanceof DeclaredType))
+                    continue;
+
+                TypeElement supElem = (TypeElement)((DeclaredType)sup).asElement();
+
+                if (implicitSupertype(originKind, supElem.getQualifiedName().toString()))
+                    continue;
+
+                if (internalType(supElem))
+                    collectSupertypes(originKind, sup, vars, res);
+                else
+                    res.add(typeText(sup, vars));
+            }
+        }
+
+        /** @return Internal Ignite supertypes reachable from {@code start} without crossing a published supertype. */
+        private Set<TypeElement> internalSupertypes(TypeElement start) {
+            Set<TypeElement> res = new LinkedHashSet<>();
+
+            collectInternalSupertypes(start, res);
+
+            return res;
+        }
+
+        /** Recursively records internal Ignite supertypes of {@code cur} into {@code res}. */
+        private void collectInternalSupertypes(TypeElement cur, Set<TypeElement> res) {
+            for (TypeMirror sup : types.directSupertypes(cur.asType())) {
+                if (!(sup instanceof DeclaredType))
+                    continue;
+
+                TypeElement supElem = (TypeElement)((DeclaredType)sup).asElement();
+
+                if (internalType(supElem) && res.add(supElem))
+                    collectInternalSupertypes(supElem, res);
+            }
+        }
+
+        /** Describes accessible constructors declared on {@code scope.target.type}. */
+        private void describeConstructors(TypeScope scope, Map<String, Member> out) {
+            TypeElement type = scope.target.type;
+
+            for (Element enc : type.getEnclosedElements()) {
+                if (enc.getKind() != ElementKind.CONSTRUCTOR || !accessible(enc.getModifiers(), type))
+                    continue;
+
+                ExecutableElement c = (ExecutableElement)enc;
+                ExecutableType viewed = (ExecutableType)types.asMemberOf(scope.target.viewedType, c);
+                Map<Element, String> v = methodTypeVars(viewed.getTypeVariables(), scope.typeVars);
+                List<String> thrown = viewed.getThrownTypes().stream()
+                    .map(t -> typeText(t, v)).distinct().sorted().collect(Collectors.toList());
+
+                out.put("<init>" + erasedParams(viewed), new Member(
+                    c,
+                    declaredAnnotations(c) + modifiers(c.getModifiers(), MEMBER_MODS)
+                        + typeParams(viewed.getTypeVariables(), v) + type.getSimpleName() + signature(c, viewed, thrown, v)
+                ));
+            }
+        }
+
+        /** Describes accessible non-overridden, non-hidden methods of {@code scope}. */
+        private void describeMethods(TypeScope scope, Map<String, Member> out) {
+            TypeElement type = scope.target.type;
+            List<ExecutableElement> allMethods = new ArrayList<>();
+
+            for (Element m : scope.allMembers) {
+                if (m.getKind() != ElementKind.METHOD)
+                    continue;
+
+                TypeElement owner = (TypeElement)m.getEnclosingElement();
+
+                if (!owner.equals(type) && owner.getKind().isInterface() && m.getModifiers().contains(Modifier.STATIC))
+                    continue;
+
+                allMethods.add((ExecutableElement)m);
+            }
+
+            Map<String, List<MethodCandidate>> byKey = new LinkedHashMap<>();
+
+            for (ExecutableElement m : allMethods) {
+                TypeElement owner = (TypeElement)m.getEnclosingElement();
+
+                if (!owner.equals(type) && !scope.internalSupers.contains(owner))
+                    continue;
+
+                if (!accessible(m.getModifiers(), type)
+                    || isOverridden(m, allMethods, type)
+                    || isHidden(m, allMethods))
+                    continue;
+
+                ExecutableType viewed = (ExecutableType)types.asMemberOf(scope.target.viewedType, m);
+                String key = m.getSimpleName() + erasedParams(viewed);
+
+                byKey.computeIfAbsent(key, k -> new ArrayList<>())
+                    .add(new MethodCandidate(m, viewed, methodPriority(owner, type, m)));
+            }
+
+            for (Map.Entry<String, List<MethodCandidate>> entry : byKey.entrySet()) {
+                List<MethodCandidate> candidates = entry.getValue();
+                MethodCandidate win = pickMostSpecificMethod(candidates);
+                ExecutableElement m = win.elem;
+                ExecutableType viewed = win.viewed;
+                Map<Element, String> v = methodTypeVars(viewed.getTypeVariables(), scope.typeVars);
+                List<String> thrown = effectiveThrownTypes(win, candidates, type, v);
+                String dflt = m.getDefaultValue() == null ? "" : " default " + annotationValue(m.getDefaultValue());
+
+                out.put(entry.getKey(), new Member(
+                    m,
+                    declaredAnnotations(m) + modifiers(m.getModifiers(), MEMBER_MODS)
+                        + typeParams(viewed.getTypeVariables(), v)
+                        + typeText(viewed.getReturnType(), v) + ' ' + m.getSimpleName() + signature(m, viewed, thrown, v) + dflt
+                ));
+            }
+        }
+
+        /**
+         * Picks the winning declaration among override-equivalent candidates: highest owner priority first, then most specific
+         * return type per JLS 8.4.8.4 / 9.4.1.3, and finally deterministic owner name order so parent order never matters.
+         */
+        private MethodCandidate pickMostSpecificMethod(List<MethodCandidate> candidates) {
+            int maxPrio = candidates.stream().mapToInt(MethodCandidate::priority).max().orElse(0);
+            MethodCandidate best = null;
+
+            for (MethodCandidate cand : candidates) {
+                if (cand.priority != maxPrio)
+                    continue;
+
+                if (best == null || isMoreSpecificMethod(cand, best))
+                    best = cand;
+            }
+
+            return best;
+        }
+
+        /** @return {@code True} if {@code a} has a strictly narrower return type than {@code b}, or ties with an earlier owner. */
+        private boolean isMoreSpecificMethod(MethodCandidate a, MethodCandidate b) {
+            TypeMirror ra = a.viewed.getReturnType();
+            TypeMirror rb = alignTypeVars(b.viewed.getReturnType(), b.viewed.getTypeVariables(), a.viewed.getTypeVariables());
+
+            boolean aDirect = isReturnSubtype(ra, rb, false);
+            boolean bDirect = isReturnSubtype(rb, ra, false);
+
+            if (aDirect != bDirect)
+                return aDirect;
+
+            boolean aErased = isReturnSubtype(ra, rb, true);
+            boolean bErased = isReturnSubtype(rb, ra, true);
+
+            if (aErased != bErased)
+                return aErased;
+
+            String ownerA = ((TypeElement)a.elem.getEnclosingElement()).getQualifiedName().toString();
+            String ownerB = ((TypeElement)b.elem.getEnclosingElement()).getQualifiedName().toString();
+
+            return ownerA.compareTo(ownerB) < 0;
+        }
+
+        /** @return {@code True} if {@code sub} is assignable to {@code sup} (or to {@code erasure(sup)} when {@code allowErasure}). */
+        private boolean isReturnSubtype(TypeMirror sub, TypeMirror sup, boolean allowErasure) {
+            if (sub.getKind() == TypeKind.VOID || sup.getKind() == TypeKind.VOID)
+                return sub.getKind() == sup.getKind();
+
+            return types.isSubtype(sub, sup) || (allowErasure && types.isSubtype(sub, types.erasure(sup)));
+        }
+
+        /** @return Effective {@code throws} types on {@code ownerType}, intersecting checked exceptions across candidates. */
+        private List<String> effectiveThrownTypes(
+            MethodCandidate win,
+            List<MethodCandidate> candidates,
+            TypeElement ownerType,
+            Map<Element, String> vars
+        ) {
+            if (candidates.size() == 1 || win.elem.getEnclosingElement().equals(ownerType)) {
+                return win.viewed.getThrownTypes().stream()
+                    .map(t -> typeText(t, vars))
+                    .distinct()
+                    .sorted()
+                    .collect(Collectors.toList());
+            }
+
+            List<? extends TypeVariable> winVars = win.viewed.getTypeVariables();
+            List<List<TypeMirror>> alignedThrown = candidates.stream()
+                .map(c -> c.viewed.getThrownTypes().stream()
+                    .map(t -> alignTypeVars(t, c.viewed.getTypeVariables(), winVars))
+                    .collect(Collectors.toList()))
+                .collect(Collectors.toList());
+            TypeMirror runtimeEx = elements.getTypeElement("java.lang.RuntimeException").asType();
+            TypeMirror error = elements.getTypeElement("java.lang.Error").asType();
+            List<String> res = new ArrayList<>();
+
+            for (List<TypeMirror> thrownList : alignedThrown) {
+                for (TypeMirror t : thrownList) {
+                    boolean unchecked = types.isSubtype(t, runtimeEx) || types.isSubtype(t, error);
+                    boolean allowedByAll = unchecked || alignedThrown.stream().allMatch(
+                        otherList -> otherList.stream().anyMatch(ct -> types.isSubtype(t, ct))
+                    );
+
+                    if (allowedByAll)
+                        res.add(typeText(t, vars));
+                }
+            }
+
+            return res.stream().distinct().sorted().collect(Collectors.toList());
+        }
+
+        /** Substitutes positional method type variables {@code fromVars} with {@code toVars} inside {@code t}. */
+        private TypeMirror alignTypeVars(
+            TypeMirror t,
+            List<? extends TypeVariable> fromVars,
+            List<? extends TypeVariable> toVars
+        ) {
+            if (fromVars.isEmpty() || fromVars.size() != toVars.size())
+                return t;
+
+            if (t instanceof TypeVariable) {
+                Element el = ((TypeVariable)t).asElement();
+
+                for (int i = 0; i < fromVars.size(); i++) {
+                    if (fromVars.get(i).asElement().equals(el))
+                        return toVars.get(i);
+                }
+
+                return t;
+            }
+
+            if (t instanceof ArrayType)
+                return types.getArrayType(alignTypeVars(((ArrayType)t).getComponentType(), fromVars, toVars));
+
+            if (t instanceof WildcardType) {
+                WildcardType w = (WildcardType)t;
+                TypeMirror ext = w.getExtendsBound() == null ? null : alignTypeVars(w.getExtendsBound(), fromVars, toVars);
+                TypeMirror sup = w.getSuperBound() == null ? null : alignTypeVars(w.getSuperBound(), fromVars, toVars);
+
+                return types.getWildcardType(ext, sup);
+            }
+
+            if (t instanceof DeclaredType && hasTypeArgs(t)) {
+                DeclaredType dt = (DeclaredType)t;
+                TypeElement te = (TypeElement)dt.asElement();
+                TypeMirror[] args = dt.getTypeArguments().stream()
+                    .map(a -> alignTypeVars(a, fromVars, toVars))
+                    .toArray(TypeMirror[]::new);
+                TypeMirror enc = dt.getEnclosingType();
+
+                return enc instanceof DeclaredType
+                    ? types.getDeclaredType((DeclaredType)alignTypeVars(enc, fromVars, toVars), te, args)
+                    : types.getDeclaredType(te, args);
+            }
+
+            return t;
+        }
+
+        /** @return {@code True} if any method in {@code allMethods} overrides {@code target} on {@code ownerType}. */
+        private boolean isOverridden(ExecutableElement target, List<ExecutableElement> allMethods, TypeElement ownerType) {
+            for (ExecutableElement other : allMethods) {
+                if (other != target && elements.overrides(other, target, ownerType))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /** @return {@code True} if any member in {@code candidates} hides {@code target}. */
+        private boolean isHidden(Element target, Collection<? extends Element> candidates) {
+            for (Element other : candidates) {
+                if (other != target && elements.hides(other, target))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /** Describes accessible, non-hidden, unambiguous fields and enum constants of {@code scope}. */
+        private void describeFields(TypeScope scope, Map<String, Member> out) {
+            Map<VariableElement, Integer> enumOrdinals = new HashMap<>();
+            int ordinal = 0;
+
+            for (Element enc : scope.target.type.getEnclosedElements()) {
+                if (enc.getKind() == ElementKind.ENUM_CONSTANT)
+                    enumOrdinals.put((VariableElement)enc, ordinal++);
+            }
+
+            Map<String, VariableElement> fields = visibleMembersByName(
+                scope, VariableElement.class, e -> e.getKind() == ElementKind.FIELD || e.getKind() == ElementKind.ENUM_CONSTANT
+            );
+
+            for (Map.Entry<String, VariableElement> entry : fields.entrySet()) {
+                String key = entry.getKey();
+                VariableElement f = entry.getValue();
+                TypeMirror fieldType = types.asMemberOf(scope.target.viewedType, f);
+
+                out.put(key, new Member(
+                    f,
+                    declaredAnnotations(f) + modifiers(f.getModifiers(), MEMBER_MODS)
+                        + typeText(fieldType, scope.typeVars) + ' ' + key + constantOrOrdinal(f, enumOrdinals)
+                ));
+            }
+        }
+
+        /** Describes accessible, non-hidden, unambiguous member types inherited from internal supertypes of {@code scope}. */
+        private void describeInheritedMemberTypes(TypeScope scope) throws IOException {
+            Map<String, TypeElement> memberTypes = visibleMembersByName(
+                scope, TypeElement.class, e -> e instanceof TypeElement
+            );
+
+            for (Map.Entry<String, TypeElement> entry : memberTypes.entrySet()) {
+                TypeElement mt = entry.getValue();
+
+                if (publishedTypes.contains(mt) || tree.where(mt).isEmpty())
+                    continue;
+
+                DeclaredType viewedType = (DeclaredType)types.asMemberOf(scope.target.viewedType, mt);
+                List<TypeElement> childChain = new ArrayList<>();
+
+                childChain.add(mt);
+
+                if (!mt.getModifiers().contains(Modifier.STATIC))
+                    childChain.addAll(scope.target.visibleChain);
+
+                describeType(new TypeTarget(
+                    mt,
+                    viewedType,
+                    scope.target.publicName + '.' + entry.getKey(),
+                    childChain,
+                    scope.marks
+                ));
+            }
+        }
+
+        /**
+         * Selects accessible, non-hidden, unambiguous members matching {@code kindFilter} declared on {@code scope.target.type}
+         * or {@code scope.internalSupers}, applying JLS hiding and ambiguity rules across the full supertype hierarchy.
+         */
+        private <E extends Element> Map<String, E> visibleMembersByName(
+            TypeScope scope,
+            Class<E> memberClass,
+            Predicate<Element> kindFilter
+        ) {
+            TypeElement type = scope.target.type;
+            Set<E> hierarchy = new LinkedHashSet<>();
+
+            for (Element enc : type.getEnclosedElements()) {
+                if (kindFilter.test(enc))
+                    hierarchy.add(memberClass.cast(enc));
+            }
+
+            for (TypeElement sup : scope.internalSupers) {
+                for (Element enc : sup.getEnclosedElements()) {
+                    if (kindFilter.test(enc))
+                        hierarchy.add(memberClass.cast(enc));
+                }
+            }
+
+            for (Element e : scope.allMembers) {
+                if (kindFilter.test(e))
+                    hierarchy.add(memberClass.cast(e));
+            }
+
+            Map<String, Set<E>> byName = new LinkedHashMap<>();
+
+            for (Element e : scope.allMembers) {
+                if (!kindFilter.test(e) || !(e.getEnclosingElement() instanceof TypeElement))
+                    continue;
+
+                if (!accessible(e.getModifiers(), type) || isHidden(e, hierarchy))
+                    continue;
+
+                byName.computeIfAbsent(e.getSimpleName().toString(), k -> new LinkedHashSet<>()).add(memberClass.cast(e));
+            }
+
+            Map<String, E> res = new LinkedHashMap<>();
+
+            for (Map.Entry<String, Set<E>> entry : byName.entrySet()) {
+                if (entry.getValue().size() != 1)
+                    continue;
+
+                E single = entry.getValue().iterator().next();
+                TypeElement owner = (TypeElement)single.getEnclosingElement();
+
+                if (owner.equals(type) || scope.internalSupers.contains(owner))
+                    res.put(entry.getKey(), single);
+            }
+
+            return res;
+        }
+
+        /**
+         * @return Positional names of the type parameters visible on {@code visibleChain} plus concrete or parameterized outer
+         *      type arguments substituted along {@code viewedType}: renaming a type parameter does not change what users write.
+         */
+        private Map<Element, String> classTypeVars(DeclaredType viewedType, List<TypeElement> visibleChain) {
+            Map<Element, String> res = new HashMap<>();
+
+            for (int depth = 0; depth < visibleChain.size(); depth++) {
+                List<? extends TypeParameterElement> params = visibleChain.get(depth).getTypeParameters();
+
+                for (int i = 0; i < params.size(); i++)
+                    res.put(params.get(i), "#" + (depth == 0 ? "" : depth + ".") + (i + 1));
+            }
+
+            List<DeclaredType> encChain = new ArrayList<>();
+
+            for (TypeMirror cur = viewedType; cur instanceof DeclaredType; cur = ((DeclaredType)cur).getEnclosingType())
+                encChain.add((DeclaredType)cur);
+
+            for (int d = encChain.size() - 1; d >= 0; d--) {
+                DeclaredType dt = encChain.get(d);
+                List<? extends TypeParameterElement> params = ((TypeElement)dt.asElement()).getTypeParameters();
+                List<? extends TypeMirror> args = dt.getTypeArguments();
+
+                for (int i = 0; i < params.size(); i++) {
+                    TypeParameterElement p = params.get(i);
+
+                    if (!res.containsKey(p)) {
+                        TypeMirror actual = i < args.size() ? args.get(i) : types.erasure(p.asType());
+
+                        res.put(p, typeText(actual, res));
+                    }
+                }
+            }
+
+            return res;
+        }
+
+        /** @return Erased parameter types that identify an overload on the public type. */
+        private String erasedParams(ExecutableType viewed) {
+            return viewed.getParameterTypes().stream()
+                .map(p -> typeText(types.erasure(p), Map.of()))
+                .collect(Collectors.joining(",", "(", ")"));
+        }
+
+        /** @return Ordered record components {@code (Type name, ...)} of a {@code record}, or empty for other types. */
+        private String recordComponents(TypeElement type, Map<Element, String> vars) {
+            if (type.getKind() != ElementKind.RECORD)
+                return "";
+
+            List<? extends RecordComponentElement> comps = type.getRecordComponents();
+            String compErased = comps.stream()
+                .map(rc -> typeText(types.erasure(rc.asType()), Map.of()))
+                .collect(Collectors.joining(",", "(", ")"));
+            boolean varArgs = type.getEnclosedElements().stream()
+                .filter(e -> e.getKind() == ElementKind.CONSTRUCTOR)
+                .map(e -> (ExecutableElement)e)
+                .anyMatch(c -> c.isVarArgs() && erasedParams((ExecutableType)c.asType()).equals(compErased));
+            List<String> parts = new ArrayList<>(comps.size());
+
+            for (int i = 0; i < comps.size(); i++) {
+                RecordComponentElement rc = comps.get(i);
+                String t = typeText(rc.asType(), vars);
+
+                if (varArgs && i == comps.size() - 1 && t.endsWith("[]"))
+                    t = t.substring(0, t.length() - 2) + "...";
+
+                parts.add(t + ' ' + rc.getSimpleName());
+            }
+
+            return '(' + String.join(", ", parts) + ')';
         }
     }
 
-    /** @return Lexical enclosing type chain starting at {@code cls} for a direct {@code apiTypes} declaration. */
-    private static List<TypeElement> visibleEnclosingChain(TypeElement cls) {
+    /** @return Lexical non-static enclosing type chain starting at {@code type} for a direct published declaration. */
+    private static List<TypeElement> visibleEnclosingChain(TypeElement type) {
         List<TypeElement> chain = new ArrayList<>();
 
-        for (Element e = cls; e instanceof TypeElement; e = e.getEnclosingElement()) {
+        for (Element e = type; e instanceof TypeElement; e = e.getEnclosingElement()) {
             TypeElement te = (TypeElement)e;
 
             chain.add(te);
@@ -159,150 +867,12 @@ public class JavaApi implements Collector {
         return chain;
     }
 
-    /** @return {@code True} if users can reference {@code cls} from a published package and it has a source file. */
-    private static boolean accessibleApiType(BuiltTree tree, TypeElement cls) throws IOException {
-        NestingKind nk = cls.getNestingKind();
-
-        if (nk != NestingKind.TOP_LEVEL && nk != NestingKind.MEMBER)
-            return false;
-
-        String pkg = tree.elements().getPackageOf(cls).getQualifiedName().toString();
-
-        if (!tree.publicPackage(pkg) || tree.where(cls).isEmpty())
-            return false;
-
-        Element owner = cls.getEnclosingElement();
-
-        return !(owner instanceof TypeElement)
-            ? cls.getModifiers().contains(Modifier.PUBLIC)
-            : accessible(cls.getModifiers(), (TypeElement)owner) && accessibleApiType(tree, (TypeElement)owner);
-    }
-
     /** @return {@code True} if users can reach a member with these modifiers on {@code owner}. */
     private static boolean accessible(Set<Modifier> mods, TypeElement owner) {
         return mods.contains(Modifier.PUBLIC)
             || mods.contains(Modifier.PROTECTED)
                 && !owner.getModifiers().contains(Modifier.FINAL)
                 && owner.getKind() != ElementKind.ENUM;
-    }
-
-    /** @return {@code True} if {@code cls} belongs to the Ignite build tree but is not part of the described public API. */
-    private static boolean internalType(BuiltTree tree, Set<TypeElement> apiTypes, TypeElement cls) {
-        return tree.treeType(cls) && !apiTypes.contains(cls);
-    }
-
-    /** Describes a public type (or an accessible member type inherited from an internal supertype) and its reachable members. */
-    private static void javaType(
-        BuiltTree tree,
-        Set<TypeElement> apiTypes,
-        Declarations out,
-        TypeElement cls,
-        DeclaredType apiType,
-        String name,
-        List<TypeElement> visibleChain,
-        boolean outerDeprecated,
-        boolean outerExperimental,
-        String outerDeprecation,
-        Set<TypeElement> activePath
-    ) throws IOException {
-        if (!activePath.add(cls))
-            return;
-
-        try {
-            Elements elements = tree.elements();
-            Types types = tree.types();
-            boolean isDeprecated = outerDeprecated || marked(apiTypes, cls, DEPRECATED_ANN);
-            boolean isExperimental = outerExperimental || marked(apiTypes, cls, EXPERIMENTAL_ANN);
-            Map<Element, String> vars = classTypeVars(apiType, visibleChain, types);
-
-            Set<String> supers = new TreeSet<>();
-
-            collectSupertypes(tree, apiTypes, types, cls.getKind(), apiType, vars, supers);
-
-            ElementKind ek = cls.getKind();
-            String kind = ek == ElementKind.ANNOTATION_TYPE ? "@interface"
-                : ek == ElementKind.INTERFACE ? "interface"
-                : ek == ElementKind.ENUM ? "enum"
-                : ek == ElementKind.RECORD ? "record" : "class";
-            List<Modifier> allowedMods = ek == ElementKind.ENUM ? ENUM_MODS : ek.isInterface() ? IFACE_MODS : CLASS_MODS;
-            List<TypeVariable> clsParams = cls.getTypeParameters().stream()
-                .map(p -> (TypeVariable)p.asType())
-                .collect(Collectors.toList());
-            String ownTypeDep = typeDeprecation(tree, apiTypes, cls);
-            String typeDeprecation = !ownTypeDep.isEmpty() ? ownTypeDep : outerDeprecation;
-
-            out.add(
-                AREA,
-                name,
-                markers(cls) + modifiers(cls.getModifiers(), allowedMods) + kind + ' ' + cls.getSimpleName()
-                    + typeParams(clsParams, vars).stripTrailing()
-                    + recordComponents(cls, types, vars)
-                    + (supers.isEmpty() ? "" : " : " + String.join(", ", supers))
-                    + permittedSubtypes(cls, vars)
-                    + annotationUse(cls),
-                Declarations.flags(isDeprecated, isExperimental),
-                tree.where(cls),
-                typeDeprecation
-            );
-
-            Set<TypeElement> internalSupers = new LinkedHashSet<>();
-            List<? extends Element> allMembers = elements.getAllMembers(cls);
-            Map<String, Member> members = new LinkedHashMap<>();
-
-            collectInternalSupertypes(tree, apiTypes, types, cls, internalSupers);
-            describeConstructors(cls, apiType, types, vars, members);
-            describeMethods(cls, apiType, internalSupers, allMembers, elements, types, vars, members);
-            describeFields(cls, apiType, internalSupers, allMembers, elements, types, vars, members);
-
-            for (Map.Entry<String, Member> e : members.entrySet()) {
-                Member m = e.getValue();
-                boolean ownDeprecated = hasAnnotation(m.elem, DEPRECATED_ANN);
-                boolean exp = isExperimental || hasAnnotation(m.elem, EXPERIMENTAL_ANN);
-
-                out.add(
-                    AREA,
-                    name + '#' + e.getKey(),
-                    m.text,
-                    Declarations.flags(isDeprecated || ownDeprecated, exp),
-                    tree.where(m.elem),
-                    ownDeprecated ? tree.deprecationWhere(m.elem) : typeDeprecation
-                );
-            }
-
-            describeInheritedMemberTypes(
-                tree, apiTypes, out, cls, apiType, name, visibleChain, internalSupers, allMembers, elements, types,
-                isDeprecated, isExperimental, typeDeprecation, activePath
-            );
-        }
-        finally {
-            activePath.remove(cls);
-        }
-    }
-
-    /** Collects public and external supertypes, looking through internal Ignite supertypes. */
-    private static void collectSupertypes(
-        BuiltTree tree,
-        Set<TypeElement> apiTypes,
-        Types types,
-        ElementKind originKind,
-        TypeMirror cur,
-        Map<Element, String> vars,
-        Set<String> res
-    ) {
-        for (TypeMirror sup : types.directSupertypes(cur)) {
-            if (!(sup instanceof DeclaredType))
-                continue;
-
-            TypeElement supElem = (TypeElement)((DeclaredType)sup).asElement();
-
-            if (implicitSupertype(originKind, supElem.getQualifiedName().toString()))
-                continue;
-
-            if (internalType(tree, apiTypes, supElem))
-                collectSupertypes(tree, apiTypes, types, originKind, sup, vars, res);
-            else
-                res.add(typeText(sup, vars));
-        }
     }
 
     /** @return {@code True} if {@code qualifiedName} is the implicit JLS base type of {@code kind}. */
@@ -313,465 +883,15 @@ public class JavaApi implements Collector {
             || kind == ElementKind.RECORD && "java.lang.Record".equals(qualifiedName);
     }
 
-    /** Collects internal Ignite supertypes reachable from {@code cur} without crossing a public API supertype. */
-    private static void collectInternalSupertypes(
-        BuiltTree tree,
-        Set<TypeElement> apiTypes,
-        Types types,
-        TypeElement cur,
-        Set<TypeElement> res
-    ) {
-        for (TypeMirror sup : types.directSupertypes(cur.asType())) {
-            if (!(sup instanceof DeclaredType))
-                continue;
-
-            TypeElement supElem = (TypeElement)((DeclaredType)sup).asElement();
-
-            if (internalType(tree, apiTypes, supElem) && res.add(supElem))
-                collectInternalSupertypes(tree, apiTypes, types, supElem, res);
-        }
-    }
-
-    /** Describes accessible constructors declared on {@code api}. */
-    private static void describeConstructors(
-        TypeElement api,
-        DeclaredType apiType,
-        Types types,
-        Map<Element, String> classVars,
-        Map<String, Member> out
-    ) {
-        for (Element enc : api.getEnclosedElements()) {
-            if (enc.getKind() != ElementKind.CONSTRUCTOR || !accessible(enc.getModifiers(), api))
-                continue;
-
-            ExecutableElement c = (ExecutableElement)enc;
-            ExecutableType viewed = (ExecutableType)types.asMemberOf(apiType, c);
-            Map<Element, String> v = methodTypeVars(viewed.getTypeVariables(), classVars);
-            List<String> thrown = viewed.getThrownTypes().stream()
-                .map(t -> typeText(t, v)).distinct().sorted().collect(Collectors.toList());
-
-            out.put("<init>" + erasedParams(viewed, types), new Member(
-                c,
-                markers(c) + modifiers(c.getModifiers(), MEMBER_MODS)
-                    + typeParams(viewed.getTypeVariables(), v) + api.getSimpleName() + signature(c, viewed, thrown, v)
-            ));
-        }
-    }
-
-    /** Describes accessible non-overridden methods declared on {@code api} or inherited from {@code internalSupers}. */
-    private static void describeMethods(
-        TypeElement api,
-        DeclaredType apiType,
-        Set<TypeElement> internalSupers,
-        List<? extends Element> allMembers,
-        Elements elements,
-        Types types,
-        Map<Element, String> classVars,
-        Map<String, Member> out
-    ) {
-        List<ExecutableElement> allMethods = new ArrayList<>();
-
-        for (Element m : allMembers) {
-            if (m.getKind() != ElementKind.METHOD)
-                continue;
-
-            TypeElement owner = (TypeElement)m.getEnclosingElement();
-
-            if (!owner.equals(api) && owner.getKind().isInterface() && m.getModifiers().contains(Modifier.STATIC))
-                continue;
-
-            allMethods.add((ExecutableElement)m);
-        }
-
-        Map<String, List<MethodCandidate>> byKey = new LinkedHashMap<>();
-
-        for (ExecutableElement m : allMethods) {
-            TypeElement owner = (TypeElement)m.getEnclosingElement();
-
-            if (!owner.equals(api) && !internalSupers.contains(owner))
-                continue;
-
-            if (!accessible(m.getModifiers(), api)
-                || isOverridden(m, allMethods, api, elements)
-                || isHidden(m, allMethods, elements))
-                continue;
-
-            ExecutableType viewed = (ExecutableType)types.asMemberOf(apiType, m);
-            String key = m.getSimpleName() + erasedParams(viewed, types);
-
-            byKey.computeIfAbsent(key, k -> new ArrayList<>())
-                .add(new MethodCandidate(m, viewed, methodPriority(owner, api, m)));
-        }
-
-        for (Map.Entry<String, List<MethodCandidate>> entry : byKey.entrySet()) {
-            List<MethodCandidate> candidates = entry.getValue();
-            MethodCandidate win = pickMostSpecificMethod(candidates, types);
-            ExecutableElement m = win.elem;
-            ExecutableType viewed = win.viewed;
-            Map<Element, String> v = methodTypeVars(viewed.getTypeVariables(), classVars);
-            List<String> thrown = effectiveThrownTypes(win, candidates, api, elements, types, v);
-            String dflt = m.getDefaultValue() == null ? "" : " default " + annotationValue(m.getDefaultValue());
-
-            out.put(entry.getKey(), new Member(
-                m,
-                markers(m) + modifiers(m.getModifiers(), MEMBER_MODS)
-                    + typeParams(viewed.getTypeVariables(), v)
-                    + typeText(viewed.getReturnType(), v) + ' ' + m.getSimpleName() + signature(m, viewed, thrown, v) + dflt
-            ));
-        }
-    }
-
-    /**
-     * Picks the winning declaration among override-equivalent candidates: highest owner priority first, then most specific
-     * return type per JLS 8.4.8.4 / 9.4.1.3, and finally deterministic owner name order so parent listing order never matters.
-     */
-    private static MethodCandidate pickMostSpecificMethod(List<MethodCandidate> candidates, Types types) {
-        int maxPrio = candidates.stream().mapToInt(MethodCandidate::priority).max().orElse(0);
-        MethodCandidate best = null;
-
-        for (MethodCandidate cand : candidates) {
-            if (cand.priority != maxPrio)
-                continue;
-
-            if (best == null || isMoreSpecificMethod(cand, best, types))
-                best = cand;
-        }
-
-        return best;
-    }
-
-    /** @return {@code True} if {@code a} has a strictly narrower return type than {@code b}, or ties with an earlier owner name. */
-    private static boolean isMoreSpecificMethod(MethodCandidate a, MethodCandidate b, Types types) {
-        TypeMirror ra = a.viewed.getReturnType();
-        TypeMirror rb = alignTypeVars(b.viewed.getReturnType(), b.viewed.getTypeVariables(), a.viewed.getTypeVariables(), types);
-
-        boolean aDirect = isReturnSubtype(ra, rb, types, false);
-        boolean bDirect = isReturnSubtype(rb, ra, types, false);
-
-        if (aDirect != bDirect)
-            return aDirect;
-
-        boolean aErased = isReturnSubtype(ra, rb, types, true);
-        boolean bErased = isReturnSubtype(rb, ra, types, true);
-
-        if (aErased != bErased)
-            return aErased;
-
-        String ownerA = ((TypeElement)a.elem.getEnclosingElement()).getQualifiedName().toString();
-        String ownerB = ((TypeElement)b.elem.getEnclosingElement()).getQualifiedName().toString();
-
-        return ownerA.compareTo(ownerB) < 0;
-    }
-
-    /** @return {@code True} if {@code sub} is assignable to {@code sup} (or to {@code erasure(sup)} when {@code allowErasure}). */
-    private static boolean isReturnSubtype(TypeMirror sub, TypeMirror sup, Types types, boolean allowErasure) {
-        if (sub.getKind() == TypeKind.VOID || sup.getKind() == TypeKind.VOID)
-            return sub.getKind() == sup.getKind();
-
-        return types.isSubtype(sub, sup) || (allowErasure && types.isSubtype(sub, types.erasure(sup)));
-    }
-
-    /** @return Effective {@code throws} types on {@code api}, intersecting checked exceptions across inherited declarations. */
-    private static List<String> effectiveThrownTypes(
-        MethodCandidate win,
-        List<MethodCandidate> candidates,
-        TypeElement api,
-        Elements elements,
-        Types types,
-        Map<Element, String> vars
-    ) {
-        if (candidates.size() == 1 || win.elem.getEnclosingElement().equals(api)) {
-            return win.viewed.getThrownTypes().stream()
-                .map(t -> typeText(t, vars))
-                .distinct()
-                .sorted()
-                .collect(Collectors.toList());
-        }
-
-        List<? extends TypeVariable> winVars = win.viewed.getTypeVariables();
-        List<List<TypeMirror>> alignedThrown = candidates.stream()
-            .map(c -> c.viewed.getThrownTypes().stream()
-                .map(t -> alignTypeVars(t, c.viewed.getTypeVariables(), winVars, types))
-                .collect(Collectors.toList()))
-            .collect(Collectors.toList());
-        TypeMirror runtimeEx = elements.getTypeElement("java.lang.RuntimeException").asType();
-        TypeMirror error = elements.getTypeElement("java.lang.Error").asType();
-        List<String> res = new ArrayList<>();
-
-        for (List<TypeMirror> thrownList : alignedThrown) {
-            for (TypeMirror t : thrownList) {
-                boolean unchecked = types.isSubtype(t, runtimeEx) || types.isSubtype(t, error);
-                boolean allowedByAll = unchecked || alignedThrown.stream().allMatch(
-                    otherList -> otherList.stream().anyMatch(ct -> types.isSubtype(t, ct))
-                );
-
-                if (allowedByAll)
-                    res.add(typeText(t, vars));
-            }
-        }
-
-        return res.stream().distinct().sorted().collect(Collectors.toList());
-    }
-
-    /** Substitutes positional method type variables {@code fromVars} with {@code toVars} inside {@code t}. */
-    private static TypeMirror alignTypeVars(
-        TypeMirror t,
-        List<? extends TypeVariable> fromVars,
-        List<? extends TypeVariable> toVars,
-        Types types
-    ) {
-        if (fromVars.isEmpty() || fromVars.size() != toVars.size())
-            return t;
-
-        if (t instanceof TypeVariable) {
-            Element el = ((TypeVariable)t).asElement();
-
-            for (int i = 0; i < fromVars.size(); i++) {
-                if (fromVars.get(i).asElement().equals(el))
-                    return toVars.get(i);
-            }
-
-            return t;
-        }
-
-        if (t instanceof ArrayType)
-            return types.getArrayType(alignTypeVars(((ArrayType)t).getComponentType(), fromVars, toVars, types));
-
-        if (t instanceof WildcardType) {
-            WildcardType w = (WildcardType)t;
-            TypeMirror ext = w.getExtendsBound() == null ? null : alignTypeVars(w.getExtendsBound(), fromVars, toVars, types);
-            TypeMirror sup = w.getSuperBound() == null ? null : alignTypeVars(w.getSuperBound(), fromVars, toVars, types);
-
-            return types.getWildcardType(ext, sup);
-        }
-
-        if (t instanceof DeclaredType && hasTypeArgs(t)) {
-            DeclaredType dt = (DeclaredType)t;
-            TypeElement te = (TypeElement)dt.asElement();
-            TypeMirror[] args = dt.getTypeArguments().stream()
-                .map(a -> alignTypeVars(a, fromVars, toVars, types))
-                .toArray(TypeMirror[]::new);
-            TypeMirror enc = dt.getEnclosingType();
-
-            return enc instanceof DeclaredType
-                ? types.getDeclaredType((DeclaredType)alignTypeVars(enc, fromVars, toVars, types), te, args)
-                : types.getDeclaredType(te, args);
-        }
-
-        return t;
-    }
-
-    /** @return Precedence of {@code m} when multiple supertypes contribute the same erased signature on {@code api}. */
-    private static int methodPriority(TypeElement owner, TypeElement api, ExecutableElement m) {
-        if (owner.equals(api))
+    /** @return Precedence of {@code m} when multiple supertypes contribute the same erased signature on {@code currentType}. */
+    private static int methodPriority(TypeElement owner, TypeElement currentType, ExecutableElement m) {
+        if (owner.equals(currentType))
             return 3;
 
         if (!owner.getKind().isInterface())
             return 2;
 
         return m.getModifiers().contains(Modifier.DEFAULT) ? 1 : 0;
-    }
-
-    /** @return {@code True} if any method in {@code allMethods} overrides {@code target} on {@code api}. */
-    private static boolean isOverridden(
-        ExecutableElement target,
-        List<ExecutableElement> allMethods,
-        TypeElement api,
-        Elements elements
-    ) {
-        for (ExecutableElement other : allMethods) {
-            if (other != target && elements.overrides(other, target, api))
-                return true;
-        }
-
-        return false;
-    }
-
-    /** Describes accessible, non-hidden, unambiguous fields and enum constants of {@code api} and {@code internalSupers}. */
-    private static void describeFields(
-        TypeElement api,
-        DeclaredType apiType,
-        Set<TypeElement> internalSupers,
-        List<? extends Element> allMembers,
-        Elements elements,
-        Types types,
-        Map<Element, String> classVars,
-        Map<String, Member> out
-    ) {
-        Map<VariableElement, Integer> enumOrdinals = new HashMap<>();
-        int ordinal = 0;
-
-        for (Element enc : api.getEnclosedElements()) {
-            if (enc.getKind() == ElementKind.ENUM_CONSTANT)
-                enumOrdinals.put((VariableElement)enc, ordinal++);
-        }
-
-        Map<String, VariableElement> fields = visibleMembersByName(
-            api, internalSupers, allMembers, elements, VariableElement.class,
-            e -> e.getKind() == ElementKind.FIELD || e.getKind() == ElementKind.ENUM_CONSTANT
-        );
-
-        for (Map.Entry<String, VariableElement> entry : fields.entrySet()) {
-            String key = entry.getKey();
-            VariableElement f = entry.getValue();
-            TypeMirror fieldType = types.asMemberOf(apiType, f);
-
-            out.put(key, new Member(
-                f,
-                markers(f) + modifiers(f.getModifiers(), MEMBER_MODS)
-                    + typeText(fieldType, classVars) + ' ' + key + constantOrOrdinal(f, enumOrdinals)
-            ));
-        }
-    }
-
-    /** Describes accessible, non-hidden, unambiguous member types inherited from {@code internalSupers}. */
-    private static void describeInheritedMemberTypes(
-        BuiltTree tree,
-        Set<TypeElement> apiTypes,
-        Declarations out,
-        TypeElement api,
-        DeclaredType apiType,
-        String apiPublicName,
-        List<TypeElement> visibleChain,
-        Set<TypeElement> internalSupers,
-        List<? extends Element> allMembers,
-        Elements elements,
-        Types types,
-        boolean outerDeprecated,
-        boolean outerExperimental,
-        String outerDeprecation,
-        Set<TypeElement> activePath
-    ) throws IOException {
-        Map<String, TypeElement> memberTypes = visibleMembersByName(
-            api, internalSupers, allMembers, elements, TypeElement.class, e -> e instanceof TypeElement
-        );
-
-        for (Map.Entry<String, TypeElement> entry : memberTypes.entrySet()) {
-            TypeElement mt = entry.getValue();
-
-            if (apiTypes.contains(mt) || tree.where(mt).isEmpty())
-                continue;
-
-            DeclaredType viewedType = (DeclaredType)types.asMemberOf(apiType, mt);
-            List<TypeElement> childChain = new ArrayList<>();
-
-            childChain.add(mt);
-
-            if (!mt.getModifiers().contains(Modifier.STATIC))
-                childChain.addAll(visibleChain);
-
-            javaType(
-                tree, apiTypes, out, mt, viewedType, apiPublicName + '.' + entry.getKey(), childChain,
-                outerDeprecated, outerExperimental, outerDeprecation, activePath
-            );
-        }
-    }
-
-    /**
-     * Selects accessible, non-hidden, unambiguous members matching {@code kindFilter} declared on {@code api} or
-     * {@code internalSupers}, applying JLS hiding and ambiguity rules across the full supertype hierarchy.
-     */
-    private static <E extends Element> Map<String, E> visibleMembersByName(
-        TypeElement api,
-        Set<TypeElement> internalSupers,
-        List<? extends Element> allMembers,
-        Elements elements,
-        Class<E> type,
-        Predicate<Element> kindFilter
-    ) {
-        Set<E> hierarchy = new LinkedHashSet<>();
-
-        for (Element enc : api.getEnclosedElements()) {
-            if (kindFilter.test(enc))
-                hierarchy.add(type.cast(enc));
-        }
-
-        for (TypeElement sup : internalSupers) {
-            for (Element enc : sup.getEnclosedElements()) {
-                if (kindFilter.test(enc))
-                    hierarchy.add(type.cast(enc));
-            }
-        }
-
-        for (Element e : allMembers) {
-            if (kindFilter.test(e))
-                hierarchy.add(type.cast(e));
-        }
-
-        Map<String, Set<E>> byName = new LinkedHashMap<>();
-
-        for (Element e : allMembers) {
-            if (!kindFilter.test(e) || !(e.getEnclosingElement() instanceof TypeElement))
-                continue;
-
-            if (!accessible(e.getModifiers(), api) || isHidden(e, hierarchy, elements))
-                continue;
-
-            byName.computeIfAbsent(e.getSimpleName().toString(), k -> new LinkedHashSet<>()).add(type.cast(e));
-        }
-
-        Map<String, E> res = new LinkedHashMap<>();
-
-        for (Map.Entry<String, Set<E>> entry : byName.entrySet()) {
-            if (entry.getValue().size() != 1)
-                continue;
-
-            E single = entry.getValue().iterator().next();
-            TypeElement owner = (TypeElement)single.getEnclosingElement();
-
-            if (owner.equals(api) || internalSupers.contains(owner))
-                res.put(entry.getKey(), single);
-        }
-
-        return res;
-    }
-
-    /** @return {@code True} if any member in {@code candidates} hides {@code target}. */
-    private static boolean isHidden(Element target, Collection<? extends Element> candidates, Elements elements) {
-        for (Element other : candidates) {
-            if (other != target && elements.hides(other, target))
-                return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * @return Positional names of the type parameters visible on {@code visibleChain} plus concrete or parameterized outer
-     *      type arguments substituted along {@code apiType}: renaming a type parameter does not change what users can write.
-     */
-    private static Map<Element, String> classTypeVars(DeclaredType apiType, List<TypeElement> visibleChain, Types types) {
-        Map<Element, String> res = new HashMap<>();
-
-        for (int depth = 0; depth < visibleChain.size(); depth++) {
-            List<? extends TypeParameterElement> params = visibleChain.get(depth).getTypeParameters();
-
-            for (int i = 0; i < params.size(); i++)
-                res.put(params.get(i), "#" + (depth == 0 ? "" : depth + ".") + (i + 1));
-        }
-
-        List<DeclaredType> encChain = new ArrayList<>();
-
-        for (TypeMirror cur = apiType; cur instanceof DeclaredType; cur = ((DeclaredType)cur).getEnclosingType())
-            encChain.add((DeclaredType)cur);
-
-        for (int d = encChain.size() - 1; d >= 0; d--) {
-            DeclaredType dt = encChain.get(d);
-            List<? extends TypeParameterElement> params = ((TypeElement)dt.asElement()).getTypeParameters();
-            List<? extends TypeMirror> args = dt.getTypeArguments();
-
-            for (int i = 0; i < params.size(); i++) {
-                TypeParameterElement p = params.get(i);
-
-                if (!res.containsKey(p)) {
-                    TypeMirror actual = i < args.size() ? args.get(i) : types.erasure(p.asType());
-
-                    res.put(p, typeText(actual, res));
-                }
-            }
-        }
-
-        return res;
     }
 
     /** @return Positional names of a method or constructor's type parameters added to {@code classVars}. */
@@ -800,13 +920,6 @@ public class JavaApi implements Collector {
 
             return vars.get(p.asElement()) + (bounds.isEmpty() ? "" : " extends " + String.join(" & ", bounds));
         }).collect(Collectors.joining(", ", "<", "> "));
-    }
-
-    /** @return Erased parameter types that identify an overload on the public type. */
-    private static String erasedParams(ExecutableType viewed, Types types) {
-        return viewed.getParameterTypes().stream()
-            .map(p -> typeText(types.erasure(p), Map.of()))
-            .collect(Collectors.joining(",", "(", ")"));
     }
 
     /** @return Generic parameter and sorted exception types. */
@@ -889,66 +1002,12 @@ public class JavaApi implements Collector {
         return false;
     }
 
-    /**
-     * @return {@code True} if {@code cls} or a public enclosing type in {@code apiTypes} has the annotation. Marks on
-     *      packages or non-public enclosing types are not read, because users do not see them on the public type.
-     */
-    private static boolean marked(Set<TypeElement> apiTypes, TypeElement cls, String qualifiedName) {
-        for (Element e = cls; e instanceof TypeElement && (e == cls || apiTypes.contains(e)); e = e.getEnclosingElement()) {
-            if (hasAnnotation(e, qualifiedName))
-                return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * @return Source location of the {@code @Deprecated} annotation that deprecates {@code cls}: its own, or that of a
-     *      public enclosing type in {@code apiTypes}. Empty if {@code cls} is not deprecated there.
-     */
-    private static String typeDeprecation(BuiltTree tree, Set<TypeElement> apiTypes, TypeElement cls) throws IOException {
-        for (Element e = cls; e instanceof TypeElement && (e == cls || apiTypes.contains(e)); e = e.getEnclosingElement()) {
-            if (hasAnnotation(e, DEPRECATED_ANN))
-                return tree.deprecationWhere(e);
-        }
-
-        return "";
-    }
-
-    /** @return Annotations directly on {@code elem} that change what users may rely on. */
-    private static String markers(Element elem) {
+    /** @return Stability and deprecation annotations declared directly on {@code elem}. */
+    private static String declaredAnnotations(Element elem) {
         Deprecated dep = elem.getAnnotation(Deprecated.class);
         String depText = dep == null ? "" : dep.forRemoval() ? "@Deprecated(forRemoval = true) " : "@Deprecated ";
 
         return depText + (hasAnnotation(elem, EXPERIMENTAL_ANN) ? "@IgniteExperimental " : "");
-    }
-
-    /** @return Ordered record components {@code (Type name, ...)} of a {@code record}, or empty for other types. */
-    private static String recordComponents(TypeElement cls, Types types, Map<Element, String> vars) {
-        if (cls.getKind() != ElementKind.RECORD)
-            return "";
-
-        List<? extends RecordComponentElement> comps = cls.getRecordComponents();
-        String compErased = comps.stream()
-            .map(rc -> typeText(types.erasure(rc.asType()), Map.of()))
-            .collect(Collectors.joining(",", "(", ")"));
-        boolean varArgs = cls.getEnclosedElements().stream()
-            .filter(e -> e.getKind() == ElementKind.CONSTRUCTOR)
-            .map(e -> (ExecutableElement)e)
-            .anyMatch(c -> c.isVarArgs() && erasedParams((ExecutableType)c.asType(), types).equals(compErased));
-        List<String> parts = new ArrayList<>(comps.size());
-
-        for (int i = 0; i < comps.size(); i++) {
-            RecordComponentElement rc = comps.get(i);
-            String t = typeText(rc.asType(), vars);
-
-            if (varArgs && i == comps.size() - 1 && t.endsWith("[]"))
-                t = t.substring(0, t.length() - 2) + "...";
-
-            parts.add(t + ' ' + rc.getSimpleName());
-        }
-
-        return '(' + String.join(", ", parts) + ')';
     }
 
     /** @return Space-suffixed modifiers of {@code mods} present in {@code order}. */
@@ -964,26 +1023,26 @@ public class JavaApi implements Collector {
     }
 
     /** @return Sorted permitted subtypes of a {@code sealed} class or interface, or empty if not sealed or an enum. */
-    private static String permittedSubtypes(TypeElement cls, Map<Element, String> vars) {
-        if (cls.getKind() == ElementKind.ENUM)
+    private static String permittedSubtypes(TypeElement type, Map<Element, String> vars) {
+        if (type.getKind() == ElementKind.ENUM)
             return "";
 
-        List<? extends TypeMirror> permitted = cls.getPermittedSubclasses();
+        List<? extends TypeMirror> permitted = type.getPermittedSubclasses();
 
         return permitted.isEmpty() ? ""
             : permitted.stream().map(p -> typeText(p, vars)).sorted().collect(Collectors.joining(", ", " permits ", ""));
     }
 
     /** @return Where an annotation type may be used and how long it is kept, or empty for other types. */
-    private static String annotationUse(TypeElement cls) {
-        if (cls.getKind() != ElementKind.ANNOTATION_TYPE)
+    private static String annotationUse(TypeElement type) {
+        if (type.getKind() != ElementKind.ANNOTATION_TYPE)
             return "";
 
-        Target target = cls.getAnnotation(Target.class);
-        Retention retention = cls.getAnnotation(Retention.class);
+        Target target = type.getAnnotation(Target.class);
+        Retention retention = type.getAnnotation(Retention.class);
         String repeatable = "";
 
-        for (AnnotationMirror am : cls.getAnnotationMirrors()) {
+        for (AnnotationMirror am : type.getAnnotationMirrors()) {
             if (((TypeElement)am.getAnnotationType().asElement()).getQualifiedName().contentEquals(REPEATABLE_ANN)) {
                 String container = am.getElementValues().values().stream()
                     .findFirst()
@@ -997,7 +1056,7 @@ public class JavaApi implements Collector {
         return " @Target" + (target == null ? "(default)"
             : Arrays.stream(target.value()).map(Enum::name).sorted().collect(Collectors.joining(", ", "{", "}")))
             + " @Retention(" + (retention == null ? "CLASS" : retention.value()) + ')'
-            + (cls.getAnnotation(Inherited.class) != null ? " @Inherited" : "")
+            + (type.getAnnotation(Inherited.class) != null ? " @Inherited" : "")
             + repeatable;
     }
 

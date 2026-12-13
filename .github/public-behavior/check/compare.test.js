@@ -71,12 +71,19 @@ test('a description with fewer columns, from an older version of the check, is r
 
 test('removing a deprecated declaration and changing experimental API are left to the reviewer', () => {
     const api = (key, value, flags) => line('Java API', key, value, flags);
-    const base = [api('org.apache.ignite.Old#run()', 'public void run()', 'deprecated'),
-        api('org.apache.ignite.Exp#run()', 'public void run()', 'experimental')].join('\n');
-    const merge = [api('org.apache.ignite.Exp#run()', 'public int run()', 'experimental'),
-        api('org.apache.ignite.Exp#stop()', 'public void stop()', 'experimental')].join('\n');
+    const base = [
+        api('org.apache.ignite.Old#run()', 'public void run()', 'deprecated'),
+        api('org.apache.ignite.Exp#run()', 'public void run()', 'experimental'),
+        api('org.apache.ignite.Exp#redundantMark()', '@IgniteExperimental public void redundantMark()', 'experimental'),
+    ].join('\n');
+    const merge = [
+        api('org.apache.ignite.Exp#run()', 'public int run()', 'experimental'),
+        api('org.apache.ignite.Exp#redundantMark()', 'public void redundantMark()', 'experimental'),
+        api('org.apache.ignite.Exp#stop()', 'public void stop()', 'experimental'),
+    ].join('\n');
 
     assert.deepStrictEqual(compare(base, merge).map(f => [f.key, f.kind]), [
+        ['org.apache.ignite.Exp#redundantMark()', 'experimental'],
         ['org.apache.ignite.Exp#run()', 'experimental'],
         ['org.apache.ignite.Exp#stop()', 'experimental'],
         ['org.apache.ignite.Old#run()', 'deprecated-removal'],

@@ -58,8 +58,8 @@ public class BuiltTree implements AutoCloseable {
     /** Maven reactor and POM metadata of the tree. */
     private final MavenTree maven;
 
-    /** Class directories of the BOM modules compiled in this tree. */
-    private final List<Path> bomClassDirs = new ArrayList<>();
+    /** Sorted binary class names compiled in the BOM modules of this tree. */
+    private final List<String> bomBinaryNames = new ArrayList<>();
 
     /** Resolved {@code sourceDirectory} of the module that compiled each binary class name in the tree. */
     private final Map<String, Path> classSourceDirs = new LinkedHashMap<>();
@@ -80,7 +80,7 @@ public class BuiltTree implements AutoCloseable {
         this.maven = new MavenTree(realRoot);
 
         List<Path> allClassDirs = new ArrayList<>();
-        Set<Path> modulesWithClasses = new HashSet<>();
+        Map<Path, ScannedClasses> scannedByModule = new LinkedHashMap<>();
 
         for (MavenTree.Module module : maven.modules()) {
             if (Files.isDirectory(module.classesDir())) {
@@ -88,8 +88,7 @@ public class BuiltTree implements AutoCloseable {
 
                 ScannedClasses scanned = scanClasses(module.classesDir());
 
-                if (scanned.hasClassFiles())
-                    modulesWithClasses.add(module.dir());
+                scannedByModule.put(module.dir(), scanned);
 
                 for (String name : scanned.binaryNames())
                     classSourceDirs.put(name, module.sourceDir());
@@ -97,8 +96,10 @@ public class BuiltTree implements AutoCloseable {
         }
 
         for (MavenTree.Module module : maven.bomModules()) {
-            if (modulesWithClasses.contains(module.dir()))
-                bomClassDirs.add(module.classesDir());
+            ScannedClasses scanned = scannedByModule.get(module.dir());
+
+            if (scanned != null && scanned.hasClassFiles())
+                bomBinaryNames.addAll(scanned.binaryNames());
             else if (hasJavaSources(module.sourceDir())) {
                 throw new IllegalStateException("BOM module " + module.artifactId()
                     + " (" + realRoot.relativize(module.dir()) + ") has Java sources in "
@@ -160,11 +161,6 @@ public class BuiltTree implements AutoCloseable {
         return new ScannedClasses(sawClassFile, res);
     }
 
-    /** @return Sorted binary class names in {@code classesDir}, excluding {@code module-info} and {@code package-info}. */
-    private static List<String> listBinaryNames(Path classesDir) throws IOException {
-        return scanClasses(classesDir).binaryNames();
-    }
-
     /** Joins compiled module class directories with the current JVM class path. */
     private static String joinClasspath(List<Path> classDirs) {
         String treeCp = classDirs.stream().map(Path::toString).collect(Collectors.joining(File.pathSeparator));
@@ -214,28 +210,26 @@ public class BuiltTree implements AutoCloseable {
      *      without loading or initializing classes in the JVM.
      * @throws IllegalStateException If a top-level class cannot be read by javac, naming the class.
      */
-    public List<TypeElement> bomTypes() throws IOException {
+    public List<TypeElement> bomTypes() {
         Elements elements = elements();
         Set<String> visited = new HashSet<>();
         List<TypeElement> res = new ArrayList<>();
 
-        for (Path dir : bomClassDirs) {
-            for (String bin : listBinaryNames(dir)) {
-                if (visited.contains(bin))
-                    continue;
+        for (String bin : bomBinaryNames) {
+            if (visited.contains(bin))
+                continue;
 
-                TypeElement te = elements.getTypeElement(bin);
+            TypeElement te = elements.getTypeElement(bin);
 
-                if (te == null) {
-                    if (!bin.contains("$"))
-                        throw new IllegalStateException("Failed to read class " + bin);
+            if (te == null) {
+                if (!bin.contains("$"))
+                    throw new IllegalStateException("Failed to read class " + bin);
 
-                    continue;
-                }
-
-                if (te.getNestingKind() == NestingKind.TOP_LEVEL)
-                    collectEnclosedTypes(te, elements, visited, res);
+                continue;
             }
+
+            if (te.getNestingKind() == NestingKind.TOP_LEVEL)
+                collectEnclosedTypes(te, elements, visited, res);
         }
 
         return res;

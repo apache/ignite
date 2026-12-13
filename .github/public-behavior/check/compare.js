@@ -37,9 +37,10 @@ function parse(text) {
 
 /**
  * @return Declarations added, removed or changed by the PR. A removed deprecated declaration and a change within
- *      experimental API have their own kinds: the reviewer decides whether they need an RFC. Removing the experimental
- *      mark promotes the declaration into the stable contract and needs an RFC. Each finding keeps the declaration's own
- *      location; a removed deprecated declaration also carries the location of the annotation that deprecates it.
+ *      experimental API have their own kinds: the reviewer decides whether they need an RFC. Transitioning an existing
+ *      declaration between experimental and the stable contract needs an RFC; while an enclosing type is experimental, its
+ *      members stay experimental too. Each finding keeps the declaration's own location; a removed deprecated declaration
+ *      also carries the location of the annotation that deprecates it.
  */
 function compare(baseText, mergeText) {
     const base = parse(baseText);

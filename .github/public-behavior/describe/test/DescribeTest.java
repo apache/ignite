@@ -76,9 +76,11 @@ public class DescribeTest {
         recordsDescribeOrderedComponentTypesAndNames();
         annotationsDescribeTargetsRetentionRepeatabilityAndDefaults();
         deprecatedAndExperimentalMarksSetFlagsAndLocations();
+        experimentalEnclosingTypeKeepsMembersExperimentalUntilTypeStabilizes();
         generatedTypesWithoutSourceUnderModuleSourceDirAreSkipped();
         sourceIndexFindsPackagePrivateSuperclassInSameSourceFile();
         sourceIndexTellsApartGenericAndTypeAnnotatedOverloads();
+        sourceIndexDistinguishesSyntheticAndExplicitRecordMembersOfSameArity();
         sourceIndexFindsGenericConstructorLineAfterMultilineTypeBound();
         sourceIndexFindsCStyleArrayDeclarationsAndSkipsAnnotationLiterals();
         sourceIndexIgnoresCommentsBeforeNamesAndNonJavaLangDeprecated();
@@ -653,6 +655,46 @@ public class DescribeTest {
         assertEquals("modules/core/src/main/java/org/apache/ignite/api/OldOuter.java:9", terminal.deprecation);
     }
 
+    /** Removing a duplicate @IgniteExperimental from a member keeps it experimental until the enclosing type stabilizes. */
+    private static void experimentalEnclosingTypeKeepsMembersExperimentalUntilTypeStabilizes() throws Exception {
+        Map<String, Row> withDuplicate = describeSingleModule(Map.of(
+            "org/apache/ignite/api/ExpOuter.java",
+            "package org.apache.ignite.api;\n" +
+            "import org.apache.ignite.lang.IgniteExperimental;\n" +
+            "@IgniteExperimental\n" +
+            "public class ExpOuter {\n" +
+            "    @IgniteExperimental\n" +
+            "    public void op() {}\n" +
+            "}\n"
+        ));
+        Map<String, Row> classOnly = describeSingleModule(Map.of(
+            "org/apache/ignite/api/ExpOuter.java",
+            "package org.apache.ignite.api;\n" +
+            "import org.apache.ignite.lang.IgniteExperimental;\n" +
+            "@IgniteExperimental\n" +
+            "public class ExpOuter {\n" +
+            "    public void op() {}\n" +
+            "}\n"
+        ));
+        Map<String, Row> stabilized = describeSingleModule(Map.of(
+            "org/apache/ignite/api/ExpOuter.java",
+            "package org.apache.ignite.api;\n" +
+            "public class ExpOuter {\n" +
+            "    public void op() {}\n" +
+            "}\n"
+        ));
+
+        assertEquals("@IgniteExperimental public void op()", withDuplicate.get("org.apache.ignite.api.ExpOuter#op()").value);
+        assertEquals("experimental", withDuplicate.get("org.apache.ignite.api.ExpOuter#op()").flags);
+
+        assertEquals("public void op()", classOnly.get("org.apache.ignite.api.ExpOuter#op()").value);
+        assertEquals("experimental", classOnly.get("org.apache.ignite.api.ExpOuter#op()").flags);
+
+        assertEquals("public class ExpOuter", stabilized.get("org.apache.ignite.api.ExpOuter").value);
+        assertEquals("", stabilized.get("org.apache.ignite.api.ExpOuter").flags);
+        assertEquals("", stabilized.get("org.apache.ignite.api.ExpOuter#op()").flags);
+    }
+
     /** Classes compiled from generated sources outside the module's sourceDirectory are skipped. */
     private static void generatedTypesWithoutSourceUnderModuleSourceDirAreSkipped() throws Exception {
         Path root = Files.createTempDirectory("describe-gen-test-");
@@ -694,6 +736,27 @@ public class DescribeTest {
         Row legacy = rows.get("org.apache.ignite.api.PubInSameFile#legacy()");
         assertEquals("modules/core/src/main/java/org/apache/ignite/api/PubInSameFile.java:4", legacy.location);
         assertEquals("modules/core/src/main/java/org/apache/ignite/api/PubInSameFile.java:3", legacy.deprecation);
+    }
+
+    /** SourceIndex runs type attribution when a record declares a single explicit constructor or equals overload of same arity. */
+    private static void sourceIndexDistinguishesSyntheticAndExplicitRecordMembersOfSameArity() throws Exception {
+        Map<String, Row> rows = describeSingleModule(Map.of(
+            "org/apache/ignite/api/Box.java",
+            "package org.apache.ignite.api;\n" +
+            "public record Box(String s) {\n" +
+            "    public Box(int id) { this(Integer.toString(id)); }\n" +
+            "    public boolean equals(Box other) { return other != null; }\n" +
+            "}\n"
+        ));
+
+        assertEquals("modules/core/src/main/java/org/apache/ignite/api/Box.java:2",
+            rows.get("org.apache.ignite.api.Box#<init>(java.lang.String)").location);
+        assertEquals("modules/core/src/main/java/org/apache/ignite/api/Box.java:3",
+            rows.get("org.apache.ignite.api.Box#<init>(int)").location);
+        assertEquals("modules/core/src/main/java/org/apache/ignite/api/Box.java:2",
+            rows.get("org.apache.ignite.api.Box#equals(java.lang.Object)").location);
+        assertEquals("modules/core/src/main/java/org/apache/ignite/api/Box.java:4",
+            rows.get("org.apache.ignite.api.Box#equals(org.apache.ignite.api.Box)").location);
     }
 
     /** SourceIndex distinguishes generic overloads by erased bounds, varargs and type-use annotations. */
@@ -1377,6 +1440,9 @@ public class DescribeTest {
                     "    @IgniteExperimental\n" +
                     "    @SystemProperty(value = \"dc\", type = String.class)\n" +
                     "    public static final String IGNITE_DATA_CENTER_ID = \"IGNITE_DATA_CENTER_ID\";\n" +
+                    "    @Deprecated(forRemoval = true)\n" +
+                    "    @SystemProperty(value = \"old\", type = String.class)\n" +
+                    "    public static final String IGNITE_OLD_PROP = \"IGNITE_OLD_PROP\";\n" +
                     "    @SystemProperty(value = \"quiet\", type = Boolean.class, defaults = \"true\")\n" +
                     "    public static final String IGNITE_QUIET = \"IGNITE_QUIET\";\n" +
                     "}\n"),
@@ -1390,19 +1456,7 @@ public class DescribeTest {
                 describeDir.resolve("src/collectors/SystemProperties.java")
             );
 
-            Files.createDirectories(clsDir);
-
-            String cp = System.getProperty("java.class.path", "");
-
-            try (StandardJavaFileManager fm = JAVAC.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
-                Boolean ok = JAVAC.getTask(
-                    null, fm, null, List.of("-proc:none", "-cp", cp, "-d", clsDir.toString()),
-                    null, fm.getJavaFileObjectsFromPaths(files)
-                ).call();
-
-                if (!Boolean.TRUE.equals(ok))
-                    throw new IllegalStateException("Compilation failed for SystemProperties test");
-            }
+            compile(files, clsDir);
 
             Declarations decls = new Declarations();
 
@@ -1422,6 +1476,12 @@ public class DescribeTest {
             assertEquals("String, experimental", dc.value);
             assertEquals("experimental", dc.flags);
             assertEquals("modules/core/src/main/java/org/apache/ignite/IgniteCommonsSystemProperties.java:6", dc.location);
+
+            Row old = rows.get("system property IGNITE_OLD_PROP");
+            assertEquals("String, deprecated for removal", old.value);
+            assertEquals("deprecated", old.flags);
+            assertEquals("modules/core/src/main/java/org/apache/ignite/IgniteCommonsSystemProperties.java:9", old.location);
+            assertEquals("modules/core/src/main/java/org/apache/ignite/IgniteCommonsSystemProperties.java:7", old.deprecation);
 
             Row quiet = rows.get("system property IGNITE_QUIET");
             assertEquals("Boolean, default true", quiet.value);
@@ -1557,13 +1617,16 @@ public class DescribeTest {
         return p;
     }
 
-    /** Compiles {@code files} into {@code outDir}. */
+    /** Compiles {@code files} into {@code outDir} with the current test JVM class path. */
     private static void compile(List<Path> files, Path outDir) throws IOException {
         Files.createDirectories(outDir);
 
+        String cp = System.getProperty("java.class.path", "");
+
         try (StandardJavaFileManager fm = JAVAC.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
             Boolean ok = JAVAC.getTask(
-                null, fm, null, List.of("-proc:none", "-d", outDir.toString()), null, fm.getJavaFileObjectsFromPaths(files)
+                null, fm, null, List.of("-proc:none", "-cp", cp, "-d", outDir.toString()),
+                null, fm.getJavaFileObjectsFromPaths(files)
             ).call();
 
             if (!Boolean.TRUE.equals(ok))
