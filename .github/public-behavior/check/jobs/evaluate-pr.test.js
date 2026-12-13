@@ -119,6 +119,7 @@ test('PR job: a contract change with an RFC in the PR passes with a warning and 
 
     assert.deepStrictEqual(out.annotations, ['warning: Review the RFC']);
     assert.ok(out.summary.includes('[rfcs/IGNITE-1-x.md](https://github.com/fork/ignite/blob/abc/rfcs/IGNITE-1-x.md)'), out.summary);
+    assert.ok(out.summary.includes('Detected changes (`-` target branch, `+` this PR):') && !out.summary.includes('<details>'), out.summary);
     assert.ok(out.summary.includes('+ system property IGNITE_NEW: Boolean, default false (A.java:1)'), out.summary);
 });
 
