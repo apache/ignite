@@ -26,8 +26,7 @@ import org.apache.ignite.internal.util.typedef.internal.U;
  */
 class JavaVersionCommandParser {
     /** Pattern for parsing 'java -version' command output. */
-    private static final Pattern versionPattern =
-        Pattern.compile("^(java|openjdk) version \"([^\"]+)\"", Pattern.MULTILINE);
+    private static final Pattern versionPattern = Pattern.compile("^(java|openjdk) version \"([^\"]+)\"", Pattern.MULTILINE);
 
     /**
      * Extracts major java version (like '17' or '1.8') from 'java -version' output.
