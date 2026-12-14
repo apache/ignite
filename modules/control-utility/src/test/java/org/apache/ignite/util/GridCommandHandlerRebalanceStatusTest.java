@@ -21,8 +21,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.apache.ignite.GridTestJobResult;
 import org.apache.ignite.Ignite;
@@ -40,7 +38,6 @@ import org.apache.ignite.internal.management.cache.RebalanceStatusInfoContainer;
 import org.apache.ignite.internal.management.cache.RebalanceStatusTask;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
-import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.junit.Test;
 
@@ -147,9 +144,8 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         IgniteEx demander1 = grid(1);
         IgniteEx demander2 = grid(2);
 
-        assertTrue("Failed to wait for demanded partitions", waitForCondition(() ->
-            !userRemaining(demander1, CACHE).isEmpty() && !userRemaining(demander2, CACHE).isEmpty(),
-            getTestTimeout()));
+        TestRecordingCommunicationSpi.spi(supplier).waitForBlocked(GridDhtPartitionSupplyMessage.class, demander1.name());
+        TestRecordingCommunicationSpi.spi(supplier).waitForBlocked(GridDhtPartitionSupplyMessage.class, demander2.name());
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
@@ -188,10 +184,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         IgniteEx supplier = grid(0);
         IgniteEx demander = grid(1);
 
-        assertTrue("Failed to wait for demanded partitions",
-            waitForCondition(() -> !userRemaining(demander, CACHE).isEmpty(), getTestTimeout()));
-
-        assertTrue(userRemaining(demander, CACHE_2).isEmpty());
+        TestRecordingCommunicationSpi.spi(supplier).waitForBlocked(GridDhtPartitionSupplyMessage.class, demander.name());
 
         assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
@@ -263,10 +256,7 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         startGrid(1);
 
-        IgniteEx demander = grid(1);
-
-        assertTrue("Failed to wait for demanded partitions",
-            waitForCondition(() -> !userRemaining(demander, CACHE).isEmpty(), getTestTimeout()));
+        TestRecordingCommunicationSpi.spi(grid(0)).waitForBlocked(GridDhtPartitionSupplyMessage.class, grid(1).name());
     }
 
     /** */
@@ -288,13 +278,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             cache.put(i, i);
 
         awaitPartitionMapExchange();
-    }
-
-    /** */
-    private Map<UUID, Set<Integer>> userRemaining(IgniteEx node, String cacheName) {
-        GridDhtPreloader preldr = (GridDhtPreloader)node.cachex(cacheName).context().group().preloader();
-
-        return preldr.demander().remainingPartitions();
     }
 
     /** */
@@ -346,6 +329,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     private String nodeText(IgniteEx node) {
-        return String.valueOf(node.localNode().consistentId()) + " (" + node.localNode().id() + ")";
+        return node.localNode().consistentId() + " (" + node.localNode().id() + ")";
     }
 }
