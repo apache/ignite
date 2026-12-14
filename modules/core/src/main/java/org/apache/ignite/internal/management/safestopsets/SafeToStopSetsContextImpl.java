@@ -402,14 +402,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /**
      * Reads the actual owners of every partition of every cache group.
      * <p>
-     * For a replicated group the affinity node set is the whole copy set; for a partitioned group
-     * {@link GridDhtPartitionTopology#nodes(int, AffinityAssignment, List)} adds the current extra owners in the
-     * {@code OWNING}, {@code MOVING} and {@code RENTING} states.
-     * <p>
-     * Only a complete copy is an owner, see {@link #completeCopy(GridDhtPartitionState)}: the partition
-     * distribution lists the copies that are still loading and the copies that are already cleared as well. A
-     * partition with no complete copy among the snapshot nodes makes the snapshot unusable, and the reason
-     * names the state of every copy.
+     * The copy set of a partition is the affinity node set for a replicated group and the actual partition
+     * distribution for a partitioned one. An owner is a copy in the {@code OWNING} state, see
+     * {@link #completeCopy(GridDhtPartitionState)}: a copy that is still loading or is already being cleared
+     * holds a part of the data or none at all, so it is not an owner. A partition with no owner among the
+     * snapshot nodes makes the snapshot unusable, and the reason names the state of every copy.
      *
      * @return Owned partitions, ordered by group name and partition number.
      */
