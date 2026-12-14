@@ -64,7 +64,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * A healthy 3-node cluster with a partitioned cache (backups = 2) produces groups of size 2:
-     * the job runs on the coordinator and the result is a valid partition.
+     * the job runs on the coordinator and the result is a valid partition. The result names the strategy and the
+     * simple class of its implementation, without the package.
      *
      * @throws Exception If failed.
      */
@@ -81,6 +82,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         assertNotNull(res);
         assertEquals(3, res.nodes().size());
         assertFalse("The result must contain at least one set of size > 1", res.safeToStopSets().isEmpty());
+        assertEquals(BackupsCountStrategy.NAME, res.strategyName());
+        assertEquals(BackupsCountStrategy.class.getSimpleName(), res.strategyClass());
 
         for (List<UUID> grp : res.safeToStopSets())
             assertTrue("Sets must not exceed the bound: " + grp, grp.size() <= 2);

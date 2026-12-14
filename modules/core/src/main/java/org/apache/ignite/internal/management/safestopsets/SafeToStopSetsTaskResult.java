@@ -66,7 +66,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(5)
     String strategyName;
 
-    /** Fully qualified class name of the strategy implementation. */
+    /** Simple class name of the strategy implementation. */
     @Order(6)
     String strategyClass;
 
@@ -108,7 +108,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param configOnlySafeReasons Reasons why a configuration-only result is safe; empty unless the outcome is
      *      {@code CONFIG_ONLY}.
      * @param strategyName Name of the strategy that produced the sets.
-     * @param strategyClass Fully qualified class name of the strategy implementation.
+     * @param strategyClass Simple class name of the strategy implementation.
      * @param gracefulShutdownNodes Nodes planned to stop gracefully.
      * @param excludedCacheGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
