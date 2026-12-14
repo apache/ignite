@@ -336,48 +336,49 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
         GridDeployment dep = locDep.get();
 
-        if (dep == null || (!ldr.equals(dep.classLoader()) && !U.hasParent(ldr, dep.classLoader()))) {
-            while (true) {
-                dep = locDep.get();
+        if (dep != null && U.hasParent(ldr, dep.classLoader()))
+            return;
 
-                // Don't register remote class loaders.
-                if (dep != null && !dep.local())
-                    return;
+        while (true) {
+            dep = locDep.get();
 
-                if (dep != null) {
-                    ClassLoader curLdr = dep.classLoader();
+            // Don't register remote class loaders.
+            if (dep != null && !dep.local())
+                return;
 
-                    if (curLdr.equals(ldr))
-                        break;
+            if (dep != null) {
+                ClassLoader curLdr = dep.classLoader();
 
-                    // If current deployment is either system loader or GG loader,
-                    // then we don't check it, as new loader is most likely wider.
-                    if (!curLdr.equals(U.gridClassLoader()) && dep.deployedClass(cls.getName()).get1() != null)
-                        // Local deployment can load this class already, so no reason
-                        // to look for another class loader.
-                        break;
-                }
+                if (curLdr.equals(ldr))
+                    break;
 
-                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr);
-
-                if (newDep != null) {
-                    if (dep != null) {
-                        // Check new deployment.
-                        if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
-                            if (locDep.compareAndSet(dep, newDep))
-                                break; // While loop.
-                        }
-                        else
-                            throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
-                                "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
-                    }
-                    else if (locDep.compareAndSet(null, newDep))
-                        break; // While loop.
-                }
-                else
-                    throw new IgniteCheckedException("Failed to deploy class for local deployment [clsName=" + cls.getName() +
-                        ", ldr=" + ldr + ']');
+                // If current deployment is either system loader or GG loader,
+                // then we don't check it, as new loader is most likely wider.
+                if (!curLdr.equals(U.gridClassLoader()) && dep.deployedClass(cls.getName()).get1() != null)
+                    // Local deployment can load this class already, so no reason
+                    // to look for another class loader.
+                    break;
             }
+
+            GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr);
+
+            if (newDep != null) {
+                if (dep != null) {
+                    // Check new deployment.
+                    if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
+                        if (locDep.compareAndSet(dep, newDep))
+                            break; // While loop.
+                    }
+                    else
+                        throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
+                            "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
+                }
+                else if (locDep.compareAndSet(null, newDep))
+                    break; // While loop.
+            }
+            else
+                throw new IgniteCheckedException("Failed to deploy class for local deployment [clsName=" + cls.getName() +
+                    ", ldr=" + ldr + ']');
         }
     }
 
