@@ -104,7 +104,7 @@ class IgniteApplicationService(IgniteAwareService):
 
         for node in self.nodes:
             output = node.account.ssh_capture(
-                "grep '%s' %s" % (name + "->", node.log_file), allow_fail=False)
+                "grep '%s' %s" % (name + "->", node.log_file), allow_fail=False, combine_stderr=False)
             for line in output:
                 res.append(re.search("%s(.*)%s" % (name + "->", "<-"), line).group(1))
 

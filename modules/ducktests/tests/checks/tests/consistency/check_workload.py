@@ -1,0 +1,175 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Checks workload readiness and completion on a stable cluster."""
+
+from types import MethodType, SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
+
+from ducktape.cluster.remoteaccount import RemoteCommandError
+from ducktape.errors import TimeoutError
+
+from ignitetest.services.ignite_app import IgniteApplicationService
+from ignitetest.services.ignite_execution_exception import IgniteExecutionException
+from ignitetest.services.utils.elle.checker import FAIL, PASS, Verdict
+from ignitetest.tests.consistency import transaction_consistency_test as baseline
+
+
+@pytest.mark.parametrize("completion", [None, TimeoutError("load window ended")])
+def check_load_finishes_before_replica_and_history_checks(monkeypatch, completion):
+    calls = Mock()
+    app, servers, replicas = calls.app, calls.servers, calls.replicas
+    app.APP_FINISH_EVT_MSG = "finished"
+    app.APP_BROKEN_EVT_MSG = "broken"
+    app.await_event.side_effect = completion
+    monkeypatch.setattr(baseline, "IgniteService", Mock(return_value=servers))
+    monkeypatch.setattr(baseline, "verify_replicas", calls.verify_replicas)
+    calls.verify_replicas.return_value = replicas
+    scenario = SimpleNamespace(test_context=Mock(), _load_settings=lambda: (5, 4000, 0),
+                               _start_load=calls.start_load, _await_first_invocation=calls.await_history,
+                               _stop_load=baseline.TransactionConsistencyTest._stop_load, _check_run=calls.check_run)
+    calls.start_load.return_value = app
+
+    baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
+
+    expected_stop = call.app.stop() if completion else call.app.await_stopped()
+    assert calls.mock_calls == [
+        call.servers.start(),
+        call.start_load(servers, 4000, 0),
+        call.await_history(app),
+        call.app.await_event(r"finished\|broken", 5, from_the_beginning=True, backoff_sec=1),
+        expected_stop,
+        call.verify_replicas(servers),
+        call.check_run(app, servers, replicas),
+    ]
+
+
+@pytest.mark.parametrize("problem", [None, "shutdown", "report"])
+def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
+    app, servers = Mock(), Mock()
+    app.params = {"historyPath": "/tmp/logs/history.edn"}
+    app.log_dir = "/tmp/logs"
+    app.nodes = [Mock()]
+    app.APP_FINISH_EVT_MSG = "finished"
+    app.APP_BROKEN_EVT_MSG = "broken"
+    results = {"errors": "{}", "historyWriteError": "false", "unreadKeys": "[]", "budgetHit": "true"}
+    app.nodes[0].log_file = "/tmp/logs/ignite.log"
+
+    def missing_log(command, allow_fail=False, combine_stderr=True):
+        message = "grep: /tmp/logs/ignite.log: No such file or directory"
+        if combine_stderr:
+            yield message
+        if not allow_fail:
+            raise RemoteCommandError("client", command, 2, message)
+
+    app.nodes[0].account.ssh_capture.side_effect = missing_log
+    app.extract_results = MethodType(IgniteApplicationService.extract_results, app)
+
+    def extract_result(name):
+        if problem == "report" and name == "ok":
+            return IgniteApplicationService.extract_result(app, name)
+        return results.get(name, "0")
+
+    app.extract_result.side_effect = extract_result
+
+    def collect_events(*args):
+        return [], ["server: Detected lost partitions"] if servers.stop.called else [], []
+
+    replicas = (Verdict(FAIL, "conflicting replicas", frozenset())
+                if problem else Verdict(PASS, "", frozenset()))
+    if problem == "shutdown":
+        servers.stop.side_effect = Exception(["remote worker lost its SSH connection"])
+
+    monkeypatch.setattr(baseline, "IgniteService", Mock(return_value=servers))
+    monkeypatch.setattr(baseline, "verify_replicas", Mock(return_value=replicas))
+    monkeypatch.setattr(baseline, "collect_events", collect_events)
+    checker = Mock()
+    checker.check.return_value = Verdict(PASS, "", frozenset())
+    monkeypatch.setattr(baseline, "ElleChecker", Mock(return_value=checker))
+    scenario = SimpleNamespace(test_context=Mock(globals={}), logger=Mock(),
+                               _load_settings=lambda: (5, 4000, 1), _start_load=Mock(return_value=app),
+                               _await_first_invocation=Mock(), _history_statistics=Mock(return_value={
+                                   "missingFinalReads": 0}))
+    scenario.test_context.after.side_effect = lambda result: result
+    scenario._check_run = MethodType(baseline.TransactionConsistencyTest._check_run, scenario)
+
+    if problem:
+        with pytest.raises(AssertionError, match="FAIL: conflicting replicas"):
+            baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
+    else:
+        result = baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
+        assert result["verdict"] == PASS
+        assert result["stopReason"] == "budget"
+    servers.stop.assert_called_once_with()
+    checker.check.assert_called_once_with(app.nodes[0], app.params["historyPath"], app.log_dir)
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def check_stop_racing_natural_completion(finished):
+    app = Mock(APP_FINISH_EVT_MSG="finished")
+    stop_error = RemoteCommandError("client", "kill", 1, "process gone")
+    app.stop.side_effect = stop_error
+
+    if finished:
+        baseline.TransactionConsistencyTest._stop_load(app)
+        app.await_stopped.assert_called_once_with()
+    else:
+        app.await_event.side_effect = TimeoutError("no finished marker")
+        with pytest.raises(RemoteCommandError) as error:
+            baseline.TransactionConsistencyTest._stop_load(app)
+        assert error.value is stop_error
+        app.await_stopped.assert_not_called()
+
+
+@pytest.mark.parametrize("state,ssh_results", [
+    ("recording", [1, 1, 1, 0]), ("write error", [1, 1, 1, 1, 1, 0]), ("broken", [1, 1, 1, 1, 0])])
+def check_wait_for_history(monkeypatch, state, ssh_results):
+    """The first recorded invocation starts the load window, and startup errors keep their cause."""
+    app = Mock(params={"historyPath": "/tmp/logs/history.edn"}, startup_timeout_sec=60,
+               APP_BROKEN_EVT_MSG="IGNITE_APPLICATION_BROKEN")
+    app.extract_result.return_value = "Could not open history"
+    ssh = Mock(side_effect=ssh_results)
+    app.nodes = [SimpleNamespace(account=SimpleNamespace(ssh=ssh), log_file="/tmp/logs/ignite*.log")]
+
+    def wait_for_history(ready, **kwargs):
+        assert not ready()
+        assert ready()
+
+    monkeypatch.setattr(baseline, "wait_until", wait_for_history)
+    if state == "broken":
+        with pytest.raises(IgniteExecutionException, match="Could not open history"):
+            baseline.TransactionConsistencyTest._await_first_invocation(app)
+    else:
+        baseline.TransactionConsistencyTest._await_first_invocation(app)
+
+    assert ssh.call_count == len(ssh_results)
+
+
+@pytest.mark.parametrize("name,value", [
+    ("tx_per_sec", 0.5), ("tx_per_sec", True), ("tx_budget", 0.5), ("tx_budget", 2 ** 63),
+    ("profile", "cold"), ("seed", True), ("seed", -2 ** 63 - 1), ("max_appends_per_key", 0), ("retain_history", 1)])
+def check_invalid_integer_setting_prevents_cluster_start(monkeypatch, name, value):
+    """The cluster never sees a rate or budget that Jackson could silently coerce."""
+    scenario = SimpleNamespace(test_context=Mock(globals={"consistency": {name: value}}))
+    scenario._load_settings = lambda: baseline.TransactionConsistencyTest._load_settings(scenario)
+    start = Mock(side_effect=AssertionError("cluster started with invalid load settings"))
+    monkeypatch.setattr(baseline, "IgniteService", start)
+
+    with pytest.raises(ValueError, match=name):
+        baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
+
+    start.assert_not_called()
