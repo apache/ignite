@@ -1210,6 +1210,36 @@ control.bat --cache indexes_rebuild_status [--node-id nodeId]
 ----
 --
 
+
+To trigger the rebuild process of all indexes for the specified caches or the cache groups, use the command:
+
+[tabs]
+--
+tab:Unix[]
+[source,shell]
+----
+control.sh --cache indexes_force_rebuild --node-ids nodeId1,...nodeIdN|--all-nodes --cache-names cacheName1,...cacheNameN|--group-names groupName1,...groupNameN
+----
+tab:Window[]
+[source,shell]
+----
+control.bat --cache indexes_force_rebuild --node-ids nodeId1,...nodeIdN|--all-nodes --cache-names cacheName1,...cacheNameN|--group-names groupName1,...groupNameN
+----
+--
+
+Parameters:
+
+[cols="1,3",opts="header"]
+|===
+| Parameter | Description
+| `--node-id`| Node ID for the indexes rebuild.
+| `--cache-names`| Comma-separated list of cache names for which indexes should be rebuilt.
+| `--group-names`| Comma-separated list of cache group names for which indexes should be rebuilt.
+|===
+
+
+== Rebalance Status Command
+
 To see whether a rebalance is in progress and which partitions are moving between nodes, use the command below.
 
 [tabs]
@@ -1219,7 +1249,7 @@ tab:Unix[]
 ----
 control.sh --cache rebalance_status [--node-id nodeId]
 ----
-tab:Window[]
+tab:Windows[]
 [source,shell]
 ----
 control.bat --cache rebalance_status [--node-id nodeId]
@@ -1253,32 +1283,6 @@ Rebalance is in progress.
 grp=<cacheGroup>, part=<partitionId>, supplier=<consistentId> (<nodeId>), demander=<consistentId> (<nodeId>)
 grp=<cacheGroup>, part=<partitionId>, supplier=<consistentId> (<nodeId>), demander=<consistentId> (<nodeId>)
 ----
-
-To trigger the rebuild process of all indexes for the specified caches or the cache groups, use the command:
-
-[tabs]
---
-tab:Unix[]
-[source,shell]
-----
-control.sh --cache indexes_force_rebuild --node-ids nodeId1,...nodeIdN|--all-nodes --cache-names cacheName1,...cacheNameN|--group-names groupName1,...groupNameN
-----
-tab:Window[]
-[source,shell]
-----
-control.bat --cache indexes_force_rebuild --node-ids nodeId1,...nodeIdN|--all-nodes --cache-names cacheName1,...cacheNameN|--group-names groupName1,...groupNameN
-----
---
-
-Parameters:
-
-[cols="1,3",opts="header"]
-|===
-| Parameter | Description
-| `--node-id`| Node ID for the indexes rebuild.
-| `--cache-names`| Comma-separated list of cache names for which indexes should be rebuilt.
-| `--group-names`| Comma-separated list of cache group names for which indexes should be rebuilt.
-|===
 
 
 == System View Command
