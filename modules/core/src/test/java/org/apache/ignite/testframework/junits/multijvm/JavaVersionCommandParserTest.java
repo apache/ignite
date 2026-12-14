@@ -44,7 +44,7 @@ public class JavaVersionCommandParserTest {
     public static Collection<Object[]> dataset() {
         return Arrays.asList(
             new Object[] {
-                "Picked up JAVA_TOOL_OPTIONS: -Dexample=true\n" +
+                "Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStoreType=KeychainStore\n" +
                     "openjdk version \"23.0.2\" 2025-01-21\n",
                 23
             },
