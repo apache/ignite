@@ -418,19 +418,44 @@ public class IgniteWalIteratorFactory {
             }
         };
 
+        int pageSize = resolvePageSize(iteratorParametersBuilder, kernalCtx.config());
+
+        IteratorParametersBuilder.validatePageSize(pageSize, iteratorParametersBuilder.bufferSize);
+
         kernalCtx.encryptionStorageParameters(
-            iteratorParametersBuilder.pageSize,
+            pageSize,
             iteratorParametersBuilder.ioFactory,
             walFiles
         );
 
         StandaloneIgniteCacheDatabaseSharedManager dbMgr = new StandaloneIgniteCacheDatabaseSharedManager(kernalCtx);
 
-        dbMgr.setPageSize(iteratorParametersBuilder.pageSize);
+        dbMgr.setPageSize(pageSize);
 
         return GridCacheSharedContext.builder()
             .setDatabaseManager(dbMgr)
             .build(kernalCtx, null);
+    }
+
+    /**
+     * Resolves storage page size from explicit builder parameter, persisted partition header in {@code ft}, or
+     * {@link DataStorageConfiguration}.
+     */
+    private static int resolvePageSize(IteratorParametersBuilder params, IgniteConfiguration cfg) {
+        if (params.pageSize != null)
+            return params.pageSize;
+
+        int persistedPageSize = StandaloneEncryptionKeysLoader.resolvePersistedPageSize(params.ft, params.ioFactory);
+
+        if (persistedPageSize != 0)
+            return persistedPageSize;
+
+        DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
+
+        if (dsCfg != null && dsCfg.getPageSize() != 0)
+            return dsCfg.getPageSize();
+
+        return DataStorageConfiguration.DFLT_PAGE_SIZE;
     }
 
     /**
@@ -449,8 +474,8 @@ public class IgniteWalIteratorFactory {
         /** */
         private File[] filesOrDirs;
 
-        /** */
-        private int pageSize = DataStorageConfiguration.DFLT_PAGE_SIZE;
+        /** Explicitly configured page size, or {@code null} to resolve from persisted storage / configuration. */
+        @Nullable private Integer pageSize;
 
         /** Wal records iterator buffer size. */
         private int bufferSize = StandaloneWalRecordsIterator.DFLT_BUF_SIZE;
@@ -661,10 +686,9 @@ public class IgniteWalIteratorFactory {
          * @return IteratorParametersBuilder Self reference.
          */
         public IteratorParametersBuilder copy() {
-            return new IteratorParametersBuilder()
+            IteratorParametersBuilder copy = new IteratorParametersBuilder()
                 .log(log)
                 .filesOrDirs(filesOrDirs)
-                .pageSize(pageSize)
                 .bufferSize(bufferSize)
                 .keepBinary(keepBinary)
                 .ioFactory(ioFactory)
@@ -675,18 +699,30 @@ public class IgniteWalIteratorFactory {
                 .to(highBound)
                 .filter(filter)
                 .strictBoundsCheck(strictBoundsCheck);
+
+            if (pageSize != null)
+                copy.pageSize(pageSize);
+
+            return copy;
         }
 
         /**
          * @throws IllegalArgumentException If validation failed.
          */
         public void validate() throws IllegalArgumentException {
+            int effectivePageSize = pageSize != null ? pageSize : DataStorageConfiguration.DFLT_PAGE_SIZE;
+
+            validatePageSize(effectivePageSize, bufferSize);
+
+            A.ensure(sharedCtx == null || ft == null, "GridCacheSharedContext and NodeFileTree can't be specified in the same time");
+        }
+
+        /** Validates page size and reader buffer size bounds. */
+        private static void validatePageSize(int pageSize, int bufferSize) {
             A.ensure(pageSize >= 1024 && pageSize <= 16 * 1024, "Page size must be between 1kB and 16kB.");
             A.ensure(U.isPow2(pageSize), "Page size must be a power of 2.");
 
             A.ensure(bufferSize >= pageSize * 2, "Buffer to small.");
-
-            A.ensure(sharedCtx == null || ft == null, "GridCacheSharedContext and NodeFileTree can't be specified in the same time");
         }
 
         /**

@@ -18,6 +18,7 @@
 package org.apache.ignite.internal.processors.cache.persistence.wal.reader;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -49,8 +50,10 @@ import org.apache.ignite.internal.processors.cache.IncompleteObject;
 import org.apache.ignite.internal.processors.cache.StoredCacheData;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointMarkersStorage;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointStatus;
+import org.apache.ignite.internal.processors.cache.persistence.file.FileIO;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIODecorator;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
+import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStore;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileVersionCheckingFactory;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
 import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetastorageLeafIO;
@@ -110,20 +113,59 @@ class StandaloneEncryptionKeysLoader {
         IgniteLogger log = kctx.log(StandaloneEncryptionKeysLoader.class);
         JdkMarshaller marsh = kctx.marshallerContext().jdkMarshaller();
         FileIOFactory roIoFactory = readOnlyIoFactory(ioFactory);
+        int persistedPageSize = resolvePersistedPageSize(ft, roIoFactory);
+        int storePageSize = persistedPageSize != 0 ? persistedPageSize : pageSize;
 
         NavigableMap<String, byte[]> metaEntries = new TreeMap<>();
         WALPointer walFrom = IteratorParametersBuilder.DFLT_LOW_BOUND;
 
         if (ft != null)
-            walFrom = readCheckpointedMetaStorage(ft, pageSize, roIoFactory, log, metaEntries);
+            walFrom = readCheckpointedMetaStorage(ft, storePageSize, roIoFactory, log, metaEntries);
 
-        readWalEncryptionUpdates(kctx, marsh, ft, pageSize, roIoFactory, walFrom, walFiles, log, metaEntries);
+        readWalEncryptionUpdates(kctx, marsh, ft, storePageSize, roIoFactory, walFrom, walFiles, log, metaEntries);
 
         if (!metaEntries.isEmpty())
             encMgr.onReadyForRead(new MapReadOnlyMetastorage(metaEntries, marsh));
 
         if (ft != null)
             readSnapshotCacheConfigKeys(kctx, ft, marsh, log);
+    }
+
+    /**
+     * Resolves page size from persisted {@link FilePageStore} headers in {@code ft}, if present.
+     *
+     * @param ft Node file tree.
+     * @param ioFactory File I/O factory.
+     * @return Persisted page size, or {@code 0} if no readable partition file exists on disk.
+     */
+    static int resolvePersistedPageSize(@Nullable NodeFileTree ft, FileIOFactory ioFactory) {
+        if (ft == null)
+            return 0;
+
+        File metaFile = metaStorageFile(ft);
+
+        if (metaFile != null) {
+            int pageSize = readFilePageSize(metaFile, ioFactory);
+
+            if (pageSize != 0)
+                return pageSize;
+        }
+
+        for (File cacheDir : ft.existingCacheDirsWithoutMeta()) {
+            File[] partFiles = cacheDir.listFiles(NodeFileTree::partitionFile);
+
+            if (partFiles == null)
+                continue;
+
+            for (File partFile : partFiles) {
+                int pageSize = readFilePageSize(partFile, ioFactory);
+
+                if (pageSize != 0)
+                    return pageSize;
+            }
+        }
+
+        return 0;
     }
 
     /**
@@ -139,20 +181,14 @@ class StandaloneEncryptionKeysLoader {
         IgniteLogger log,
         Map<String, byte[]> metaEntries
     ) throws IgniteCheckedException {
-        int partId = METASTORE_PARTITION;
-        File partFile = ft.metaStoragePartition(partId);
+        File metaFile = metaStorageFile(ft);
 
-        if (!partFile.exists()) {
-            partId = OLD_METASTORE_PARTITION;
-            partFile = ft.metaStoragePartition(partId);
-        }
-
-        if (!partFile.exists() || partFile.length() == 0)
+        if (metaFile == null)
             return IteratorParametersBuilder.DFLT_LOW_BOUND;
 
+        int partId = NodeFileTree.partId(metaFile);
         CheckpointStatus cpStatus = CheckpointMarkersStorage.readCheckpointStatus(ft, roIoFactory, log);
 
-        File metaFile = partFile;
         FileVersionCheckingFactory storeFactory = new FileVersionCheckingFactory(roIoFactory, roIoFactory, () -> pageSize);
         PageStore store = storeFactory.createPageStore(PageStore.TYPE_DATA, metaFile::toPath, val -> {});
 
@@ -479,6 +515,43 @@ class StandaloneEncryptionKeysLoader {
                     log.warning("Failed to read encryption key from cache configuration file [file=" + cfgFile + ']', e);
                 }
             }
+        }
+    }
+
+    /** @return Existing non-empty {@code MetaStorage} partition file, or {@code null} if absent. */
+    @Nullable private static File metaStorageFile(NodeFileTree ft) {
+        File partFile = ft.metaStoragePartition(METASTORE_PARTITION);
+
+        if (!partFile.exists())
+            partFile = ft.metaStoragePartition(OLD_METASTORE_PARTITION);
+
+        return partFile.exists() && partFile.length() >= FilePageStore.HEADER_SIZE ? partFile : null;
+    }
+
+    /** @return Validated page size from {@code partFile}'s {@link FilePageStore} header, or {@code 0} if unreadable. */
+    private static int readFilePageSize(File partFile, FileIOFactory ioFactory) {
+        if (!partFile.exists() || partFile.length() < FilePageStore.HEADER_SIZE)
+            return 0;
+
+        try (FileIO fileIo = ioFactory.create(partFile, StandardOpenOption.READ)) {
+            if (fileIo.size() < FilePageStore.HEADER_SIZE)
+                return 0;
+
+            ByteBuffer hdr = ByteBuffer.allocate(FilePageStore.HEADER_SIZE).order(ByteOrder.nativeOrder());
+
+            fileIo.readFully(hdr);
+            hdr.rewind();
+
+            hdr.getLong(); // Signature.
+            hdr.getInt(); // Version.
+            hdr.get(); // Store type.
+
+            int pageSize = hdr.getInt();
+
+            return pageSize >= 1024 && pageSize <= 16 * 1024 && U.isPow2(pageSize) ? pageSize : 0;
+        }
+        catch (IOException ignored) {
+            return 0;
         }
     }
 

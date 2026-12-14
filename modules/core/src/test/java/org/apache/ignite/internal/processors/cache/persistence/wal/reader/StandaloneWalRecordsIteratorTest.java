@@ -38,6 +38,7 @@ import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
+import org.apache.ignite.configuration.DiskPageCompression;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.encryption.AbstractEncryptionTest;
@@ -95,7 +96,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
     @Override protected void beforeTest() throws Exception {
         super.beforeTest();
 
-        stopAllGrids();
+        stopAllGrids(true);
 
         cleanPersistenceDir();
     }
@@ -104,7 +105,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
     @Override protected void afterTest() throws Exception {
         super.afterTest();
 
-        stopAllGrids();
+        stopAllGrids(true);
 
         cleanPersistenceDir();
     }
@@ -382,8 +383,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         ((GridCacheDatabaseSharedManager)node.context().cache().context().database())
             .enableCheckpoints(false).get();
 
-        IgniteCache<Integer, String> cache = node.createCache(
-            new CacheConfiguration<Integer, String>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
+        IgniteCache<Integer, String> cache = node.createCache(encryptedCacheConfiguration());
 
         cache.put(1, "val-1");
 
@@ -416,12 +416,28 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
      */
     @Test
     public void testEncryptedWalReadFromCheckpointedMetaStorage() throws Exception {
-        IgniteEx node = startEncryptedGrid();
+        checkEncryptedWalReadFromCheckpointedMetaStorage(0);
+    }
+
+    /**
+     * Checks that standalone WAL iterator auto-detects a non-default storage page size from persisted
+     * {@code MetaStorage} header when {@link IteratorParametersBuilder#pageSize(int)} is not specified.
+     */
+    @Test
+    public void testEncryptedWalReadFromMetaStorageWithCustomPageSize() throws Exception {
+        checkEncryptedWalReadFromCheckpointedMetaStorage(8 * 1024);
+    }
+
+    /**
+     * Verifies offline WAL decryption from checkpointed {@code MetaStorage} for a node configured with
+     * {@code pageSize} ({@code 0} keeps {@link DataStorageConfiguration} default).
+     */
+    private void checkEncryptedWalReadFromCheckpointedMetaStorage(int pageSize) throws Exception {
+        IgniteEx node = startEncryptedGrid(pageSize);
 
         node.cluster().state(ClusterState.ACTIVE);
 
-        IgniteCache<Integer, String> cache = node.createCache(
-            new CacheConfiguration<Integer, String>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
+        IgniteCache<Integer, String> cache = node.createCache(encryptedCacheConfiguration());
 
         node.encryption().changeCacheGroupKey(Collections.singleton(DEFAULT_CACHE_NAME)).get();
         node.encryption().changeMasterKey(AbstractEncryptionTest.MASTER_KEY_NAME_2).get();
@@ -460,7 +476,28 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
     /** Starts a persistent node configured with {@link KeystoreEncryptionSpi}. */
     private IgniteEx startEncryptedGrid() throws Exception {
-        return startGrid(getConfiguration(getTestIgniteInstanceName(0)).setEncryptionSpi(keystoreEncryptionSpi()));
+        return startEncryptedGrid(0);
+    }
+
+    /** Starts a persistent node configured with {@link KeystoreEncryptionSpi} and optional {@code pageSize}. */
+    private IgniteEx startEncryptedGrid(int pageSize) throws Exception {
+        IgniteConfiguration cfg = getConfiguration(getTestIgniteInstanceName(0))
+            .setEncryptionSpi(keystoreEncryptionSpi());
+
+        if (pageSize != 0)
+            cfg.getDataStorageConfiguration().setPageSize(pageSize);
+
+        return startGrid(cfg);
+    }
+
+    /**
+     * @return Encrypted cache configuration with disk page compression explicitly disabled, since Ignite forbids
+     *      combining encryption with the default compression enabled in {@code IgnitePdsCompressionTestSuite8}.
+     */
+    private static CacheConfiguration<Integer, String> encryptedCacheConfiguration() {
+        return new CacheConfiguration<Integer, String>(DEFAULT_CACHE_NAME)
+            .setEncryptionEnabled(true)
+            .setDiskPageCompression(DiskPageCompression.DISABLED);
     }
 
     /** Rolls WAL over to a new segment so subsequent records are isolated from earlier segments. */
