@@ -87,7 +87,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
     /** {@inheritDoc} */
     @Override public void start0() throws IgniteCheckedException {
-        globalLdr = new CacheClassLoader(cctx.gridConfig().getClassLoader());
+        globalLdr = new CacheClassLoader(U.resolveClassLoader(cctx.gridConfig()));
 
         if (depEnabled) {
             discoLsnr = new GridLocalEventListener() {
@@ -545,7 +545,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
          * @param classLdr User's class loader.
          */
         private CacheClassLoader(ClassLoader classLdr) {
-            super(classLdr != null ? classLdr : U.detectClassLoader(GridCacheDeploymentManager.class));
+            super(classLdr);
 
             p2pExclude = cctx.gridConfig().getPeerClassLoadingLocalClassPathExclude();
         }
