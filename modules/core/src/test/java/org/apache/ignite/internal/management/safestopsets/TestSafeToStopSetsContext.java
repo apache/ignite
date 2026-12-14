@@ -48,6 +48,9 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     /** Group name to affinity node set size; a group without an entry defaults to the number of nodes. */
     private final Map<String, Integer> affinityNodes;
 
+    /** Group name to the smallest number of copies of a partition; every group has an entry. */
+    private final Map<String, Integer> minCopies;
+
     /** Group name to configuration-only blocker reason. */
     private final Map<String, String> blockers = new LinkedHashMap<>();
 
@@ -74,12 +77,17 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
      * @param groups Group name to configuration mapping.
      * @param affinityNodes Group name to affinity node set size; groups without an entry default to
      *      {@code nodeIds.size()}.
+     * @param minCopies Group name to the smallest number of copies of a partition. Every group needs an entry:
+     *      there is no default, because a default would hide the gap between the copy count and the affinity node
+     *      count, which is the reason the bound is built from the copy count.
      * @param owners Owners served by {@link #partitionOwners()}, may be empty.
+     * @throws IllegalStateException If a group has no copy count or its copy count exceeds its affinity node count.
      */
     TestSafeToStopSetsContext(
         List<UUID> nodeIds,
         Map<String, CacheGroupInfo> groups,
         Map<String, Integer> affinityNodes,
+        Map<String, Integer> minCopies,
         List<PartitionOwners> owners) {
         List<ClusterNode> nodeList = new ArrayList<>(nodeIds.size());
 
@@ -89,7 +97,18 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
         this.nodes = Collections.unmodifiableList(nodeList);
         this.groups = Collections.unmodifiableMap(groups);
         this.affinityNodes = Collections.unmodifiableMap(affinityNodes);
+        this.minCopies = Collections.unmodifiableMap(new LinkedHashMap<>(minCopies));
         this.owners = Collections.unmodifiableList(owners);
+
+        for (String grpName : this.groups.keySet()) {
+            int copies = minCopiesCount(grpName);
+
+            if (copies > affinityNodesCount(grpName)) {
+                throw new IllegalStateException("The copy count of the group is greater than its affinity node " +
+                    "count [group=" + grpName + ", copies=" + copies +
+                    ", affinityNodes=" + affinityNodesCount(grpName) + ']');
+            }
+        }
     }
 
     /**
@@ -163,6 +182,16 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
         Integer size = affinityNodes.get(groupName);
 
         return size == null ? nodes.size() : size;
+    }
+
+    /** {@inheritDoc} */
+    @Override public int minCopiesCount(String groupName) {
+        Integer copies = minCopies.get(groupName);
+
+        if (copies == null)
+            throw new IllegalStateException("No copy count is set for the group: " + groupName);
+
+        return copies;
     }
 
     /** {@inheritDoc} */

@@ -56,6 +56,9 @@ import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
+
 /**
  * Tests the read-only cluster snapshot used to compute safe-to-stop sets.
  */
@@ -539,6 +542,89 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     }
 
     /**
+     * The copies of a graceful shutdown node are not counted: the node is still alive and stays in the affinity
+     * assignment, so only the copy count shows that its copies leave the cluster. The affinity node count does
+     * not change, and the bound falls to a singleton.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testCopiesExcludeGracefulShutdownNodes() throws Exception {
+        startGridsMultiThreaded(3);
+
+        // Three nodes with two backups: every partition has all three nodes as its affinity nodes.
+        createCache(partitionedCache(CACHE_NAME, 2));
+
+        fillCache(CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        SafeToStopSetsContextImpl before = new SafeToStopSetsContextImpl(grid(0));
+
+        assertEquals(3, before.affinityNodesCount(CACHE_NAME));
+        assertEquals(3, before.minCopiesCount(CACHE_NAME));
+        assertEquals(2, SafeToStopSetsSupport.maxSafeSetSize(before));
+
+        Set<UUID> killSet = Collections.singleton(grid(1).localNode().id());
+
+        grid(0).context().distributedMetastorage().write(
+            SafeToStopSetsContextImpl.GRACEFUL_SHUTDOWN_NODES_KEY,
+            new HashSet<>(killSet));
+
+        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
+
+        assertEquals(killSet, new HashSet<>(ctx.gracefulShutdownNodes()));
+        assertEquals(2, ctx.nodes().size());
+
+        assertEquals("The stopping node is still an affinity node", 3, ctx.affinityNodesCount(CACHE_NAME));
+        assertEquals("The copies of the stopping node are not counted", 2, ctx.minCopiesCount(CACHE_NAME));
+
+        assertEquals(1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+        assertEquals("The ceiling keeps the set capacity of the ownership path", 2,
+            SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
+    }
+
+    /**
+     * For a replicated group every node holds a copy of every partition, so the copy count is the affinity node
+     * count, and a graceful shutdown node lowers both by one: the group obeys the same rule as a partitioned one,
+     * and the special case of the replicated mode is not needed.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testReplicatedCopiesExcludeGracefulShutdownNodes() throws Exception {
+        startGridsMultiThreaded(3);
+
+        createCache(new CacheConfiguration<>(REPL_CACHE_NAME)
+            .setCacheMode(CacheMode.REPLICATED)
+            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
+        fillCache(REPL_CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        SafeToStopSetsContextImpl before = new SafeToStopSetsContextImpl(grid(0));
+
+        assertEquals(3, before.affinityNodesCount(REPL_CACHE_NAME));
+        assertEquals(3, before.minCopiesCount(REPL_CACHE_NAME));
+        assertEquals(2, SafeToStopSetsSupport.maxSafeSetSize(before));
+
+        Set<UUID> killSet = Collections.singleton(grid(1).localNode().id());
+
+        grid(0).context().distributedMetastorage().write(
+            SafeToStopSetsContextImpl.GRACEFUL_SHUTDOWN_NODES_KEY,
+            new HashSet<>(killSet));
+
+        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
+
+        assertEquals("The stopping node is still an affinity node", 3, ctx.affinityNodesCount(REPL_CACHE_NAME));
+        assertEquals("The copy of the stopping node is not counted", 2, ctx.minCopiesCount(REPL_CACHE_NAME));
+
+        assertEquals(1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+    }
+
+    /**
      * A partition that loses its only copy makes the snapshot unusable, not just the read: after the failure
      * the snapshot reports itself as not usable, so the verification cannot accept an answer that a strategy
      * built from the configuration after swallowing the exception.
@@ -745,6 +831,79 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         for (PartitionOwners partOwners : groupOwners(ctx, CACHE_NAME))
             assertEquals(3, partOwners.owners().size());
+    }
+
+    /**
+     * A baseline node that left the cluster keeps its place in the baseline topology, so the affinity assignment
+     * drops it without a replacement: the partitions it held keep two copies, while the affinity node set still
+     * has three nodes. The copy count is the lower bound the answer may rely on, so the bound falls to a
+     * singleton, and the answer still comes from the configuration alone.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPersistentClusterCountsCopiesAfterNodeLeave() throws Exception {
+        persistence = true;
+
+        cleanPersistenceDir();
+
+        startGridsMultiThreaded(4);
+
+        // Enough partitions for the stopped node to be an affinity node of some of them.
+        createCache(partitionedCache(CACHE_NAME, 2, 1024));
+
+        fillCache(CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        // Control: while every baseline node is alive, every partition has the three copies its configuration
+        // asks for, so two nodes may be stopped together.
+        SafeToStopSetsContextImpl alive = new SafeToStopSetsContextImpl(grid(0));
+
+        assertEquals(4, alive.affinityNodesCount(CACHE_NAME));
+        assertEquals(3, alive.minCopiesCount(CACHE_NAME));
+        assertEquals(2, SafeToStopSetsSupport.maxSafeSetSize(alive));
+        assertEquals(2, SafeToStopSetsSupport.maxSetSizeCeiling(alive));
+
+        List<List<UUID>> aliveRes = new BackupsCountStrategy().split(alive);
+
+        assertEquals("Four nodes over the bound of two make two sets", 2, aliveRes.size());
+
+        for (List<UUID> set : aliveRes)
+            assertEquals("A set of the control must have two nodes: " + aliveRes, 2, set.size());
+
+        stopGrid(3);
+
+        awaitPartitionMapExchange();
+
+        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
+
+        assertTrue(ctx.gracefulShutdownNodes().toString(), ctx.gracefulShutdownNodes().isEmpty());
+        assertEquals(3, ctx.nodes().size());
+        assertTrue("The affinity assignment describes the actual copies", ctx.ownershipMatchesAffinity());
+        assertTrue(ctx.caveats().toString(), ctx.caveats().isEmpty());
+        assertTrue(ctx.notReadyReasons().toString(), ctx.notReadyReasons().isEmpty());
+
+        assertEquals("The baseline keeps the stopped node, so the affinity node set loses one node",
+            3, ctx.affinityNodesCount(CACHE_NAME));
+        assertEquals("The partitions of the stopped node keep two copies, without a replacement",
+            2, ctx.minCopiesCount(CACHE_NAME));
+
+        // The gap is the defect: the affinity node count is an upper bound and must not be used as the copy count.
+        AffinityAssignment aff = affinity(CU.cacheId(CACHE_NAME), ctx.affinityTopologyVersion());
+
+        assertEquals("The copy count must match the assignment", minCopies(aff, Collections.emptySet()),
+            ctx.minCopiesCount(CACHE_NAME));
+
+        assertEquals(1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+        assertEquals(2, SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
+
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+
+        assertEquals(ids(ctx.nodes()), new HashSet<>(singletons(res)));
+        assertFalse("The configuration path must answer without the owners", ctx.ownersRead());
+
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -1003,11 +1162,21 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
      * @return Partitioned cache configuration.
      */
     private static CacheConfiguration<Object, Object> partitionedCache(String name, int backups) {
+        return partitionedCache(name, backups, PARTS);
+    }
+
+    /**
+     * @param name Cache name.
+     * @param backups Number of backups.
+     * @param parts Number of partitions.
+     * @return Partitioned cache configuration.
+     */
+    private static CacheConfiguration<Object, Object> partitionedCache(String name, int backups, int parts) {
         return new CacheConfiguration<>(name)
             .setCacheMode(CacheMode.PARTITIONED)
             .setBackups(backups)
             .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
-            .setAffinity(new RendezvousAffinityFunction(false, PARTS));
+            .setAffinity(new RendezvousAffinityFunction(false, parts));
     }
 
     /**
@@ -1062,6 +1231,31 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         assertFalse(affNodes.isEmpty());
 
         return affNodes.get(0).id();
+    }
+
+    /**
+     * Counts the copies of the least covered partition directly from the affinity assignment, without the
+     * snapshot: an independent check of the value the snapshot reports.
+     *
+     * @param aff Affinity assignment.
+     * @param excluded IDs of the nodes whose copies must not be counted.
+     * @return Smallest number of copies of a partition, at least {@code 1}.
+     */
+    private static int minCopies(AffinityAssignment aff, Set<UUID> excluded) {
+        int min = Integer.MAX_VALUE;
+
+        for (List<ClusterNode> partNodes : aff.assignment()) {
+            int copies = 0;
+
+            for (ClusterNode node : partNodes) {
+                if (!excluded.contains(node.id()))
+                    copies++;
+            }
+
+            min = Math.min(min, copies);
+        }
+
+        return min == Integer.MAX_VALUE ? 1 : min;
     }
 
     /**

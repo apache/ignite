@@ -109,6 +109,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** Size of the affinity node set of every cache group. */
     private final Map<String, Integer> affinityNodes;
 
+    /** Smallest number of copies of a partition of every cache group. */
+    private final Map<String, Integer> minCopies;
+
     /** Reasons why the safe-to-stop sets cannot be calculated by configuration only, by group name. */
     private final Map<String, String> configOnlyBlockers;
 
@@ -191,6 +194,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.grpCtxs = snap.grpCtxs;
         this.affByGrpId = snap.affByGrpId;
         this.affinityNodes = snap.affinityNodes;
+        this.minCopies = snap.minCopies;
         this.configOnlyBlockers = snap.cfgCalculationBlockers;
         this.gracefulShutdownNodes = snap.gracefulShutdownNodes;
         this.excludedCacheGroups = snap.excludedCacheGroups;
@@ -235,6 +239,16 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** {@inheritDoc} */
     @Override public int affinityNodesCount(String groupName) {
         Integer size = affinityNodes.get(groupName);
+
+        if (size == null)
+            throw new IllegalArgumentException("Unknown cache group: " + groupName);
+
+        return size;
+    }
+
+    /** {@inheritDoc} */
+    @Override public int minCopiesCount(String groupName) {
+        Integer size = minCopies.get(groupName);
 
         if (size == null)
             throw new IllegalArgumentException("Unknown cache group: " + groupName);
@@ -644,6 +658,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         Map<Integer, AffinityAssignment> affs = new HashMap<>();
         Map<String, Integer> affNodes = new LinkedHashMap<>();
+        Map<String, Integer> minCopiesByGrp = new LinkedHashMap<>();
 
         boolean ownersAvailable = true;
 
@@ -670,6 +685,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
                 affs.put(grp.groupId(), aff);
                 affNodes.put(grpName, aff.nodes().size());
+                minCopiesByGrp.put(grpName, minCopies(aff, killSet));
             }
             catch (IllegalStateException e) {
                 snap.reasons.add("Affinity is not initialized for the topology version [cacheGroup=" + grpName +
@@ -683,6 +699,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.grpCtxs = Collections.unmodifiableList(grps);
         snap.affByGrpId = Collections.unmodifiableMap(affs);
         snap.affinityNodes = Collections.unmodifiableMap(affNodes);
+        snap.minCopies = Collections.unmodifiableMap(minCopiesByGrp);
         snap.cfgCalculationBlockers = Collections.unmodifiableMap(cfgOnlyBlockers);
         snap.ownersAvailable = ownersAvailable;
 
@@ -842,6 +859,36 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /**
+     * Counts the copies of the least covered partition of the group. A node from the graceful shutdown set keeps
+     * its copies in the assignment until it stops, so its copies are not counted: the answer must hold after the
+     * graceful shutdown completes.
+     *
+     * @param aff Ready affinity assignment of the group.
+     * @param killSet IDs of the nodes that are already being stopped gracefully.
+     * @return Smallest number of copies of a partition, at least {@code 1}.
+     */
+    private static int minCopies(AffinityAssignment aff, List<UUID> killSet) {
+        int min = Integer.MAX_VALUE;
+
+        for (List<ClusterNode> partNodes : aff.assignment()) {
+            int copies = partNodes.size();
+
+            for (ClusterNode node : partNodes) {
+                if (killSet.contains(node.id()))
+                    copies--;
+            }
+
+            if (copies < min)
+                min = copies;
+
+            if (min <= 1)
+                return 1;
+        }
+
+        return min == Integer.MAX_VALUE ? 1 : min;
+    }
+
+    /**
      * @param ignite Ignite instance.
      * @return IDs of the nodes that are already being stopped gracefully, ordered by ID.
      * @throws IgniteCheckedException If the metastorage cannot be read. The value is never treated as an empty
@@ -907,6 +954,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         /** Size of the affinity node set per cache group, by group name. */
         private Map<String, Integer> affinityNodes = Collections.emptyMap();
+
+        /** Smallest number of copies of a partition per cache group, by group name. */
+        private Map<String, Integer> minCopies = Collections.emptyMap();
 
         /** Reasons why the safe-to-stop sets cannot be calculated only by cache group configurations,
          * by cache group name. */

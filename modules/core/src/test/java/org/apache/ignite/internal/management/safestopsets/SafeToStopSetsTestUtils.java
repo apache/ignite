@@ -19,6 +19,7 @@ package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -100,6 +101,54 @@ final class SafeToStopSetsTestUtils {
     }
 
     /**
+     * @param name Group name.
+     * @param copies Smallest number of copies of a partition of the group.
+     * @return Copy count of the one group.
+     */
+    static Map<String, Integer> copies(String name, int copies) {
+        Map<String, Integer> res = new LinkedHashMap<>();
+        res.put(name, copies);
+
+        return res;
+    }
+
+    /**
+     * @param first First group name.
+     * @param firstCopies Smallest number of copies of a partition of the first group.
+     * @param second Second group name.
+     * @param secondCopies Smallest number of copies of a partition of the second group.
+     * @return Copy counts of the two groups.
+     */
+    static Map<String, Integer> copies(String first, int firstCopies, String second, int secondCopies) {
+        Map<String, Integer> res = copies(first, firstCopies);
+        res.put(second, secondCopies);
+
+        return res;
+    }
+
+    /**
+     * The copy counts of a cluster where every partition keeps all its copies, i.e. no node left the baseline and
+     * no node is stopping: the copy count is the number of copies the configuration asks for, limited by the nodes
+     * that can hold them. Tests that target the gap between the copy count and the affinity node count pass their
+     * own value instead.
+     *
+     * @param groups Group configurations.
+     * @param nodes Number of nodes of the snapshot.
+     * @return Group name to the smallest number of copies mapping.
+     */
+    static Map<String, Integer> copiesOf(Collection<CacheGroupInfo> groups, int nodes) {
+        Map<String, Integer> res = new LinkedHashMap<>();
+
+        for (CacheGroupInfo grp : groups) {
+            res.put(grp.name(), grp.mode() == CacheMode.REPLICATED
+                ? nodes
+                : Math.min(grp.backups() + 1, nodes));
+        }
+
+        return res;
+    }
+
+    /**
      * @param res Groups of node IDs.
      * @return Node IDs of the singleton groups, in group order; a group of another size is a failure.
      */
@@ -147,13 +196,15 @@ final class SafeToStopSetsTestUtils {
      * @param nodes Node IDs, in snapshot order.
      * @param owners Partition owners.
      * @param backups Number of backups of the group.
-     * @return Fake snapshot with the one {@code PARTITIONED} group.
+     * @return Fake snapshot with the one {@code PARTITIONED} group, whose copy count equals the number of copies
+     *      its configuration asks for, and whose affinity node set is the whole cluster.
      */
     static TestSafeToStopSetsContext ctx(List<UUID> nodes, List<PartitionOwners> owners, int backups) {
         Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
         grps.put(GRP, grp(GRP, backups));
 
-        return new TestSafeToStopSetsContext(nodes, grps, new LinkedHashMap<>(), owners);
+        return new TestSafeToStopSetsContext(nodes, grps, new LinkedHashMap<>(),
+            copiesOf(grps.values(), nodes.size()), owners);
     }
 
     /**

@@ -79,14 +79,32 @@ public interface SafeToStopSetsContext {
 
     /**
      * Size of the affinity node set of the group, {@code |affinityNodes(group)|}: the upper bound of the number of
-     * copies of any partition of that group, not an observation of the actual ownership. For a {@code REPLICATED} group it is
-     * the copy count itself, so {@code backups + 1} of {@link CacheGroupInfo#backups()} must not be computed for
-     * it; a group outside {@link #cacheGroups()} is a caller bug. One call per group, no partition data is read.
+     * copies of any partition of that group, not an observation of the actual ownership. This is a ceiling for the
+     * size of a safe-to-stop set, not the copy count: the copy count is {@link #minCopiesCount(String)}; a group
+     * outside {@link #cacheGroups()} is a caller bug. One call per group, no partition data is read.
      *
      * @param groupName Name of a group from {@link #cacheGroups()}.
      * @return Size of the affinity node set, at least {@code 1}.
      */
     int affinityNodesCount(String groupName);
+
+    /**
+     * Smallest number of copies of any partition of the group, as the affinity assignment gives it, after the nodes
+     * from {@link #gracefulShutdownNodes()} are excluded. This is the number the configuration guarantees for every
+     * partition, so it is the copy count the size bound is built from. For a {@code REPLICATED} group it is also
+     * the copy count. One call per group, no partition data is read.
+     * <p>
+     * The value comes from the affinity assignment, not from the partition states. A copy can be in the RENTING
+     * state while its node is still in the assignment, and then this method counts it as a full copy. The node code
+     * rents a partition only when the node is not an affinity node for it, so a stable cluster does not have this
+     * case. A partition restored from the persistent store can stay in RENTING until the partition map exchange,
+     * and the node can be an affinity node for it again. Reading the partition states costs as much as reading the
+     * owners, so this method trusts the node code instead.
+     *
+     * @param groupName Name of a group from {@link #cacheGroups()}.
+     * @return Smallest number of copies, at least {@code 1}.
+     */
+    int minCopiesCount(String groupName);
 
     /**
      * Per-group reasons why {@code |H| = backups + 1} cannot be derived from the configuration: an affinity class

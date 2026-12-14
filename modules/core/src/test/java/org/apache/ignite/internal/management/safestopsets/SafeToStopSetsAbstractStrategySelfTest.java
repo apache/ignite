@@ -28,6 +28,7 @@ import org.junit.Test;
 
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copies;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
 import static org.junit.Assert.assertEquals;
@@ -37,7 +38,7 @@ import static org.junit.Assert.fail;
 /**
  * Tests the consumption contract of {@link AbstractSafeToStopSetsStrategy}: a strategy that only needs its own
  * visiting order overrides {@link AbstractSafeToStopSetsStrategy#orderNodes} alone, and the set size bound is the
- * one {@link SafeToStopSetsSupport#maxSafeSetSize(SafeToStopSetsContext)} derives from the configuration.
+ * one {@link SafeToStopSetsSupport#maxSetSizeCeiling(SafeToStopSetsContext)} derives from the configuration.
  * <p>
  * The bound formula over the real configurations is covered through {@link BackupsCountStrategy} by
  * {@link SafeToStopSetsBackupsCountStrategySelfTest}; this class only pins the contract of the hook itself.
@@ -93,7 +94,7 @@ public class SafeToStopSetsAbstractStrategySelfTest {
     public void testOrderOnlySubclassUsesConfigurationBound() throws Exception {
         List<UUID> nodes = ids(7);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 7));
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 7), copies(GRP, 3));
 
         List<List<UUID>> res = new OrderOnlyStrategy().split(ctx);
 
@@ -118,7 +119,7 @@ public class SafeToStopSetsAbstractStrategySelfTest {
     public void testNonPositiveBoundIsRejected() throws Exception {
         List<UUID> nodes = ids(3);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 3));
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 3), copies(GRP, 3));
 
         try {
             new ZeroBoundStrategy().split(ctx);
@@ -138,15 +139,17 @@ public class SafeToStopSetsAbstractStrategySelfTest {
      * @param nodes Node IDs, in snapshot order.
      * @param grp Single group configuration.
      * @param affinityNodes Affinity node set sizes.
+     * @param minCopies Copy counts of the groups.
      * @return Fake snapshot with the one group and no partition owners.
      */
     private static TestSafeToStopSetsContext ctx(
         List<UUID> nodes,
         CacheGroupInfo grp,
-        Map<String, Integer> affinityNodes) {
+        Map<String, Integer> affinityNodes,
+        Map<String, Integer> minCopies) {
         Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
         grps.put(grp.name(), grp);
 
-        return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, Collections.emptyList());
+        return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, minCopies, Collections.emptyList());
     }
 }

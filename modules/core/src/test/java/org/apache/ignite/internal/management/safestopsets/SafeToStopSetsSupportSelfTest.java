@@ -34,6 +34,7 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertThrowsMsg;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copies;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
@@ -575,6 +576,27 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
+     * The configuration-only bound is built from the copy count, not from the affinity node count: the
+     * configuration asks for three copies and four nodes can hold them, but a copy is already gone, so a set of
+     * two nodes may cover both remaining copies and must be rejected.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testVerifyRejectsOversizedSetWithMinCopies() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes,
+            Collections.singletonMap(GRP, grp(GRP, 2)), aff(GRP, 4), copies(GRP, 2), Collections.emptyList());
+
+        assertEquals("The copy count bounds the set", 1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+        assertEquals("The affinity node count is the ceiling, not the copy count", 2,
+            SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
+
+        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+    }
+
+    /**
      * For a {@code REPLICATED} group the copy set is the affinity node set; {@code backups} is
      * {@link Integer#MAX_VALUE} there and the bound must be computed without overflow. A group within the
      * bound is a valid configuration-only answer.
@@ -586,7 +608,7 @@ public class SafeToStopSetsSupportSelfTest {
         List<UUID> nodes = ids(6);
 
         TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes,
-            Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), Collections.emptyList());
+            Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), copies(GRP, 4), Collections.emptyList());
 
         // copies = |affinityNodes| = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
         assertOutcome(
