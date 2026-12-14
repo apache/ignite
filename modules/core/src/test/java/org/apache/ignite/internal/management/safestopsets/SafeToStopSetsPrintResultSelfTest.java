@@ -61,7 +61,7 @@ public class SafeToStopSetsPrintResultSelfTest {
 
         assertTrue(out.toString(), out.contains("Topology version: 7"));
         assertTrue(out.toString(), out.contains(
-            "Strategy: backups-count [class=" + BackupsCountStrategy.class.getName() + "]"));
+            "Strategy: backups-count [class=" + BackupsCountStrategy.class.getSimpleName() + "]"));
         assertTrue(out.toString(), out.contains("Verified: partition distribution"));
         assertTrue(out.toString(), out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
@@ -257,7 +257,7 @@ public class SafeToStopSetsPrintResultSelfTest {
             outcome,
             configOnlySafeReasons,
             BackupsCountStrategy.NAME,
-            BackupsCountStrategy.class.getName(),
+            BackupsCountStrategy.class.getSimpleName(),
             gracefulShutdownNodes,
             excludedGroups,
             caveats

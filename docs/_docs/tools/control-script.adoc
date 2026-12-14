@@ -475,7 +475,7 @@ Command [SAFE_TO_STOP_SETS] started
 Arguments: --enable-experimental --safe-to-stop-sets
 --------------------------------------------------------------------------------
 Topology version: 8
-Strategy: backups-count [class=org.apache.ignite.internal.management.safestopsets.BackupsCountStrategy]
+Strategy: backups-count [class=BackupsCountStrategy]
 Verified: partition distribution
 Safe-to-stop sets (stop the nodes of one set at a time):
   [1] node1, node3
