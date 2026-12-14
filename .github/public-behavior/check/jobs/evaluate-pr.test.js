@@ -24,7 +24,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { test, after } = require('node:test');
 const { evaluatePr } = require('./evaluate-pr.js');
-const { property, BASE, APACHE } = require('../test-fixtures.js');
+const { line, property, BASE, APACHE } = require('../test-fixtures.js');
 
 /** Workspaces of the tests, removed after them. */
 const workspaces = [];
@@ -88,7 +88,7 @@ const WITH_CONTRACT_CHANGE = BASE + '\n' + property('IGNITE_NEW', 'Boolean, defa
  * @param repo Target repository of the PR.
  * @return Title of the outcome, the job summary, the annotations and result.json.
  */
-async function evaluate(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
+async function evaluate(ws, { steps = BUILT, body = '', repo = APACHE, apacheRepoUrl } = {}) {
     const out = { summary: '', annotations: [] };
     const core = {
         summary: { addRaw(s) { out.summary = s; return this; }, async write() {} },
@@ -104,7 +104,7 @@ async function evaluate(ws, { steps = BUILT, body = '', repo = APACHE } = {}) {
         },
     };
 
-    await evaluatePr({ core, context, steps, workspace: ws });
+    await evaluatePr({ core, context, steps, workspace: ws, ...(apacheRepoUrl ? { apacheRepoUrl } : {}) });
 
     const result = JSON.parse(fs.readFileSync(path.join(ws, 'result.json'), 'utf8'));
 
@@ -253,16 +253,313 @@ test('PR job: a PR that only removes a deprecated declaration passes with a warn
     const merge = BASE.replace(/\n.*IGNITE_EVICTION_PERMITS.*/, '');
     const out = await evaluate(workspace({ files: { 'modules/core/IgniteSystemProperties.java': 'v2' }, merge }));
 
-    assert.deepStrictEqual(out.annotations, ['warning: Review the removed deprecated declarations']);
+    assert.strictEqual(out.title, 'Review deprecated or experimental changes');
 });
 
-test('PR job: a PR that changes only the check shows what the check describes differently and needs no RFC', async () => {
+/**
+ * Runs the PR job for a PR that removes a method deprecated in the last commit of the target branch. The method is older.
+ *
+ * @param tag Release tag, or null.
+ * @param tagged Commit that the tag marks: the deprecating one by default.
+ * @return Result of the PR job and the deprecating commit.
+ */
+async function deprecationHint(tag, tagged = 'HEAD') {
+    const ws = workspace();
+    const base = path.join(ws, 'base');
+
+    fs.writeFileSync(path.join(base, 'Old.java'), 'class Old {\n    void run() {}\n}\n');
+    git(base, 'add', '.');
+    git(base, 'commit', '-q', '-m', 'add');
+    fs.writeFileSync(path.join(base, 'Old.java'), 'class Old {\n    @Deprecated\n    void run() {}\n}\n');
+    git(base, 'commit', '-q', '-am', 'deprecate');
+
+    if (tag)
+        git(base, 'tag', tag, tagged);
+
+    fs.writeFileSync(path.join(ws, 'base.txt'),
+        line('Java API', 'org.apache.ignite.Old#run()', '@Deprecated public void run()', 'deprecated', 'Old.java:3', 'Old.java:2'));
+    fs.writeFileSync(path.join(ws, 'merge.txt'), line('Java API', 'org.apache.ignite.Other#run()', 'public void run()'));
+
+    return { out: await evaluate(ws), sha: git(base, 'rev-parse', '--short=10', 'HEAD').toString().trim() };
+}
+
+test('PR job: a removed deprecated declaration shows its own location, when it was deprecated and the first release', async () => {
+    const { out, sha } = await deprecationHint('2.9.0');
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, new RegExp(`^deprecated in ${sha} on \\d{4}-\\d\\d-\\d\\d, first release 2\\.9\\.0$`));
+    assert.ok(out.summary.includes(`[${removed.hint}] (Old.java:3)`), out.summary);
+});
+
+test('PR job: moving a deprecated file to another module keeps the original deprecation commit', async () => {
+    const ws = workspace();
+    const base = path.join(ws, 'base');
+
+    write(base, { 'm1/Old.java': 'class Old {\n    @Deprecated\n    void run() {}\n}\n' });
+    git(base, 'add', '.');
+    git(base, 'commit', '-q', '-m', 'deprecate');
+
+    const sha = git(base, 'rev-parse', '--short=10', 'HEAD').toString().trim();
+
+    git(base, 'tag', '2.8.0', 'HEAD');
+    fs.mkdirSync(path.join(base, 'm2'), { recursive: true });
+    git(base, 'mv', 'm1/Old.java', 'm2/Old.java');
+    git(base, 'commit', '-q', '-m', 'move');
+
+    fs.writeFileSync(path.join(ws, 'base.txt'),
+        line('Java API', 'org.apache.ignite.Old#run()', '@Deprecated public void run()', 'deprecated', 'm2/Old.java:3', 'm2/Old.java:2'));
+    fs.writeFileSync(path.join(ws, 'merge.txt'), line('Java API', 'org.apache.ignite.Other#run()', 'public void run()'));
+
+    const out = await evaluate(ws);
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, new RegExp(`^deprecated in ${sha} on \\d{4}-\\d\\d-\\d\\d, first release 2\\.8\\.0$`));
+    assert.ok(out.summary.includes('(m2/Old.java:3)'), out.summary);
+});
+
+test('PR job: the first release is chosen by version order even when a later version tag has an earlier date', async () => {
+    const ws = workspace();
+    const base = path.join(ws, 'base');
+
+    write(base, { 'Old.java': 'class Old {\n    @Deprecated\n    void run() {}\n}\n' });
+    git(base, 'add', '.');
+    git(base, 'commit', '-q', '-m', 'deprecate');
+
+    const tag = (name, date) => execFileSync('git',
+        ['-C', base, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', '-m', name, name, 'HEAD'],
+        { env: { ...process.env, GIT_COMMITTER_DATE: date }, stdio: 'pipe' });
+
+    tag('1.9.0', '2020-01-01T00:00:00Z');
+    tag('1.8.0', '2022-01-01T00:00:00Z');
+
+    fs.writeFileSync(path.join(ws, 'base.txt'),
+        line('Java API', 'org.apache.ignite.Old#run()', '@Deprecated public void run()', 'deprecated', 'Old.java:3', 'Old.java:2'));
+    fs.writeFileSync(path.join(ws, 'merge.txt'), line('Java API', 'org.apache.ignite.Other#run()', 'public void run()'));
+
+    const out = await evaluate(ws);
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, /first release 1\.8\.0$/);
+});
+
+test('PR job: a deprecation after the latest release is not released yet', async () => {
+    const { out, sha } = await deprecationHint('2.8.0', 'HEAD~1');
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, new RegExp(`^deprecated in ${sha} on \\d{4}-\\d\\d-\\d\\d, not released yet$`));
+});
+
+test('PR job: without release tags, as in a fork, the hint names no release', async () => {
+    const { out, sha } = await deprecationHint(null);
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, new RegExp(`^deprecated in ${sha} on \\d{4}-\\d\\d-\\d\\d$`));
+});
+
+test('PR job: a shallow checkout fetches history and release-branch tags before blaming', async () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'pbc-shallow-'));
+    const upstream = path.join(ws, 'upstream');
+    const merge = path.join(ws, 'merge');
+
+    workspaces.push(ws);
+
+    fs.mkdirSync(upstream, { recursive: true });
+    git(upstream, 'init', '-q');
+    write(upstream, { 'Old.java': 'class Old {\n    @Deprecated\n    void run() {}\n}\n' });
+    git(upstream, 'add', '.');
+    git(upstream, 'commit', '-q', '-m', 'deprecate');
+
+    const sha = git(upstream, 'rev-parse', '--short=10', 'HEAD').toString().trim();
+
+    git(upstream, 'checkout', '-q', '-b', 'ignite-2.17');
+    write(upstream, { 'pom.xml': '2.17.0\n' });
+    git(upstream, 'add', '.');
+    git(upstream, 'commit', '-q', '-m', 'release 2.17.0');
+    git(upstream, 'tag', '-a', '-m', '2.17.0', '2.17.0', 'HEAD');
+    git(upstream, 'checkout', '-q', '-');
+    write(upstream, { 'Other.java': 'class Other {}\n' });
+    git(upstream, 'add', '.');
+    git(upstream, 'commit', '-q', '-m', 'later on master');
+
+    const targetSha = git(upstream, 'rev-parse', 'HEAD').toString().trim();
+
+    write(upstream, { 'Old.java': 'class Old {}\n' });
+    git(upstream, 'commit', '-q', '-am', 'pr merge');
+
+    const mergeSha = git(upstream, 'rev-parse', 'HEAD').toString().trim();
+
+    fs.mkdirSync(merge, { recursive: true });
+    git(merge, 'init', '-q');
+    git(merge, 'remote', 'add', 'origin', `file://${upstream}`);
+    git(merge, 'fetch', '-q', '--no-tags', '--depth=2', 'origin', mergeSha);
+    git(merge, 'checkout', '-q', '--force', 'FETCH_HEAD');
+    git(merge, 'worktree', 'add', '-q', '--detach', '../base', targetSha);
+
+    fs.writeFileSync(path.join(ws, 'base.txt'),
+        line('Java API', 'org.apache.ignite.Old#run()', '@Deprecated public void run()', 'deprecated', 'Old.java:3', 'Old.java:2'));
+    fs.writeFileSync(path.join(ws, 'merge.txt'), line('Java API', 'org.apache.ignite.Other#run()', 'public void run()'));
+
+    const out = await evaluate(ws);
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, new RegExp(`^deprecated in ${sha} on \\d{4}-\\d\\d-\\d\\d, first release 2\\.17\\.0$`));
+});
+
+test('PR job: a five-column report without a deprecation location omits the blame hint instead of blaming the declaration', async () => {
+    const ws = workspace();
+    const base = path.join(ws, 'base');
+
+    write(base, { 'Old.java': 'class Old {\n    void run() {}\n}\n' });
+    git(base, 'add', '.');
+    git(base, 'commit', '-q', '-m', 'add in 2.16.0');
+    git(base, 'tag', '2.16.0', 'HEAD');
+    write(base, { 'Old.java': 'class Old {\n    @Deprecated\n    void run() {}\n}\n' });
+    git(base, 'commit', '-q', '-am', 'deprecate in 2.17.0');
+    git(base, 'tag', '2.17.0', 'HEAD');
+
+    const fiveColumns = ['Java API', 'org.apache.ignite.Old#run()', '@Deprecated public void run()', 'deprecated', 'Old.java:3'].join('\t');
+
+    fs.writeFileSync(path.join(ws, 'base.txt'), fiveColumns);
+    fs.writeFileSync(path.join(ws, 'merge.txt'), line('Java API', 'org.apache.ignite.Other#run()', 'public void run()'));
+
+    const out = await evaluate(ws);
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.strictEqual(removed.hint, undefined);
+    assert.ok(out.summary.includes('[deprecated] (Old.java:3)'), out.summary);
+});
+
+test('PR job: a shallow fork checkout ignores local fork tags and picks the first Apache Ignite release', async () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'pbc-fork-shallow-'));
+    const apacheUpstream = path.join(ws, 'apache');
+    const forkUpstream = path.join(ws, 'fork');
+    const merge = path.join(ws, 'merge');
+    const stand = { owner: { login: 'fork' }, name: 'ignite', full_name: 'fork/ignite', html_url: 'https://github.com/fork/ignite' };
+
+    workspaces.push(ws);
+
+    fs.mkdirSync(apacheUpstream, { recursive: true });
+    git(apacheUpstream, 'init', '-q');
+    write(apacheUpstream, { 'Init.java': 'class Init {}\n' });
+    git(apacheUpstream, 'add', '.');
+    git(apacheUpstream, 'commit', '-q', '-m', 'init');
+    write(apacheUpstream, { 'Old.java': 'class Old {\n    @Deprecated\n    void run() {}\n}\n' });
+    git(apacheUpstream, 'add', '.');
+    git(apacheUpstream, 'commit', '-q', '-m', 'deprecate');
+
+    const sha = git(apacheUpstream, 'rev-parse', '--short=10', 'HEAD').toString().trim();
+
+    git(apacheUpstream, 'tag', '-a', '-m', '2.17.0', '2.17.0', 'HEAD');
+
+    git(ws, 'clone', '-q', '--no-tags', `file://${apacheUpstream}`, forkUpstream);
+    git(forkUpstream, 'tag', '0.1.0', 'HEAD');
+
+    const targetSha = git(forkUpstream, 'rev-parse', 'HEAD').toString().trim();
+
+    write(forkUpstream, { 'Old.java': 'class Old {}\n' });
+    git(forkUpstream, 'commit', '-q', '-am', 'pr merge');
+
+    const mergeSha = git(forkUpstream, 'rev-parse', 'HEAD').toString().trim();
+
+    fs.mkdirSync(merge, { recursive: true });
+    git(merge, 'init', '-q');
+    git(merge, 'remote', 'add', 'origin', `file://${forkUpstream}`);
+    git(merge, 'fetch', '-q', '--tags', '--depth=2', 'origin', mergeSha);
+    git(merge, 'checkout', '-q', '--force', 'FETCH_HEAD');
+    git(merge, 'worktree', 'add', '-q', '--detach', '../base', targetSha);
+
+    fs.writeFileSync(path.join(ws, 'base.txt'),
+        line('Java API', 'org.apache.ignite.Old#run()', '@Deprecated public void run()', 'deprecated', 'Old.java:3', 'Old.java:2'));
+    fs.writeFileSync(path.join(ws, 'merge.txt'), line('Java API', 'org.apache.ignite.Other#run()', 'public void run()'));
+
+    const out = await evaluate(ws, { repo: stand, apacheRepoUrl: `file://${apacheUpstream}` });
+    const removed = out.result.findings.find(f => f.kind === 'deprecated-removal');
+
+    assert.match(removed.hint, new RegExp(`^deprecated in ${sha} on \\d{4}-\\d\\d-\\d\\d, first release 2\\.17\\.0$`));
+});
+
+/** Returns whether `should-build.sh` has a working `javac` via `JAVA_HOME_17_X64`, `JAVA_HOME` or `PATH`. */
+function hasJavac() {
+    for (const home of [process.env.JAVA_HOME_17_X64, process.env.JAVA_HOME].filter(Boolean)) {
+        if (fs.existsSync(path.join(home, 'bin', 'javac')))
+            return true;
+    }
+
+    try {
+        execFileSync('javac', ['-version'], { stdio: 'ignore' });
+
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+
+const HAS_JAVAC = hasJavac();
+const DESCRIBE_DIR = path.resolve(__dirname, '../../describe');
+const MINIMAL_POMS = {
+    'pom.xml': '<project><groupId>org.apache.ignite</groupId><artifactId>root</artifactId><packaging>pom</packaging>' +
+        '<modules><module>bom</module><module>modules/core</module></modules>' +
+        '<profiles><profile><id>docs</id><modules><module>docs</module></modules></profile></profiles></project>\n',
+    'bom/pom.xml': '<project><groupId>org.apache.ignite</groupId><artifactId>ignite-bom</artifactId><packaging>pom</packaging>' +
+        '<dependencyManagement><dependencies><dependency><groupId>org.apache.ignite</groupId><artifactId>ignite-core</artifactId>' +
+        '</dependency></dependencies></dependencyManagement></project>\n',
+    'modules/core/pom.xml': '<project><groupId>org.apache.ignite</groupId><artifactId>ignite-core</artifactId></project>\n',
+    'docs/pom.xml': '<project><groupId>org.apache.ignite</groupId><artifactId>ignite-docs</artifactId><packaging>pom</packaging></project>\n',
+    '.github/public-behavior/describe/src/framework/MavenTree.java':
+        fs.readFileSync(path.join(DESCRIBE_DIR, 'src/framework/MavenTree.java'), 'utf8'),
+};
+
+test('PR job: should-build.sh skips RFC-only edits and requests a build when watched module sources change',
+    { skip: !HAS_JAVAC && 'javac unavailable' }, () => {
+    const script = path.join(DESCRIBE_DIR, 'should-build.sh');
+    const rfcOnly = workspace({ onTarget: MINIMAL_POMS, files: { 'rfcs/IGNITE-1-x.md': 'rfc' } });
+    const moduleEdit = workspace({ onTarget: MINIMAL_POMS, files: { 'modules/core/A.java': 'public class A {}' } });
+
+    const run = ws => execFileSync('bash', [script, path.join(ws, 'base'), path.join(ws, 'merge')],
+        { encoding: 'utf8', stdio: 'pipe' }).trim();
+
+    assert.strictEqual(run(rfcOnly), 'false');
+    assert.strictEqual(run(moduleEdit), 'true');
+});
+
+test('PR job: a malformed POM in an inactive profile fails should-build.sh and reports Check could not finish',
+    { skip: !HAS_JAVAC && 'javac unavailable' }, async () => {
+    const script = path.join(DESCRIBE_DIR, 'should-build.sh');
+    const ws = workspace({
+        onTarget: MINIMAL_POMS,
+        files: { 'modules/core/A.java': 'public class A {}', 'docs/pom.xml': '<project><broken>' },
+    });
+
+    let prepareOutcome = 'success';
+    let stderr = '';
+
+    try {
+        execFileSync('bash', [script, path.join(ws, 'base'), path.join(ws, 'merge')], { stdio: 'pipe' });
+    }
+    catch (e) {
+        prepareOutcome = 'failure';
+        stderr = String(e.stderr || '');
+    }
+
+    assert.strictEqual(prepareOutcome, 'failure');
+    assert.match(stderr, /Cannot parse .*docs\/pom\.xml/);
+
+    const out = await evaluate(ws, { steps: { ...SKIPPED, checkout: prepareOutcome } });
+
+    assert.strictEqual(out.title, 'Check could not finish');
+    assert.deepStrictEqual(out.annotations, ['failed: Check could not finish. See the job summary.']);
+});
+
+test('PR job: a PR that changes only the check shows what the check describes differently, skips deprecation blame and needs no RFC', async () => {
     const files = {
         '.github/public-behavior/describe/src/collectors/SystemProperties.java': 'v2', '.github/workflows/public-behavior-changes.yml': 'v2',
     };
-    const out = await evaluate(workspace({ files, merge: WITH_CONTRACT_CHANGE }));
+    const merge = WITH_CONTRACT_CHANGE.replace(/\n.*IGNITE_EVICTION_PERMITS.*/, '');
+    const out = await evaluate(workspace({ files, merge }));
 
     assert.deepStrictEqual(out.annotations, ['warning: Review the changes to the check']);
+    assert.strictEqual(out.result.findings.find(f => f.kind === 'deprecated-removal').hint, undefined);
     assert.ok(out.summary.includes('+ system property IGNITE_NEW: Boolean, default false (A.java:1)'), out.summary);
 });
 
