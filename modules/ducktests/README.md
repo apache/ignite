@@ -407,6 +407,107 @@ scrape_configs:
 
 ---
 
+## Consistency Tests
+
+The tests in `ignitetest/tests/consistency/` check whether the transaction results clients observe are
+allowed by the consistency model under test.
+
+A client workload records transaction operations and outcomes on a running cluster. After the workload
+ends, Elle analyzes that history for anomalies, and Ducktests checks the partition replicas for conflicts.
+
+### Running in Docker
+
+The ducktests image supplies Java 21 and Elle under `/opt/consistency-checker`. The checker runs on the
+client's host after the servers stop. Allow enough memory on that host for the default 8 GB checker heap
+and JVM overhead.
+
+```bash
+./docker/run_tests.sh -t ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions -n 5
+```
+
+The checker self-test runs Elle on prepared histories with known results. Run it on demand, for example
+after changing the checker or its dependencies.
+
+```bash
+./docker/run_tests.sh -t ./ignitetest/tests/consistency/checker_self_test.py::CheckerSelfTest.test_checker_self_test \
+  -n 2 --global-json '{"consistency_checker_self_test": true}'
+```
+
+### Running on a Stand
+
+1. On the client's host, install a Java 21 JDK in `<checker home>/jdk`. From `modules/ducktests/tests`,
+   use the checker's POM to populate `<checker home>/lib` on that host.
+
+   ```bash
+   mvn -f docker/checker/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/checker/lib
+   ```
+
+2. From `modules/ducktests/tests`, run ducktape with your stand's cluster file. Set `checker_home` if
+   you installed the checker at a path other than `/opt/consistency-checker`.
+
+   ```bash
+   ducktape --cluster-file /path/to/cluster.json \
+     --globals '{"consistency":{"checker_home":"/path/to/checker"}}' \
+     ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions
+   ```
+
+### Global Parameters
+
+Put these settings under the `consistency` key of `--global-json` in Docker or `--globals` with ducktape.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `duration_sec` | `240` | Maximum load window. It starts when Ducktests sees the first recorded transaction invocation |
+| `load_mode` | `FixedRps` | `FixedRps` spaces out starts across workers. `FullSpeedRps` starts as soon as a worker is ready |
+| `tx_per_sec` | `4000` | Aggregate rate of transaction starts in `FixedRps` |
+| `tx_budget` | `0` (disabled) | Optional cap on transaction starts. The client finishes the load when it reaches the cap |
+| `profile` | `uniform` | `uniform` chooses all active slots equally. `hot_keys` directs 80% of choices to the hottest tenth |
+| `max_appends_per_key` | `32` | Appends issued before a key is replaced. The hot profile chooses a quota between 1 and this limit for each key |
+| `seed` | `0` | Seed for random choices. Concurrent scheduling can still change which keys workers reserve |
+| `retain_history` | `false` | Keep `history.edn` after PASS for replay and workload analysis |
+| `checker_home` | `/opt/consistency-checker` | Location of the checker's `jdk/` and `lib/` on the client's host |
+| `checker_heap` | `8g` | Heap limit for each checker process |
+| `checker_timeout_sec` | `600` | Time limit for each checker process |
+| `strict_events` | `false` | Fail on unstudied Ignite log events or client exceptions |
+
+### Reading the Result
+
+The report includes the effective workload settings, stop reason, start intervals, outcomes and history
+queue waits. `historyStatistics` reports concurrency and same-key overlap in history publication order.
+It also reports successful transactions across partitions and primary owners using the recorded key
+placement. Reads that saw an earlier committed append and successful final reads are counted separately.
+Both Elle models run on the published history. A finding from the strict model alone depends on the
+assumed global real-time order.
+
+For client profiling, set `jfr_enabled` alongside the `consistency` key in the globals. Ducktests collects
+the recording from the client's `jfr` directory. Compare profiles at the same seed and transaction budget.
+
+- **PASS.** The history and all required checks passed.
+- **FAIL.** A check found a violation, such as a transaction anomaly or conflicting replicas.
+- **INCOMPLETE.** Required evidence is missing, for example a final read or part of the replica check.
+- **NO_VERDICT.** Elle could not decide and reports why, for example a timeout or a memory limit.
+
+On a failed or incomplete run, look in the client's log directory for `history.edn`, `placement.txt`,
+`checker-serializable.txt`, `checker-strict.txt` and Elle's reports under `elle/`.
+
+### Rerunning the Checker on a Kept History
+
+On the client's host, use an empty working directory. Set `IGNITE_HOME` to your Ignite checkout,
+`CHECKER_HOME` to the checker's directory and `HISTORY` to the absolute path of the saved history.
+
+```bash
+mkdir -p classes
+for mode in serializable strict; do
+  "$CHECKER_HOME/jdk/bin/java" -Xmx8g -Djava.awt.headless=true -cp "$CHECKER_HOME/lib/*" \
+    clojure.main "$IGNITE_HOME/modules/ducktests/tests/ignitetest/services/utils/elle/checker.clj" \
+    "$mode" "$HISTORY" "elle/$mode" completed
+done
+```
+
+For a history captured after the client was interrupted, use `interrupted` in place of `completed`.
+
+---
+
 ## Distributed Remote Environments
 
 The underlying `ducktape` execution orchestrator allows running these exact suites on production clusters, managed infrastructure, Kubernetes (K8s), Vagrant, Mesos, or Cloud environments.
