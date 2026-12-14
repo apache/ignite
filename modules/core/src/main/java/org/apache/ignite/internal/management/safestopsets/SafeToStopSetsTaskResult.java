@@ -70,9 +70,9 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(6)
     String strategyClass;
 
-    /** Nodes planned to stop gracefully (the kill set); excluded from {@link #nodes} and the sets. */
+    /** IDs of the nodes planned to stop gracefully (the kill set); excluded from {@link #nodes} and the sets. */
     @Order(7)
-    List<UUID> gracefulShutdownNodes;
+    List<UUID> gracefulShutdownNodeIds;
 
     /**
      * Cache groups excluded from the computation, mapped to the reason why, ordered by name; empty when nothing
@@ -109,7 +109,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      *      {@code CONFIG_ONLY}.
      * @param strategyName Name of the strategy that produced the sets.
      * @param strategyClass Simple class name of the strategy implementation.
-     * @param gracefulShutdownNodes Nodes planned to stop gracefully.
+     * @param gracefulShutdownNodeIds IDs of the nodes planned to stop gracefully.
      * @param excludedCacheGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
      *      warning text.
@@ -122,7 +122,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         List<String> configOnlySafeReasons,
         String strategyName,
         String strategyClass,
-        List<UUID> gracefulShutdownNodes,
+        List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedCacheGroups,
         Map<String, String> caveats
     ) {
@@ -133,7 +133,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.configOnlySafeReasons = configOnlySafeReasons;
         this.strategyName = strategyName;
         this.strategyClass = strategyClass;
-        this.gracefulShutdownNodes = gracefulShutdownNodes;
+        this.gracefulShutdownNodeIds = gracefulShutdownNodeIds;
         this.excludedCacheGroups = excludedCacheGroups;
         this.caveats = caveats;
     }
@@ -168,14 +168,14 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         return strategyName;
     }
 
-    /** @return Fully qualified class name of the strategy implementation. */
+    /** @return Simple class name of the strategy implementation. */
     public String strategyClass() {
         return strategyClass;
     }
 
-    /** @return Nodes planned to stop gracefully. */
-    public List<UUID> gracefulShutdownNodes() {
-        return gracefulShutdownNodes;
+    /** @return IDs of the nodes planned to stop gracefully. */
+    public List<UUID> gracefulShutdownNodeIds() {
+        return gracefulShutdownNodeIds;
     }
 
     /** @return Cache groups excluded from the computation, mapped to the reason why, ordered by name. */

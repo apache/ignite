@@ -118,7 +118,7 @@ public final class PartitionOwnersHypergraph {
         // cluster cannot afford. No random access: only the iteration and the indexed lookup by edge are used.
         List<List<UUID>> edges = new AbstractList<>() {
             @Override public List<UUID> get(int idx) {
-                return owners.get(idx).owners();
+                return owners.get(idx).nodeIds();
             }
 
             @Override public int size() {

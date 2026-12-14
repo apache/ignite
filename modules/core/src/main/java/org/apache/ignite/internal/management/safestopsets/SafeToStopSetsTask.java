@@ -168,7 +168,7 @@ public class SafeToStopSetsTask
                 verification.configOnlySafeReasons(),
                 strategy.name(),
                 strategy.getClass().getSimpleName(),
-                ctx.gracefulShutdownNodes(),
+                ctx.gracefulShutdownNodeIds(),
                 ctx.excludedCacheGroups(),
                 ctx.caveats()
             );

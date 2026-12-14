@@ -406,7 +406,7 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
             for (PartitionOwners owners : ctx.partitionOwners()) {
                 Map<Integer, List<UUID>> parts = new LinkedHashMap<>();
 
-                for (UUID id : owners.owners())
+                for (UUID id : owners.nodeIds())
                     parts.computeIfAbsent(domains.get(id), domain -> new ArrayList<>()).add(id);
 
                 edges.addAll(parts.values());

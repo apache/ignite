@@ -184,9 +184,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         Set<UUID> nodeIds = ids(nodes);
 
         for (PartitionOwners partOwners : owners) {
-            assertFalse(partOwners.owners().isEmpty());
+            assertFalse(partOwners.nodeIds().isEmpty());
 
-            for (UUID owner : partOwners.owners())
+            for (UUID owner : partOwners.nodeIds())
                 assertTrue("Owner " + owner + " is not a snapshot node", nodeIds.contains(owner));
         }
 
@@ -194,9 +194,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         for (PartitionOwners partOwners : groupOwners(ctx, CACHE_NAME)) {
             assertEquals("Unexpected number of copies [part=" + partOwners.partition() + ']',
-                2, partOwners.owners().size());
+                2, partOwners.nodeIds().size());
 
-            assertEquals(primaryId(aff, partOwners.partition()), partOwners.owners().get(0));
+            assertEquals(primaryId(aff, partOwners.partition()), partOwners.nodeIds().get(0));
         }
     }
 
@@ -234,7 +234,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         assertEquals(PARTS, owners.size());
 
         for (PartitionOwners partOwners : owners)
-            assertEquals(3, partOwners.owners().size());
+            assertEquals(3, partOwners.nodeIds().size());
     }
 
     /**
@@ -526,7 +526,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertEquals(killSet, new HashSet<>(ctx.gracefulShutdownNodes()));
+        assertEquals(killSet, new HashSet<>(ctx.gracefulShutdownNodeIds()));
 
         List<ClusterNode> nodes = ctx.nodes();
 
@@ -537,7 +537,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         for (PartitionOwners partOwners : ctx.partitionOwners()) {
             if (CACHE_NAME.equals(partOwners.cacheGroupName()))
-                assertFalse(partOwners.owners().contains(stoppingNodeId));
+                assertFalse(partOwners.nodeIds().contains(stoppingNodeId));
         }
     }
 
@@ -573,7 +573,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertEquals(killSet, new HashSet<>(ctx.gracefulShutdownNodes()));
+        assertEquals(killSet, new HashSet<>(ctx.gracefulShutdownNodeIds()));
         assertEquals(2, ctx.nodes().size());
 
         assertEquals("The stopping node is still an affinity node", 3, ctx.affinityNodesCount(CACHE_NAME));
@@ -823,14 +823,14 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertTrue(ctx.notReadyReasons().toString(), ctx.notReadyReasons().isEmpty());
 
-        assertEquals(3, ctx.baselineNodes().size());
-        assertEquals(ids(ctx.nodes()), new HashSet<>(ctx.baselineNodes()));
+        assertEquals(3, ctx.baselineNodeIds().size());
+        assertEquals(ids(ctx.nodes()), new HashSet<>(ctx.baselineNodeIds()));
 
         for (PartitionOwners partOwners : groupOwners(ctx, REPL_CACHE_NAME))
-            assertEquals(3, partOwners.owners().size());
+            assertEquals(3, partOwners.nodeIds().size());
 
         for (PartitionOwners partOwners : groupOwners(ctx, CACHE_NAME))
-            assertEquals(3, partOwners.owners().size());
+            assertEquals(3, partOwners.nodeIds().size());
     }
 
     /**
@@ -878,7 +878,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertTrue(ctx.gracefulShutdownNodes().toString(), ctx.gracefulShutdownNodes().isEmpty());
+        assertTrue(ctx.gracefulShutdownNodeIds().toString(), ctx.gracefulShutdownNodeIds().isEmpty());
         assertEquals(3, ctx.nodes().size());
         assertTrue("The affinity assignment describes the actual copies", ctx.ownershipMatchesAffinity());
         assertTrue(ctx.caveats().toString(), ctx.caveats().isEmpty());
@@ -962,7 +962,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
                 .map(ClusterNode::id)
                 .collect(Collectors.toList()));
 
-            for (UUID owner : partOwners.owners()) {
+            for (UUID owner : partOwners.nodeIds()) {
                 assertEquals("A copy that holds a part of the data must not be an owner [part="
                         + partOwners.partition() + ']',
                     GridDhtPartitionState.OWNING, top.partitionState(owner, partOwners.partition()));
@@ -973,7 +973,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
                 extraOwnerFound = true;
             }
 
-            if (partOwners.owners().contains(grid(3).localNode().id()))
+            if (partOwners.nodeIds().contains(grid(3).localNode().id()))
                 loadingOwnerFound = true;
         }
 
@@ -1105,8 +1105,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             }
 
             assertNotNull(partOwners);
-            assertFalse("A copy that is being cleared must not be an owner", partOwners.owners().contains(locId));
-            assertFalse(partOwners.owners().toString(), partOwners.owners().isEmpty());
+            assertFalse("A copy that is being cleared must not be an owner", partOwners.nodeIds().contains(locId));
+            assertFalse(partOwners.nodeIds().toString(), partOwners.nodeIds().isEmpty());
         }
         finally {
             clearLatch.countDown();

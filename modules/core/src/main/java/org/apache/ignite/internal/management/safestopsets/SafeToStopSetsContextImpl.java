@@ -92,7 +92,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     private final List<ClusterNode> nodes;
 
     /** Baseline node IDs of the snapshot. */
-    private final List<UUID> baselineNodes;
+    private final List<UUID> baselineNodeIds;
 
     /** Options of this run, ordered by key; empty when the user gave none. */
     private final Map<String, String> strategyOptions;
@@ -116,7 +116,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     private final Map<String, String> configOnlyBlockers;
 
     /** Nodes that are already being stopped gracefully and are therefore excluded from {@link #nodes}. */
-    private final List<UUID> gracefulShutdownNodes;
+    private final List<UUID> gracefulShutdownNodeIds;
 
     /**
      * Cache groups that were excluded from the snapshot, mapped to the exclusion reason.
@@ -186,7 +186,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.ignite = ignite;
         this.startTopVer = snap.startTopVer;
         this.nodes = snap.nodes;
-        this.baselineNodes = snap.baselineNodes;
+        this.baselineNodeIds = snap.baselineNodeIds;
         this.strategyOptions = strategyOptions.isEmpty()
             ? Collections.emptyMap()
             : Collections.unmodifiableMap(new LinkedHashMap<>(strategyOptions));
@@ -196,7 +196,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.affinityNodes = snap.affinityNodes;
         this.minCopies = snap.minCopies;
         this.configOnlyBlockers = snap.cfgCalculationBlockers;
-        this.gracefulShutdownNodes = snap.gracefulShutdownNodes;
+        this.gracefulShutdownNodeIds = snap.gracefulShutdownNodeIds;
         this.excludedCacheGroups = snap.excludedCacheGroups;
         this.caveats = snap.caveats;
         this.ownersAvailable = snap.ownersAvailable;
@@ -222,8 +222,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /** {@inheritDoc} */
-    @Override public List<UUID> baselineNodes() {
-        return baselineNodes;
+    @Override public List<UUID> baselineNodeIds() {
+        return baselineNodeIds;
     }
 
     /** {@inheritDoc} */
@@ -349,8 +349,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @return IDs of the nodes that are already being stopped gracefully, therefore excluded from
      *      {@link #nodes()}; ordered by ID.
      */
-    public List<UUID> gracefulShutdownNodes() {
-        return gracefulShutdownNodes;
+    public List<UUID> gracefulShutdownNodeIds() {
+        return gracefulShutdownNodeIds;
     }
 
     /**
@@ -553,7 +553,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         List<UUID> killSet;
 
         try {
-            killSet = gracefulShutdownNodes(ignite);
+            killSet = readGracefulShutdownNodeIds(ignite);
         }
         catch (IgniteCheckedException e) {
             snap.reasons.add("Failed to read " + GRACEFUL_SHUTDOWN_NODES_KEY + ": " + e);
@@ -561,13 +561,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             return snap;
         }
 
-        snap.gracefulShutdownNodes = killSet;
+        snap.gracefulShutdownNodeIds = killSet;
 
         DiscoveryDataClusterState clusterState = disco.state();
 
         boolean baselineSet = clusterState != null && clusterState.hasBaselineTopology();
 
-        snap.baselineNodes = baselineNodes(disco);
+        snap.baselineNodeIds = readBaselineNodeIds(disco);
 
         if (!baselineSet && CU.isPersistenceEnabled(ignite.configuration())) {
             snap.reasons.add("Baseline topology is not set although persistence is enabled");
@@ -894,7 +894,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @throws IgniteCheckedException If the metastorage cannot be read. The value is never treated as an empty
      *      set: an unreadable set means that the copies of the stopping nodes would be counted as alive.
      */
-    private static List<UUID> gracefulShutdownNodes(IgniteEx ignite) throws IgniteCheckedException {
+    private static List<UUID> readGracefulShutdownNodeIds(IgniteEx ignite) throws IgniteCheckedException {
         HashSet<UUID> ids = ignite.context().distributedMetastorage().read(GRACEFUL_SHUTDOWN_NODES_KEY);
 
         if (ids == null)
@@ -911,7 +911,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param disco Discovery cache of the snapshot.
      * @return IDs of the baseline nodes present in the snapshot; empty if the baseline topology is not set.
      */
-    private static List<UUID> baselineNodes(DiscoCache disco) {
+    private static List<UUID> readBaselineNodeIds(DiscoCache disco) {
         DiscoveryDataClusterState state = disco.state();
         List<? extends BaselineNode> baselineNodes = disco.baselineNodes();
 
@@ -941,7 +941,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         private List<ClusterNode> nodes = Collections.emptyList();
 
         /** Baseline node IDs of the snapshot. */
-        private List<UUID> baselineNodes = Collections.emptyList();
+        private List<UUID> baselineNodeIds = Collections.emptyList();
 
         /** Cache group configurations. */
         private Map<String, CacheGroupInfo> cacheGroups = Collections.emptyMap();
@@ -962,8 +962,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
          * by cache group name. */
         private Map<String, String> cfgCalculationBlockers = Collections.emptyMap();
 
-        /** Nodes that are already being stopped gracefully. */
-        private List<UUID> gracefulShutdownNodes = Collections.emptyList();
+        /** IDs of the nodes that are already being stopped gracefully. */
+        private List<UUID> gracefulShutdownNodeIds = Collections.emptyList();
 
         /** Cache groups excluded from the snapshot, by group name, with the exclusion reason. */
         private Map<String, String> excludedCacheGroups = Collections.emptyMap();
