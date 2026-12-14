@@ -19,16 +19,11 @@ package org.apache.ignite.internal.managers.deployment;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeoutException;
@@ -38,7 +33,6 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.compute.ComputeTask;
 import org.apache.ignite.internal.marshaller.ClassLoaderUtils;
 import org.apache.ignite.internal.processors.task.GridInternal;
-import org.apache.ignite.internal.util.GridLeanSet;
 import org.apache.ignite.internal.util.lang.GridMetadataAwareAdapter;
 import org.apache.ignite.internal.util.lang.GridPeerDeployAware;
 import org.apache.ignite.internal.util.lang.GridTuple;
@@ -95,16 +89,6 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
     /** Task classes 'internal' flags. */
     @GridToStringExclude
     private final ConcurrentMap<Class<?>, Boolean> internalTasks = new ConcurrentHashMap<>();
-
-    /** Field cache. */
-    @GridToStringExclude
-    private final ConcurrentMap<Class<?>, ConcurrentMap<Class<? extends Annotation>, Collection<Field>>> fieldCache =
-        new ConcurrentHashMap<>();
-
-    /** Method cache. */
-    @GridToStringExclude
-    private final ConcurrentMap<Class<?>, ConcurrentMap<Class<? extends Annotation>, Collection<Method>>> mtdCache =
-        new ConcurrentHashMap<>();
 
     /** Default constructor cache. */
     @GridToStringExclude
@@ -532,246 +516,6 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
      */
     public Map<String, Class<?>> deployedClassMap() {
         return Collections.unmodifiableMap(clss);
-    }
-
-    /**
-     * Gets value of annotated field or method.
-     *
-     * @param target Object to find a value in.
-     * @param annCls Annotation class.
-     * @return Value of annotated field or method.
-     * @throws IgniteCheckedException If failed to find.
-     */
-    @Nullable public Object annotatedValue(Object target, Class<? extends Annotation> annCls) throws IgniteCheckedException {
-        return annotatedValue(target, annCls, null, false).get1();
-    }
-
-    /**
-     * @param target Object to find a value in.
-     * @param annCls Annotation class.
-     * @param visited Set of visited objects to avoid cycling.
-     * @param annFound Flag indicating if value has already been found.
-     * @return Value of annotated field or method.
-     * @throws IgniteCheckedException If failed to find.
-     */
-    private IgniteBiTuple<Object, Boolean> annotatedValue(Object target, Class<? extends Annotation> annCls,
-        @Nullable Set<Object> visited, boolean annFound) throws IgniteCheckedException {
-        assert target != null;
-
-        // To avoid infinite recursion.
-        if (visited != null && visited.contains(target))
-            return F.t(null, annFound);
-
-        Object val = null;
-
-        for (Class<?> cls = target.getClass(); !cls.equals(Object.class); cls = cls.getSuperclass()) {
-            // Fields.
-            for (Field f : fieldsWithAnnotation(cls, annCls)) {
-                f.setAccessible(true);
-
-                Object fieldVal;
-
-                try {
-                    fieldVal = f.get(target);
-                }
-                catch (IllegalAccessException e) {
-                    throw new IgniteCheckedException("Failed to get annotated field value [cls=" + cls.getName() +
-                        ", ann=" + annCls.getSimpleName(), e);
-                }
-
-                if (needsRecursion(f)) {
-                    if (fieldVal != null) {
-                        if (visited == null)
-                            visited = new GridLeanSet<>();
-
-                        visited.add(target);
-
-                        // Recursion.
-                        IgniteBiTuple<Object, Boolean> tup = annotatedValue(fieldVal, annCls, visited, annFound);
-
-                        if (!annFound && tup.get2())
-                            // Update value only if annotation was found in recursive call.
-                            val = tup.get1();
-
-                        annFound = tup.get2();
-                    }
-                }
-                else {
-                    if (annFound)
-                        throw new IgniteCheckedException("Multiple annotations have been found [cls=" + cls.getName() +
-                            ", ann=" + annCls.getSimpleName() + "]");
-
-                    val = fieldVal;
-
-                    annFound = true;
-                }
-            }
-
-            // Methods.
-            for (Method m : methodsWithAnnotation(cls, annCls)) {
-                if (annFound)
-                    throw new IgniteCheckedException("Multiple annotations have been found [cls=" + cls.getName() +
-                        ", ann=" + annCls.getSimpleName() + "]");
-
-                m.setAccessible(true);
-
-                try {
-                    val = m.invoke(target);
-                }
-                catch (Exception e) {
-                    throw new IgniteCheckedException("Failed to get annotated method value [cls=" + cls.getName() +
-                        ", ann=" + annCls.getSimpleName(), e);
-                }
-
-                annFound = true;
-            }
-        }
-
-        return F.t(val, annFound);
-    }
-
-    /**
-     * Gets all entries from the specified class or its super-classes that have
-     * been annotated with annotation provided.
-     *
-     * @param cls Class in which search for methods.
-     * @param annCls Annotation.
-     * @return Set of entries with given annotations.
-     */
-    private Iterable<Field> fieldsWithAnnotation(Class<?> cls, Class<? extends Annotation> annCls) {
-        assert cls != null;
-        assert annCls != null;
-
-        Collection<Field> fields = fieldsFromCache(cls, annCls);
-
-        if (fields == null) {
-            fields = new ArrayList<>();
-
-            for (Field field : cls.getDeclaredFields()) {
-                Annotation ann = field.getAnnotation(annCls);
-
-                if (ann != null || needsRecursion(field))
-                    fields.add(field);
-            }
-
-            cacheFields(cls, annCls, fields);
-        }
-
-        return fields;
-    }
-
-    /**
-     * Gets set of methods with given annotation.
-     *
-     * @param cls Class in which search for methods.
-     * @param annCls Annotation.
-     * @return Set of methods with given annotations.
-     */
-    private Iterable<Method> methodsWithAnnotation(Class<?> cls, Class<? extends Annotation> annCls) {
-        assert cls != null;
-        assert annCls != null;
-
-        Collection<Method> mtds = methodsFromCache(cls, annCls);
-
-        if (mtds == null) {
-            mtds = new ArrayList<>();
-
-            for (Method mtd : cls.getDeclaredMethods()) {
-                Annotation ann = mtd.getAnnotation(annCls);
-
-                if (ann != null)
-                    mtds.add(mtd);
-            }
-
-            cacheMethods(cls, annCls, mtds);
-        }
-
-        return mtds;
-    }
-
-    /**
-     * @param f Field.
-     * @return {@code true} if recursive inspection is required.
-     */
-    private boolean needsRecursion(Field f) {
-        assert f != null;
-
-        // Need to inspect anonymous classes, callable and runnable instances.
-        return f.getName().startsWith("this$") || f.getName().startsWith("val$") ||
-            Callable.class.isAssignableFrom(f.getType()) || Runnable.class.isAssignableFrom(f.getType());
-    }
-
-    /**
-     * Gets all fields for a given class with given annotation from cache.
-     *
-     * @param cls Class to get fields from.
-     * @param annCls Annotation class for fields.
-     * @return List of fields with given annotation, possibly {@code null}.
-     */
-    @Nullable private Collection<Field> fieldsFromCache(Class<?> cls, Class<? extends Annotation> annCls) {
-        assert cls != null;
-        assert annCls != null;
-
-        Map<Class<? extends Annotation>, Collection<Field>> annCache = fieldCache.get(cls);
-
-        return annCache != null ? annCache.get(annCls) : null;
-    }
-
-    /**
-     * Caches list of fields with given annotation from given class.
-     *
-     * @param cls Class the fields belong to.
-     * @param annCls Annotation class for the fields.
-     * @param fields Fields to cache.
-     */
-    private void cacheFields(Class<?> cls, Class<? extends Annotation> annCls, Collection<Field> fields) {
-        assert cls != null;
-        assert annCls != null;
-        assert fields != null;
-
-        Map<Class<? extends Annotation>, Collection<Field>> annFields = F.addIfAbsent(fieldCache,
-            cls, F.<Class<? extends Annotation>, Collection<Field>>newCMap());
-
-        assert annFields != null;
-
-        annFields.put(annCls, fields);
-    }
-
-    /**
-     * Gets all methods for a given class with given annotation from cache.
-     *
-     * @param cls Class to get methods from.
-     * @param annCls Annotation class for fields.
-     * @return List of methods with given annotation, possibly {@code null}.
-     */
-    @Nullable private Collection<Method> methodsFromCache(Class<?> cls, Class<? extends Annotation> annCls) {
-        assert cls != null;
-        assert annCls != null;
-
-        Map<Class<? extends Annotation>, Collection<Method>> annCache = mtdCache.get(cls);
-
-        return annCache != null ? annCache.get(annCls) : null;
-    }
-
-    /**
-     * Caches list of methods with given annotation from given class.
-     *
-     * @param cls Class the fields belong to.
-     * @param annCls Annotation class for the fields.
-     * @param mtds Methods to cache.
-     */
-    private void cacheMethods(Class<?> cls, Class<? extends Annotation> annCls,
-        Collection<Method> mtds) {
-        assert cls != null;
-        assert annCls != null;
-        assert mtds != null;
-
-        Map<Class<? extends Annotation>, Collection<Method>> annMtds = F.addIfAbsent(mtdCache,
-            cls, F.<Class<? extends Annotation>, Collection<Method>>newCMap());
-
-        assert annMtds != null;
-
-        annMtds.put(annCls, mtds);
     }
 
     /** {@inheritDoc} */
