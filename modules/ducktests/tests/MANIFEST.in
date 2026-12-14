@@ -14,3 +14,4 @@
 # limitations under the License.
 
 recursive-include ignitetest **.j2
+include ignitetest/services/utils/elle/checker.clj
