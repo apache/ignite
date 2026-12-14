@@ -20,7 +20,10 @@ package org.apache.ignite.internal.processors.cache.persistence.wal.reader;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteLogger;
@@ -53,7 +56,6 @@ import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.Re
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.SegmentHeader;
 import org.apache.ignite.internal.processors.cacheobject.IgniteCacheObjectProcessor;
 import org.apache.ignite.internal.util.typedef.T2;
-import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteBiTuple;
@@ -129,18 +131,34 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
             FILE_INPUT_FACTORY
         );
 
-        if (strictBoundsCheck)
-            strictCheck(walFiles, lowBound, highBound);
+        boolean ok = false;
 
-        this.lowBound = lowBound;
+        try {
+            if (strictBoundsCheck)
+                strictCheck(walFiles, lowBound, highBound);
 
-        this.keepBinary = keepBinary;
+            this.lowBound = lowBound;
 
-        walFileDescriptors = walFiles;
+            this.keepBinary = keepBinary;
 
-        init(walFiles);
+            walFileDescriptors = walFiles;
 
-        advance();
+            init(walFiles);
+
+            advance();
+
+            ok = true;
+        }
+        finally {
+            if (!ok) {
+                try {
+                    onClose();
+                }
+                catch (Exception closeEx) {
+                    log.warning("Failed to close WAL iterator resources after initialization error", closeEx);
+                }
+            }
+        }
     }
 
     /**
@@ -366,7 +384,7 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         @Nullable WALPointer ptr
     ) {
         if (e instanceof IgniteCheckedException)
-            if (X.hasCause(e, IgniteDataIntegrityViolationException.class))
+            if (hasCrcCause(e))
                 // "curIdx" is an index in walFileDescriptors list.
                 if (curIdx == walFileDescriptors.size() - 1)
                     // This means that there is no explicit last sengment, so we stop as if we reached the end
@@ -375,6 +393,21 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
                         return null;
 
         return super.handleRecordException(e, ptr);
+    }
+
+    /**
+     * Checks only the primary {@link Throwable#getCause()} chain, ignoring {@link Throwable#getSuppressed()} where
+     * {@code Crc32CheckingFileInput#close()} attaches a secondary CRC mismatch whenever reading aborts mid-record.
+     */
+    private static boolean hasCrcCause(Throwable t) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        for (Throwable cur = t; cur != null && seen.add(cur); cur = cur.getCause()) {
+            if (cur instanceof IgniteDataIntegrityViolationException)
+                return true;
+        }
+
+        return false;
     }
 
     /**

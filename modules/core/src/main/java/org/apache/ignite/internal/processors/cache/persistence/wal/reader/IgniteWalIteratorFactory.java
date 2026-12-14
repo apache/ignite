@@ -37,6 +37,7 @@ import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
+import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
@@ -52,6 +53,9 @@ import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.A;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
+import org.apache.ignite.spi.IgniteSpiAdapter;
+import org.apache.ignite.spi.encryption.EncryptionSpi;
+import org.apache.ignite.spi.encryption.noop.NoopEncryptionSpi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -175,6 +179,13 @@ public class IgniteWalIteratorFactory {
     ) throws IgniteCheckedException, IllegalArgumentException {
         iteratorParametersBuilder.validate();
 
+        if (iteratorParametersBuilder.sharedCtx == null) {
+            EncryptionSpi encSpi = iteratorParametersBuilder.encSpi;
+
+            A.ensure(!(encSpi instanceof IgniteSpiAdapter adapter) || adapter.started(),
+                "EncryptionSpi must be started before WAL iteration.");
+        }
+
         List<FileDescriptor> walFiles = resolveWalFiles(iteratorParametersBuilder);
         IgniteLogger iterLog = iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log;
 
@@ -185,13 +196,6 @@ public class IgniteWalIteratorFactory {
 
             try {
                 startAllComponents(sctx.kernalContext());
-
-                StandaloneEncryptionKeysLoader.loadKeys(
-                    sctx,
-                    iteratorParametersBuilder.ft,
-                    iteratorParametersBuilder.ioFactory,
-                    walFiles
-                );
 
                 StandaloneWalRecordsIterator it = new StandaloneWalRecordsIterator(
                     iterLog,
@@ -206,9 +210,12 @@ public class IgniteWalIteratorFactory {
                     iteratorParametersBuilder.strictBoundsCheck
                 ) {
                     @Override protected void onClose() throws IgniteCheckedException {
-                        super.onClose();
-
-                        closeAllComponents(sctx.kernalContext());
+                        try {
+                            super.onClose();
+                        }
+                        finally {
+                            closeAllComponents(sctx.kernalContext());
+                        }
                     }
                 };
 
@@ -421,7 +428,14 @@ public class IgniteWalIteratorFactory {
                 if (modifier != null)
                     modifier.accept(cfg);
 
+                if (iteratorParametersBuilder.encSpi != null)
+                    cfg.setEncryptionSpi(iteratorParametersBuilder.encSpi);
+
                 return cfg;
+            }
+
+            @Override public EncryptionCacheKeyProvider encryptionKeyProvider() {
+                return iteratorParametersBuilder.encKeyProvider;
             }
         };
 
@@ -439,17 +453,11 @@ public class IgniteWalIteratorFactory {
     }
 
     /**
-     * Resolves storage page size from explicit builder parameter, persisted {@code MetaStorage} header in {@code ft},
-     * or {@link DataStorageConfiguration}.
+     * Resolves storage page size from explicit builder parameter or {@link DataStorageConfiguration}.
      */
     private static int resolvePageSize(IteratorParametersBuilder params, IgniteConfiguration cfg) {
         if (params.pageSize != null)
             return params.pageSize;
-
-        int persistedPageSize = StandaloneEncryptionKeysLoader.resolvePersistedPageSize(params.ft, params.ioFactory);
-
-        if (persistedPageSize != 0)
-            return persistedPageSize;
 
         DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
 
@@ -475,7 +483,7 @@ public class IgniteWalIteratorFactory {
         /** */
         private File[] filesOrDirs;
 
-        /** Explicitly configured page size, or {@code null} to resolve from persisted storage / configuration. */
+        /** Explicitly configured page size, or {@code null} to resolve from {@link DataStorageConfiguration}. */
         @Nullable private Integer pageSize;
 
         /** Wal records iterator buffer size. */
@@ -503,6 +511,12 @@ public class IgniteWalIteratorFactory {
          * Ignite configuration modifier.
          */
         @Nullable private Consumer<IgniteConfiguration> ignCfgMod;
+
+        /** Encryption SPI for offline WAL record decryption. */
+        @Nullable private EncryptionSpi encSpi;
+
+        /** Cache group key provider for offline WAL record decryption. */
+        @Nullable private EncryptionCacheKeyProvider encKeyProvider;
 
         /** */
         @Nullable private IgniteBiPredicate<RecordType, WALPointer> filter;
@@ -632,6 +646,28 @@ public class IgniteWalIteratorFactory {
         }
 
         /**
+         * Configures offline WAL record decryption using {@code encSpi} and {@code encKeyProvider}. The caller must
+         * start {@code encSpi} before creating the iterator and stop it after closing the iterator.
+         *
+         * @param encSpi Started encryption SPI.
+         * @param encKeyProvider Cache group encryption key provider.
+         * @return IteratorParametersBuilder Self reference.
+         */
+        public IteratorParametersBuilder decryption(
+            EncryptionSpi encSpi,
+            EncryptionCacheKeyProvider encKeyProvider
+        ) {
+            A.ensure(encSpi != null, "EncryptionSpi cannot be null.");
+            A.ensure(!(encSpi instanceof NoopEncryptionSpi), "NoopEncryptionSpi cannot decrypt WAL records.");
+            A.ensure(encKeyProvider != null, "EncryptionCacheKeyProvider cannot be null.");
+
+            this.encSpi = encSpi;
+            this.encKeyProvider = encKeyProvider;
+
+            return this;
+        }
+
+        /**
          * @param filter Record filter for skip records during iteration.
          * @return IteratorParametersBuilder Self reference.
          */
@@ -704,6 +740,9 @@ public class IgniteWalIteratorFactory {
             if (pageSize != null)
                 copy.pageSize(pageSize);
 
+            if (encSpi != null && encKeyProvider != null)
+                copy.decryption(encSpi, encKeyProvider);
+
             return copy;
         }
 
@@ -716,6 +755,8 @@ public class IgniteWalIteratorFactory {
             validatePageSize(effectivePageSize, bufferSize);
 
             A.ensure(sharedCtx == null || ft == null, "GridCacheSharedContext and NodeFileTree can't be specified in the same time");
+            A.ensure(sharedCtx == null || encKeyProvider == null,
+                "GridCacheSharedContext and offline decryption can't be specified in the same time");
         }
 
         /** Validates page size and reader buffer size bounds. */

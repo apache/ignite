@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -42,20 +43,21 @@ import org.apache.ignite.configuration.DiskPageCompression;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.encryption.AbstractEncryptionTest;
+import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
+import org.apache.ignite.internal.managers.encryption.GroupKey;
 import org.apache.ignite.internal.pagemem.wal.IgniteWriteAheadLogManager;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.EncryptedRecord;
-import org.apache.ignite.internal.pagemem.wal.record.MasterKeyChangeRecordV2;
-import org.apache.ignite.internal.pagemem.wal.record.MetastoreDataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.RolloverType;
 import org.apache.ignite.internal.pagemem.wal.record.SnapshotRecord;
 import org.apache.ignite.internal.pagemem.wal.record.UnwrapDataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
-import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
+import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.persistence.IgniteCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIO;
+import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.file.RandomAccessFileIO;
 import org.apache.ignite.internal.processors.cache.persistence.file.RandomAccessFileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
@@ -63,12 +65,16 @@ import org.apache.ignite.internal.processors.cache.persistence.wal.FileDescripto
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordDataV1Serializer.EncryptedDataEntry;
 import org.apache.ignite.internal.util.lang.GridAbsPredicate;
+import org.apache.ignite.internal.util.typedef.X;
+import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.logger.NullLogger;
 import org.apache.ignite.spi.encryption.keystore.KeystoreEncryptionSpi;
+import org.apache.ignite.spi.encryption.noop.NoopEncryptionSpi;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
@@ -371,24 +377,30 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Checks that standalone WAL iterator decrypts records offline by recovering uncheckpointed group and master keys
-     * from WAL without modifying storage files.
+     * Checks that standalone WAL iterator decrypts records offline across cache group key rotation by selecting the
+     * matching key identifier for each record.
      */
     @Test
-    public void testEncryptedWalReadWithoutCheckpoint() throws Exception {
+    public void testOfflineEncryptedWalDecryptionAfterKeyRotation() throws Exception {
         IgniteEx node = startEncryptedGrid();
 
         node.cluster().state(ClusterState.ACTIVE);
 
-        ((GridCacheDatabaseSharedManager)node.context().cache().context().database())
-            .enableCheckpoints(false).get();
-
         IgniteCache<Integer, String> cache = node.createCache(encryptedCacheConfiguration());
+
+        int grpId = CU.cacheId(DEFAULT_CACHE_NAME);
+        GroupKey firstKey = node.context().encryption().getActiveKey(grpId);
+
+        assertNotNull(firstKey);
 
         cache.put(1, "val-1");
 
-        node.encryption().changeMasterKey(AbstractEncryptionTest.MASTER_KEY_NAME_2).get();
         node.encryption().changeCacheGroupKey(Collections.singleton(DEFAULT_CACHE_NAME)).get();
+
+        GroupKey rotatedKey = node.context().encryption().getActiveKey(grpId);
+
+        assertNotNull(rotatedKey);
+        assertTrue(firstKey.unsignedId() != rotatedKey.unsignedId());
 
         cache.put(2, "val-2");
 
@@ -398,58 +410,52 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
         stopGrid(0, true);
 
-        List<WALRecord> withoutKeys = readWal(ft);
+        List<WALRecord> withoutKeys = readWal(ft, null);
 
         assertTrue(hasUndecryptedRecords(withoutKeys));
         assertTrue(hasUndecryptedDataEntries(withoutKeys));
 
-        List<WALRecord> withKeys = readWalWithKeys(ft);
+        Set<Integer> requestedKeyIds = new HashSet<>();
+        Map<Integer, GroupKey> keysById = Map.of(
+            firstKey.unsignedId(), firstKey,
+            rotatedKey.unsignedId(), rotatedKey
+        );
 
+        EncryptionCacheKeyProvider keyProvider = new EncryptionCacheKeyProvider() {
+            @Override public @Nullable GroupKey getActiveKey(int group) {
+                return null;
+            }
+
+            @Override public @Nullable GroupKey groupKey(int group, int keyId) {
+                if (group != grpId)
+                    return null;
+
+                requestedKeyIds.add(keyId);
+
+                return keysById.get(keyId);
+            }
+        };
+
+        List<WALRecord> withKeys = readWal(ft, keyProvider);
+
+        assertEquals(Set.of(firstKey.unsignedId(), rotatedKey.unsignedId()), requestedKeyIds);
         assertFalse(hasUndecryptedRecords(withKeys));
         assertFalse(hasUndecryptedDataEntries(withKeys));
         assertEquals(Map.of(1, "val-1", 2, "val-2"), unwrappedEntries(withKeys));
     }
 
     /**
-     * Checks that standalone WAL iterator decrypts records offline by loading rotated master and cache group keys from
-     * checkpointed {@code MetaStorage} after earlier WAL segments with key-change records were deleted.
+     * Checks that a key provider failure on an encrypted record in the last WAL segment propagates to the caller
+     * instead of being swallowed as a tail CRC error, and closes all opened segment files both with and without an
+     * explicit upper bound.
      */
     @Test
-    public void testEncryptedWalReadFromCheckpointedMetaStorage() throws Exception {
-        checkEncryptedWalReadFromCheckpointedMetaStorage(0);
-    }
-
-    /**
-     * Checks that standalone WAL iterator auto-detects a non-default storage page size from persisted
-     * {@code MetaStorage} header when {@link IteratorParametersBuilder#pageSize(int)} is not specified.
-     */
-    @Test
-    public void testEncryptedWalReadFromMetaStorageWithCustomPageSize() throws Exception {
-        checkEncryptedWalReadFromCheckpointedMetaStorage(8 * 1024);
-    }
-
-    /**
-     * Verifies offline WAL decryption from checkpointed {@code MetaStorage} for a node configured with
-     * {@code pageSize} ({@code 0} keeps {@link DataStorageConfiguration} default).
-     */
-    private void checkEncryptedWalReadFromCheckpointedMetaStorage(int pageSize) throws Exception {
-        IgniteEx node = startEncryptedGrid(pageSize);
+    public void testKeyProviderFailurePropagatesAndClosesFiles() throws Exception {
+        IgniteEx node = startEncryptedGrid();
 
         node.cluster().state(ClusterState.ACTIVE);
 
         IgniteCache<Integer, String> cache = node.createCache(encryptedCacheConfiguration());
-
-        node.encryption().changeCacheGroupKey(Collections.singleton(DEFAULT_CACHE_NAME)).get();
-        node.encryption().changeMasterKey(AbstractEncryptionTest.MASTER_KEY_NAME_2).get();
-
-        forceCheckpoint(node);
-
-        GridCacheDatabaseSharedManager dbMgr =
-            (GridCacheDatabaseSharedManager)node.context().cache().context().database();
-
-        dbMgr.enableCheckpoints(false).get();
-
-        long postCpSegIdx = rollOverToNextSegment(node).index();
 
         cache.put(1, "val-1");
 
@@ -459,33 +465,132 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
         stopGrid(0, true);
 
-        deleteWalSegmentsBefore(ft, postCpSegIdx);
+        WALPointer lastEncPtr = lastEncryptedRecordPointer(ft);
 
-        List<WALRecord> withoutKeys = readWal(ft);
+        EncryptionCacheKeyProvider failingProvider = new EncryptionCacheKeyProvider() {
+            @Override public @Nullable GroupKey getActiveKey(int grpId) {
+                return null;
+            }
 
-        assertTrue(hasUndecryptedRecords(withoutKeys));
-        assertTrue(hasUndecryptedDataEntries(withoutKeys));
+            @Override public @Nullable GroupKey groupKey(int grpId, int keyId) {
+                throw new IllegalStateException("Key provider failure");
+            }
+        };
 
-        List<WALRecord> withKeys = readWalWithKeys(ft);
+        checkKeyProviderFailure(ft, lastEncPtr, null, failingProvider);
+        checkKeyProviderFailure(ft, lastEncPtr, lastEncPtr, failingProvider);
+    }
 
-        assertFalse(hasEncryptionKeyRecords(withKeys));
-        assertFalse(hasUndecryptedRecords(withKeys));
-        assertFalse(hasUndecryptedDataEntries(withKeys));
-        assertEquals(Map.of(1, "val-1"), unwrappedEntries(withKeys));
+    /**
+     * Checks validation and copying of {@link IteratorParametersBuilder#decryption}.
+     */
+    @Test
+    public void testDecryptionParametersValidation() throws Exception {
+        EncryptionCacheKeyProvider keyProvider = new EncryptionCacheKeyProvider() {
+            @Override public @Nullable GroupKey getActiveKey(int grpId) {
+                return null;
+            }
+
+            @Override public @Nullable GroupKey groupKey(int grpId, int keyId) {
+                return null;
+            }
+        };
+
+        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(null, keyProvider),
+            IllegalArgumentException.class, "EncryptionSpi cannot be null.");
+        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(new NoopEncryptionSpi(), keyProvider),
+            IllegalArgumentException.class, "NoopEncryptionSpi cannot decrypt WAL records.");
+        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(keystoreEncryptionSpi(), null),
+            IllegalArgumentException.class, "EncryptionCacheKeyProvider cannot be null.");
+
+        GridTestUtils.assertThrows(log, () -> new IgniteWalIteratorFactory(log).iterator(
+            new IteratorParametersBuilder().decryption(keystoreEncryptionSpi(), keyProvider)),
+            IllegalArgumentException.class, "EncryptionSpi must be started before WAL iteration.");
+
+        IgniteEx node = startGrid(0);
+
+        try {
+            GridCacheSharedContext<?, ?> cctx = node.context().cache().context();
+
+            IteratorParametersBuilder copied = new IteratorParametersBuilder()
+                .decryption(keystoreEncryptionSpi(), keyProvider)
+                .copy()
+                .sharedContext(cctx);
+
+            GridTestUtils.assertThrows(log, () -> {
+                copied.validate();
+
+                return null;
+            }, IllegalArgumentException.class, "GridCacheSharedContext and offline decryption can't be specified in the same time");
+        }
+        finally {
+            stopGrid(0, true);
+        }
+    }
+
+    /** Asserts that opening or reading from {@code fromPtr} fails with {@code keyProvider}'s error and leaks no files. */
+    private void checkKeyProviderFailure(
+        NodeFileTree ft,
+        WALPointer fromPtr,
+        @Nullable WALPointer toPtr,
+        EncryptionCacheKeyProvider keyProvider
+    ) {
+        CountedFileIOFactory ioFactory = new CountedFileIOFactory();
+        KeystoreEncryptionSpi encSpi = startedEncryptionSpi();
+
+        try {
+            IteratorParametersBuilder params = walParams(ft, ioFactory)
+                .from(fromPtr)
+                .decryption(encSpi, keyProvider);
+
+            if (toPtr != null)
+                params.to(toPtr);
+
+            Throwable err = GridTestUtils.assertThrowsWithCause(() -> {
+                try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(params)) {
+                    while (it.hasNext())
+                        it.next();
+                }
+
+                return null;
+            }, IllegalStateException.class);
+
+            assertTrue(X.hasCause(err, "Key provider failure", IllegalStateException.class));
+        }
+        finally {
+            encSpi.spiStop();
+        }
+
+        assertTrue(ioFactory.openedFiles() > 0);
+        assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
+    }
+
+    /** @return Pointer to an {@link EncryptedRecord} located in the last WAL segment of {@code ft}. */
+    private WALPointer lastEncryptedRecordPointer(NodeFileTree ft) throws IgniteCheckedException {
+        CountedFileIOFactory ioFactory = new CountedFileIOFactory();
+        WALPointer lastEncPtr = null;
+        long maxSegIdx = -1;
+
+        try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(walParams(ft, ioFactory))) {
+            for (IgniteBiTuple<WALPointer, WALRecord> tup : it) {
+                maxSegIdx = Math.max(maxSegIdx, tup.get1().index());
+
+                if (tup.get2() instanceof EncryptedRecord)
+                    lastEncPtr = tup.get1();
+            }
+        }
+
+        assertNotNull(lastEncPtr);
+        assertEquals(maxSegIdx, lastEncPtr.index());
+        assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
+
+        return lastEncPtr;
     }
 
     /** Starts a persistent node configured with {@link KeystoreEncryptionSpi}. */
     private IgniteEx startEncryptedGrid() throws Exception {
-        return startEncryptedGrid(0);
-    }
-
-    /** Starts a persistent node configured with {@link KeystoreEncryptionSpi} and optional {@code pageSize}. */
-    private IgniteEx startEncryptedGrid(int pageSize) throws Exception {
         IgniteConfiguration cfg = getConfiguration(getTestIgniteInstanceName(0))
             .setEncryptionSpi(keystoreEncryptionSpi());
-
-        if (pageSize != 0)
-            cfg.getDataStorageConfiguration().setPageSize(pageSize);
 
         return startGrid(cfg);
     }
@@ -500,52 +605,39 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
             .setDiskPageCompression(DiskPageCompression.DISABLED);
     }
 
-    /** Rolls WAL over to a new segment so subsequent records are isolated from earlier segments. */
-    private static WALPointer rollOverToNextSegment(IgniteEx node) throws IgniteCheckedException {
-        IgniteCacheDatabaseSharedManager dbMgr = node.context().cache().context().database();
-        IgniteWriteAheadLogManager wal = node.context().cache().context().wal();
-
-        dbMgr.checkpointReadLock();
+    /** Reads all WAL records from {@code ft} offline using read-only {@link CountedFileIOFactory}. */
+    private List<WALRecord> readWal(
+        NodeFileTree ft,
+        @Nullable EncryptionCacheKeyProvider keyProvider
+    ) throws IgniteCheckedException {
+        CountedFileIOFactory ioFactory = new CountedFileIOFactory();
+        IteratorParametersBuilder params = walParams(ft, ioFactory);
+        KeystoreEncryptionSpi encSpi = keyProvider == null ? null : startedEncryptionSpi();
 
         try {
-            return wal.log(new SnapshotRecord(1, false), RolloverType.NEXT_SEGMENT);
+            if (encSpi != null)
+                params.decryption(encSpi, keyProvider);
+
+            List<WALRecord> recs = new ArrayList<>();
+
+            try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(params.copy())) {
+                for (IgniteBiTuple<WALPointer, WALRecord> tup : it)
+                    recs.add(tup.get2());
+            }
+
+            assertTrue(ioFactory.openedFiles() > 0);
+            assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
+
+            return recs;
         }
         finally {
-            dbMgr.checkpointReadUnlock();
+            if (encSpi != null)
+                encSpi.spiStop();
         }
     }
 
-    /** Deletes all WAL segments with logical index below {@code minSegIdx} from both work and archive directories. */
-    private void deleteWalSegmentsBefore(NodeFileTree ft, long minSegIdx) {
-        IgniteWalIteratorFactory factory = new IgniteWalIteratorFactory(log);
-
-        for (File dir : Arrays.asList(ft.wal(), ft.walArchive())) {
-            if (!dir.exists())
-                continue;
-
-            List<FileDescriptor> descs = factory.resolveWalFiles(new IteratorParametersBuilder().filesOrDirs(dir));
-
-            for (FileDescriptor desc : descs) {
-                if (desc.idx() < minSegIdx)
-                    assertTrue("Failed to delete WAL segment: " + desc.file(), desc.file().delete());
-            }
-        }
-    }
-
-    /** Reads all WAL records from {@code ft} offline without encryption keys. */
-    private List<WALRecord> readWal(NodeFileTree ft) throws IgniteCheckedException {
-        return readWal(ft, false);
-    }
-
-    /** Decrypts and reads all WAL records from {@code ft} offline using {@link KeystoreEncryptionSpi}. */
-    private List<WALRecord> readWalWithKeys(NodeFileTree ft) throws IgniteCheckedException {
-        return readWal(ft, true);
-    }
-
-    /** Reads all WAL records from {@code ft} offline using read-only {@link CountedFileIOFactory}. */
-    private List<WALRecord> readWal(NodeFileTree ft, boolean withKeys) throws IgniteCheckedException {
-        CountedFileIOFactory ioFactory = new CountedFileIOFactory();
-
+    /** Builds read-only iterator parameters over WAL work and archive directories of {@code ft}. */
+    private IteratorParametersBuilder walParams(NodeFileTree ft, FileIOFactory ioFactory) {
         IteratorParametersBuilder params = new IteratorParametersBuilder()
             .log(log)
             .fileTree(ft)
@@ -555,20 +647,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         if (ft.walArchive().exists())
             params.filesOrDirs(ft.walArchive());
 
-        if (withKeys)
-            params.igniteConfigurationModifier(cfg -> cfg.setEncryptionSpi(keystoreEncryptionSpi()));
-
-        List<WALRecord> recs = new ArrayList<>();
-
-        try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(params)) {
-            for (IgniteBiTuple<WALPointer, WALRecord> tup : it)
-                recs.add(tup.get2());
-        }
-
-        assertTrue(ioFactory.openedFiles() > 0);
-        assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
-
-        return recs;
+        return params;
     }
 
     /** @return {@code True} if {@code recs} contain undecrypted {@link EncryptedRecord} placeholders. */
@@ -588,12 +667,6 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         }
 
         return false;
-    }
-
-    /** @return {@code True} if {@code recs} contain WAL records carrying encryption keys. */
-    private static boolean hasEncryptionKeyRecords(List<WALRecord> recs) {
-        return recs.stream().anyMatch(
-            rec -> rec instanceof MetastoreDataRecord || rec instanceof MasterKeyChangeRecordV2);
     }
 
     /** Collects unwrapped key-value pairs from decrypted {@link DataRecord} entries. */
@@ -620,6 +693,16 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
         encSpi.setKeyStorePath(AbstractEncryptionTest.KEYSTORE_PATH);
         encSpi.setKeyStorePassword(AbstractEncryptionTest.KEYSTORE_PASSWORD.toCharArray());
+
+        return encSpi;
+    }
+
+    /** @return Started {@link KeystoreEncryptionSpi} for offline WAL decryption. */
+    private static KeystoreEncryptionSpi startedEncryptionSpi() {
+        KeystoreEncryptionSpi encSpi = keystoreEncryptionSpi();
+
+        encSpi.onBeforeStart();
+        encSpi.spiStart(null);
 
         return encSpi;
     }

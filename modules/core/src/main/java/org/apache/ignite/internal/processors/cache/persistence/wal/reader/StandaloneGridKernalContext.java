@@ -112,8 +112,6 @@ import org.apache.ignite.maintenance.MaintenanceRegistry;
 import org.apache.ignite.plugin.PluginNotFoundException;
 import org.apache.ignite.plugin.PluginProvider;
 import org.apache.ignite.plugin.extensions.communication.MessageFactory;
-import org.apache.ignite.spi.encryption.EncryptionSpi;
-import org.apache.ignite.spi.encryption.noop.NoopEncryptionSpi;
 import org.apache.ignite.spi.metric.noop.NoopMetricExporterSpi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -173,9 +171,6 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
     /** */
     @Nullable private final CompressionProcessor compressProc;
-
-    /** Encryption manager when {@link EncryptionSpi} is configured. */
-    @Nullable private final GridEncryptionManager encMgr;
 
     /** */
     private final IgniteSecurity secProc;
@@ -246,16 +241,6 @@ public class StandaloneGridKernalContext implements GridKernalContext {
         marsh.setContext(marshallerCtx);
 
         this.compressProc = compressProc;
-
-        EncryptionSpi encSpi = cfg.getEncryptionSpi();
-
-        if (encSpi != null && !(encSpi instanceof NoopEncryptionSpi)) {
-            encMgr = new GridEncryptionManager(this);
-
-            comps.add(encMgr);
-        }
-        else
-            encMgr = null;
     }
 
     /**
@@ -596,7 +581,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
     /** {@inheritDoc} */
     @Override public GridEncryptionManager encryption() {
-        return encMgr;
+        return null;
     }
 
     /** {@inheritDoc} */
