@@ -36,6 +36,7 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
@@ -178,12 +179,19 @@ public class IgniteWalIteratorFactory {
         IgniteLogger iterLog = iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log;
 
         if (iteratorParametersBuilder.sharedCtx == null) {
-            GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder, iterLog, walFiles);
+            GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder, iterLog);
 
             boolean ok = false;
 
             try {
                 startAllComponents(sctx.kernalContext());
+
+                StandaloneEncryptionKeysLoader.loadKeys(
+                    sctx,
+                    iteratorParametersBuilder.ft,
+                    iteratorParametersBuilder.ioFactory,
+                    walFiles
+                );
 
                 StandaloneWalRecordsIterator it = new StandaloneWalRecordsIterator(
                     iterLog,
@@ -402,10 +410,9 @@ public class IgniteWalIteratorFactory {
      */
     @NotNull private GridCacheSharedContext prepareSharedCtx(
         IteratorParametersBuilder iteratorParametersBuilder,
-        IgniteLogger iterLog,
-        List<FileDescriptor> walFiles
+        IgniteLogger iterLog
     ) throws IgniteCheckedException {
-        StandaloneGridKernalContext kernalCtx = new StandaloneGridKernalContext(iterLog, iteratorParametersBuilder.ft) {
+        GridKernalContext kernalCtx = new StandaloneGridKernalContext(iterLog, iteratorParametersBuilder.ft) {
             @Override protected IgniteConfiguration prepareIgniteConfiguration() {
                 IgniteConfiguration cfg = super.prepareIgniteConfiguration();
 
@@ -422,12 +429,6 @@ public class IgniteWalIteratorFactory {
 
         IteratorParametersBuilder.validatePageSize(pageSize, iteratorParametersBuilder.bufferSize);
 
-        kernalCtx.encryptionStorageParameters(
-            pageSize,
-            iteratorParametersBuilder.ioFactory,
-            walFiles
-        );
-
         StandaloneIgniteCacheDatabaseSharedManager dbMgr = new StandaloneIgniteCacheDatabaseSharedManager(kernalCtx);
 
         dbMgr.setPageSize(pageSize);
@@ -438,8 +439,8 @@ public class IgniteWalIteratorFactory {
     }
 
     /**
-     * Resolves storage page size from explicit builder parameter, persisted partition header in {@code ft}, or
-     * {@link DataStorageConfiguration}.
+     * Resolves storage page size from explicit builder parameter, persisted {@code MetaStorage} header in {@code ft},
+     * or {@link DataStorageConfiguration}.
      */
     private static int resolvePageSize(IteratorParametersBuilder params, IgniteConfiguration cfg) {
         if (params.pageSize != null)

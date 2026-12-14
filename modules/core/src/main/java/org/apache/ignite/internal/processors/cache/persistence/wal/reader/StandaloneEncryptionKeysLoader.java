@@ -17,6 +17,7 @@
 
 package org.apache.ignite.internal.processors.cache.persistence.wal.reader;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
@@ -24,6 +25,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -34,6 +36,7 @@ import java.util.TreeMap;
 import java.util.function.BiConsumer;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteLogger;
+import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.managers.encryption.GridEncryptionManager;
 import org.apache.ignite.internal.managers.encryption.GroupKeyEncrypted;
 import org.apache.ignite.internal.pagemem.PageIdUtils;
@@ -45,19 +48,15 @@ import org.apache.ignite.internal.pagemem.wal.record.MetastoreDataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
-import org.apache.ignite.internal.processors.cache.GridLocalConfigManager;
-import org.apache.ignite.internal.processors.cache.IncompleteObject;
-import org.apache.ignite.internal.processors.cache.StoredCacheData;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointMarkersStorage;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointStatus;
-import org.apache.ignite.internal.processors.cache.persistence.file.FileIO;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIODecorator;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStore;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileVersionCheckingFactory;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
 import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetastorageLeafIO;
-import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetastorageTree;
+import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetastorageRowStore;
 import org.apache.ignite.internal.processors.cache.persistence.metastorage.ReadOnlyMetastorage;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.AbstractDataPageIO;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.BPlusMetaIO;
@@ -69,7 +68,6 @@ import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
 import org.apache.ignite.internal.util.GridUnsafe;
 import org.apache.ignite.internal.util.typedef.T2;
-import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.marshaller.jdk.JdkMarshaller;
@@ -88,23 +86,22 @@ import static org.apache.ignite.internal.processors.cache.persistence.metastorag
  */
 class StandaloneEncryptionKeysLoader {
     /**
-     * Populates {@code kctx.encryption()} from checkpointed {@code MetaStorage}, post-checkpoint WAL records, and
-     * snapshot cache configuration files.
+     * Populates {@code sctx.kernalContext().encryption()} from checkpointed {@code MetaStorage} and post-checkpoint WAL
+     * records.
      *
-     * @param kctx Standalone kernal context with started {@link GridEncryptionManager}.
+     * @param sctx Standalone shared cache context with started {@link GridEncryptionManager}.
      * @param ft Node file tree, if available.
-     * @param pageSize Page size.
      * @param ioFactory File I/O factory.
      * @param walFiles Resolved WAL files passed to the reader, if any.
      * @throws IgniteCheckedException If key loading failed.
      */
     static void loadKeys(
-        StandaloneGridKernalContext kctx,
+        GridCacheSharedContext<?, ?> sctx,
         @Nullable NodeFileTree ft,
-        int pageSize,
         FileIOFactory ioFactory,
         @Nullable List<FileDescriptor> walFiles
     ) throws IgniteCheckedException {
+        GridKernalContext kctx = sctx.kernalContext();
         GridEncryptionManager encMgr = kctx.encryption();
 
         if (encMgr == null)
@@ -113,30 +110,26 @@ class StandaloneEncryptionKeysLoader {
         IgniteLogger log = kctx.log(StandaloneEncryptionKeysLoader.class);
         JdkMarshaller marsh = kctx.marshallerContext().jdkMarshaller();
         FileIOFactory roIoFactory = readOnlyIoFactory(ioFactory);
-        int persistedPageSize = resolvePersistedPageSize(ft, roIoFactory);
-        int storePageSize = persistedPageSize != 0 ? persistedPageSize : pageSize;
+        int pageSize = sctx.database().pageSize();
 
         NavigableMap<String, byte[]> metaEntries = new TreeMap<>();
         WALPointer walFrom = IteratorParametersBuilder.DFLT_LOW_BOUND;
 
         if (ft != null)
-            walFrom = readCheckpointedMetaStorage(ft, storePageSize, roIoFactory, log, metaEntries);
+            walFrom = readCheckpointedMetaStorage(ft, pageSize, roIoFactory, log, metaEntries);
 
-        readWalEncryptionUpdates(kctx, marsh, ft, storePageSize, roIoFactory, walFrom, walFiles, log, metaEntries);
+        readWalEncryptionUpdates(sctx, marsh, ft, roIoFactory, walFrom, walFiles, log, metaEntries);
 
         if (!metaEntries.isEmpty())
             encMgr.onReadyForRead(new MapReadOnlyMetastorage(metaEntries, marsh));
-
-        if (ft != null)
-            readSnapshotCacheConfigKeys(kctx, ft, marsh, log);
     }
 
     /**
-     * Resolves page size from persisted {@link FilePageStore} headers in {@code ft}, if present.
+     * Resolves page size from persisted {@code MetaStorage} {@link FilePageStore} header in {@code ft}, if present.
      *
      * @param ft Node file tree.
      * @param ioFactory File I/O factory.
-     * @return Persisted page size, or {@code 0} if no readable partition file exists on disk.
+     * @return Persisted page size, or {@code 0} if no readable {@code MetaStorage} partition file exists on disk.
      */
     static int resolvePersistedPageSize(@Nullable NodeFileTree ft, FileIOFactory ioFactory) {
         if (ft == null)
@@ -144,28 +137,17 @@ class StandaloneEncryptionKeysLoader {
 
         File metaFile = metaStorageFile(ft);
 
-        if (metaFile != null) {
-            int pageSize = readFilePageSize(metaFile, ioFactory);
+        if (metaFile == null)
+            return 0;
 
-            if (pageSize != 0)
-                return pageSize;
+        try {
+            int pageSize = FilePageStore.readPageSize(metaFile, ioFactory);
+
+            return pageSize >= 1024 && pageSize <= 16 * 1024 && U.isPow2(pageSize) ? pageSize : 0;
         }
-
-        for (File cacheDir : ft.existingCacheDirsWithoutMeta()) {
-            File[] partFiles = cacheDir.listFiles(NodeFileTree::partitionFile);
-
-            if (partFiles == null)
-                continue;
-
-            for (File partFile : partFiles) {
-                int pageSize = readFilePageSize(partFile, ioFactory);
-
-                if (pageSize != 0)
-                    return pageSize;
-            }
+        catch (IOException | IgniteCheckedException ignored) {
+            return 0;
         }
-
-        return 0;
     }
 
     /**
@@ -194,6 +176,12 @@ class StandaloneEncryptionKeysLoader {
 
         ByteBuffer leafBuf = ByteBuffer.allocateDirect(pageSize).order(ByteOrder.nativeOrder());
         ByteBuffer dataBuf = ByteBuffer.allocateDirect(pageSize).order(ByteOrder.nativeOrder());
+
+        MetastorageRowStore rowStore = new MetastorageRowStore(null, null) {
+            @Override public byte[] readRow(long link) throws IgniteCheckedException {
+                return StandaloneEncryptionKeysLoader.readRow(store, link, dataBuf, pageSize);
+            }
+        };
 
         try {
             store.ensure();
@@ -224,10 +212,10 @@ class StandaloneEncryptionKeysLoader {
                     int cnt = leafIo.getCount(leafAddr);
 
                     for (int i = 0; i < cnt; i++) {
-                        String key = readKey(store, leafIo, leafAddr, i, dataBuf, pageSize);
+                        String key = leafIo.getKey(leafAddr, i, rowStore);
 
                         if (GridEncryptionManager.isEncryptionMetastorageKey(key))
-                            metaEntries.put(key, readRow(store, leafIo.getLink(leafAddr, i), dataBuf, pageSize));
+                            metaEntries.put(key, rowStore.readRow(leafIo.getLink(leafAddr, i)));
                     }
 
                     leafId = leafIo.getForward(leafAddr);
@@ -255,27 +243,6 @@ class StandaloneEncryptionKeysLoader {
         }
     }
 
-    /** Reads a key from {@code leafIo} at item {@code idx}. */
-    private static String readKey(
-        PageStore store,
-        MetastorageLeafIO leafIo,
-        long leafAddr,
-        int idx,
-        ByteBuffer dataBuf,
-        int pageSize
-    ) throws IgniteCheckedException {
-        int off = leafIo.offset(idx);
-        int len = PageUtils.getShort(leafAddr, off + 8);
-
-        if (len > MetastorageTree.MAX_KEY_LEN) {
-            long keyLink = PageUtils.getLong(leafAddr, off + 10);
-
-            return new String(readRow(store, keyLink, dataBuf, pageSize));
-        }
-
-        return new String(PageUtils.getBytes(leafAddr, off + 10, len));
-    }
-
     /** Reads a linked row payload from {@code MetaStorage} data pages. */
     private static byte[] readRow(
         PageStore store,
@@ -284,10 +251,9 @@ class StandaloneEncryptionKeysLoader {
         int pageSize
     ) throws IgniteCheckedException {
         long dataAddr = GridUnsafe.bufferAddress(dataBuf);
+        ByteArrayOutputStream fragments = null;
+        Set<Long> visited = null;
         long nextLink = link;
-        IncompleteObject<?> incomplete = null;
-        int size = 0;
-        boolean first = true;
 
         do {
             long pageId = PageIdUtils.pageId(nextLink);
@@ -297,46 +263,45 @@ class StandaloneEncryptionKeysLoader {
 
             AbstractDataPageIO<?> io = PageIO.getPageIO(dataAddr);
             DataPagePayload data = io.readPayload(dataAddr, PageIdUtils.itemId(nextLink), pageSize);
+            long payloadAddr = dataAddr + data.offset();
+            long curLink = nextLink;
 
             nextLink = data.nextLink();
 
-            if (first) {
-                if (nextLink == 0) {
-                    long payloadAddr = dataAddr + data.offset();
+            if (fragments == null && nextLink == 0) {
+                int len = PageUtils.getInt(payloadAddr, 0);
 
-                    return PageUtils.getBytes(payloadAddr, 4, PageUtils.getInt(payloadAddr, 0));
-                }
+                if (len < 0 || len > data.payloadSize() - 4)
+                    throw new IgniteCheckedException("Invalid MetaStorage row length [len=" + len + ']');
 
-                first = false;
+                return PageUtils.getBytes(payloadAddr, 4, len);
             }
 
-            dataBuf.position(data.offset());
-            dataBuf.limit(data.offset() + data.payloadSize());
-
-            if (size == 0) {
-                if (dataBuf.remaining() >= 4 && incomplete == null) {
-                    size = dataBuf.getInt();
-                    incomplete = new IncompleteObject<>(new byte[size]);
-                }
-                else {
-                    if (incomplete == null)
-                        incomplete = new IncompleteObject<>(new byte[4]);
-
-                    incomplete.readData(dataBuf);
-
-                    if (incomplete.isReady()) {
-                        size = ByteBuffer.wrap(incomplete.data()).order(dataBuf.order()).getInt();
-                        incomplete = new IncompleteObject<>(new byte[size]);
-                    }
-                }
+            if (fragments == null) {
+                fragments = new ByteArrayOutputStream();
+                visited = new HashSet<>();
             }
 
-            if (size != 0 && dataBuf.remaining() > 0)
-                incomplete.readData(dataBuf);
+            if (!visited.add(curLink))
+                throw new IgniteCheckedException("MetaStorage row link cycle detected [link=" + U.hexLong(curLink) + ']');
+
+            byte[] chunk = PageUtils.getBytes(payloadAddr, 0, data.payloadSize());
+
+            fragments.write(chunk, 0, chunk.length);
         }
         while (nextLink != 0);
 
-        return incomplete.data();
+        byte[] raw = fragments.toByteArray();
+
+        if (raw.length < 4)
+            throw new IgniteCheckedException("Truncated MetaStorage row header [rawLen=" + raw.length + ']');
+
+        int len = ByteBuffer.wrap(raw, 0, 4).order(ByteOrder.nativeOrder()).getInt();
+
+        if (len < 0 || len > raw.length - 4)
+            throw new IgniteCheckedException("Invalid fragmented MetaStorage row length [len=" + len + ", rawLen=" + raw.length + ']');
+
+        return Arrays.copyOfRange(raw, 4, 4 + len);
     }
 
     /** Reads {@code pageId} from {@code store} into {@code buf} if it lies within the store bounds. */
@@ -351,10 +316,9 @@ class StandaloneEncryptionKeysLoader {
 
     /** Scans WAL files in segment-index order for post-checkpoint encryption metadata updates. */
     private static void readWalEncryptionUpdates(
-        StandaloneGridKernalContext kctx,
+        GridCacheSharedContext<?, ?> sctx,
         JdkMarshaller marsh,
         @Nullable NodeFileTree ft,
-        int pageSize,
         FileIOFactory roIoFactory,
         WALPointer walFrom,
         @Nullable List<FileDescriptor> walFiles,
@@ -366,20 +330,13 @@ class StandaloneEncryptionKeysLoader {
         if (sources.isEmpty())
             return;
 
-        EncryptionSpi encSpi = kctx.config().getEncryptionSpi();
-
-        StandaloneIgniteCacheDatabaseSharedManager dbMgr = new StandaloneIgniteCacheDatabaseSharedManager(kctx);
-        dbMgr.setPageSize(pageSize);
-
-        GridCacheSharedContext<?, ?> sctx = GridCacheSharedContext.builder()
-            .setDatabaseManager(dbMgr)
-            .build(kctx, null);
+        EncryptionSpi encSpi = sctx.kernalContext().config().getEncryptionSpi();
 
         IteratorParametersBuilder params = new IteratorParametersBuilder()
             .log(log)
             .sharedContext(sctx)
             .filesOrDirs(sources.toArray(new File[0]))
-            .pageSize(pageSize)
+            .pageSize(sctx.database().pageSize())
             .ioFactory(roIoFactory)
             .from(walFrom)
             .filter((type, ptr) -> type == RecordType.METASTORE_DATA_RECORD
@@ -461,7 +418,11 @@ class StandaloneEncryptionKeysLoader {
             metaEntries.put(ENCRYPTION_KEYS_PREFIX + entry.getKey(), marsh.marshal((Serializable)entry.getValue()));
     }
 
-    /** @return {@code True} if {@code encSpi} can load {@code masterKeyName}, restoring the previous key name afterwards. */
+    /**
+     * Checks whether {@code encSpi} can load {@code masterKeyName} so WAL records referencing keys absent from the
+     * keystore do not overwrite loadable keys or abort offline iteration. Always restores {@code prev} in {@code finally}
+     * because {@code KeystoreEncryptionSpi#setMasterKeyName} updates the active name field before validating the key.
+     */
     private static boolean canLoadMasterKey(EncryptionSpi encSpi, @Nullable String masterKeyName) {
         if (masterKeyName == null)
             return false;
@@ -488,36 +449,6 @@ class StandaloneEncryptionKeysLoader {
         }
     }
 
-    /** Loads initial group keys from snapshot {@code cache_data.dat} files if not already present in {@code MetaStorage}. */
-    private static void readSnapshotCacheConfigKeys(
-        StandaloneGridKernalContext kctx,
-        NodeFileTree ft,
-        JdkMarshaller marsh,
-        IgniteLogger log
-    ) {
-        GridEncryptionManager encMgr = kctx.encryption();
-
-        for (File cacheDir : ft.existingCacheDirsWithoutMeta()) {
-            for (File cfgFile : NodeFileTree.existingCacheConfigFiles(cacheDir)) {
-                try {
-                    StoredCacheData cacheData = GridLocalConfigManager.readCacheData(cfgFile, marsh, kctx.config());
-                    GroupKeyEncrypted grpKey = cacheData.groupKeyEncrypted();
-
-                    if (grpKey == null)
-                        continue;
-
-                    int grpId = CU.cacheGroupId(cacheData.config());
-
-                    if (encMgr.getActiveKey(grpId) == null)
-                        encMgr.setInitialGroupKey(grpId, grpKey.key(), grpKey.id());
-                }
-                catch (Exception e) {
-                    log.warning("Failed to read encryption key from cache configuration file [file=" + cfgFile + ']', e);
-                }
-            }
-        }
-    }
-
     /** @return Existing non-empty {@code MetaStorage} partition file, or {@code null} if absent. */
     @Nullable private static File metaStorageFile(NodeFileTree ft) {
         File partFile = ft.metaStoragePartition(METASTORE_PARTITION);
@@ -526,33 +457,6 @@ class StandaloneEncryptionKeysLoader {
             partFile = ft.metaStoragePartition(OLD_METASTORE_PARTITION);
 
         return partFile.exists() && partFile.length() >= FilePageStore.HEADER_SIZE ? partFile : null;
-    }
-
-    /** @return Validated page size from {@code partFile}'s {@link FilePageStore} header, or {@code 0} if unreadable. */
-    private static int readFilePageSize(File partFile, FileIOFactory ioFactory) {
-        if (!partFile.exists() || partFile.length() < FilePageStore.HEADER_SIZE)
-            return 0;
-
-        try (FileIO fileIo = ioFactory.create(partFile, StandardOpenOption.READ)) {
-            if (fileIo.size() < FilePageStore.HEADER_SIZE)
-                return 0;
-
-            ByteBuffer hdr = ByteBuffer.allocate(FilePageStore.HEADER_SIZE).order(ByteOrder.nativeOrder());
-
-            fileIo.readFully(hdr);
-            hdr.rewind();
-
-            hdr.getLong(); // Signature.
-            hdr.getInt(); // Version.
-            hdr.get(); // Store type.
-
-            int pageSize = hdr.getInt();
-
-            return pageSize >= 1024 && pageSize <= 16 * 1024 && U.isPow2(pageSize) ? pageSize : 0;
-        }
-        catch (IOException ignored) {
-            return 0;
-        }
     }
 
     /** Wraps {@code ioFactory} so files are opened strictly read-only and {@code force()} never writes to disk. */

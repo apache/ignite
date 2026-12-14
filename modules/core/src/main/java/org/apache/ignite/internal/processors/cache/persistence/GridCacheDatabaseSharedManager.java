@@ -21,7 +21,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -114,8 +113,6 @@ import org.apache.ignite.internal.processors.cache.persistence.checkpoint.Reserv
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.CachePartitionDefragmentationManager;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.DefragmentationPageReadWriteManager;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.maintenance.DefragmentationWorkflowCallback;
-import org.apache.ignite.internal.processors.cache.persistence.file.FileIO;
-import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStore;
 import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStoreManager;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
@@ -1351,35 +1348,14 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
      * @param partFile Partition file.
      */
     private int resolvePageSizeFromPartitionFile(File partFile) throws IOException, IgniteCheckedException {
-        FileIOFactory ioFactory = persistenceCfg.getFileIOFactory();
+        int pageSize = FilePageStore.readPageSize(partFile, persistenceCfg.getFileIOFactory());
 
-        try (FileIO fileIO = ioFactory.create(partFile)) {
-            int minimalHdr = FilePageStore.HEADER_SIZE;
-
-            if (fileIO.size() < minimalHdr)
-                throw new IgniteCheckedException("Partition file is too small: " + partFile);
-
-            ByteBuffer hdr = ByteBuffer.allocate(minimalHdr).order(ByteOrder.nativeOrder());
-
-            fileIO.readFully(hdr);
-
-            hdr.rewind();
-
-            hdr.getLong(); // Read signature.
-
-            hdr.getInt(); // Read version.
-
-            hdr.get(); // Read type.
-
-            int pageSize = hdr.getInt();
-
-            if (pageSize == 2048) {
-                U.quietAndWarn(log, "You are currently using persistent store with 2K pages (DataStorageConfiguration#" +
-                    "pageSize). If you use SSD disk, consider migrating to 4K pages for better IO performance.");
-            }
-
-            return pageSize;
+        if (pageSize == 2048) {
+            U.quietAndWarn(log, "You are currently using persistent store with 2K pages (DataStorageConfiguration#" +
+                "pageSize). If you use SSD disk, consider migrating to 4K pages for better IO performance.");
         }
+
+        return pageSize;
     }
 
     /** {@inheritDoc} */

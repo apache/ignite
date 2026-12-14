@@ -247,6 +247,40 @@ public class FilePageStore implements PageStore {
     }
 
     /**
+     * Reads page size from an existing {@link FilePageStore} header.
+     *
+     * @param partFile Partition file.
+     * @param ioFactory File I/O factory.
+     * @return Persisted page size.
+     * @throws IOException If header reading or signature verification failed.
+     * @throws IgniteCheckedException If {@code partFile} is smaller than {@link #HEADER_SIZE}.
+     */
+    public static int readPageSize(File partFile, FileIOFactory ioFactory) throws IOException, IgniteCheckedException {
+        try (FileIO fileIO = ioFactory.create(partFile, READ)) {
+            if (fileIO.size() < HEADER_SIZE)
+                throw new IgniteCheckedException("Partition file is too small: " + partFile);
+
+            ByteBuffer hdr = ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.nativeOrder());
+
+            fileIO.readFully(hdr);
+            hdr.rewind();
+
+            long signature = hdr.getLong();
+
+            if (SIGNATURE != signature) {
+                throw new IOException("Invalid file signature [file=" + partFile.getAbsolutePath()
+                    + ", expectedSignature=" + U.hexLong(SIGNATURE)
+                    + ", actualSignature=" + U.hexLong(signature) + ']');
+            }
+
+            hdr.getInt(); // Version.
+            hdr.get(); // Store type.
+
+            return hdr.getInt();
+        }
+    }
+
+    /**
      * Initializes header and writes it into the file store.
      *
      * @return Next available position in the file to store a data.
