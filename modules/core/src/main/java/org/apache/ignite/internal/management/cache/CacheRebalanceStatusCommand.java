@@ -26,8 +26,7 @@ import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.ComputeCommand;
 
 /** */
-public class CacheRebalanceStatusCommand
-    implements ComputeCommand<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
+public class CacheRebalanceStatusCommand implements ComputeCommand<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
     /** {@inheritDoc} */
     @Override public String description() {
         return "Show whether rebalance is in progress and which partitions are moving between nodes";
@@ -45,7 +44,9 @@ public class CacheRebalanceStatusCommand
 
     /** {@inheritDoc} */
     @Override public Collection<ClusterNode> nodes(Collection<ClusterNode> nodes, CacheRebalanceStatusCommandArg arg) {
-        return CommandUtils.nodeOrAll(arg.nodeId(), nodes);
+        return arg.nodeId() != null
+            ? CommandUtils.node(arg.nodeId(), nodes)
+            : CommandUtils.servers(nodes);
     }
 
     /** {@inheritDoc} */

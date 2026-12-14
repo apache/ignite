@@ -18,13 +18,10 @@
 package org.apache.ignite.internal.management.cache;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compute.ComputeJobResult;
@@ -35,7 +32,6 @@ import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.Gri
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.visor.VisorJob;
 import org.apache.ignite.internal.visor.VisorMultiNodeTask;
-import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.jetbrains.annotations.Nullable;
 
 /** */
@@ -68,16 +64,6 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
         }
 
         return rows;
-    }
-
-    /** {@inheritDoc} */
-    @Override protected Collection<UUID> jobNodes(VisorTaskArgument<CacheRebalanceStatusCommandArg> arg) {
-        UUID targetNodeId = arg.getArgument().nodeId();
-
-        if (targetNodeId == null)
-            return ignite.cluster().forServers().nodes().stream().map(ClusterNode::id).collect(Collectors.toSet());
-        else
-            return Arrays.asList(targetNodeId);
     }
 
     /** */
