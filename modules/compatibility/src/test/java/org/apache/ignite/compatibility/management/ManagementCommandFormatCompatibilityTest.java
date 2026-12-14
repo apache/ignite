@@ -36,7 +36,11 @@ import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
 
-/** Checks that scripts using commands from a released node still match the current CLI format. */
+/**
+ * Compares executable command paths, experimental status, argument types, positions and group constraints
+ * from the two nodes' command registries. Defaults matter only when they affect group membership.
+ * Common control.sh options, exit codes, confirmation prompts and command-specific validation are outside this check.
+ */
 @RunWith(Parameterized.class)
 public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** Old Ignite version. */

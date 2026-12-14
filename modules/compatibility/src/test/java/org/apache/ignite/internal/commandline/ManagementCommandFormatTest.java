@@ -19,6 +19,7 @@ package org.apache.ignite.internal.commandline;
 
 import java.io.IOException;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -53,14 +54,18 @@ public class ManagementCommandFormatTest {
         String json = registry(new TestLimitCommand());
         Map<String, ManagementCommandFormat> cmds = read(json);
         ManagementCommandFormat cmd = cmds.get("--test");
+        Set<String> types = Set.of("--typeid", "--typename");
 
         assertTrue(cmds.containsKey("--test --limit"));
+        assertTrue(cmds.containsKey("--plain list_items"));
         assertEquals(ArgumentType.of(int.class), cmd.args().get("--limit"));
+        assertEquals(ArgumentType.of(int.class), cmd.args().get("--typeid"));
         assertEquals(List.of("modes"), cmd.positional());
         assertTrue(cmd.args().get("0").array());
         assertTrue(cmd.args().get("0").values().contains("UP"));
-        assertEquals(List.of(Set.of("0")), cmd.required());
-        assertEquals(List.of(Set.of("--clients", "--servers")), cmd.onlyOneOf());
+        assertEquals(List.of(Set.of("0"), types), cmd.required());
+        assertEquals(List.of(Set.of("--clients", "--servers"), types), cmd.onlyOneOf());
+        assertEquals(Map.of("--typeid", "0"), cmd.valueDefaults());
         assertEquals(Set.of("--clients", "--servers"), cmd.flagDefaults().keySet());
         assertNull(cmd.flagDefaults().get("--clients"));
         assertEquals(Boolean.FALSE, cmd.flagDefaults().get("--servers"));
@@ -77,6 +82,27 @@ public class ManagementCommandFormatTest {
 
         assertTrue(compare("{}", json, Set.of()).isEmpty());
         assertEquals(List.of("Command removed [cmd=--test]"), compare(json, "{}", Set.of()));
+    }
+
+    /** A removal exception covers a path and its descendants without hiding similarly named siblings. */
+    @Test
+    public void testAllowedRemoval() throws IOException {
+        ManagementCommandFormat cmd = read(registry()).get("--test");
+        String old = new ObjectMapper().writeValueAsString(Map.of(
+            "--test list", cmd, "--test list details", cmd, "--test lists", cmd));
+
+        assertEquals(List.of("Command removed [cmd=--test lists]"), compare(old, "{}", Set.of("--test list")));
+        assertEquals(List.of(), compare(old, "{}", Set.of("--test")));
+    }
+
+    /** Previously stable commands must remain available without enabling experimental commands. */
+    @Test
+    public void testExperimentalCommand() throws IOException {
+        String stable = command(Map.of(), List.of(), List.of(), List.of());
+        String experimental = command(new ManagementCommandFormat(Map.of(), List.of(), List.of(), List.of(), Map.of(), Map.of(), true));
+
+        assertEquals(List.of("Command became experimental [cmd=--test]"), compare(stable, experimental, Set.of()));
+        assertEquals(List.of(), compare(experimental, stable, Set.of()));
     }
 
     /** A new subcommand may consume an existing option before the parent can parse it. */
@@ -102,6 +128,19 @@ public class ManagementCommandFormatTest {
         assertTrue(compare(mandatory, optional, Set.of()).isEmpty());
     }
 
+    /** Check the direction of type compatibility through the JSON comparator. */
+    @Test
+    public void testArgumentTypeChange() throws IOException {
+        ArgumentType intType = ArgumentType.of(int.class);
+        ArgumentType longType = ArgumentType.of(long.class);
+        String narrow = command(Map.of("--size", intType), List.of(), List.of(), List.of());
+        String wide = command(Map.of("--size", longType), List.of(), List.of(), List.of());
+
+        assertEquals(List.of(), compare(narrow, wide, Set.of()));
+        assertEquals(List.of("Argument type changed [cmd=--test, arg=--size, old=" + longType + ", cur=" + intType + ']'),
+            compare(wide, narrow, Set.of()));
+    }
+
     /** Adding alternatives relaxes a required group. Requiring fewer alternatives or excluding combinations breaks scripts. */
     @Test
     public void testArgumentGroups() throws IOException {
@@ -113,8 +152,8 @@ public class ManagementCommandFormatTest {
         String exclusive = command(args, List.of(), both, both);
 
         assertTrue(compare(single, either, Set.of()).isEmpty());
-        assertTrue(compare(either, single, Set.of()).get(0).startsWith("Mandatory argument added"));
-        assertTrue(compare(either, exclusive, Set.of()).get(0).startsWith("Arguments became mutually exclusive"));
+        assertEquals(List.of("Mandatory argument added [cmd=--test, args=[--a]]"), compare(either, single, Set.of()));
+        assertEquals(List.of("Arguments became mutually exclusive [cmd=--test, args=[--a, --b]]"), compare(either, exclusive, Set.of()));
         assertTrue(compare(exclusive, either, Set.of()).isEmpty());
     }
 
@@ -122,18 +161,49 @@ public class ManagementCommandFormatTest {
     @Test
     public void testGroupedFlagDefaults() throws IOException {
         ManagementCommandFormat cmd = read(registry()).get("--test");
-        Set<String> group = Set.of("--clients", "--servers");
-        List<Set<String>> required = List.of(Set.of("0"), group);
-        String old = command(cmd.args(), cmd.positional(), required, List.of(group));
+        List<Set<String>> required = new ArrayList<>(cmd.required());
+
+        required.add(Set.of("--clients", "--servers"));
+
+        String old = command(new ManagementCommandFormat(cmd.args(), cmd.positional(), required, cmd.onlyOneOf(),
+            Map.of("--clients", false, "--servers", false), cmd.valueDefaults(), false));
         String cur = command(cmd);
-        String inverted = command(new ManagementCommandFormat(cmd.args(), cmd.positional(), required, List.of(group),
-            Map.of("--clients", true), false));
+        String inverted = command(new ManagementCommandFormat(cmd.args(), cmd.positional(), required, cmd.onlyOneOf(),
+            Map.of("--clients", true, "--servers", false), cmd.valueDefaults(), false));
+        String conflict = "Argument default excludes other arguments [cmd=--test, arg=--clients]";
 
-        String err = "Flag default excludes other arguments [cmd=--test, arg=--clients]";
+        assertEquals(List.of(conflict), compare(old, cur, Set.of()));
+        assertEquals(List.of("Mandatory argument added [cmd=--test, args=[--clients, --servers]]"), compare(cur, old, Set.of()));
+        assertEquals(List.of("Default changed in required group [cmd=--test, args=[--clients, --servers]]", conflict),
+            compare(old, inverted, Set.of()));
+    }
 
-        assertEquals(List.of(err), compare(old, cur, Set.of()));
-        assertTrue(compare(cur, old, Set.of()).get(0).startsWith("Mandatory argument added"));
-        assertTrue(compare(old, inverted, Set.of()).contains(err));
+    /** A flag initialized to true no longer satisfies a required group when supplied on its own. */
+    @Test
+    public void testRequiredFlagDefault() throws IOException {
+        Map<String, ArgumentType> args = Map.of("--all", ArgumentType.of(boolean.class), "--name", ArgumentType.of(String.class));
+        List<Set<String>> required = List.of(args.keySet());
+        String old = command(new ManagementCommandFormat(args, List.of(), required, List.of(), Map.of("--all", false), Map.of(), false));
+        String cur = command(new ManagementCommandFormat(args, List.of(), required, List.of(), Map.of("--all", true), Map.of(), false));
+
+        assertEquals(List.of("Default changed in required group [cmd=--test, args=[--all, --name]]"), compare(old, cur, Set.of()));
+    }
+
+    /** The new default no longer satisfies the group, and the old default can now conflict with another member. */
+    @Test
+    public void testGroupedScalarDefault() throws IOException {
+        ManagementCommandFormat cmd = read(registry()).get("--test");
+        String noDefault = command(new ManagementCommandFormat(cmd.args(), cmd.positional(), cmd.required(), cmd.onlyOneOf(),
+            cmd.flagDefaults(), Map.of(), false));
+        String old = command(cmd);
+        String cur = command(new ManagementCommandFormat(cmd.args(), cmd.positional(), cmd.required(), cmd.onlyOneOf(),
+            cmd.flagDefaults(), Map.of("--typeid", "1"), false));
+        String required = "Default changed in required group [cmd=--test, args=[--typeid, --typename]]";
+        String conflict = "Argument default excludes other arguments [cmd=--test, arg=--typeid]";
+
+        assertEquals(List.of(required), compare(noDefault, cur, Set.of()));
+        assertEquals(List.of(conflict), compare(cur, noDefault, Set.of()));
+        assertEquals(List.of(required, conflict), compare(old, cur, Set.of()));
     }
 
     /** Moving a positional field changes the meaning of an invocation even if the types match. */
@@ -145,7 +215,10 @@ public class ManagementCommandFormatTest {
         String swapped = command(args, List.of("second", "first"), List.of(), List.of());
         String renamed = command(args, List.of("first", "last"), List.of(), List.of());
 
-        assertTrue(compare(old, swapped, Set.of()).contains("Positional argument moved [cmd=--test, arg=first, old=0, cur=1]"));
+        assertEquals(List.of(
+            "Positional argument moved [cmd=--test, arg=first, old=0, cur=1]",
+            "Positional argument moved [cmd=--test, arg=second, old=1, cur=0]"
+        ), compare(old, swapped, Set.of()));
         assertTrue(compare(old, renamed, Set.of()).isEmpty());
     }
 
@@ -177,7 +250,7 @@ public class ManagementCommandFormatTest {
         List<Set<String>> required,
         List<Set<String>> onlyOneOf
     ) {
-        return command(new ManagementCommandFormat(args, positional, required, onlyOneOf, Map.of(), false));
+        return command(new ManagementCommandFormat(args, positional, required, onlyOneOf, Map.of(), Map.of(), false));
     }
 
     /** @return A snapshot containing just the test command. */
@@ -190,6 +263,7 @@ public class ManagementCommandFormatTest {
         IgniteCommandRegistry reg = new IgniteCommandRegistry();
 
         reg.register(new TestCommand(children));
+        reg.register(new PlainCommand());
 
         return snapshot(reg);
     }
@@ -218,8 +292,22 @@ public class ManagementCommandFormatTest {
         // No-op.
     }
 
-    /** Boxed flags with different initial values. */
+    /** Registry using the default unprefixed subcommand syntax. */
+    private static class PlainCommand extends TestCommand {
+        /** */
+        PlainCommand() {
+            super(new PlainListItemsCommand());
+        }
+    }
+
+    /** Multiword subcommand formatted with an underscore. */
+    private static class PlainListItemsCommand extends StateCommand {
+        // No-op.
+    }
+
+    /** Groups of flags and scalar arguments with different initial values. */
     @ArgumentGroup(value = {"clients", "servers"}, optional = false, onlyOneOf = true)
+    @ArgumentGroup(value = {"typeId", "typeName"}, optional = false, onlyOneOf = true)
     public static class TestArgs extends IgniteDataTransferObject {
         /** */
         private static final long serialVersionUID = 0L;
@@ -242,6 +330,14 @@ public class ManagementCommandFormatTest {
         private Boolean servers = false;
 
         /** */
+        @Argument(javaStyleName = true)
+        private int typeId;
+
+        /** */
+        @Argument(javaStyleName = true)
+        private String typeName;
+
+        /** */
         public Boolean clients() {
             return clients;
         }
@@ -249,6 +345,16 @@ public class ManagementCommandFormatTest {
         /** */
         public Boolean servers() {
             return servers;
+        }
+
+        /** */
+        public int typeId() {
+            return typeId;
+        }
+
+        /** */
+        public String typeName() {
+            return typeName;
         }
     }
 }

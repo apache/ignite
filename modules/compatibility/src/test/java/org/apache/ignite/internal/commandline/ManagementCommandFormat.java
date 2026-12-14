@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -47,6 +48,7 @@ import org.apache.ignite.internal.management.api.Positional;
  * @param required At least one member of each group must be supplied.
  * @param onlyOneOf At most one member of each group may be supplied.
  * @param flagDefaults Initial getter values for named flags in argument groups.
+ * @param valueDefaults Scalar values ignored by the parser when checking argument groups.
  * @param experimental Whether the invocation requires experimental commands to be enabled.
  */
 public record ManagementCommandFormat(
@@ -55,6 +57,7 @@ public record ManagementCommandFormat(
     List<Set<String>> required,
     List<Set<String>> onlyOneOf,
     Map<String, Boolean> flagDefaults,
+    Map<String, String> valueDefaults,
     boolean experimental
 ) {
     /** Argument types supported by the CLI parser that can be widened. */
@@ -108,6 +111,7 @@ public record ManagementCommandFormat(
         List<Set<String>> required = new ArrayList<>();
         List<Set<String>> onlyOneOf = new ArrayList<>();
         Map<String, Boolean> flagDefaults = new LinkedHashMap<>();
+        Map<String, String> valueDefaults = new LinkedHashMap<>();
 
         Function<Field, String> addArg = fld -> {
             String name;
@@ -118,7 +122,7 @@ public record ManagementCommandFormat(
                 positional.add(fld.getName());
             }
             else
-                name = CommandUtils.toFormattedFieldName(fld);
+                name = CommandUtils.toFormattedFieldName(fld).toLowerCase(Locale.ROOT);
 
             args.put(name, ArgumentType.of(fld.getType()));
 
@@ -141,8 +145,16 @@ public record ManagementCommandFormat(
 
                 names.add(name);
 
+                // Parsed arrays are new instances and never equal the initial array in CommandUtils.argument.
+                if (fld.getType().isArray())
+                    continue;
+
+                Object dflt = groupDefault(cmd.argClass(), fld);
+
                 if (CommandUtils.isBoolean(fld.getType()) && !fld.isAnnotationPresent(Positional.class))
-                    flagDefaults.put(name, flagDefault(cmd.argClass(), fld));
+                    flagDefaults.put(name, (Boolean)dflt);
+                else if (dflt != null)
+                    valueDefaults.put(name, dflt instanceof Enum<?> val ? val.name() : dflt.toString());
             }
 
             // A null default differs from both true and false, so this group is always satisfied.
@@ -153,13 +165,14 @@ public record ManagementCommandFormat(
                 onlyOneOf.add(names);
         });
 
-        return new ManagementCommandFormat(args, positional, required, onlyOneOf, flagDefaults, CommandUtils.experimental(cmd));
+        return new ManagementCommandFormat(args, positional, required, onlyOneOf, flagDefaults, valueDefaults,
+            CommandUtils.experimental(cmd));
     }
 
-    /** Like CommandUtils.argument, compare the parsed flag with the getter on a fresh argument object. */
-    private static Boolean flagDefault(Class<?> argCls, Field fld) {
+    /** Read the same initial value as CommandUtils.argument when deciding whether a group member counts. */
+    private static Object groupDefault(Class<?> argCls, Field fld) {
         try {
-            return (Boolean)argCls.getMethod(fld.getName()).invoke(argCls.getDeclaredConstructor().newInstance());
+            return argCls.getMethod(fld.getName()).invoke(argCls.getDeclaredConstructor().newInstance());
         }
         catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Cannot read default for " + fld, e);
@@ -174,7 +187,7 @@ public record ManagementCommandFormat(
     /**
      * @param oldJson Baseline registry snapshot.
      * @param curJson Snapshot to check.
-     * @param removed Top-level commands deliberately removed since this baseline.
+     * @param removed Command paths deliberately removed with their descendants since this baseline.
      * @return Incompatible changes for scripts using the old registry.
      */
     public static List<String> compare(String oldJson, String curJson, Set<String> removed) throws IOException {
@@ -190,13 +203,13 @@ public record ManagementCommandFormat(
 
                 // The parser resolves subcommands before reading the executable parent's options.
                 for (String arg : oldCmd.args.keySet()) {
-                    String path = name + ' ' + arg.toLowerCase(Locale.ROOT);
+                    String path = name + ' ' + arg;
 
                     if (hasCommand(curCmds.keySet(), path) && !hasCommand(oldCmds.keySet(), path))
                         errs.add("Subcommand shadows argument [cmd=" + name + ", arg=" + arg + ']');
                 }
             }
-            else if (!removed.contains(name.split(" ", 2)[0]))
+            else if (removed.stream().noneMatch(path -> name.equals(path) || name.startsWith(path + ' ')))
                 errs.add("Command removed [cmd=" + name + ']');
         });
 
@@ -230,24 +243,30 @@ public record ManagementCommandFormat(
                 errs.add("Positional argument moved [cmd=" + cmd + ", arg=" + name + ", old=" + i + ", cur=" + idx + ']');
         }
 
-        // A flag initialized to true satisfies its group when omitted, reversing the usual condition.
+        // A new default can make an old value stop satisfying a required group.
         for (Set<String> grp : cur.required) {
             Set<String> unchanged = new HashSet<>(grp);
 
-            unchanged.removeIf(arg -> flagChanged(arg, cur));
+            unchanged.removeIf(arg -> flagChanged(arg, cur) || cur.valueDefaultChanged(arg, this));
 
-            if (required.stream().noneMatch(unchanged::containsAll))
-                errs.add("Mandatory argument added [cmd=" + cmd + ", args=" + grp + ']');
+            if (required.stream().noneMatch(unchanged::containsAll)) {
+                String reason = required.stream().anyMatch(grp::containsAll)
+                    ? "Default changed in required group"
+                    : "Mandatory argument added";
+
+                errs.add(reason + " [cmd=" + cmd + ", args=" + new TreeSet<>(grp) + ']');
+            }
         }
 
         for (Set<String> grp : cur.onlyOneOf) {
-            Set<String> oldArgs = new HashSet<>(grp);
+            Set<String> oldArgs = new TreeSet<>(grp);
 
             oldArgs.retainAll(args.keySet());
 
-            for (String flag : grp) {
-                if (flagChanged(flag, cur) && oldArgs.stream().anyMatch(arg -> !arg.equals(flag)))
-                    errs.add("Flag default excludes other arguments [cmd=" + cmd + ", arg=" + flag + ']');
+            // An old default that now counts can conflict with another member of the group.
+            for (String arg : grp) {
+                if ((flagChanged(arg, cur) || valueDefaultChanged(arg, cur)) && oldArgs.stream().anyMatch(other -> !other.equals(arg)))
+                    errs.add("Argument default excludes other arguments [cmd=" + cmd + ", arg=" + arg + ']');
             }
 
             if (oldArgs.size() > 1 && onlyOneOf.stream().noneMatch(oldGrp -> oldGrp.containsAll(oldArgs)))
@@ -260,6 +279,13 @@ public record ManagementCommandFormat(
         Boolean prev = flagDefaults.getOrDefault(name, false);
 
         return prev != null && !prev.equals(cur.flagDefaults.getOrDefault(name, false));
+    }
+
+    /** @return Whether a scalar value ignored by this version counts as supplied in the other version. */
+    private boolean valueDefaultChanged(String name, ManagementCommandFormat other) {
+        String val = valueDefaults.get(name);
+
+        return val != null && !val.equals(other.valueDefaults.get(name));
     }
 
     /** The parser accepts comma-separated lists of scalar values and matches enum constants by name. */
