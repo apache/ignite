@@ -32,11 +32,16 @@ import org.apache.ignite.internal.util.future.GridFinishedFuture;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.spi.MessagesPluginProvider;
+import org.apache.ignite.spi.systemview.view.DistributedProcessPendingNodeView;
+import org.apache.ignite.testframework.ListeningTestLogger;
+import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.MINUTES;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.TEST_PROCESS;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
  * Tests {@link DistributedProcess} awaiting client results.
@@ -50,6 +55,9 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
     /** */
     private static final AtomicReference<CountDownLatch> finishLatchRef = new AtomicReference<>();
+
+    /** Coordinator log. */
+    private final ListeningTestLogger crdLog = new ListeningTestLogger(log);
 
     /** {@inheritDoc} */
     @Override protected void beforeTest() throws Exception {
@@ -71,6 +79,9 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         cfg.setCommunicationSpi(new TestRecordingCommunicationSpi());
         cfg.setPluginProviders(new MessagesPluginProvider(TestIntegerMessage.class, TestUuidMessage.class));
+
+        if (getTestIgniteInstanceName(0).equals(instanceName))
+            cfg.setGridLogger(crdLog);
 
         return cfg;
     }
@@ -114,18 +125,33 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         for (int n = 0; n < NODES_CNT + 1; n++) {
             DistributedProcess<Message, Message> dp = new TestDistributedProcess(
-                nodeIdsRes, grid(n).context(), (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true));
+                nodeIdsRes, grid(n).context(), (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true)) {
+                @Override long nextWaitingReport(long elapsed) {
+                    return elapsed + 100;
+                }
+            };
 
             processes.add(dp);
         }
 
-        processes.get(0).start(UUID.randomUUID(), null);
+        UUID id = UUID.randomUUID();
+        UUID clientId = grid(NODES_CNT).localNode().id();
+        LogListener waiting = LogListener.matches(s -> s.contains("Still waiting") && s.contains("type=TEST_PROCESS") &&
+            s.contains(id.toString()) && s.contains(clientId.toString())).build();
+
+        crdLog.registerListener(waiting);
+        processes.get(0).start(id, null);
 
         clnCommSpi.waitForBlocked();
 
+        assertTrue(waitForCondition(() -> pendingNodes(0, id).equals(List.of(clientId)), getTestTimeout()));
+        assertTrue(pendingNodes(1, id).isEmpty());
+        assertTrue(waiting.check(getTestTimeout()));
+
         stopGrid(NODES_CNT);
 
-        finishLatchRef.get().await(getTestTimeout(), MILLISECONDS);
+        assertTrue(finishLatchRef.get().await(getTestTimeout(), MILLISECONDS));
+        assertTrue(pendingNodes(0, id).isEmpty());
 
         assertNull(failRef.get());
     }
@@ -152,7 +178,9 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
             processes.add(dp);
         }
 
-        processes.get(0).start(UUID.randomUUID(), null);
+        UUID id = UUID.randomUUID();
+
+        processes.get(0).start(id, null);
 
         clnCommSpi.waitForBlocked();
 
@@ -160,11 +188,39 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         stopGrid(0);
 
+        DistributedProcess<?, ?> crd = processes.get(1);
+        assertEquals(MINUTES.toMillis(1), crd.nextWaitingReport(0));
+        assertEquals(MINUTES.toMillis(5), crd.nextWaitingReport(MINUTES.toMillis(1)));
+        assertEquals(MINUTES.toMillis(10), crd.nextWaitingReport(MINUTES.toMillis(5)));
+        assertEquals(MINUTES.toMillis(15), crd.nextWaitingReport(MINUTES.toMillis(12)));
+
+        UUID clientId = grid(NODES_CNT).localNode().id();
+
+        assertTrue(waitForCondition(() -> pendingNodes(1, id).equals(List.of(clientId)), getTestTimeout()));
+
         clnCommSpi.stopBlock();
 
-        finishLatchRef.get().await(getTestTimeout(), MILLISECONDS);
+        assertTrue(finishLatchRef.get().await(getTestTimeout(), MILLISECONDS));
+        assertTrue(pendingNodes(1, id).isEmpty());
 
         assertNull(failRef.get());
+    }
+
+    /** @return Pending nodes of the given process as seen on the specified grid. */
+    private List<UUID> pendingNodes(int gridIdx, UUID procId) {
+        List<UUID> ids = new ArrayList<>();
+
+        for (DistributedProcessPendingNodeView row : grid(gridIdx).context().systemView()
+            .<DistributedProcessPendingNodeView>view(DistributedProcess.PENDING_NODES_VIEW)) {
+            if (procId.equals(row.processId())) {
+                assertEquals(grid(gridIdx).localNode().id(), row.coordinatorId());
+                assertEquals(TEST_PROCESS.name(), row.processType());
+
+                ids.add(row.nodeId());
+            }
+        }
+
+        return ids;
     }
 
     /** */

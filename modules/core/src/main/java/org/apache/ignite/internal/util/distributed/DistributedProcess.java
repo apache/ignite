@@ -17,10 +17,12 @@
 
 package org.apache.ignite.internal.util.distributed;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
@@ -35,20 +37,20 @@ import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
 import org.apache.ignite.internal.managers.encryption.GridEncryptionManager;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager;
-import org.apache.ignite.internal.util.GridConcurrentHashSet;
+import org.apache.ignite.internal.processors.timeout.GridTimeoutProcessor.CancelableTask;
 import org.apache.ignite.internal.util.future.GridFutureAdapter;
 import org.apache.ignite.internal.util.typedef.CI3;
-import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.spi.discovery.IgniteDiscoveryThread;
+import org.apache.ignite.spi.systemview.view.DistributedProcessPendingNodeView;
 import org.jetbrains.annotations.Nullable;
 
+import static java.util.concurrent.TimeUnit.MINUTES;
 import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
 import static org.apache.ignite.failure.FailureType.CRITICAL_ERROR;
 import static org.apache.ignite.internal.managers.communication.GridIoPolicy.SYSTEM_POOL;
-import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.node2id;
 
 /**
  * Distributed process is a cluster-wide process that accumulates single nodes results to finish itself.
@@ -72,6 +74,15 @@ import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.node2id;
  * @see FullMessage
  */
 public class DistributedProcess<I extends Message, R extends Message> {
+    /** System view of nodes that have yet to send their results. */
+    public static final String PENDING_NODES_VIEW = "distributed.process.pending.nodes";
+
+    /** Delay before logging the first pending results, in milliseconds. */
+    private static final long FIRST_REPORT_DELAY = MINUTES.toMillis(1);
+
+    /** Subsequent reports fall on multiples of this interval from process start, in milliseconds. */
+    private static final long REPORT_INTERVAL = MINUTES.toMillis(5);
+
     /** Process type. */
     private final DistributedProcessType type;
 
@@ -152,6 +163,10 @@ public class DistributedProcess<I extends Message, R extends Message> {
 
             p.crdId = crd.id();
             p.waitClnRes = msg.waitClientResults();
+            p.startNanos = System.nanoTime();
+
+            if (log.isDebugEnabled())
+                log.debug("InitMessage received [process=" + p + ", coordinator=" + crd.id() + ']');
 
             if (crd.isLocal())
                 initCoordinator(p, topVer);
@@ -201,6 +216,9 @@ public class DistributedProcess<I extends Message, R extends Message> {
             }
 
             try {
+                if (log.isDebugEnabled())
+                    log.debug("FullMessage received [process=" + p + ']');
+
                 finish.apply(p.id, msg.result(), msg.error());
             }
             catch (Throwable err) {
@@ -238,26 +256,39 @@ public class DistributedProcess<I extends Message, R extends Message> {
 
                         p.crdId = crd.id();
 
-                        if (crd.isLocal())
+                        if (crd.isLocal()) {
+                            if (log.isInfoEnabled()) {
+                                log.info("Coordinator changed [process=" + p + ", previous=" + leftNodeId +
+                                    ", current=" + crd.id() + ']');
+                            }
+
                             initCoordinator(p, discoCache.version());
+                        }
 
                         if (!ctx.clientNode() || p.waitClnRes)
                             p.resFut.listen(() -> sendSingleMessage(p));
                     }
                     else if (Objects.equals(ctx.localNodeId(), p.crdId)) {
-                        boolean isEmpty = false;
+                        int remaining;
 
                         synchronized (mux) {
-                            if (p.remaining.remove(leftNodeId))
-                                isEmpty = p.remaining.isEmpty();
+                            if (p.remaining.remove(leftNodeId) == null)
+                                return;
+
+                            remaining = p.remaining.size();
                         }
 
-                        if (isEmpty)
+                        if (log.isInfoEnabled())
+                            log.info("Process node left [process=" + p + ", node=" + describe(evt.eventNode()) + ']');
+
+                        if (remaining == 0)
                             finishProcess(p);
                     }
                 });
             }
         }, EVT_NODE_FAILED, EVT_NODE_LEFT);
+
+        ctx.systemView().registerDistributedProcess(this);
     }
 
     /**
@@ -271,7 +302,7 @@ public class DistributedProcess<I extends Message, R extends Message> {
             ctx.discovery().sendCustomEvent(initMsgFactory.apply(id, req));
         }
         catch (IgniteCheckedException e) {
-            log.warning("Unable to start process.", e);
+            log.warning("Unable to start process [type=" + type + ", processId=" + id + ']', e);
         }
     }
 
@@ -326,17 +357,102 @@ public class DistributedProcess<I extends Message, R extends Message> {
      * @param topVer Topology version.
      */
     private void initCoordinator(Process p, AffinityTopologyVersion topVer) {
+        Collection<ClusterNode> nodes;
+
         synchronized (mux) {
             if (p.initCrdFut.isDone())
                 return;
 
             assert p.remaining.isEmpty();
 
-            p.remaining.addAll(F.viewReadOnly(
-                p.waitClnRes ? ctx.discovery().nodes(topVer) : ctx.discovery().serverNodes(topVer), node2id()));
+            nodes = p.waitClnRes ? ctx.discovery().nodes(topVer) : ctx.discovery().serverNodes(topVer);
+
+            for (ClusterNode node : nodes)
+                p.remaining.put(node.id(), node);
+
+            scheduleWaitingReport(p, nextWaitingReport(U.millisSinceNanos(p.startNanos)));
 
             p.initCrdFut.onDone();
         }
+
+        if (log.isDebugEnabled()) {
+            log.debug("Registered process nodes [process=" + p + ", waitClientResults=" + p.waitClnRes +
+                ", expected=" + describeNodes(nodes) + ']');
+        }
+    }
+
+    /** @return Pending node rows for processes coordinated by this node. */
+    public List<DistributedProcessPendingNodeView> pendingNodes() {
+        List<DistributedProcessPendingNodeView> rows = new ArrayList<>();
+
+        synchronized (mux) {
+            for (Process p : processes.values()) {
+                if (p.remaining.isEmpty())
+                    continue;
+
+                long elapsed = U.millisSinceNanos(p.startNanos);
+
+                for (ClusterNode node : p.remaining.values())
+                    rows.add(new DistributedProcessPendingNodeView(type, p.id, p.crdId, elapsed, node));
+            }
+        }
+
+        return rows;
+    }
+
+    /** @return Pending nodes in log order. */
+    private static List<String> describeNodes(Collection<ClusterNode> nodes) {
+        return nodes.stream().map(DistributedProcess::describe).sorted().toList();
+    }
+
+    /** @return Node identity used in process logs. */
+    private static String describe(ClusterNode node) {
+        return "Node [id=" + node.id() + ", consistentId=" + node.consistentId() + ", client=" + node.isClient() + ']';
+    }
+
+    /**
+     * @param elapsed Time since the init message in milliseconds.
+     * @return Process age in milliseconds at which the next report is due.
+     */
+    long nextWaitingReport(long elapsed) {
+        return elapsed < FIRST_REPORT_DELAY ? FIRST_REPORT_DELAY : elapsed - elapsed % REPORT_INTERVAL + REPORT_INTERVAL;
+    }
+
+    /**
+     * @param p Process awaiting results.
+     * @param reportAt Process age in milliseconds at the next report.
+     */
+    private void scheduleWaitingReport(Process p, long reportAt) {
+        p.report = ctx.timeout().schedule(
+            () -> ctx.pools().getSystemExecutorService().execute(() -> reportWaiting(p, reportAt)),
+            Math.max(0, reportAt - U.millisSinceNanos(p.startNanos)),
+            -1
+        );
+    }
+
+    /**
+     * @param p Process awaiting results.
+     * @param reportAt Minimum process age for this report, in milliseconds.
+     */
+    private void reportWaiting(Process p, long reportAt) {
+        List<ClusterNode> pending;
+        long elapsed;
+
+        synchronized (mux) {
+            if (processes.get(p.id) != p || p.remaining.isEmpty() || !ctx.localNodeId().equals(p.crdId))
+                return;
+
+            elapsed = U.millisSinceNanos(p.startNanos);
+            scheduleWaitingReport(p, nextWaitingReport(elapsed));
+
+            if (!log.isInfoEnabled() || elapsed < reportAt)
+                return;
+
+            pending = List.copyOf(p.remaining.values());
+        }
+
+        log.info("Still waiting [process=" + p + ", coordinator=" + ctx.localNodeId() +
+            ", elapsed=" + elapsed + "ms, remaining=" + describeNodes(pending) + ']');
     }
 
     /**
@@ -351,6 +467,11 @@ public class DistributedProcess<I extends Message, R extends Message> {
 
         UUID crdId = p.crdId;
 
+        if (log.isDebugEnabled()) {
+            log.debug("Sending SingleNodeMessage [process=" + p + ", from=" + ctx.localNodeId() +
+                ", coordinator=" + crdId + ", local=" + ctx.localNodeId().equals(crdId) + ']');
+        }
+
         if (Objects.equals(ctx.localNodeId(), crdId))
             onSingleNodeMessageReceived(singleMsg, crdId);
         else {
@@ -360,12 +481,12 @@ public class DistributedProcess<I extends Message, R extends Message> {
             catch (ClusterTopologyCheckedException e) {
                 // The coordinator has failed. The single message will be sent when a new coordinator initialized.
                 if (log.isDebugEnabled()) {
-                    log.debug("Failed to send a single message to coordinator: [crdId=" + crdId +
-                        ", processId=" + p.id + ", error=" + e.getMessage() + ']');
+                    log.debug("Failed to send SingleNodeMessage [process=" + p + ", coordinator=" + crdId +
+                        ", error=" + e.getMessage() + ']');
                 }
             }
             catch (IgniteCheckedException e) {
-                log.error("Unable to send message to coordinator.", e);
+                log.error("Unable to send SingleNodeMessage [process=" + p + ", coordinator=" + crdId + ']', e);
 
                 ctx.failure().process(new FailureContext(CRITICAL_ERROR,
                     new Exception("Unable to send message to coordinator.", e)));
@@ -383,16 +504,28 @@ public class DistributedProcess<I extends Message, R extends Message> {
         Process p = processes.computeIfAbsent(msg.processId(), id -> new Process(msg.processId()));
 
         p.initCrdFut.listen(() -> {
-            boolean isEmpty;
+            ClusterNode snd;
+            int remaining;
 
             synchronized (mux) {
-                if (p.remaining.remove(nodeId))
+                snd = p.remaining.remove(nodeId);
+
+                if (snd != null)
                     p.singleMsgs.put(nodeId, msg);
 
-                isEmpty = p.remaining.isEmpty();
+                remaining = p.remaining.size();
             }
 
-            if (isEmpty)
+            if (log.isDebugEnabled()) {
+                if (snd == null)
+                    log.debug("Unexpected SingleNodeMessage [process=" + p + ", from=" + nodeId + ']');
+                else {
+                    log.debug("SingleNodeMessage received [process=" + p + ", from=" + describe(snd) +
+                        ", remaining=" + remaining + ']');
+                }
+            }
+
+            if (remaining == 0)
                 finishProcess(p);
         });
     }
@@ -403,6 +536,9 @@ public class DistributedProcess<I extends Message, R extends Message> {
      * @param p Process.
      */
     private void finishProcess(Process p) {
+        if (p.report != null)
+            p.report.cancel();
+
         HashMap<UUID, R> res = new HashMap<>();
 
         HashMap<UUID, Throwable> err = new HashMap<>();
@@ -418,6 +554,9 @@ public class DistributedProcess<I extends Message, R extends Message> {
 
         try {
             ctx.discovery().sendCustomEvent(msg);
+
+            if (log.isInfoEnabled())
+                log.info("FullMessage sent [process=" + p + ", results=" + res.size() + ", errors=" + err.size() + ']');
         }
         catch (IgniteCheckedException e) {
             log.warning("Unable to send action message.", e);
@@ -440,6 +579,12 @@ public class DistributedProcess<I extends Message, R extends Message> {
         /** Process id. */
         private final UUID id;
 
+        /** Local reception time of the init message. */
+        private long startNanos;
+
+        /** Next pending results report on the coordinator. */
+        private volatile CancelableTask report;
+
         /** Init coordinator future. */
         private final GridFutureAdapter<Void> initCrdFut = new GridFutureAdapter<>();
 
@@ -449,8 +594,8 @@ public class DistributedProcess<I extends Message, R extends Message> {
         /** Init process future. */
         private final GridFutureAdapter<Void> initFut = new GridFutureAdapter<>();
 
-        /** Remaining nodes ids to received single nodes result. */
-        private final Set<UUID> remaining = new GridConcurrentHashSet<>();
+        /** Nodes whose results the coordinator still needs. */
+        private final Map<UUID, ClusterNode> remaining = new HashMap<>();
 
         /** If {@code true} it waits client nodes results, otherwise only server nodes results are awaited. */
         private volatile boolean waitClnRes;
@@ -464,6 +609,11 @@ public class DistributedProcess<I extends Message, R extends Message> {
         /** @param id Process id. */
         private Process(UUID id) {
             this.id = id;
+        }
+
+        /** {@inheritDoc} */
+        @Override public String toString() {
+            return "Process [type=" + type + ", processId=" + id + ']';
         }
     }
 

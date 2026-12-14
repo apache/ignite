@@ -23,6 +23,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteDataStreamer;
@@ -42,6 +43,9 @@ import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.management.SystemViewCommandArg;
+import org.apache.ignite.internal.management.SystemViewTask;
+import org.apache.ignite.internal.management.SystemViewTaskResult;
 import org.apache.ignite.internal.management.api.NoArg;
 import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
 import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperation;
@@ -235,6 +239,9 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
         assertTrue(waitForCondition(() -> spi(grid(blockNodeIdx)).hasBlockedMessages(), getTestTimeout()));
 
+        if (grid(0).cluster().node(coordinatorId).version().compareToIgnoreTimestamp(IGNITE_VERSION) == 0)
+            checkPendingNodeView(coordinatorId, nodeId(blockNodeIdx));
+
         for (Ignite ig : G.allGrids()) {
             IgniteProductVersion initiatorVer = ig.cluster().localNode().version();
 
@@ -261,6 +268,23 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
         spi(grid(blockNodeIdx)).stopBlock();
 
         checkFut.get(10_000L);
+    }
+
+    /** Checks that an older command initiator can read pending nodes from an upgraded coordinator. */
+    private void checkPendingNodeView(UUID crdId, UUID pendingId) throws Exception {
+        SystemViewCommandArg cmd = new SystemViewCommandArg();
+        cmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
+
+        List<UUID> nodes = grid(0).cluster().nodes().stream().map(ClusterNode::id).toList();
+        SystemViewTaskResult res = withCoreVersion("2.18.0", () -> {
+            VisorTaskArgument<SystemViewCommandArg> arg = new VisorTaskArgument<>(nodes, cmd, false);
+
+            return grid(0).compute().execute(SystemViewTask.class, arg).result();
+        });
+
+        assertTrue(res.rows().get(crdId).stream().anyMatch(row ->
+            CHECK_SNAPSHOT_METAS.name().equals(row.get(res.attributes().indexOf("processType"))) &&
+            pendingId.equals(row.get(res.attributes().indexOf("nodeId")))));
     }
 
     /** */

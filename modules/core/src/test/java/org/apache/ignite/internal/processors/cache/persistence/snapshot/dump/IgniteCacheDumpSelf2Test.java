@@ -64,6 +64,10 @@ import org.apache.ignite.dump.DumpEntry;
 import org.apache.ignite.dump.DumpReader;
 import org.apache.ignite.dump.DumpReaderConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.management.SystemViewCommandArg;
+import org.apache.ignite.internal.management.SystemViewTask;
+import org.apache.ignite.internal.management.SystemViewTaskResult;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManager;
 import org.apache.ignite.internal.processors.cache.CacheObject;
@@ -90,10 +94,12 @@ import org.apache.ignite.internal.processors.cache.version.GridCacheVersionManag
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionedEntryEx;
 import org.apache.ignite.internal.processors.cacheobject.UserCacheObjectImpl;
 import org.apache.ignite.internal.processors.dr.GridDrType;
+import org.apache.ignite.internal.util.distributed.SingleNodeMessage;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.platform.model.User;
 import org.apache.ignite.plugin.AbstractCachePluginProvider;
@@ -128,6 +134,7 @@ import static org.apache.ignite.internal.processors.cache.persistence.snapshot.d
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.invokeCheckCommand;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.DumpEntrySerializer.HEADER_SZ;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
@@ -146,6 +153,67 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
 
     /** */
     private boolean persistence;
+
+    /** */
+    @Test
+    public void testDumpFinalizationStatus() throws Exception {
+        checkPendingNode(true);
+    }
+
+    /** */
+    @Test
+    public void testSnapshotWaitsForNonBaselineServer() throws Exception {
+        checkPendingNode(false);
+    }
+
+    /** @param dump Whether to create an in-memory dump or a persistent snapshot. */
+    private void checkPendingNode(boolean dump) throws Exception {
+        persistence = !dump;
+
+        IgniteEx crd = startGrid(getConfiguration(getTestIgniteInstanceName(0))
+            .setCommunicationSpi(new TestRecordingCommunicationSpi()));
+
+        if (persistence) {
+            crd.cluster().baselineAutoAdjustEnabled(false);
+            crd.cluster().state(ClusterState.ACTIVE);
+        }
+
+        TestRecordingCommunicationSpi spi = new TestRecordingCommunicationSpi();
+        IgniteEx pending = startGrid(getConfiguration(getTestIgniteInstanceName(1)).setClientMode(dump).setCommunicationSpi(spi));
+
+        if (persistence) {
+            assertTrue(crd.cluster().currentBaselineTopology().stream()
+                .noneMatch(node -> node.consistentId().equals(pending.localNode().consistentId())));
+        }
+
+        crd.getOrCreateCache(DEFAULT_CACHE_NAME).put(1, 1);
+
+        spi.blockMessages((node, msg) ->
+            msg instanceof SingleNodeMessage<?> single && single.type() == END_SNAPSHOT.ordinal());
+
+        IgniteFuture<Void> fut = dump ? crd.snapshot().createDump(DMP_NAME, null) : crd.snapshot().createSnapshot(DMP_NAME);
+
+        try {
+            assertTrue(waitForCondition(spi::hasBlockedMessages, getTestTimeout()));
+
+            SystemViewCommandArg cmd = new SystemViewCommandArg();
+            cmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
+
+            VisorTaskArgument<SystemViewCommandArg> arg = new VisorTaskArgument<>(crd.localNode().id(), cmd, false);
+
+            SystemViewTaskResult res = pending.compute().execute(SystemViewTask.class, arg).result();
+
+            assertTrue(res.rows().get(crd.localNode().id()).stream().anyMatch(row ->
+                END_SNAPSHOT.name().equals(row.get(res.attributes().indexOf("processType"))) &&
+                pending.localNode().id().equals(row.get(res.attributes().indexOf("nodeId"))) &&
+                Boolean.valueOf(dump).equals(row.get(res.attributes().indexOf("client")))));
+        }
+        finally {
+            spi.stopBlock();
+        }
+
+        fut.get(getTestTimeout());
+    }
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
