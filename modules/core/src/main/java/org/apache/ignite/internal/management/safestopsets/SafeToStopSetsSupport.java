@@ -346,21 +346,23 @@ public final class SafeToStopSetsSupport {
      * during the verification) states are failures too.
      * "SPLIT_REJECTED" is a strategy fault and not a consequence of the state of the cluster.
      *
-     * @param grps Candidate split of the snapshot nodes.
+     * @param nodeSets Candidate split of the snapshot nodes: a set of more than one node is a stop candidate, a
+     *      singleton is not, it only says that the node cannot be stopped with any other node.
      * @param ctx Snapshot of the cluster state.
      * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the command must
      *      fail instead of printing the sets.
      */
-    public static SafeToStopSetsVerification verify(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
-        if (!ctx.partitionOwnersAvailable())
+    public static SafeToStopSetsVerification verify(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
+        if (!ctx.partitionOwnersAvailable()) {
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList(
                     "The partition owners are not available: the cluster topology or the affinity is not "
                         + "ready, or a partition has no copy that holds the whole data, no answer can be formed"),
                 Collections.emptyList());
+        }
 
-        if (!ctx.topologyStable())
+        if (!ctx.topologyStable()) {
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.UNSTABLE,
                 Collections.singletonList(
@@ -368,22 +370,24 @@ public final class SafeToStopSetsSupport {
                         + ") and the verification (" + ctx.currentTopologyVersion()
                         + "), the answer is void, retry after the topology stabilizes"),
                 Collections.emptyList());
+        }
 
-        List<String> violations = splitIntegrityViolations(grps, ctx);
+        List<String> violations = splitIntegrityViolations(nodeSets, ctx);
 
-        if (!violations.isEmpty())
+        if (!violations.isEmpty()) {
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
                 violations,
                 Collections.emptyList());
+        }
 
         if (!ctx.ownersRead()) {
             Map<String, String> blockers = ctx.configOnlyBlockers();
 
             if (blockers.isEmpty() && ctx.ownershipMatchesAffinity()) {
-                List<String> oversized = oversizedSets(grps, maxSafeSetSize(ctx));
+                List<String> oversized = oversizedSets(nodeSets, maxSafeSetSize(ctx));
 
-                if (oversized.isEmpty())
+                if (oversized.isEmpty()) {
                     return new SafeToStopSetsVerification(
                         SafeToStopSetsVerification.Outcome.CONFIG_ONLY,
                         Collections.emptyList(),
@@ -392,6 +396,7 @@ public final class SafeToStopSetsSupport {
                                 + "derived from the configuration only (rendezvous affinity without filters in "
                                 + "effect, the partition distribution matches the affinity, every safe-to-stop "
                                 + "set within the safe size bound)"));
+                }
 
                 return new SafeToStopSetsVerification(
                     SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
@@ -401,18 +406,20 @@ public final class SafeToStopSetsSupport {
 
             List<String> reasons = new ArrayList<>();
 
-            for (Map.Entry<String, String> blocker : blockers.entrySet())
+            for (Map.Entry<String, String> blocker : blockers.entrySet()) {
                 reasons.add(
                     "The configuration does not allow a configuration-only answer for cache group ["
                         + blocker.getKey() + "]: " + blocker.getValue());
+            }
 
-            if (!ctx.ownershipMatchesAffinity())
+            if (!ctx.ownershipMatchesAffinity()) {
                 reasons.add(
                     "The actual partition distribution does not match the affinity assignment, the answer must be "
                         + "checked against the actual partition owners");
+            }
 
             reasons.add("The strategy must read the partition owners, the sets produced without the read: "
-                + grps);
+                + nodeSets);
 
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
@@ -420,13 +427,14 @@ public final class SafeToStopSetsSupport {
                 Collections.emptyList());
         }
 
-        violations = dataSafetyViolations(grps, ctx);
+        violations = dataSafetyViolations(nodeSets, ctx);
 
-        if (!violations.isEmpty())
+        if (!violations.isEmpty()) {
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
                 violations,
                 Collections.emptyList());
+        }
 
         return new SafeToStopSetsVerification(
             SafeToStopSetsVerification.Outcome.OWNERSHIP,
@@ -438,18 +446,18 @@ public final class SafeToStopSetsSupport {
      * Checks a configuration-only split against the largest set size the configuration guarantees: a bigger
      * set may hold all copies of a partition, which is exactly what the answer claims cannot happen.
      *
-     * @param grps Candidate split of the snapshot nodes, already verified for the split integrity.
+     * @param nodeSets Candidate split of the snapshot nodes, already verified for the split integrity.
      * @param maxSetSize The largest set size the configuration guarantees.
      * @return Empty when every set fits the bound, otherwise one human-readable reason per offending set.
      */
-    private static List<String> oversizedSets(List<List<UUID>> grps, int maxSetSize) {
+    private static List<String> oversizedSets(List<List<UUID>> nodeSets, int maxSetSize) {
         if (maxSetSize == Integer.MAX_VALUE)
             return Collections.emptyList();
 
         List<String> res = new ArrayList<>();
 
-        for (int i = 0; i < grps.size(); i++) {
-            int size = grps.get(i).size();
+        for (int i = 0; i < nodeSets.size(); i++) {
+            int size = nodeSets.get(i).size();
 
             if (size > maxSetSize)
                 res.add("Set #" + i + " of " + size + " node(s) exceeds the largest set size the configuration "
@@ -465,7 +473,7 @@ public final class SafeToStopSetsSupport {
      * The split integrity level: the list of sets must be a partition of the snapshot nodes — every snapshot node
      * in exactly one set, no empty sets, no unknown nodes.
      */
-    private static List<String> splitIntegrityViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
+    private static List<String> splitIntegrityViolations(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
         List<String> res = new ArrayList<>();
         Set<UUID> snapshot = new HashSet<>();
 
@@ -474,16 +482,16 @@ public final class SafeToStopSetsSupport {
 
         Set<UUID> seen = new HashSet<>();
 
-        for (int i = 0; i < grps.size(); i++) {
-            List<UUID> grp = grps.get(i);
+        for (int i = 0; i < nodeSets.size(); i++) {
+            List<UUID> nodeSet = nodeSets.get(i);
 
-            if (grp.isEmpty()) {
+            if (nodeSet.isEmpty()) {
                 res.add("Set #" + i + " is empty");
 
                 continue;
             }
 
-            for (UUID node : grp) {
+            for (UUID node : nodeSet) {
                 if (!seen.add(node))
                     res.add("Node [" + node + "] belongs to more than one set");
 
@@ -505,16 +513,16 @@ public final class SafeToStopSetsSupport {
      * not stop candidates (they are printed as "cannot be stopped together with any other node without data
      * loss"), and the task rejects an all-singletons result as "no safe-to-stop set" instead.
      */
-    private static List<String> dataSafetyViolations(List<List<UUID>> grps, SafeToStopSetsContext ctx) {
+    private static List<String> dataSafetyViolations(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
         List<String> res = new ArrayList<>();
 
         for (PartitionOwners owners : ctx.partitionOwners()) {
-            Set<UUID> set = new HashSet<>(owners.owners());
+            List<UUID> ownerIds = owners.nodeIds();
 
-            for (List<UUID> grp : grps) {
-                if (grp.size() > 1 && grp.containsAll(set)) {
-                    res.add("Set " + grp + " fully contains the owners of partition ["
-                        + owners.cacheGroupName() + '/' + owners.partition() + "]: " + owners.owners());
+            for (List<UUID> nodeSet : nodeSets) {
+                if (nodeSet.size() > 1 && nodeSet.size() >= ownerIds.size() && nodeSet.containsAll(ownerIds)) {
+                    res.add("Set " + nodeSet + " fully contains the owners of partition ["
+                        + owners.cacheGroupName() + '/' + owners.partition() + "]: " + ownerIds);
 
                     break;
                 }

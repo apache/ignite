@@ -163,7 +163,7 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     }
 
     /** {@inheritDoc} */
-    @Override public List<UUID> baselineNodes() {
+    @Override public List<UUID> baselineNodeIds() {
         return nodes.stream().map(ClusterNode::id).collect(Collectors.toList());
     }
 

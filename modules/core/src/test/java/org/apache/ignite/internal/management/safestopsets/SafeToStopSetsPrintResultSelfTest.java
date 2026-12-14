@@ -220,7 +220,7 @@ public class SafeToStopSetsPrintResultSelfTest {
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
      * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
-     * @param gracefulShutdownNodes Kill set.
+     * @param gracefulShutdownNodeIds Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
      *      warning text.
@@ -230,7 +230,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         List<List<String>> groups,
         String outcome,
         List<String> configOnlySafeReasons,
-        List<UUID> gracefulShutdownNodes,
+        List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedGroups,
         Map<String, String> caveats
     ) {
@@ -258,7 +258,7 @@ public class SafeToStopSetsPrintResultSelfTest {
             configOnlySafeReasons,
             BackupsCountStrategy.NAME,
             BackupsCountStrategy.class.getSimpleName(),
-            gracefulShutdownNodes,
+            gracefulShutdownNodeIds,
             excludedGroups,
             caveats
         );

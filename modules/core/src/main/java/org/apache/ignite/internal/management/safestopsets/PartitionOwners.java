@@ -41,17 +41,17 @@ public final class PartitionOwners {
     private final int part;
 
     /** Owner node IDs. */
-    private final List<UUID> owners;
+    private final List<UUID> ownerIds;
 
     /**
      * @param grpName Cache group name.
      * @param part Partition number.
-     * @param owners Owner node IDs, the primary node first.
+     * @param ownerIds Owner node IDs, the primary node first, each node at most once.
      */
-    public PartitionOwners(String grpName, int part, List<UUID> owners) {
+    public PartitionOwners(String grpName, int part, List<UUID> ownerIds) {
         this.grpName = grpName;
         this.part = part;
-        this.owners = Collections.unmodifiableList(new ArrayList<>(owners));
+        this.ownerIds = Collections.unmodifiableList(new ArrayList<>(ownerIds));
     }
 
     /**
@@ -69,10 +69,10 @@ public final class PartitionOwners {
     }
 
     /**
-     * @return Read-only list of the owner node IDs, the primary node first.
+     * @return Read-only list of the IDs of the owner nodes, the primary node first.
      */
-    public List<UUID> owners() {
-        return owners;
+    public List<UUID> nodeIds() {
+        return ownerIds;
     }
 
     /** {@inheritDoc} */

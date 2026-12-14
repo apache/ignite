@@ -57,7 +57,7 @@ public interface SafeToStopSetsContext {
     /**
      * @return IDs of the baseline nodes present in the topology snapshot, empty if the baseline topology is not set.
      */
-    List<UUID> baselineNodes();
+    List<UUID> baselineNodeIds();
 
     /**
      * Options of this run as the user gave them: a key without a value is mapped to an empty string. The
@@ -89,10 +89,10 @@ public interface SafeToStopSetsContext {
     int affinityNodesCount(String groupName);
 
     /**
-     * Smallest number of copies of any partition of the group, as the affinity assignment gives it, after the nodes
-     * from {@link #gracefulShutdownNodes()} are excluded. This is the number the configuration guarantees for every
-     * partition, so it is the copy count the size bound is built from. For a {@code REPLICATED} group it is also
-     * the copy count. One call per group, no partition data is read.
+     * Smallest number of copies of any partition of the group, as the affinity assignment gives it, after the IDs
+     * of the nodes from the graceful shutdown kill set are excluded. This is the number the configuration
+     * guarantees for every partition, so it is the copy count the size bound is built from. For a
+     * {@code REPLICATED} group it is also the copy count. One call per group, no partition data is read.
      * <p>
      * The value comes from the affinity assignment, not from the partition states. A copy can be in the RENTING
      * state while its node is still in the assignment, and then this method counts it as a full copy. The node code

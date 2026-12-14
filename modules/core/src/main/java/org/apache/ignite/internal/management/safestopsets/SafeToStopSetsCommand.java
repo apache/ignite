@@ -136,10 +136,10 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
             singletons.forEach(id -> printer.accept(CommandUtils.INDENT + id));
         }
 
-        if (!res.gracefulShutdownNodes().isEmpty()) {
+        if (!res.gracefulShutdownNodeIds().isEmpty()) {
             printer.accept("Nodes being stopped gracefully (excluded from the computation):");
 
-            for (UUID id : res.gracefulShutdownNodes())
+            for (UUID id : res.gracefulShutdownNodeIds())
                 printer.accept(CommandUtils.INDENT + id);
         }
     }
