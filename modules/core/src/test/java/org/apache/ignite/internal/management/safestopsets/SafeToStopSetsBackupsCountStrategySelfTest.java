@@ -28,6 +28,7 @@ import org.junit.Test;
 
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copies;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
@@ -40,9 +41,9 @@ import static org.junit.Assert.fail;
 
 /**
  * Tests the default {@code backups-count} strategy against the snapshot contract, without a cluster: the
- * answer is derived from the configuration, the group bound is {@code min(backups + 1, |affinityNodes|) - 1}
- * over all groups, and the partition owners are read only when the ownership is not yet equal to the
- * affinity assignment.
+ * answer is derived from the configuration, the group bound is {@code min(mcopies) - 1} over all groups, where
+ * {@code mcopies} is the smallest number of copies of a partition, and the partition owners are read only when
+ * the ownership is not yet equal to the affinity assignment.
  */
 public class SafeToStopSetsBackupsCountStrategySelfTest {
     /** Name of the group used in the configuration. */
@@ -69,7 +70,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     public void testOneBackupIsSingletons() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 6), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 6), copies(GRP, 2),
+            Collections.emptyList());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -94,7 +96,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         // The partitioned group bounds the answer: backups = 2, |affinityNodes| = 7, copies = 3.
         // The replicated group has 4 affinity nodes, copies = 4, and does not change the bound.
-        TestSafeToStopSetsContext ctx = ctx(nodes, grps, aff(GRP, 7, GRP2, 4), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, grps, aff(GRP, 7, GRP2, 4),
+            copies(GRP, 3, GRP2, 4), Collections.emptyList());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -119,7 +122,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     public void testZeroBackupsAreSingletons() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 0), aff(GRP, 6), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 0), aff(GRP, 6), copies(GRP, 1),
+            Collections.emptyList());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -137,7 +141,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     public void testReplicatedGroupIsBoundedByAffinityNodes() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, repl(GRP), aff(GRP, 3), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, repl(GRP), aff(GRP, 3), copies(GRP, 3),
+            Collections.emptyList());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -152,6 +157,64 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     }
 
     /**
+     * The bound comes from the copy count, not from the affinity node count: the configuration asks for three
+     * copies and the affinity node set has six nodes, but one copy of every partition is already stopping, so
+     * only two copies are left and no two nodes may be stopped together. The answer stays configuration-only.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testMinCopiesBoundWithKillSet() throws Exception {
+        List<UUID> nodes = ids(6);
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 2),
+            Collections.emptyList());
+
+        assertEquals("The copy count bounds the set", 1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+
+        assertEquals(nodes, singletons(res));
+        assertFalse("The configuration path must answer without the owners", ctx.ownersRead());
+
+        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, SafeToStopSetsSupport.verify(res, ctx).outcome());
+    }
+
+    /**
+     * The ceiling of the greedy pass does not follow the copy count: a set of two nodes is still a candidate for
+     * the ownership path, where the owner hypergraph decides whether the pair is safe. A narrowed copy count must
+     * not turn the node set into all singletons there.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testMaxSetSizeCeilingIsIndependentOfMinCopies() throws Exception {
+        List<UUID> nodes = ids(6);
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 2),
+            Collections.emptyList());
+
+        assertEquals("The copy count bounds the set", 1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+        assertEquals("The affinity node count is not the copy count", 2,
+            SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
+
+        // The ownership differs from the affinity: the strategy reads the owners and packs by the hypergraph.
+        ctx.ownershipMatchesAffinity(false);
+
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+
+        assertTrue("The state guard must read the partition owners", ctx.ownersRead());
+        assertExactPartition(res, nodes);
+
+        assertTrue("The ceiling must still allow sets of two nodes, got " + res, res.size() < nodes.size());
+
+        for (List<UUID> grp : res)
+            assertTrue("A set exceeds the ceiling: " + grp, grp.size() <= 2);
+
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, SafeToStopSetsSupport.verify(res, ctx).outcome());
+    }
+
+    /**
      * A single node is always a valid answer: the one singleton, nothing else.
      *
      * @throws Exception If failed.
@@ -160,7 +223,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     public void testSingleNode() throws Exception {
         List<UUID> nodes = ids(1);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 1), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 1), copies(GRP, 1),
+            Collections.emptyList());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -178,7 +242,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     public void testConfigOnlyBlockersRefuse() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3),
+            Collections.emptyList());
 
         ctx.blocker(GRP, "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction");
         ctx.blocker(GRP2, "copy filters are set without excludeNeighbors");
@@ -213,7 +278,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         List<UUID> nodes = ids(6);
 
         TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(
-            nodes, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
+            nodes, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
 
         assertEquals("No user cache group means no copy bound", Integer.MAX_VALUE,
             SafeToStopSetsSupport.maxSafeSetSize(ctx));
@@ -241,7 +306,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         List<PartitionOwners> owners = ownersFor(nodes,
             new int[][] {{0, 1}, {0, 1}, {0, 1}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}});
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), owners);
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3), owners);
 
         ctx.ownershipMatchesAffinity(false);
 
@@ -271,7 +336,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     public void testOwnershipMismatchOnNonReadySnapshot() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), Collections.emptyList());
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3),
+            Collections.emptyList());
 
         ctx.ownershipMatchesAffinity(false);
         ctx.ownersAvailable(false);
@@ -290,6 +356,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
      * @param nodes Node IDs, in snapshot order.
      * @param groups Group configurations.
      * @param affinityNodes Affinity node set sizes.
+     * @param minCopies Copy counts of the groups.
      * @param owners Partition owners.
      * @return Fake snapshot.
      */
@@ -297,14 +364,16 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         List<UUID> nodes,
         Map<String, CacheGroupInfo> groups,
         Map<String, Integer> affinityNodes,
+        Map<String, Integer> minCopies,
         List<PartitionOwners> owners) {
-        return new TestSafeToStopSetsContext(nodes, new LinkedHashMap<>(groups), affinityNodes, owners);
+        return new TestSafeToStopSetsContext(nodes, new LinkedHashMap<>(groups), affinityNodes, minCopies, owners);
     }
 
     /**
      * @param nodes Node IDs, in snapshot order.
      * @param grp Single group configuration.
      * @param affinityNodes Affinity node set sizes.
+     * @param minCopies Copy counts of the groups.
      * @param owners Partition owners.
      * @return Fake snapshot with the one group.
      */
@@ -312,10 +381,11 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         List<UUID> nodes,
         CacheGroupInfo grp,
         Map<String, Integer> affinityNodes,
+        Map<String, Integer> minCopies,
         List<PartitionOwners> owners) {
         Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
         grps.put(grp.name(), grp);
 
-        return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, owners);
+        return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, minCopies, owners);
     }
 }

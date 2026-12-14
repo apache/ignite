@@ -196,6 +196,27 @@ public final class SafeToStopSetsSupport {
         if (ctx.cacheGroups().isEmpty())
             return Integer.MAX_VALUE;
 
+        int smallest = Integer.MAX_VALUE;
+
+        for (CacheGroupInfo grp : ctx.cacheGroups().values())
+            smallest = Math.min(smallest, ctx.minCopiesCount(grp.name()));
+
+        return copiesToSetSize(smallest);
+    }
+
+    /**
+     * Upper bound used as the capacity of a set for the greedy pass. The safety of a set is decided by the owner
+     * hypergraph, this number only tells how many nodes may be put together. It is never smaller than
+     * {@link #maxSafeSetSize(SafeToStopSetsContext)}: the affinity node count bounds the copies of any partition
+     * from above, so a smaller capacity would only throw away safe sets.
+     *
+     * @param ctx Snapshot of the cluster state.
+     * @return Maximum size of a set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
+     */
+    public static int maxSetSizeCeiling(SafeToStopSetsContext ctx) {
+        if (ctx.cacheGroups().isEmpty())
+            return Integer.MAX_VALUE;
+
         long smallest = Long.MAX_VALUE;
 
         for (CacheGroupInfo grp : ctx.cacheGroups().values()) {
@@ -208,7 +229,15 @@ public final class SafeToStopSetsSupport {
             smallest = Math.min(smallest, copies);
         }
 
-        return (int)Math.max(1L, smallest - 1L);
+        return copiesToSetSize((int)smallest);
+    }
+
+    /**
+     * @param copies Number of copies of a partition, at least {@code 1}.
+     * @return Maximum size of a set where every partition keeps a copy outside it.
+     */
+    private static int copiesToSetSize(int copies) {
+        return Math.max(1, copies - 1);
     }
 
     /**

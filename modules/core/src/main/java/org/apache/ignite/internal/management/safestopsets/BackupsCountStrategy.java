@@ -102,8 +102,9 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
      * The state guard: the actual ownership is not equal to the affinity assignment yet. The partition owners are
      * read once and cached in the snapshot, so the engine and the verification reuse the same material. The
      * answer is built from them: hypergraph, greedy pass in consistent ID order, local search.
-     * The size bound is still the configuration bound, which is an upper bound on the set size that the
-     * configuration guarantees; the hypergraph constraint enforces the actual ownership.
+     * The size bound is the ceiling of the configuration
+     * ({@link SafeToStopSetsSupport#maxSetSizeCeiling(SafeToStopSetsContext)}): it only limits how many nodes a set
+     * may hold, the hypergraph constraint enforces the actual ownership.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Partition of the snapshot nodes into safe sets built from the actual partition owners.
@@ -113,7 +114,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
 
         PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
-        int maxGrpSize = SafeToStopSetsSupport.maxSafeSetSize(ctx);
+        int maxGrpSize = SafeToStopSetsSupport.maxSetSizeCeiling(ctx);
 
         if (maxGrpSize < 2)
             return SafeToStopSetsSupport.singletons(ctx.nodes());

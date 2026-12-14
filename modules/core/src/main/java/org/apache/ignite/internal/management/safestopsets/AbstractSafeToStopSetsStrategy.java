@@ -84,9 +84,10 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
     protected abstract List<ClusterNode> orderNodes(SafeToStopSetsContext ctx);
 
     /**
-     * Maximum size of a set. The default is the conservative bound the configuration alone guarantees
-     * ({@link SafeToStopSetsSupport#maxSafeSetSize}: the narrowest copy count minus one). That number is the
-     * bound for a strategy that does not know the partition owners, not the limit of what is safe.
+     * Maximum size of a set. The default is the ceiling of the configuration
+     * ({@link SafeToStopSetsSupport#maxSetSizeCeiling}: the narrowest copy count minus one, copies bounded from
+     * above by the affinity). That number is the capacity of the greedy pass for a strategy that does not know the
+     * partition owners, not the limit of what is safe.
      * <p>
      * An override may narrow it and may widen it. Safety is decided by {@link #hypergraph}: a set is rejected
      * when it covers a whole edge {@code H(c, p)}, and an answer built from the actual partition owners is
@@ -97,7 +98,7 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
      * @return Maximum size of a set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
      */
     protected int maxSetSize(SafeToStopSetsContext ctx) {
-        return SafeToStopSetsSupport.maxSafeSetSize(ctx);
+        return SafeToStopSetsSupport.maxSetSizeCeiling(ctx);
     }
 
     /**
