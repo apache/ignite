@@ -28,6 +28,7 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.failure.TestFailureHandler;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.processors.cluster.IgniteChangeGlobalStateSupport;
 import org.apache.ignite.internal.util.typedef.X;
@@ -52,6 +53,9 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
 
     /** */
     private final TestPluginProvider plugin = new TestPluginProvider();
+
+    /** */
+    private final TestFailureHandler failureHnd = new TestFailureHandler(false);
 
     /** */
     @Parameterized.Parameter()
@@ -98,6 +102,7 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
             .setDataStorageConfiguration(new DataStorageConfiguration()
                 .setDefaultDataRegionConfiguration(new DataRegionConfiguration()
                     .setPersistenceEnabled(pds)))
+            .setFailureHandler(failureHnd)
             .setPluginProviders(plugin);
     }
 
@@ -116,6 +121,8 @@ public class ClusterActivationFailureTest extends GridCommonAbstractTest {
         catch (IgniteException e) {
             assertTrue(X.hasCause(e, ACTIVATION_FAILURE, IgniteCheckedException.class));
         }
+
+        assertNull(failureHnd.failureContext());
 
         Ignite cli = startClientGrid(TEST_NODES_CNT);
 

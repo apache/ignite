@@ -21,7 +21,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.internal.util.worker.GridWorker;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.apache.ignite.thread.IgniteThread;
@@ -173,6 +175,55 @@ public class DmsDataWriterTest extends GridCommonAbstractTest {
 
         // ver, val, hist.
         assertEquals(3, metastorage.cache.size());
+    }
+
+    /** */
+    @Test
+    public void testStopBeforeStartKeepsUpdates() throws Exception {
+        stopWorker();
+
+        write("key1", "val1");
+
+        startWorker();
+        stopWorker();
+
+        assertEquals("val1", metastorage.read(localKey("key1")));
+    }
+
+    /** */
+    @Test
+    public void testStopBeforeRunnerStarts() throws Exception {
+        CountDownLatch runLatch = new CountDownLatch(1);
+
+        dmsDataWriter = new DmsDataWriter(getName(), log, lock, errHnd::set) {
+            @Override protected IgniteThread createWorkerThread(GridWorker worker) {
+                return new IgniteThread(igniteInstanceName(), name(), () -> {
+                    U.awaitQuiet(runLatch);
+
+                    worker.run();
+                });
+            }
+        };
+
+        dmsDataWriter.setMetaStorage(metastorage);
+        dmsDataWriter.start();
+
+        int queueSize = dmsDataWriter.queueSize();
+
+        IgniteInternalFuture<?> fut = GridTestUtils.runAsync(this::stopWorker);
+
+        try {
+            // Wait for STOP task scheduled.
+            assertTrue(GridTestUtils.waitForCondition(() -> dmsDataWriter.queueSize() == queueSize + 1, getTestTimeout()));
+        }
+        finally {
+            runLatch.countDown();
+
+            fut.get(getTestTimeout());
+        }
+
+        assertNull(dmsDataWriter.runner());
+        assertEquals(INITIAL_VERSION, metastorage.read(versionKey()));
     }
 
     /** */
@@ -335,17 +386,8 @@ public class DmsDataWriterTest extends GridCommonAbstractTest {
     }
 
     /** */
-    private IgniteThread startWorker() throws InterruptedException {
-        IgniteThread workerThread = U.newThread(dmsDataWriter);
-
-        workerThread.start();
-
-        while (workerThread.isAlive() && dmsDataWriter.runner() == null) {
-            //noinspection BusyWait
-            Thread.sleep(0);
-        }
-
-        return workerThread;
+    private void startWorker() {
+        dmsDataWriter.start();
     }
 
     /** */
