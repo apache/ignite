@@ -37,6 +37,7 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.ShutdownPolicy;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.ChangeTagCommand;
 import org.apache.ignite.internal.management.DeactivateCommand;
@@ -48,9 +49,11 @@ import org.apache.ignite.internal.management.ShutdownPolicyCommandArg;
 import org.apache.ignite.internal.management.SystemViewCommand;
 import org.apache.ignite.internal.management.WarmUpCommand;
 import org.apache.ignite.internal.management.api.Argument;
+import org.apache.ignite.internal.management.api.ArgumentGroup;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.EnumDescription;
+import org.apache.ignite.internal.management.api.OfflineCommand;
 import org.apache.ignite.internal.management.api.Positional;
 import org.apache.ignite.internal.management.baseline.AbstractBaselineCommand;
 import org.apache.ignite.internal.management.baseline.BaselineAutoAdjustCommand;
@@ -1171,6 +1174,25 @@ public class CommandHandlerParsingTest {
         new IgniteCommandRegistry().commands().forEachRemaining(e -> checkEnumDescription(e.getValue()));
     }
 
+    /** Every command path printed in help must resolve to the command that supplied it. */
+    @Test
+    public void testPrintedCommandNames() {
+        IgniteCommandRegistry root = new IgniteCommandRegistry();
+
+        checkPrintedCommandNames(root, root, List.of());
+    }
+
+    /** An omitted named flag is parsed as {@code false}, so it counts in a group unless it equals the initial value. */
+    @Test
+    public void testOmittedFlagParsedAsFalse() {
+        ConnectionAndSslParameters<OmittedFlagsCommandArg> supplied = parseOmittedFlags("--omitted-flags", "--servers");
+
+        assertEquals(Boolean.FALSE, supplied.commandArg().clients());
+        assertEquals(Boolean.TRUE, supplied.commandArg().servers());
+
+        assertThrows(null, () -> parseOmittedFlags("--omitted-flags"), IllegalArgumentException.class, "Only one of ");
+    }
+
     /** */
     private void checkEnumDescription(Command<?, ?> cmd) {
         if (cmd instanceof CommandsRegistry)
@@ -1215,12 +1237,64 @@ public class CommandHandlerParsingTest {
         visitCommandParams(cmd.argClass(), fldCnsmr, fldCnsmr, (grp, flds) -> flds.forEach(fldCnsmr));
     }
 
+    /** Visit executable parents and their subcommands in the same order as the help printer. */
+    private void checkPrintedCommandNames(IgniteCommandRegistry root, CommandsRegistry<?, ?> reg, List<Command<?, ?>> parents) {
+        reg.commands().forEachRemaining(e -> {
+            Command<?, ?> cmd = e.getValue();
+
+            if (executable(cmd))
+                checkPrintedCommandName(root, cmd, parents);
+
+            if (cmd instanceof CommandsRegistry<?, ?> children) {
+                List<Command<?, ?>> cmdPath = new ArrayList<>(parents);
+
+                cmdPath.add(cmd);
+
+                checkPrintedCommandNames(root, children, cmdPath);
+            }
+        });
+    }
+
+    /** Resolve just the command path, without requiring argument values. */
+    private void checkPrintedCommandName(IgniteCommandRegistry root, Command<?, ?> cmd, List<Command<?, ?>> parents) {
+        CommandHandler.CommandName printer = new CommandHandler.CommandName();
+
+        parents.forEach(printer);
+        printer.accept(cmd);
+
+        String name = printer.name.toString().trim();
+        List<String> args = new ArrayList<>(asList(name.split(" ")));
+        ArgumentParser parser = new ArgumentParser(null, root, null);
+
+        try {
+            parser.findCommand(args.iterator());
+        }
+        catch (IllegalArgumentException ex) {
+            throw new AssertionError("Cannot parse command path " + name, ex);
+        }
+
+        assertTrue(name, args.isEmpty());
+        assertSame(name, cmd, parser.cmdPath.peek());
+    }
+
     /**
      * @param args Raw arg list.
      * @return Common parameters container object.
      */
     private <A extends IgniteDataTransferObject> ConnectionAndSslParameters<A> parseArgs(List<String> args) {
         return new ArgumentParser(setupTestLogger(), new IgniteCommandRegistry(), null).parseAndValidate(args);
+    }
+
+    /**
+     * @param args Raw arg list.
+     * @return Common parameters container object.
+     */
+    private ConnectionAndSslParameters<OmittedFlagsCommandArg> parseOmittedFlags(String... args) {
+        IgniteCommandRegistry registry = new IgniteCommandRegistry();
+
+        registry.register(new OmittedFlagsCommand());
+
+        return new ArgumentParser(setupTestLogger(), registry, null).parseAndValidate(asList(args));
     }
 
     /**
@@ -1281,5 +1355,57 @@ public class CommandHandlerParsingTest {
             cmd == IoTestCommand.class ||
             cmd == EventCommand.class ||
             cmd == SslCommand.class;
+    }
+
+    /** */
+    private static class OmittedFlagsCommand implements OfflineCommand<OmittedFlagsCommandArg, Void> {
+        /** {@inheritDoc} */
+        @Override public String description() {
+            return "Test command";
+        }
+
+        /** {@inheritDoc} */
+        @Override public Class<OmittedFlagsCommandArg> argClass() {
+            return OmittedFlagsCommandArg.class;
+        }
+
+        /** {@inheritDoc} */
+        @Override public Void execute(OmittedFlagsCommandArg arg, Consumer<String> printer) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** The supplied {@code --servers} flag equals its initial value, the omitted one is parsed as {@code false}. */
+    @ArgumentGroup(value = {"clients", "servers"}, optional = true, onlyOneOf = true)
+    public static class OmittedFlagsCommandArg extends IgniteDataTransferObject {
+        /** */
+        @Argument
+        @Order(0)
+        Boolean clients;
+
+        /** */
+        @Argument
+        @Order(1)
+        Boolean servers = true;
+
+        /** */
+        public Boolean clients() {
+            return clients;
+        }
+
+        /** */
+        public void clients(Boolean clients) {
+            this.clients = clients;
+        }
+
+        /** */
+        public Boolean servers() {
+            return servers;
+        }
+
+        /** */
+        public void servers(Boolean servers) {
+            this.servers = servers;
+        }
     }
 }

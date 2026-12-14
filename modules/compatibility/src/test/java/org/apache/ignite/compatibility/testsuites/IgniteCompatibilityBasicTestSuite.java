@@ -35,7 +35,7 @@ import org.apache.ignite.compatibility.persistence.PersistenceBasicCompatibility
 import org.apache.ignite.compatibility.persistence.SnapshotCompatibilityTest;
 import org.apache.ignite.compatibility.spi.discovery.TcpDiscoveryDifferentClusterVersionsTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtilsTest;
-import org.apache.ignite.internal.commandline.ManagementCommandFormatTest;
+import org.apache.ignite.internal.management.api.ManagementCommandFormatTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
