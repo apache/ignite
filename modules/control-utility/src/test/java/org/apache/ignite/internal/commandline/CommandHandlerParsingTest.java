@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -1171,7 +1172,15 @@ public class CommandHandlerParsingTest {
     /** Tests that enum {@link Argument} has enum constants description: {@link EnumDescription}. */
     @Test
     public void testEnumParameterDescription() {
-        new IgniteCommandRegistry().commands().forEachRemaining(e -> checkEnumDescription(e.getValue()));
+        visitCommands(new IgniteCommandRegistry(), List.of(), (cmd, parents) -> checkEnumDescription(cmd));
+    }
+
+    /** An option can precede the command, so adding a command with the same name can break existing scripts. */
+    @Test
+    public void testOptionBeforeCommand() {
+        ConnectionAndSslParameters<TxCommandArg> args = parseArgs(asList("--limit", "5", "--tx"));
+
+        assertEquals(Integer.valueOf(5), args.commandArg().limit());
     }
 
     /** Every command path printed in help must resolve to the command that supplied it. */
@@ -1179,28 +1188,23 @@ public class CommandHandlerParsingTest {
     public void testPrintedCommandNames() {
         IgniteCommandRegistry root = new IgniteCommandRegistry();
 
-        checkPrintedCommandNames(root, root, List.of());
+        visitCommands(root, List.of(), (cmd, parents) -> checkPrintedCommandName(root, cmd, parents));
     }
 
     /** An omitted named flag is parsed as {@code false}, so it counts in a group unless it equals the initial value. */
     @Test
     public void testOmittedFlagParsedAsFalse() {
-        ConnectionAndSslParameters<OmittedFlagsCommandArg> supplied = parseOmittedFlags("--omitted-flags", "--servers");
+        OmittedFlagsCommand cmd = new OmittedFlagsCommand();
+        ConnectionAndSslParameters<OmittedFlagsCommandArg> supplied = parseArgs(asList("--omitted-flags", "--servers"), cmd);
 
         assertEquals(Boolean.FALSE, supplied.commandArg().clients());
         assertEquals(Boolean.TRUE, supplied.commandArg().servers());
 
-        assertThrows(null, () -> parseOmittedFlags("--omitted-flags"), IllegalArgumentException.class, "Only one of ");
+        assertThrows(null, () -> parseArgs(asList("--omitted-flags"), cmd), IllegalArgumentException.class, "Only one of ");
     }
 
     /** */
     private void checkEnumDescription(Command<?, ?> cmd) {
-        if (cmd instanceof CommandsRegistry)
-            ((CommandsRegistry<?, ?>)cmd).commands().forEachRemaining(e -> checkEnumDescription(e.getValue()));
-
-        if (!executable(cmd))
-            return;
-
         Consumer<Field> fldCnsmr = fld -> {
             if (!fld.getType().isEnum())
                 return;
@@ -1238,19 +1242,23 @@ public class CommandHandlerParsingTest {
     }
 
     /** Visit executable parents and their subcommands in the same order as the help printer. */
-    private void checkPrintedCommandNames(IgniteCommandRegistry root, CommandsRegistry<?, ?> reg, List<Command<?, ?>> parents) {
+    private void visitCommands(
+        CommandsRegistry<?, ?> reg,
+        List<Command<?, ?>> parents,
+        BiConsumer<Command<?, ?>, List<Command<?, ?>>> visitor
+    ) {
         reg.commands().forEachRemaining(e -> {
             Command<?, ?> cmd = e.getValue();
 
             if (executable(cmd))
-                checkPrintedCommandName(root, cmd, parents);
+                visitor.accept(cmd, parents);
 
             if (cmd instanceof CommandsRegistry<?, ?> children) {
                 List<Command<?, ?>> cmdPath = new ArrayList<>(parents);
 
                 cmdPath.add(cmd);
 
-                checkPrintedCommandNames(root, children, cmdPath);
+                visitCommands(children, cmdPath, visitor);
             }
         });
     }
@@ -1279,22 +1287,16 @@ public class CommandHandlerParsingTest {
 
     /**
      * @param args Raw arg list.
+     * @param cmds Additional commands to register for this invocation.
      * @return Common parameters container object.
      */
-    private <A extends IgniteDataTransferObject> ConnectionAndSslParameters<A> parseArgs(List<String> args) {
-        return new ArgumentParser(setupTestLogger(), new IgniteCommandRegistry(), null).parseAndValidate(args);
-    }
-
-    /**
-     * @param args Raw arg list.
-     * @return Common parameters container object.
-     */
-    private ConnectionAndSslParameters<OmittedFlagsCommandArg> parseOmittedFlags(String... args) {
+    private <A extends IgniteDataTransferObject> ConnectionAndSslParameters<A> parseArgs(List<String> args, Command<?, ?>... cmds) {
         IgniteCommandRegistry registry = new IgniteCommandRegistry();
 
-        registry.register(new OmittedFlagsCommand());
+        for (Command<?, ?> cmd : cmds)
+            registry.register(cmd);
 
-        return new ArgumentParser(setupTestLogger(), registry, null).parseAndValidate(asList(args));
+        return new ArgumentParser(setupTestLogger(), registry, null).parseAndValidate(args);
     }
 
     /**

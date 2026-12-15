@@ -35,6 +35,7 @@ import org.apache.ignite.compatibility.persistence.PersistenceBasicCompatibility
 import org.apache.ignite.compatibility.persistence.SnapshotCompatibilityTest;
 import org.apache.ignite.compatibility.spi.discovery.TcpDiscoveryDifferentClusterVersionsTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtilsTest;
+import org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibilitySelfTest;
 import org.apache.ignite.internal.management.api.ManagementCommandFormatTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
@@ -62,7 +63,8 @@ import org.junit.runners.Suite;
     CdcEventSerializationCompatibilityTest.class,
     TcpDiscoveryDifferentClusterVersionsTest.class,
     ManagementCommandFormatCompatibilityTest.class,
-    ManagementCommandFormatTest.class
+    ManagementCommandFormatTest.class,
+    ManagementCommandFormatCompatibilitySelfTest.class
 })
 public class IgniteCompatibilityBasicTestSuite {
 }

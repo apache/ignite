@@ -35,8 +35,8 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
-import static org.apache.ignite.internal.management.api.ManagementCommandFormat.compare;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
+import static org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibility.compare;
 
 /**
  * Compares executable command paths, experimental status, argument types, positions and group constraints
