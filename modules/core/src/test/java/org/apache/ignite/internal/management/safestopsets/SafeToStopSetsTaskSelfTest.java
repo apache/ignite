@@ -178,14 +178,14 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * A group whose number of copies cannot be derived from the configuration makes
-     * {@link SafeToStopSetsContext#configOnlyBlockers()} non-empty, and the default strategy refuses such a topology
-     * snapshot with an {@link IllegalArgumentException} naming the blocking groups and suggesting {@code --strategy}.
-     * The command reports the marker as a usage error (exit code 1).
+     * {@link SafeToStopSetsContext#configOnlyBlockers()} non-empty. The default strategy then reads the actual
+     * partition owners and answers from them: the command succeeds with the {@code OWNERSHIP} outcome, and the
+     * user does not have to change the configuration or to pick another strategy.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testConfigOnlyRefusalIsUsageError() throws Exception {
+    public void testBlockedConfigurationReadsOwners() throws Exception {
         startGridsMultiThreaded(3);
 
         grid(0).createCache(new CacheConfiguration<>(CACHE_NAME)
@@ -196,24 +196,15 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         awaitPartitionMapExchange();
 
-        try {
-            executeTask();
+        SafeToStopSetsTaskResult res = executeTask();
 
-            fail("A cache whose number of copies cannot be derived from the configuration must be refused");
-        }
-        catch (Exception e) {
-            assertTrue("IAE must be in cause chain: " + e, X.hasCause(e, IllegalArgumentException.class));
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), res.outcome());
+        assertTrue("A configuration-only answer is not allowed here: " + res.configOnlySafeReasons(),
+            res.configOnlySafeReasons().isEmpty());
+        assertFalse("The owners allow a set of more than one node", res.safeToStopSets().isEmpty());
 
-            String msg = X.cause(e, IllegalArgumentException.class).getMessage();
-
-            assertTrue(msg, msg.contains("The strategy \"" + BackupsCountStrategy.NAME
-                + "\" cannot derive the number of copies from the configuration."));
-            assertTrue(msg, msg.contains("Reasons:"));
-            assertTrue(msg, msg.contains("\n  - Cache group [" + CACHE_NAME + "]: affinity is "));
-            assertTrue(msg, msg.contains("not RendezvousAffinityFunction"));
-            assertTrue(msg, msg.contains("Use the --strategy option to read the actual partition distribution "
-                + "instead."));
-        }
+        for (List<UUID> grp : res.safeToStopSets())
+            assertTrue("Sets are bounded by the configuration ceiling: " + grp, grp.size() <= 2);
     }
 
     /**

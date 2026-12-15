@@ -42,8 +42,8 @@ import static org.junit.Assert.fail;
 /**
  * Tests the default {@code backups-count} strategy against the snapshot contract, without a cluster: the
  * answer is derived from the configuration, the group bound is {@code min(mcopies) - 1} over all groups, where
- * {@code mcopies} is the smallest number of copies of a partition, and the partition owners are read only when
- * the partition distribution is not final.
+ * {@code mcopies} is the smallest number of copies of a partition, and the partition owners are read when the
+ * partition distribution is not final or when a cache group blocks the configuration path.
  */
 public class SafeToStopSetsBackupsCountStrategySelfTest {
     /** Name of the group used in the configuration. */
@@ -233,78 +233,35 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     }
 
     /**
-     * The configuration-level conditions are materialized by the snapshot: a non-empty blocker map is a
-     * refusal with the group names and the reasons, and the partition owners are not read.
+     * The configuration-level conditions are materialized by the snapshot: a custom affinity or a copy filter makes
+     * the copy count underivable, so the strategy reads the partition owners and builds the answer from them. The
+     * answer is not a refusal: the owner hypergraph decides which nodes may be stopped together.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testConfigOnlyBlockersRefuse() throws Exception {
+    public void testConfigOnlyBlockersReadOwners() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3),
-            Collections.emptyList());
+        // Every partition has three owners, so no pair holds all copies of a partition.
+        List<PartitionOwners> owners = ownersFor(nodes,
+            new int[][] {{0, 1, 2}, {1, 2, 3}, {2, 3, 4}, {3, 4, 5}, {4, 5, 0}, {5, 0, 1}});
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3), owners);
 
         ctx.blocker(GRP, "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction");
-        ctx.blocker(GRP2, "copy filters are set without excludeNeighbors");
 
-        try {
-            new BackupsCountStrategy().split(ctx);
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
-            fail("A blocked configuration must be refused");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
+        assertTrue("A blocked configuration must read the partition owners", ctx.ownersRead());
+        assertExactPartition(res, nodes);
 
-            assertTrue(msg, msg.contains("The strategy \"" + BackupsCountStrategy.NAME
-                + "\" cannot derive the number of copies from the configuration."));
-            assertTrue(msg, msg.contains("Reasons:"));
-            assertTrue(msg, msg.contains("\n  - Cache group [" + GRP
-                + "]: affinity is org.example.CustomAffinity, not RendezvousAffinityFunction"));
-            assertTrue(msg, msg.contains("\n  - Cache group [" + GRP2
-                + "]: copy filters are set without excludeNeighbors"));
-            assertTrue(msg, msg.contains("Use the --strategy option to read the actual partition distribution "
-                + "instead."));
-        }
+        assertTrue("The owners allow sets of more than one node, got " + res, res.size() < nodes.size());
 
-        assertFalse("A refusal must not read the partition owners", ctx.ownersRead());
-    }
+        for (List<UUID> set : res)
+            assertTrue("A set exceeds the configuration ceiling: " + set, set.size() <= 2);
 
-    /**
-     * A cluster with many blocking cache groups must not print one line per group: the reasons are grouped, the
-     * names of one reason are cut and the count of the rest is printed. The number of lines then depends on the
-     * number of distinct reasons, not on the number of groups.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testManyBlockersAreGroupedByReason() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3),
-            Collections.emptyList());
-
-        String affBlocker = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
-
-        for (int i = 1; i <= 6; i++)
-            ctx.blocker("Aff" + i, affBlocker);
-
-        ctx.blocker("Filters", "copy filters are set without excludeNeighbors");
-
-        try {
-            new BackupsCountStrategy().split(ctx);
-
-            fail("A blocked configuration must be refused");
-        }
-        catch (IllegalArgumentException expected) {
-            String msg = expected.getMessage();
-
-            assertTrue(msg, msg.contains("\n  - " + affBlocker
-                + " (6 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5 and 1 more"));
-            assertTrue(msg, msg.contains("\n  - copy filters are set without excludeNeighbors (1 cache group): "
-                + "Filters"));
-            assertFalse("The cut names must not be printed: " + msg, msg.contains("Aff6"));
-        }
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, SafeToStopSetsSupport.verify(res, ctx).outcome());
     }
 
     /**

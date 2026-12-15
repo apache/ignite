@@ -19,18 +19,15 @@ package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.internal.management.api.CommandUtils;
-import org.apache.ignite.internal.util.typedef.internal.U;
 
 /**
  * Default strategy that derives the answer from the cache group configuration: the number of copies of a partition is
  * bounded by {@code min(backups + 1, |affinityNodes|)}, so a set of no more than one copy less cannot hold all copies
- * of any partition at once. The partition owners are read only when the actual ownership differs from the affinity
- * assignment, and the answer is then verified against those owners; in the other state the answer is derived from the
- * configuration only and marked {@code configuration-only}.
+ * of any partition at once. The partition owners are read when the partition distribution is not final or when a
+ * cache group blocks the configuration path, and the answer is then built from and verified against those owners; in
+ * the other state the answer is derived from the configuration only and marked {@code configuration-only}.
  */
 public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, the value of the {@code --strategy} command line option. */
@@ -46,22 +43,17 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     /**
      * @param ctx Snapshot of the cluster state.
      * @return Partition of the snapshot nodes into sets of no more than one copy less than the smallest
-     *      cache group's copy bound, or singletons if no two nodes may be stopped together.
-     * @throws IllegalArgumentException If the number of copies cannot be derived from the configuration at
-     *      all: the affinity of a cache group is not {@code RendezvousAffinityFunction} or copy filters are set
-     *      without {@code excludeNeighbors}. Such a configuration is fixed by the user, not by reading the
-     *      partition owners, so the command fails closed and suggests a strategy that reads them.
+     *      cache group's copy bound, or singletons if no two nodes may be stopped together. When the copy count
+     *      cannot be derived from the configuration, the sets are built from the actual partition owners.
      */
     @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
-        Map<String, String> blockers = ctx.configOnlyBlockers();
-
-        if (!blockers.isEmpty())
-            throw new IllegalArgumentException(configOnlyFailure(blockers));
+        // The copy count follows from the configuration only when the distribution is final and no group blocks
+        // the configuration path. In every other state the owners are read and the hypergraph decides, so a copy
+        // filter or a custom affinity narrows the answer instead of failing the command.
+        if (!ctx.configOnlyBlockers().isEmpty() || !ctx.ownershipStable())
+            return splitByOwners(ctx);
 
         int maxGrpSize = SafeToStopSetsSupport.maxSafeSetSize(ctx);
-
-        if (!ctx.ownershipStable())
-            return splitByOwners(ctx);
 
         if (maxGrpSize <= 1)
             return SafeToStopSetsSupport.singletons(ctx.nodes());
@@ -101,7 +93,8 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     }
 
     /**
-     * The state guard: the actual ownership is not equal to the affinity assignment yet. The partition owners are
+     * The state guard: the copy count cannot be derived from the configuration, because a cache group blocks the
+     * configuration path or the partition distribution of the snapshot is not final. The partition owners are
      * read once and cached in the snapshot, so the engine and the verification reuse the same material. The
      * answer is built from them: hypergraph, greedy pass in consistent ID order, local search.
      * The size bound is the ceiling of the configuration
@@ -124,26 +117,5 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
         List<List<UUID>> result = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), maxGrpSize);
 
         return SafeToStopSetsSupport.improve(result, hg, maxGrpSize);
-    }
-
-    /**
-     * @param blockers Cache group name to reason mapping of the snapshot.
-     * @return Failure message with the snapshot's reasons, one per line, and the strategy hint. The reasons are
-     *      rendered by {@link SafeToStopSetsSupport#configOnlyReasons(Map)}, so a refusal and a rejected split name
-     *      the same cache group the same way, and a cluster with many blocking groups keeps a short message.
-     */
-    private static String configOnlyFailure(Map<String, String> blockers) {
-        StringBuilder sb = new StringBuilder("The strategy \"")
-            .append(NAME)
-            .append("\" cannot derive the number of copies from the configuration.")
-            .append(U.nl())
-            .append("Reasons:");
-
-        for (String reason : SafeToStopSetsSupport.configOnlyReasons(blockers))
-            sb.append(U.nl()).append(CommandUtils.INDENT).append("- ").append(reason);
-
-        return sb.append(U.nl())
-            .append("Use the --strategy option to read the actual partition distribution instead.")
-            .toString();
     }
 }
