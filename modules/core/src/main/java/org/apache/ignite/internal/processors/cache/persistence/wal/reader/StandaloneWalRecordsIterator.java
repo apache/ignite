@@ -380,10 +380,15 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         @NotNull Exception e,
         @Nullable WALPointer ptr
     ) {
-        // A failed key lookup can leave a record partially read. A CRC error on close must not hide that failure.
-        if (e instanceof IgniteCheckedException && e.getCause() instanceof IgniteDataIntegrityViolationException
-            && curIdx == walFileDescriptors.size() - 1 && highBound.equals(DFLT_HIGH_BOUND))
-            return null;
+        if (e instanceof IgniteCheckedException)
+            // A suppressed CRC error on close must not hide a failed key lookup.
+            if (e.getCause() instanceof IgniteDataIntegrityViolationException)
+                // "curIdx" is an index in walFileDescriptors list.
+                if (curIdx == walFileDescriptors.size() - 1)
+                    // This means that there is no explicit last sengment, so we stop as if we reached the end
+                    // of the WAL.
+                    if (highBound.equals(DFLT_HIGH_BOUND))
+                        return null;
 
         return super.handleRecordException(e, ptr);
     }
