@@ -190,7 +190,7 @@ public class IgniteWalIteratorFactory {
         IgniteLogger iterLog = iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log;
 
         if (iteratorParametersBuilder.sharedCtx == null) {
-            GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder, iterLog);
+            GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder);
 
             boolean ok = false;
 
@@ -416,12 +416,11 @@ public class IgniteWalIteratorFactory {
      * @return Fake shared context required for create minimal services for record reading.
      */
     @NotNull private GridCacheSharedContext prepareSharedCtx(
-        IteratorParametersBuilder iteratorParametersBuilder,
-        IgniteLogger iterLog
+        IteratorParametersBuilder iteratorParametersBuilder
     ) throws IgniteCheckedException {
         EncryptionCacheKeyProvider keys = iteratorParametersBuilder.encKeyProvider;
 
-        GridKernalContext kernalCtx = new StandaloneGridKernalContext(iterLog, iteratorParametersBuilder.ft) {
+        GridKernalContext kernalCtx = new StandaloneGridKernalContext(log, iteratorParametersBuilder.ft) {
             @Override protected IgniteConfiguration prepareIgniteConfiguration() {
                 IgniteConfiguration cfg = super.prepareIgniteConfiguration();
 
@@ -707,7 +706,6 @@ public class IgniteWalIteratorFactory {
          */
         public IteratorParametersBuilder copy() {
             IteratorParametersBuilder copy = new IteratorParametersBuilder()
-                .log(log)
                 .filesOrDirs(filesOrDirs)
                 .pageSize(pageSize)
                 .bufferSize(bufferSize)
@@ -715,7 +713,6 @@ public class IgniteWalIteratorFactory {
                 .ioFactory(ioFactory)
                 .fileTree(ft)
                 .sharedContext(sharedCtx)
-                .igniteConfigurationModifier(ignCfgMod)
                 .from(lowBound)
                 .to(highBound)
                 .filter(filter)

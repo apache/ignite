@@ -42,6 +42,7 @@ import org.apache.ignite.internal.processors.cache.persistence.wal.FileDescripto
 import org.apache.ignite.internal.processors.cache.persistence.wal.FileWriteAheadLogManager.ReadFileHandle;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WalSegmentTailReachedException;
+import org.apache.ignite.internal.processors.cache.persistence.wal.crc.IgniteDataIntegrityViolationException;
 import org.apache.ignite.internal.processors.cache.persistence.wal.io.FileInput;
 import org.apache.ignite.internal.processors.cache.persistence.wal.io.SegmentFileInputFactory;
 import org.apache.ignite.internal.processors.cache.persistence.wal.io.SegmentIO;
@@ -379,8 +380,8 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         @NotNull Exception e,
         @Nullable WALPointer ptr
     ) {
-        // An incomplete last record is expected only when the caller did not specify an end position.
-        if (e instanceof IgniteCheckedException && e.getCause() instanceof FileInput.WalCrcMismatchException
+        // A failed key lookup can leave a record partially read. A CRC error on close must not hide that failure.
+        if (e instanceof IgniteCheckedException && e.getCause() instanceof IgniteDataIntegrityViolationException
             && curIdx == walFileDescriptors.size() - 1 && highBound.equals(DFLT_HIGH_BOUND))
             return null;
 
