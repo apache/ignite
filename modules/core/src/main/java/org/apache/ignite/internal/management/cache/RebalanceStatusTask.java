@@ -38,8 +38,8 @@ import org.jetbrains.annotations.Nullable;
 @GridInternal
 public class RebalanceStatusTask extends VisorMultiNodeTask<
     CacheRebalanceStatusCommandArg,
-    List<RebalanceStatusInfoContainer>,
-    List<RebalanceStatusInfoContainer>> {
+    RebalanceStatusTaskResult,
+    RebalanceStatusTaskResult> {
     /** */
     private static final long serialVersionUID = 0L;
 
@@ -49,25 +49,30 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
     }
 
     /** {@inheritDoc} */
-    @Nullable @Override protected List<RebalanceStatusInfoContainer> reduce0(
+    @Nullable @Override protected RebalanceStatusTaskResult reduce0(
         List<ComputeJobResult> results
     ) throws IgniteException {
+        boolean inProgress = false;
+
         List<RebalanceStatusInfoContainer> rows = new ArrayList<>();
 
         for (ComputeJobResult jobResult : results) {
             if (jobResult.getException() != null)
                 throw jobResult.getException();
 
-            List<RebalanceStatusInfoContainer> nodeRows = jobResult.getData();
+            RebalanceStatusTaskResult nodeRes = jobResult.getData();
 
-            rows.addAll(nodeRows);
+            if (nodeRes.inProgress)
+                inProgress = true;
+
+            rows.addAll(nodeRes.partitions);
         }
 
-        return rows;
+        return new RebalanceStatusTaskResult(inProgress, rows);
     }
 
     /** */
-    private static class RebalanceStatusJob extends VisorJob<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
+    private static class RebalanceStatusJob extends VisorJob<CacheRebalanceStatusCommandArg, RebalanceStatusTaskResult> {
         /** */
         private static final long serialVersionUID = 0L;
 
@@ -77,7 +82,7 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
         }
 
         /** {@inheritDoc} */
-        @Override protected List<RebalanceStatusInfoContainer> run(
+        @Override protected RebalanceStatusTaskResult run(
             @Nullable CacheRebalanceStatusCommandArg arg
         ) throws IgniteException {
             ClusterNode loc = ignite.localNode();
@@ -85,6 +90,8 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
             String demanderConsistentId = String.valueOf(loc.consistentId());
 
             UUID demanderNodeId = loc.id();
+
+            boolean inProgress = false;
 
             List<RebalanceStatusInfoContainer> res = new ArrayList<>();
 
@@ -96,8 +103,10 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
 
                 GridDhtPartitionDemander demander = ((GridDhtPreloader)preldr).demander();
 
-                if (demander == null)
+                if (demander == null || !demander.rebalanceInProgress())
                     continue;
+
+                inProgress = true;
 
                 Map<UUID, Set<Integer>> remaining = demander.remainingPartitions();
 
@@ -121,7 +130,7 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
                 }
             }
 
-            return res;
+            return new RebalanceStatusTaskResult(inProgress, res);
         }
     }
 }

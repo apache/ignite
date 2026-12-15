@@ -26,7 +26,7 @@ import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.ComputeCommand;
 
 /** */
-public class CacheRebalanceStatusCommand implements ComputeCommand<CacheRebalanceStatusCommandArg, List<RebalanceStatusInfoContainer>> {
+public class CacheRebalanceStatusCommand implements ComputeCommand<CacheRebalanceStatusCommandArg, RebalanceStatusTaskResult> {
     /** {@inheritDoc} */
     @Override public String description() {
         return "Show whether rebalance is in progress and which partitions are moving between nodes";
@@ -52,17 +52,19 @@ public class CacheRebalanceStatusCommand implements ComputeCommand<CacheRebalanc
     /** {@inheritDoc} */
     @Override public void printResult(
         CacheRebalanceStatusCommandArg arg,
-        List<RebalanceStatusInfoContainer> res,
+        RebalanceStatusTaskResult res,
         Consumer<String> printer
     ) {
-        if (res.isEmpty()) {
+        if (!res.inProgress) {
             printer.accept("There is no rebalance in progress.");
             printer.accept("");
 
             return;
         }
 
-        res.sort(Comparator
+        List<RebalanceStatusInfoContainer> parts = res.partitions;
+
+        parts.sort(Comparator
             .comparing((RebalanceStatusInfoContainer row) -> row.grpName)
             .thenComparingInt(row -> row.partId)
             .thenComparing(row -> row.supplierNodeId)
@@ -71,7 +73,7 @@ public class CacheRebalanceStatusCommand implements ComputeCommand<CacheRebalanc
         printer.accept("Rebalance is in progress.");
         printer.accept("");
 
-        for (RebalanceStatusInfoContainer row : res)
+        for (RebalanceStatusInfoContainer row : parts)
             printer.accept(row.line());
 
         printer.accept("");

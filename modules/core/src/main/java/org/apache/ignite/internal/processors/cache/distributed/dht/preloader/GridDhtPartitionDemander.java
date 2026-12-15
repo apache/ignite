@@ -260,6 +260,15 @@ public class GridDhtPartitionDemander {
     }
 
     /**
+     * @return {@code true} when rebalance has started and has not finished.
+     */
+    public boolean rebalanceInProgress() {
+        RebalanceFuture fut = rebalanceFut;
+
+        return fut.state == RebalanceFutureState.STARTED && !fut.isDone();
+    }
+
+    /**
      * @return Rebalance future.
      */
     IgniteInternalFuture<Boolean> forceRebalance() {
