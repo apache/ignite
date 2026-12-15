@@ -42,10 +42,9 @@ import org.apache.ignite.internal.management.cache.RebalanceStatusInfoContainer;
 import org.apache.ignite.internal.management.cache.RebalanceStatusTask;
 import org.apache.ignite.internal.management.cache.RebalanceStatusTaskResult;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
-import org.apache.ignite.internal.processors.cache.WalStateManager;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
+import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointListener;
-import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointListener.Context;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.junit.Test;
 
@@ -209,7 +208,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
         cleanPersistenceDir();
 
-        CountDownLatch durabilityCp = new CountDownLatch(1);
         CountDownLatch releaseCp = new CountDownLatch(1);
 
         try {
@@ -232,16 +230,15 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
             TestRecordingCommunicationSpi.spi(supplier).waitForBlocked(GridDhtPartitionSupplyMessage.class, demander.name());
 
-            String reasonPrefix = WalStateManager.ENABLE_DURABILITY_AFTER_REBALANCING + CU.cacheId(CACHE) + "-";
+            IgniteInternalFuture<Boolean> rebFut = demander.cachex(CACHE).context().group().preloader().rebalanceFuture();
 
             dbMgr(demander).addCheckpointListener(new CheckpointListener() {
                 @Override public void beforeCheckpointBegin(Context ctx) throws IgniteCheckedException {
-                    String reason = ctx.progress().reason();
+                    boolean receivedOrDone = waitForCondition(() -> rebFut.isDone() || noPartitionsLeft(demander),
+                        getTestTimeout());
 
-                    if (reason == null || !reason.startsWith(reasonPrefix))
+                    if (!receivedOrDone || rebFut.isDone())
                         return;
-
-                    durabilityCp.countDown();
 
                     try {
                         if (!releaseCp.await(getTestTimeout(), TimeUnit.MILLISECONDS))
@@ -265,10 +262,8 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
             TestRecordingCommunicationSpi.spi(supplier).stopBlock();
 
-            assertTrue("Rebalance did not reach the checkpoint",
-                durabilityCp.await(getTestTimeout(), TimeUnit.MILLISECONDS));
-
-            IgniteInternalFuture<Boolean> rebFut = demander.cachex(CACHE).context().group().preloader().rebalanceFuture();
+            assertTrue("Rebalance did not stay in progress after the last partition was received",
+                waitForCondition(() -> !rebFut.isDone() && noPartitionsLeft(demander), getTestTimeout()));
 
             assertFalse(rebFut.isDone());
 
@@ -377,6 +372,12 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         startGrid(1);
 
         TestRecordingCommunicationSpi.spi(grid(0)).waitForBlocked(GridDhtPartitionSupplyMessage.class, grid(1).name());
+    }
+
+    /** */
+    private boolean noPartitionsLeft(IgniteEx demander) {
+        return ((GridDhtPreloader)demander.cachex(CACHE).context().group().preloader()).demander()
+            .remainingPartitions().isEmpty();
     }
 
     /** */
