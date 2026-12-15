@@ -152,9 +152,8 @@ class CheckerSelfTest(IgniteTest):
                         node.account.ssh(f"grep -Eq {quote(witness)} {out}/checker-serializable.txt "
                                          f"{out}/checker-strict.txt")
                 if "G-single-item-realtime" in found:
-                    assert "A2" in res.reason, res
-                    node.account.ssh(f"grep -q '^CHECKER serializable valid=true ' {out}/checker-serializable.txt && "
-                                     f"grep -q '^CHECKER strict valid=false ' {out}/checker-strict.txt")
+                    statuses = tuple(checker.mode_results[mode].status for mode in MODES)
+                    assert statuses == (PASS, FAIL), checker.mode_results
                 if name in controls:
                     assert all(checker.mode_results[mode].status == PASS for mode in MODES), checker.mode_results
                 if name == "garbage-read.edn":

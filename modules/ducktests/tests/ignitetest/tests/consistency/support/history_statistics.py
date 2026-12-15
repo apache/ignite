@@ -169,7 +169,7 @@ def history_statistics(lines, *, load_start, load_end, placements=None, scenario
         "missingFinalReads": len(all_touched - final_keys),
     }
     if scenarios is not None:
-        profile_c3 = (own_write_count, own_write_example) if own_write_count else None
+        profile_own_write = (own_write_count, own_write_example) if own_write_count else None
         summary["scenarioCoverage"], summary["missingScenarios"] = scenario_coverage(
-            scenarios, {int(proc): events for proc, events in scenario_events.items()}, placements, profile_c3)
+            scenarios, {int(proc): events for proc, events in scenario_events.items()}, placements, profile_own_write)
     return summary

@@ -25,6 +25,21 @@ AX, AY = ("append", 1, "1"), ("append", 2, "1")
 BX, BY = ("append", 1, "2"), ("append", 2, "2")
 SAW_Y = ("r", 2, "[1]")
 
+_ROLES = {
+    "competing_appends": ("writer", "contender", "first_reader", "second_reader"),
+    "repeat_read": ("reader", "writer"),
+    "read_own_write": ("writer",),
+    "pair_read_same_primary": ("writer", "reader"),
+    "pair_read_different_primaries": ("writer", "reader"),
+    "cross_key_read_first": ("first_key_transaction", "second_key_transaction"),
+    "cross_key_write_first": ("first_key_transaction", "second_key_transaction"),
+    "competing_pair_writes": ("writer", "contender", "reader"),
+    "intermediate_read": ("writer", "reader"),
+    "read_around_rollback": ("writer", "overlapping_reader", "later_reader"),
+    "same_key_real_time": ("first_writer", "reader"),
+    "cross_key_real_time": ("first_writer", "second_writer", "reader"),
+}
+
 
 def _tx(start, end, *ops, outcome="ok", completed=None, **trace):
     planned = [(kind, key, "nil" if kind == "r" else value) for kind, key, value in ops]
@@ -32,67 +47,67 @@ def _tx(start, end, *ops, outcome="ok", completed=None, **trace):
                    "outcome": Event(end, end, outcome, list(ops[:completed]))}
 
 
-def _case(row):
-    if row == "C1":
+def _case(scenario):
+    if scenario == "competing_appends":
         return [_tx(1, 30, RX, AX, returned0=5, commit=25), _tx(10, 40, RX, BX, issued0=15),
                 _tx(50, 60, RX), _tx(51, 61, RX)]
-    if row == "C2":
+    if scenario == "repeat_read":
         return [_tx(1, 30, RX, RX, returned0=5, started1=20), _tx(10, 40, AX, issued0=15)]
-    if row == "C3":
+    if scenario == "read_own_write":
         return [_tx(1, 30, RX, AX, RX)]
-    if row.startswith("C4."):
+    if scenario.startswith("pair_read_"):
         return [_tx(1, 30, AX, AY, returned1=5, commit=25), _tx(10, 40, RX, RY, issued0=15)]
-    if row == "C5.read-first":
+    if scenario == "cross_key_read_first":
         return [_tx(1, 30, RX, AY, returned0=5, issued1=21, outcome="fail", completed=1),
                 _tx(2, 40, RY, AX, returned0=6, issued1=20)]
-    if row == "C5.write-first":
+    if scenario == "cross_key_write_first":
         return [_tx(1, 30, AX, RY, returned0=5, issued1=21, outcome="fail", completed=1),
                 _tx(2, 40, AY, RX, returned0=6, issued1=20)]
-    if row == "C6":
+    if scenario == "competing_pair_writes":
         return [_tx(1, 30, AX, AY, returned0=5, commit=25), _tx(10, 40, BX, BY, issued0=15), _tx(50, 60, RX, RY)]
-    if row == "C7":
+    if scenario == "intermediate_read":
         return [_tx(1, 30, AX, BX, returned0=5, started1=20), _tx(10, 40, RX, issued0=15)]
-    if row == "C8":
+    if scenario == "read_around_rollback":
         return [_tx(1, 30, AX, returned0=5, rollback=20, rolledBack=24, outcome="fail"),
                 _tx(10, 40, RX, issued0=15), _tx(27, 45, RX)]
-    if row == "RT1":
+    if scenario == "same_key_real_time":
         return [_tx(1, 30, AX), _tx(35, 40, RX)]
-    assert row == "RT2"
+    assert scenario == "cross_key_real_time"
     return [_tx(1, 30, AX, returned0=5, commit=25), _tx(35, 40, AY),
             _tx(10, 60, RX, SAW_Y, issued0=15, issued1=50)]
 
 
-def _report(row, attempts, *, same_primary=False):
+def _report(scenario, attempts, *, same_primary=False):
     roles = {role: dict(trace, process=proc, worker=proc)
-             for proc, (role, (trace, _)) in enumerate(zip("ABCD", attempts))}
+             for proc, (role, (trace, _)) in enumerate(zip(_ROLES[scenario], attempts))}
     journal = {proc: events for proc, (_, events) in enumerate(attempts)}
     placements = {1: (1, "node1"), 2: (2, "node1" if same_primary else "node2")}
-    reports, gaps = scenario_coverage({row: roles}, journal, placements)
-    return reports[row], [gap for gap in gaps if gap.startswith(f"{row} ")]
+    reports, gaps = scenario_coverage({scenario: roles}, journal, placements)
+    return reports[scenario], [gap for gap in gaps if gap.startswith(f"{scenario} ")]
 
 
-@pytest.mark.parametrize("row,role,missing,reason", [
-    ("C1", 1, "issued0", "required order"),
-    ("C2", 0, "started1", "required order"),
-    ("C3", 0, "read", "recorded operations"),
-    ("C4.same-primary", 0, "placement", "same-primary placement"),
-    ("C4.different-primaries", 0, "placement", "different-primaries placement"),
-    ("C5.read-first", 1, "issued1", "required order"),
-    ("C5.write-first", 0, "issued1", "required order"),
-    ("C6", 2, "read", "recorded operations"),
-    ("C7", 0, "started1", "required order"),
-    ("C8", 0, "rollback", "successful rollback response"),
-    ("RT1", 1, "edge", "completion must precede"),
-    ("RT2", 1, "edge", "completion must precede"),
-    ("RT2", 2, "bridge", "observe B's append"),
+@pytest.mark.parametrize("scenario,role,missing,reason", [
+    ("competing_appends", 1, "issued0", "required order"),
+    ("repeat_read", 0, "started1", "required order"),
+    ("read_own_write", 0, "read", "recorded operations"),
+    ("pair_read_same_primary", 0, "placement", "the same primary"),
+    ("pair_read_different_primaries", 0, "placement", "different primaries"),
+    ("cross_key_read_first", 1, "issued1", "required order"),
+    ("cross_key_write_first", 0, "issued1", "required order"),
+    ("competing_pair_writes", 2, "read", "recorded operations"),
+    ("intermediate_read", 0, "started1", "required order"),
+    ("read_around_rollback", 0, "rollback", "successful rollback response"),
+    ("same_key_real_time", 1, "edge", "completion must precede"),
+    ("cross_key_real_time", 1, "edge", "completion must precede"),
+    ("cross_key_real_time", 2, "bridge", "observe the second writer's append"),
 ])
-def check_each_scenario_requires_its_witness(row, role, missing, reason):
-    attempts = _case(row)
-    same_primary = row == "C4.same-primary"
-    report, gaps = _report(row, attempts, same_primary=same_primary)
+def check_each_scenario_requires_its_witness(scenario, role, missing, reason):
+    attempts = _case(scenario)
+    same_primary = scenario == "pair_read_same_primary"
+    report, gaps = _report(scenario, attempts, same_primary=same_primary)
     assert not gaps
     assert report["count"] == 1
-    assert report["witnesses"][0]["A"]["invocationIndex"] == 1
+    assert report["witnesses"][0][_ROLES[scenario][0]]["invocationIndex"] == 1
 
     trace, events = attempts[role]
     if missing == "placement":
@@ -108,19 +123,19 @@ def check_each_scenario_requires_its_witness(row, role, missing, reason):
     else:
         del trace[missing]
 
-    report, gaps = _report(row, attempts, same_primary=same_primary)
+    report, gaps = _report(scenario, attempts, same_primary=same_primary)
     assert report["count"] == 0
     assert reason in gaps[0]
 
 
 def check_competing_reader_cannot_count_as_appender():
-    attempts = _case("C1")
+    attempts = _case("competing_appends")
     attempts[1] = _tx(10, 40, RX, issued0=15)
-    assert _report("C1", attempts)[0]["count"] == 0
+    assert _report("competing_appends", attempts)[0]["count"] == 0
 
 
 def check_unknown_outcome_cannot_count_as_confirmed_rollback():
-    attempts = _case("C8")
+    attempts = _case("read_around_rollback")
     _, events = attempts[0]
     events["outcome"] = events["outcome"]._replace(outcome="info")
-    assert _report("C8", attempts)[0]["count"] == 0
+    assert _report("read_around_rollback", attempts)[0]["count"] == 0

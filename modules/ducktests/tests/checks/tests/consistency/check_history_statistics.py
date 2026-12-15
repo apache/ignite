@@ -76,15 +76,15 @@ def check_directed_observations_and_profile_witnesses_use_the_same_journal():
              event("ok", directed, 12, observed.replace(" 1 ", " 2 ")),
              event("invoke", 3, 21, "[:r 1 nil] [:r 2 nil]"), event("ok", 3, 22, "[:r 1 [1]] [:r 2 [1]]")]
     summary = history_statistics(lines, load_start=0, load_end=10_000_000,
-                                 scenarios={"C3": {"A": {"process": directed}}})
+                                 scenarios={"read_own_write": {"writer": {"process": directed}}})
 
     assert summary["starts"] == 1
     assert summary["finalReadOutcomes"] == {"ok": 1}
     assert summary["touchedKeys"] == summary["finalReadKeys"] == 2
-    coverage = summary["scenarioCoverage"]["C3"]
+    coverage = summary["scenarioCoverage"]["read_own_write"]
     assert coverage["count"] == 2
     scenario, profile = coverage["witnesses"]
-    assert scenario["A"]["outcomeIndex"] == 3
+    assert scenario["writer"]["outcomeIndex"] == 3
     assert profile["profile"]["outcomeIndex"] == 1
 
 
@@ -95,4 +95,4 @@ def check_missing_scenario_metadata_cannot_turn_reads_into_final_reads():
 
     assert summary["touchedKeys"] == summary["missingFinalReads"] == 1
     assert not summary["finalReadOutcomes"]
-    assert summary["scenarioCoverage"]["C3"]["count"] == 0
+    assert summary["scenarioCoverage"]["read_own_write"]["count"] == 0

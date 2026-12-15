@@ -409,24 +409,54 @@ scrape_configs:
 
 ## Consistency Tests
 
-The tests in `ignitetest/tests/consistency/` check whether the transaction results clients observe are
-allowed by the consistency model under test.
+Consistency tests check whether the results clients observed can occur under a chosen
+consistency model. It runs transactions, records what the clients sent and received,
+and checks whether the model allows that history. For example, if one transaction writes
+two keys and another reads both, the two returned values show whether the reader observed
+both new values, both old values, or a mix of the two.
 
-A client workload records transaction operations and outcomes on a running cluster. After the workload
-ends, Elle analyzes that history for anomalies, and Ducktests checks the partition replicas for conflicts.
+The test has four parts.
+
+| Component | What it does |
+|---|---|
+| Workload | Runs transactions against Ignite. A load profile generates a mix of operations. Directed cases arrange specific overlaps and call orders. |
+| History recorder | Records transaction starts and outcomes, including the values clients read. The history preserves the order in which the events were recorded. |
+| History checker | Elle looks for dependencies between transactions and reports cycles or other observations the selected model forbids. Ducktests uses Elle 0.2.8 on Java 21. |
+| Ducktests runner | Starts the cluster and client, verifies replica agreement with `idle_verify`, runs the checker, and reports the verdict and the evidence behind it. |
+
+### Stable Transaction Test
+
+The stable test uses three servers and one thick client. It runs pessimistic serializable
+transactions on an in-memory cache with one backup and fully synchronous writes.
+
+Each append adds a unique token to a list. A read returns the list the client observed.
+These values let Elle identify which writes a read saw and in what order. The client
+runs the configured load, follows it with directed cases on fresh keys, and reads all
+touched keys at the end. The directed cases include competing appends, repeat reads,
+reads of both keys of a write, and reads around rollback.
+
+Elle checks the combined history twice. **Serializability** requires a serial order that
+explains the results. **Strict serializability** also requires that when one transaction
+finishes before another starts, the serial order puts the finished transaction first.
+The report gives a verdict for each model.
 
 ### Running in Docker
 
-The ducktests image supplies Java 21 and Elle under `/opt/consistency-checker`. The checker runs on the
-client's host after the servers stop. Allow enough memory on that host for the default 8 GB checker heap
-and JVM overhead.
+From `modules/ducktests/tests`, run the stable-cluster test. The Docker image includes
+Elle and its Java runtime. Leave room for the default 8 GB checker heap and JVM overhead
+on the client's host. Elle runs after Ducktests checks the replicas and stops the servers.
 
 ```bash
 ./docker/run_tests.sh -t ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions -n 5
 ```
 
-The checker self-test runs Elle on prepared histories with known results. Run it on demand, for example
-after changing the checker or its dependencies.
+Run the checker self-test to see how Elle handles known histories. The fixtures include
+valid transactions and planted anomalies such as lost updates, reads of aborted writes,
+and stale reads after a completed write. The self-test checks the reported anomaly and
+the transaction that witnesses it. Use it to learn what the checker prints and where to
+find the relevant operations before investigating a live failure. A passing self-test
+means the checker reported the expected results, including the expected failures on
+anomalous histories.
 
 ```bash
 ./docker/run_tests.sh -t ./ignitetest/tests/consistency/checker_self_test.py::CheckerSelfTest.test_checker_self_test \
@@ -435,73 +465,153 @@ after changing the checker or its dependencies.
 
 ### Running on a Stand
 
-1. On the client's host, install a Java 21 JDK in `<checker home>/jdk`. From `modules/ducktests/tests`,
-   use the checker's POM to populate `<checker home>/lib` on that host.
+1. Choose `CHECKER_HOME` on the host that runs the client. Ducktests uses
+   `/opt/consistency-checker` by default. Put a Java 21 JDK in `$CHECKER_HOME/jdk`
+   and the Elle libraries in `$CHECKER_HOME/lib`. From `modules/ducktests/tests`,
+   use the checker's POM to fetch the libraries into that directory.
 
    ```bash
-   mvn -f docker/checker/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/checker/lib
+   CHECKER_HOME=/opt/consistency-checker
+   mvn -f docker/checker/pom.xml dependency:copy-dependencies -DoutputDirectory="$CHECKER_HOME/lib"
    ```
 
-2. From `modules/ducktests/tests`, run ducktape with your stand's cluster file. Set `checker_home` if
-   you installed the checker at a path other than `/opt/consistency-checker`.
+2. From `modules/ducktests/tests`, start ducktape with your stand's cluster file.
+   Use the same `CHECKER_HOME` value in the shell that starts ducktape. The
+   `consistency.checker_home` global tells Ducktests where to find the installation
+   on the client's host. Set it when you choose a custom directory.
 
    ```bash
    ducktape --cluster-file /path/to/cluster.json \
-     --globals '{"consistency":{"checker_home":"/path/to/checker"}}' \
+     --globals "{\"consistency\":{\"checker_home\":\"$CHECKER_HOME\"}}" \
      ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions
    ```
 
 ### Global Parameters
 
-Put these settings under the `consistency` key of `--global-json` in Docker or `--globals` with ducktape.
+These settings go under the `consistency` key of `--global-json` in Docker or
+`--globals` with ducktape. The timed load ends when it reaches the configured time or
+transaction limit. The directed cases and final reads run afterward.
 
-| Key | Default | Meaning |
+| Key | Default | What it controls |
 |---|---|---|
-| `duration_sec` | `240` | Maximum load window. It starts when Ducktests sees the first recorded transaction invocation |
-| `load_mode` | `FixedRps` | `FixedRps` spaces out starts across workers. `FullSpeedRps` starts as soon as a worker is ready |
-| `tx_per_sec` | `4000` | Aggregate rate of transaction starts in `FixedRps` |
-| `tx_budget` | `0` (disabled) | Optional cap on starts in the timed workload. The client runs the directed scenarios after it reaches the cap |
-| `profile` | `uniform` | `uniform` chooses all active slots equally. `hot_keys` directs 80% of choices to the hottest tenth |
-| `max_appends_per_key` | `32` | Appends issued before a key is replaced. The hot profile chooses a quota between 1 and this limit for each key |
-| `seed` | `0` | Seed for random choices. Concurrent scheduling can still change which keys workers reserve |
-| `retain_history` | `false` | Keep `history.edn` after PASS for replay and workload analysis |
-| `checker_home` | `/opt/consistency-checker` | Location of the checker's `jdk/` and `lib/` on the client's host |
-| `checker_heap` | `8g` | Heap limit for each checker process |
-| `checker_timeout_sec` | `600` | Time limit for each checker process |
-| `strict_events` | `false` | Fail on unstudied Ignite log events or client exceptions |
+| `duration_sec` | `240` | Load time in seconds. The timer starts when Ducktests sees the first recorded invocation. |
+| `load_mode` | `FixedRps` | `FixedRps` limits the start rate. `FullSpeedRps` starts a transaction whenever a worker is ready. |
+| `tx_per_sec` | `4000` | Maximum starts per second across all workers in `FixedRps` mode. |
+| `tx_budget` | `0` | Maximum starts during the timed load. Use `0` for no cap. |
+| `profile` | `uniform` | `uniform` chooses active keys equally. `hot_keys` sends about 80% of choices to the hottest tenth of active keys. |
+| `max_appends_per_key` | `32` | Appends issued before the workload replaces a key. The hot profile chooses a limit from 1 to this value for each new key. |
+| `seed` | `0` | Seed for key and operation choices. Worker timing can still vary between runs. |
+| `retain_history` | `false` | Keep `history.edn` after a passing run for replay. |
+| `checker_home` | `/opt/consistency-checker` | `CHECKER_HOME` on the client's host. |
+| `checker_heap` | `8g` | Maximum Java heap for one checker process. |
+| `checker_timeout_sec` | `600` | Time limit in seconds for each checker mode. |
+| `strict_events` | `false` | Fail on unclassified Ignite log entries or client exceptions. |
+
+This JSON sets every consistency parameter. It keeps the history so you can
+replay the checker or compare workload profiles. The Ducktests setting `jfr_enabled`
+goes at the top level.
+
+```json
+{
+  "consistency": {
+    "duration_sec": 240,
+    "load_mode": "FixedRps",
+    "tx_per_sec": 4000,
+    "tx_budget": 150000,
+    "profile": "uniform",
+    "max_appends_per_key": 32,
+    "seed": 0,
+    "retain_history": true,
+    "checker_home": "/opt/consistency-checker",
+    "checker_heap": "8g",
+    "checker_timeout_sec": 600,
+    "strict_events": false
+  },
+  "jfr_enabled": false
+}
+```
 
 ### Reading the Result
 
-The report includes the effective workload settings, stop reason, start intervals, outcomes and history
-queue waits. `historyStatistics` reports concurrency and same-key overlap in history publication order.
-It also reports successful transactions across partitions and primary owners using the recorded key
-placement. Reads that saw an earlier committed append and successful final reads are counted separately.
+Start with `verdict` and `reason`, then check `idleVerify` and `checkerVerdicts`.
+Use `stopReason`, `transactionsStarted`, and `loadDurationMs` to confirm that the
+planned load ran. `historyWriteError`, `unreadKeys`, and `missingFinalReads` show
+whether the run collected the history and final reads it needed.
 
-The stable test runs directed scenarios after the timed workload and before final reads. They exercise
-competing appends, repeat reads, reading one's own writes, a reader of both keys of a writer on one and
-two primaries, two orders of cross-key reads and writes, competing two-key writers, and reads around
-an intermediate version and a rollback. Two further scenarios exercise real-time order between a
-writer and a reader of the same key, and between disjoint writers linked by a third transaction.
+The example shows selected fields from a run that ended at its transaction budget.
+The final reads covered all 5,917 touched keys.
 
-`historyStatistics.scenarioCoverage` lists the count and an example for each scenario and required
-variant. The report gives the process IDs, actual operations and outcomes, zero-based indices into
-`history.edn`, and the times of the client calls used as evidence. Call times use the client's monotonic
-clock. Profile transactions also count when they witness reading one's own write.
+```json
+{
+  "verdict": "PASS",
+  "stopReason": "budget",
+  "transactionsStarted": "150000",
+  "idleVerify": "PASS",
+  "checkerVerdicts": {"serializable": "PASS", "strict": "PASS"},
+  "historyStatistics": {
+    "touchedKeys": 5917,
+    "finalReadKeys": 5917,
+    "missingFinalReads": 0,
+    "scenarioCoverage": {
+      "competing_appends": {"count": 1},
+      "read_own_write": {"count": 1799},
+      "pair_read_different_primaries": {"count": 1}
+    }
+  }
+}
+```
 
-Both Elle models check the combined history in publication order. `checkerVerdicts` gives the
-per-model verdicts. The A2 label marks findings that depend on the assumed global real-time order.
+`scenarioCoverage` lists the qualifying observations for each directed case. A witness
+includes the roles and process IDs, operations, observed values and outcomes. Its
+zero-based indices identify the corresponding events in `history.edn`. Call markers such
+as `issued0` and `returned0` give the client times for issuing and finishing operation 0. If a required case has a count of
+zero, read `missingScenarios` to see which call, outcome or placement was missing.
 
-For client profiling, set `jfr_enabled` alongside the `consistency` key in the globals. Ducktests collects
-the recording from the client's `jfr` directory. Compare profiles at the same seed and transaction budget.
+Use these fields to interpret the workload.
 
-- **PASS.** The history and all required checks passed.
-- **FAIL.** A check found a violation, such as a transaction anomaly or conflicting replicas.
-- **INCOMPLETE.** Required evidence is missing, such as a mandatory scenario observation, a final read
-  or a replica check. A finding supported by the history still gives **FAIL**.
-- **NO_VERDICT.** Elle could not decide and reports why, for example a timeout or a memory limit.
+| What you want to check | What to look at and what to do next |
+|---|---|
+| Transactions contended for the same key | `sameKeyOverlapPairs` counts overlapping transactions on a shared key, including pairs of readers. For competing writes, inspect the `competing_appends` witness and its observed lists. Use `hot_keys` to generate more same-key contention during the timed load. |
+| A transaction repeated a read or read its own append | Both lists should agree in `repeat_read`. In `read_own_write`, the second read should include the appended token. The `read_own_write` count also includes matching transactions from the timed workload. |
+| Transactions wrote to more than one primary | `multiWritePrimaryCommits` counts successful timed transactions whose write keys had different primary owners. Increase the time or budget if you want to collect more samples. The `pair_read_same_primary` and `pair_read_different_primaries` witnesses show both lists read by one transaction and the owners for the write keys. |
+| Two transactions accessed both keys | Use `competing_pair_writes` to compare the order of the writers' tokens in both lists. In `cross_key_read_first` and `cross_key_write_first`, check which operations the clients reached and whether a conflicting transaction rolled back. |
+| A reader accessed a key during a write or rollback | In `intermediate_read`, the reader can see both new tokens or neither. Seeing only the first exposes an intermediate version. In `read_around_rollback`, the rolled-back token should be absent from both reads. |
+| A reader observed an earlier completed write | `readsWithEarlierCommittedAppend` counts reads that saw an append acknowledged before the reader started. In `same_key_real_time`, the writer finishes before the reader starts, so strict serializability requires the reader to see its append. In `cross_key_real_time`, the reader overlaps the first writer, which finishes before the second writer starts. The reader must see the second writer's token to link the two keys. |
+| The client kept up with the load | Check `historyQueueWaits` and `historyQueueWaitNanos` for pauses while the recorder caught up. Reduce `tx_per_sec` in `FixedRps` mode if queue waits are changing the timing you want to exercise. Compare profiles at the same seed and transaction budget. |
 
-On a failed or incomplete run, look in the client's log directory for `history.edn`, `placement.txt`, `scenarios.json`,
-`checker-serializable.txt`, `checker-strict.txt` and Elle's reports under `elle/`.
+Changing the profile or rate changes the timed workload. A missing directed observation
+needs the case's trace and the client and server logs. For client profiling, set
+`jfr_enabled` alongside the `consistency` key. Ducktests collects the recording
+from the client's `jfr` directory.
+
+| Verdict | Next step |
+|---|---|
+| `PASS` | Review the coverage and timing for the workload you wanted to exercise. Set `retain_history` to replay a passing run. |
+| `FAIL` | Read `reason` and open the failing check's output. For an Elle finding, follow the transaction indices into the history to see the operations and values. For a replica conflict, read the `idle_verify` output. |
+| `INCOMPLETE` | Read `reason` for missing evidence, such as a required scenario observation, a final read or a replica check. Inspect the corresponding trace or node log before rerunning. |
+| `NO_VERDICT` | Read the checker diagnostic. If it timed out or ran out of memory, give it more time or heap, or reduce the transaction budget. |
+
+A supported finding yields `FAIL` even when some run evidence is missing. A history
+write error prevents Elle's result from establishing a violation. Replica conflicts
+can still fail the run.
+
+For example, a reader starts after a write has finished and returns the old value.
+An order that puts the reader first can satisfy serializability. Strict serializability
+requires the completed write to come first, so that same history can report the following
+outcome.
+
+```json
+{
+  "verdict": "FAIL",
+  "checkerVerdicts": {"serializable": "PASS", "strict": "FAIL"},
+  "reason": "strict: [:G-single-item-realtime]"
+}
+```
+
+In Ducktape's results, open the client service's logs for `history.edn`, the directed
+call trace (`scenarios.json`), key placement (`placement.txt`), and the checker output
+(`checker-serializable.txt`, `checker-strict.txt`, and Elle's files under `elle/`). A
+passing run keeps `history.edn` when `retain_history` is enabled.
 
 ### Rerunning the Checker on a Kept History
 

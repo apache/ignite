@@ -100,21 +100,21 @@ final class ConsistencyScenarios {
     /** Each scenario uses fresh keys and completes before the next starts. */
     private void runCases(ExecutorService workers) throws InterruptedException, ExecutionException {
         int x = freshKey.getAsInt();
-        Attempt a = tx("C1", "A", read(x), append(x, 1));
-        Attempt b = tx("C1", "B", read(x), append(x, 2)).after("start", a, "returned0");
-        Attempt c = tx("C1", "C", read(x));
-        Attempt d = tx("C1", "D", read(x));
+        Attempt a = tx("competing_appends", "writer", read(x), append(x, 1));
+        Attempt b = tx("competing_appends", "contender", read(x), append(x, 2)).after("start", a, "returned0");
+        Attempt c = tx("competing_appends", "first_reader", read(x));
+        Attempt d = tx("competing_appends", "second_reader", read(x));
 
         run(workers, a.after("finish", b, "issued0"), b);
         run(workers, c, d);
 
         x = freshKey.getAsInt();
-        a = tx("C2", "A", read(x), read(x));
-        b = tx("C2", "B", append(x, 1)).after("start", a, "returned0");
+        a = tx("repeat_read", "reader", read(x), read(x));
+        b = tx("repeat_read", "writer", append(x, 1)).after("start", a, "returned0");
         run(workers, a.after("step1", b, "issued0"), b);
 
         x = freshKey.getAsInt();
-        run(workers, tx("C3", "A", read(x), append(x, 1), read(x)));
+        run(workers, tx("read_own_write", "writer", read(x), append(x, 1), read(x)));
 
         for (boolean samePrimary : new boolean[] {true, false}) {
             x = freshKey.getAsInt();
@@ -122,56 +122,56 @@ final class ConsistencyScenarios {
             Integer y = placedKey(x, samePrimary);
 
             if (y != null) {
-                String name = samePrimary ? "C4.same-primary" : "C4.different-primaries";
+                String name = samePrimary ? "pair_read_same_primary" : "pair_read_different_primaries";
 
-                a = tx(name, "A", append(x, 1), append(y, 1));
-                b = tx(name, "B", read(x), read(y)).after("start", a, "returned1");
+                a = tx(name, "writer", append(x, 1), append(y, 1));
+                b = tx(name, "reader", read(x), read(y)).after("start", a, "returned1");
                 run(workers, a.after("finish", b, "issued0"), b);
             }
         }
 
         x = freshKey.getAsInt();
         int y = freshKey.getAsInt();
-        a = tx("C5.read-first", "A", read(x), append(y, 1));
-        b = tx("C5.read-first", "B", read(y), append(x, 1));
+        a = tx("cross_key_read_first", "first_key_transaction", read(x), append(y, 1));
+        b = tx("cross_key_read_first", "second_key_transaction", read(y), append(x, 1));
         run(workers, a.after("step1", b, "returned0"), b.after("step1", a, "returned0"));
 
         x = freshKey.getAsInt();
         y = freshKey.getAsInt();
-        a = tx("C5.write-first", "A", append(x, 1), read(y));
-        b = tx("C5.write-first", "B", append(y, 1), read(x));
+        a = tx("cross_key_write_first", "first_key_transaction", append(x, 1), read(y));
+        b = tx("cross_key_write_first", "second_key_transaction", append(y, 1), read(x));
         run(workers, a.after("step1", b, "returned0"), b.after("step1", a, "returned0"));
 
         x = freshKey.getAsInt();
         y = freshKey.getAsInt();
-        a = tx("C6", "A", append(x, 1), append(y, 1));
-        b = tx("C6", "B", append(x, 2), append(y, 2)).after("start", a, "returned0");
-        c = tx("C6", "C", read(x), read(y));
+        a = tx("competing_pair_writes", "writer", append(x, 1), append(y, 1));
+        b = tx("competing_pair_writes", "contender", append(x, 2), append(y, 2)).after("start", a, "returned0");
+        c = tx("competing_pair_writes", "reader", read(x), read(y));
         run(workers, a.after("step1", b, "issued0"), b);
         run(workers, c);
 
         x = freshKey.getAsInt();
-        a = tx("C7", "A", append(x, 1), append(x, 2));
-        b = tx("C7", "B", read(x)).after("start", a, "returned0");
+        a = tx("intermediate_read", "writer", append(x, 1), append(x, 2));
+        b = tx("intermediate_read", "reader", read(x)).after("start", a, "returned0");
         run(workers, a.after("step1", b, "issued0"), b);
 
         x = freshKey.getAsInt();
-        a = tx("C8", "A", append(x, 1));
+        a = tx("read_around_rollback", "writer", append(x, 1));
         a.rollback = true;
-        b = tx("C8", "B", read(x)).after("start", a, "returned0");
-        c = tx("C8", "C", read(x)).after("start", a, "rolledBack");
+        b = tx("read_around_rollback", "overlapping_reader", read(x)).after("start", a, "returned0");
+        c = tx("read_around_rollback", "later_reader", read(x)).after("start", a, "rolledBack");
         run(workers, a.after("finish", b, "issued0"), b, c);
 
         x = freshKey.getAsInt();
-        a = tx("RT1", "A", append(x, 1));
-        b = tx("RT1", "B", read(x)).after("start", a, "end");
+        a = tx("same_key_real_time", "first_writer", append(x, 1));
+        b = tx("same_key_real_time", "reader", read(x)).after("start", a, "end");
         run(workers, a, b);
 
         x = freshKey.getAsInt();
         y = freshKey.getAsInt();
-        a = tx("RT2", "A", append(x, 1));
-        b = tx("RT2", "B", append(y, 1)).after("start", a, "end");
-        c = tx("RT2", "C", read(x), read(y)).after("start", a, "returned0").after("step1", b, "end");
+        a = tx("cross_key_real_time", "first_writer", append(x, 1));
+        b = tx("cross_key_real_time", "second_writer", append(y, 1)).after("start", a, "end");
+        c = tx("cross_key_real_time", "reader", read(x), read(y)).after("start", a, "returned0").after("step1", b, "end");
         run(workers, a.after("finish", c, "issued0"), b, c);
     }
 

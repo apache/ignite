@@ -53,8 +53,7 @@ def check_anomalies_fail_with_names():
         "strict": ["RC=0", "CHECKER strict valid=false anomalies=[:G-single-item-realtime :G1a] ms=200"]})
 
     assert res.status == FAIL
-    assert res.reason == ("serializable: [:G1a :lost-update]; strict: [:G-single-item-realtime :G1a] "
-                          "(A2 applies to real-time findings)")
+    assert res.reason == "serializable: [:G1a :lost-update]; strict: [:G-single-item-realtime :G1a]"
     assert res.anomalies == {"G1a", "lost-update", "G-single-item-realtime"}
 
 
@@ -76,13 +75,13 @@ def check_strict_unfinished_leaves_fail():
     assert res.reason == "serializable: [:G2-item]; strict: timed out (exit 124)"
 
 
-def check_strict_only_failure_explains_real_time_assumption():
-    """The reason identifies the guarantee assumed by the strict check."""
+def check_strict_failure_keeps_model_and_anomaly():
+    """The reason identifies the strict model and its finding."""
     res = verdict({"serializable": [SERIALIZABLE_PASS],
                    "strict": ["CHECKER strict valid=false anomalies=[:G-single-item-realtime]"]})
 
     assert res.status == FAIL
-    assert "assumes global real-time order" in res.reason
+    assert res.reason == "strict: [:G-single-item-realtime]"
 
 
 def check_strict_unfinished_on_clean_history():

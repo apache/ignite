@@ -131,14 +131,7 @@ def history_verdict(results):
         return Verdict(INCOMPLETE, "; ".join(incomplete + gaps), frozenset())
 
     names = serial.anomalies | strict.anomalies
-    failures = [serial.reason] if serial.status == FAIL else []
-    if strict.status == FAIL:
-        reason = strict.reason
-        if serial.status == PASS:
-            reason += " (A2: assumes global real-time order)"
-        elif any(name.endswith("-realtime") for name in strict.anomalies):
-            reason += " (A2 applies to real-time findings)"
-        failures.append(reason)
+    failures = [result.reason for result in (serial, strict) if result.status == FAIL]
     if failures:
         return Verdict(FAIL, "; ".join(failures + gaps), names)
     return Verdict(NO_VERDICT if gaps else PASS, "; ".join(gaps), names)

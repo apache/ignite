@@ -106,7 +106,7 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
                                _load_settings=lambda: (5, 4000, 1), _start_load=Mock(return_value=app),
                                _await_first_invocation=Mock(), _history_statistics=Mock(return_value={
                                    "missingFinalReads": 0,
-                                   "missingScenarios": ["C1 unexercised"] if problem and
+                                   "missingScenarios": ["competing_appends unexercised"] if problem and
                                    problem.startswith("coverage") else []}))
     scenario.test_context.after.side_effect = lambda result: result
     scenario._check_run = MethodType(baseline.TransactionConsistencyTest._check_run, scenario)
@@ -114,8 +114,8 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     expected_error = {
         "shutdown": "FAIL: conflicting replicas",
         "report": "FAIL: conflicting replicas",
-        "coverage": "INCOMPLETE: C1 unexercised",
-        "coverage-and-finding": "FAIL: C1 unexercised.*lost-update",
+        "coverage": "INCOMPLETE: competing_appends unexercised",
+        "coverage-and-finding": "FAIL: competing_appends unexercised.*lost-update",
     }.get(problem)
     if expected_error:
         with pytest.raises(AssertionError, match=expected_error):
