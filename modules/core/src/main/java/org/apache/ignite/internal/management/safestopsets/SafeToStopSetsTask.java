@@ -221,7 +221,7 @@ public class SafeToStopSetsTask
             if (verification.outcome() == SafeToStopSetsVerification.Outcome.SPLIT_REJECTED) {
                 msg.append(U.nl())
                     .append(U.nl())
-                    .append("The problem is in the strategy, not in the cluster state or in the command options.");
+                    .append("The error is in the logic of the strategy, not in the command options.");
             }
 
             return new IgniteException(msg.toString());

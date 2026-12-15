@@ -899,6 +899,72 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     // ---------------------------------------------------------------------
+    // Rendering of the blocking reasons
+    // ---------------------------------------------------------------------
+
+    /**
+     * A cluster with a few blocking cache groups gets one line per group: the operator sees which group has which
+     * problem, and the refusal of the default strategy and a rejected split name the group the same way.
+     */
+    @Test
+    public void testConfigOnlyReasonsOneLinePerGroup() {
+        Map<String, String> blockers = new LinkedHashMap<>();
+
+        blockers.put("Accounts", "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction");
+        blockers.put("Orders", "copy filters are set without excludeNeighbors");
+
+        assertEquals(
+            Arrays.asList(
+                "Cache group [Accounts]: affinity is org.example.CustomAffinity, not RendezvousAffinityFunction",
+                "Cache group [Orders]: copy filters are set without excludeNeighbors"),
+            SafeToStopSetsSupport.configOnlyReasons(blockers));
+    }
+
+    /**
+     * A cluster with many blocking cache groups gets one line per distinct reason: the number of lines depends on
+     * the number of reasons, not on the number of groups, and the names of one reason are cut with the count of
+     * the rest printed after them.
+     */
+    @Test
+    public void testConfigOnlyReasonsAreGroupedForManyGroups() {
+        Map<String, String> blockers = new LinkedHashMap<>();
+
+        String aff = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
+
+        for (int i = 1; i <= 7; i++)
+            blockers.put("Aff" + i, aff);
+
+        blockers.put("Orders", "copy filters are set without excludeNeighbors");
+
+        assertEquals(
+            Arrays.asList(
+                aff + " (7 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5 and 2 more",
+                "copy filters are set without excludeNeighbors (1 cache group): Orders"),
+            SafeToStopSetsSupport.configOnlyReasons(blockers));
+    }
+
+    /**
+     * The cut never leaves a reason without names: the limit itself still shows every name of the reason.
+     */
+    @Test
+    public void testConfigOnlyReasonsShowAllNamesUpToTheLimit() {
+        Map<String, String> blockers = new LinkedHashMap<>();
+
+        String aff = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
+
+        for (int i = 1; i <= 5; i++)
+            blockers.put("Aff" + i, aff);
+
+        blockers.put("Orders", "copy filters are set without excludeNeighbors");
+
+        assertEquals(
+            Arrays.asList(
+                aff + " (5 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5",
+                "copy filters are set without excludeNeighbors (1 cache group): Orders"),
+            SafeToStopSetsSupport.configOnlyReasons(blockers));
+    }
+
+    // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
 

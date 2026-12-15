@@ -206,9 +206,13 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
             String msg = X.cause(e, IllegalArgumentException.class).getMessage();
 
-            assertTrue(msg, msg.contains(CACHE_NAME));
+            assertTrue(msg, msg.contains("The strategy \"" + BackupsCountStrategy.NAME
+                + "\" cannot derive the number of copies from the configuration."));
+            assertTrue(msg, msg.contains("Reasons:"));
+            assertTrue(msg, msg.contains("\n  - Cache group [" + CACHE_NAME + "]: affinity is "));
             assertTrue(msg, msg.contains("not RendezvousAffinityFunction"));
-            assertTrue(msg, msg.contains("--strategy"));
+            assertTrue(msg, msg.contains("Use the --strategy option to read the actual partition distribution "
+                + "instead."));
         }
     }
 
@@ -257,8 +261,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             assertTrue(msg, msg.contains("Reasons:"));
             assertTrue(msg, msg.contains("  - Cache group [" + CACHE_NAME + "]: affinity is "
                 + CustomAffinityFunction.class.getName() + ", not RendezvousAffinityFunction"));
-            assertTrue(msg, msg.contains("The problem is in the strategy, not in the cluster state or in the "
-                + "command options."));
+            assertTrue(msg, msg.contains("The error is in the logic of the strategy, not in the command options."));
         }
     }
 
