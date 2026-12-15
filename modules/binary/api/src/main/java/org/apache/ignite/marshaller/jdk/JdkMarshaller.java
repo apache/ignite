@@ -19,6 +19,7 @@ package org.apache.ignite.marshaller.jdk;
 
 import java.io.InputStream;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.util.CommonUtils;
 import org.apache.ignite.marshaller.Marshaller;
 
 /**
@@ -26,7 +27,7 @@ import org.apache.ignite.marshaller.Marshaller;
  */
 public interface JdkMarshaller extends Marshaller {
     /**
-     * Unmarshals object from byte array using given class loader.
+     * Unmarshals object from byte array using {@link CommonUtils#gridClassLoader()}.
      *
      * @param <T> Type of unmarshalled object.
      * @param arr Byte array.
@@ -38,7 +39,7 @@ public interface JdkMarshaller extends Marshaller {
     }
 
     /**
-     * Unmarshals object from the input stream using given class loader.
+     * Unmarshals object from the input stream using {@link CommonUtils#gridClassLoader()}.
      * This method should not close given input stream.
      *
      * @param <T> Type of unmarshalled object.

@@ -24,6 +24,7 @@ import java.io.ObjectOutput;
 import org.apache.ignite.internal.util.lang.GridPeerDeployAware;
 import org.apache.ignite.internal.util.tostring.GridToStringBuilder;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
 
 /**
@@ -107,10 +108,8 @@ public final class GridCacheAtomicStampedValue<T, S> extends AtomicDataStructure
 
     /** {@inheritDoc} */
     @Override public Class<?> deployClass() {
-        ClassLoader clsLdr = getClass().getClassLoader();
-
         // First of all check classes that may be loaded by class loader other than application one.
-        return stamp != null && !clsLdr.equals(stamp.getClass().getClassLoader()) ?
+        return stamp != null && !U.isGridClassLoader(stamp.getClass().getClassLoader()) ?
             stamp.getClass() : val != null ? val.getClass() : getClass();
     }
 
