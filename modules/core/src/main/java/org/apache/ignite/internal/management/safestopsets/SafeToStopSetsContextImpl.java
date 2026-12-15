@@ -299,7 +299,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
         for (CacheGroupContext grp : grpCtxs) {
             try {
-                if (checkForUntrastedConfiguration(grp) != null)
+                if (checkForUntrustedConfiguration(grp) != null)
                     return false;
 
                 GridDhtPartitionTopology top = grp.topology();
@@ -645,7 +645,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         Map<String, String> warnings = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
-            String warning = checkForUntrastedConfiguration(grp);
+            String warning = checkForUntrustedConfiguration(grp);
 
             if (warning != null)
                 warnings.put(grp.cacheOrGroupName(), warning);
@@ -821,7 +821,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param grp Cache group context.
      * @return The warning text, or {@code null} if the state of the group describes its actual copies.
      */
-    private static String checkForUntrastedConfiguration(CacheGroupContext grp) {
+    private static String checkForUntrustedConfiguration(CacheGroupContext grp) {
         // The partitions of the affinity plan are seeded as OWNING, so a copy looks live whatever it holds.
         if (!grp.rebalanceEnabled())
             return REBALANCE_NONE_WARNING;
