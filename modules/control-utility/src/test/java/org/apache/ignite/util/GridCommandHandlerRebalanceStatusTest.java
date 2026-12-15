@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -376,8 +378,10 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     private boolean noPartitionsLeft(IgniteEx demander) {
-        return ((GridDhtPreloader)demander.cachex(CACHE).context().group().preloader()).demander()
-            .remainingPartitions().isEmpty();
+        Map<UUID, Set<Integer>> left = ((GridDhtPreloader)demander.cachex(CACHE).context().group().preloader())
+            .demander().inProgressPartitions();
+
+        return left != null && left.isEmpty();
     }
 
     /** */

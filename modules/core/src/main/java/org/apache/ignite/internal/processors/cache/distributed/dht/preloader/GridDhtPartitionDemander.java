@@ -253,15 +253,6 @@ public class GridDhtPartitionDemander {
     }
 
     /**
-     * @return Supplier node id to partition ids of a started rebalance. Empty otherwise.
-     */
-    public Map<UUID, Set<Integer>> remainingPartitions() {
-        Map<UUID, Set<Integer>> parts = inProgressPartitions();
-
-        return parts == null ? Collections.emptyMap() : parts;
-    }
-
-    /**
      * @return Partitions still left on the current rebalance future when it has started and has not finished.
      *         Empty when that future is in progress and nothing is left. {@code null} when it is not in progress.
      */
