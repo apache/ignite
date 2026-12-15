@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.internal.management.api.CommandUtils;
+import org.apache.ignite.internal.util.typedef.internal.U;
 
 /**
  * Default strategy that derives the answer from the cache group configuration: the number of copies of a partition is
@@ -126,15 +128,22 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
 
     /**
      * @param blockers Cache group name to reason mapping of the snapshot.
-     * @return Failure message with the offending cache groups, the snapshot's reasons and the strategy hint.
+     * @return Failure message with the snapshot's reasons, one per line, and the strategy hint. The reasons are
+     *      rendered by {@link SafeToStopSetsSupport#configOnlyReasons(Map)}, so a refusal and a rejected split name
+     *      the same cache group the same way, and a cluster with many blocking groups keeps a short message.
      */
     private static String configOnlyFailure(Map<String, String> blockers) {
-        StringBuilder sb = new StringBuilder(
-            "The number of copies cannot be derived from the configuration of these cache groups:");
+        StringBuilder sb = new StringBuilder("The strategy \"")
+            .append(NAME)
+            .append("\" cannot derive the number of copies from the configuration.")
+            .append(U.nl())
+            .append("Reasons:");
 
-        for (Map.Entry<String, String> blocker : blockers.entrySet())
-            sb.append("\n  ").append(blocker.getKey()).append(": ").append(blocker.getValue());
+        for (String reason : SafeToStopSetsSupport.configOnlyReasons(blockers))
+            sb.append(U.nl()).append(CommandUtils.INDENT).append("- ").append(reason);
 
-        return sb.append("\nUse a strategy that reads the actual partition owners instead (see --strategy).").toString();
+        return sb.append(U.nl())
+            .append("Use the --strategy option to read the actual partition distribution instead.")
+            .toString();
     }
 }

@@ -256,14 +256,55 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         catch (IllegalArgumentException expected) {
             String msg = expected.getMessage();
 
-            assertTrue(msg, msg.contains(GRP));
-            assertTrue(msg, msg.contains("not RendezvousAffinityFunction"));
-            assertTrue(msg, msg.contains(GRP2));
-            assertTrue(msg, msg.contains("copy filters are set without excludeNeighbors"));
-            assertTrue(msg, msg.contains("--strategy"));
+            assertTrue(msg, msg.contains("The strategy \"" + BackupsCountStrategy.NAME
+                + "\" cannot derive the number of copies from the configuration."));
+            assertTrue(msg, msg.contains("Reasons:"));
+            assertTrue(msg, msg.contains("\n  - Cache group [" + GRP
+                + "]: affinity is org.example.CustomAffinity, not RendezvousAffinityFunction"));
+            assertTrue(msg, msg.contains("\n  - Cache group [" + GRP2
+                + "]: copy filters are set without excludeNeighbors"));
+            assertTrue(msg, msg.contains("Use the --strategy option to read the actual partition distribution "
+                + "instead."));
         }
 
         assertFalse("A refusal must not read the partition owners", ctx.ownersRead());
+    }
+
+    /**
+     * A cluster with many blocking cache groups must not print one line per group: the reasons are grouped, the
+     * names of one reason are cut and the count of the rest is printed. The number of lines then depends on the
+     * number of distinct reasons, not on the number of groups.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testManyBlockersAreGroupedByReason() throws Exception {
+        List<UUID> nodes = ids(6);
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3),
+            Collections.emptyList());
+
+        String affBlocker = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
+
+        for (int i = 1; i <= 6; i++)
+            ctx.blocker("Aff" + i, affBlocker);
+
+        ctx.blocker("Filters", "copy filters are set without excludeNeighbors");
+
+        try {
+            new BackupsCountStrategy().split(ctx);
+
+            fail("A blocked configuration must be refused");
+        }
+        catch (IllegalArgumentException expected) {
+            String msg = expected.getMessage();
+
+            assertTrue(msg, msg.contains("\n  - " + affBlocker
+                + " (6 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5 and 1 more"));
+            assertTrue(msg, msg.contains("\n  - copy filters are set without excludeNeighbors (1 cache group): "
+                + "Filters"));
+            assertFalse("The cut names must not be printed: " + msg, msg.contains("Aff6"));
+        }
     }
 
     /**

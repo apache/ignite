@@ -48,6 +48,9 @@ public final class SafeToStopSetsSupport {
     /** Characters of an option name: letters, digits, {@code '.'}, {@code '_'} and {@code '-'}. */
     private static final Pattern OPTION_NAME = Pattern.compile("[A-Za-z0-9._-]+");
 
+    /** Cache group names printed for one reason when the blocking reasons are grouped. */
+    private static final int GRP_NAMES_LIMIT = 5;
+
     /** */
     private SafeToStopSetsSupport() {
         // No instances.
@@ -404,10 +407,7 @@ public final class SafeToStopSetsSupport {
                     Collections.emptyList());
             }
 
-            List<String> reasons = new ArrayList<>();
-
-            for (Map.Entry<String, String> blocker : blockers.entrySet())
-                reasons.add("Cache group [" + blocker.getKey() + "]: " + blocker.getValue());
+            List<String> reasons = new ArrayList<>(configOnlyReasons(blockers));
 
             if (!ctx.ownershipStable()) {
                 reasons.add("The partition distribution is not final: rebalance is off or not finished, "
@@ -433,6 +433,67 @@ public final class SafeToStopSetsSupport {
             SafeToStopSetsVerification.Outcome.OWNERSHIP,
             Collections.emptyList(),
             Collections.emptyList());
+    }
+
+    /**
+     * Renders the blocking reasons of the snapshot for the user. A cluster with a few blocking cache groups gets
+     * one line per group, a cluster with many of them gets one line per distinct reason: the number of lines then
+     * does not grow with the number of groups. The names of one reason are cut after a few of them and the count of
+     * the rest is printed, so a line never becomes long.
+     *
+     * @param blockers Cache group name to reason mapping of the snapshot.
+     * @return One line per blocking cache group, or one line per distinct reason if there are many of them.
+     */
+    public static List<String> configOnlyReasons(Map<String, String> blockers) {
+        List<String> res = new ArrayList<>();
+
+        if (blockers.size() <= GRP_NAMES_LIMIT) {
+            for (Map.Entry<String, String> blocker : blockers.entrySet())
+                res.add("Cache group [" + blocker.getKey() + "]: " + blocker.getValue());
+
+            return res;
+        }
+
+        // The reasons keep the order of the first cache group that has them, and that order is the sorted order
+        // of the groups, so the lines of the same snapshot are always the same.
+        Map<String, List<String>> grpsByReason = new LinkedHashMap<>();
+
+        for (Map.Entry<String, String> blocker : blockers.entrySet()) {
+            String reason = blocker.getValue();
+
+            List<String> grps = grpsByReason.get(reason);
+
+            if (grps == null) {
+                grps = new ArrayList<>();
+
+                grpsByReason.put(reason, grps);
+            }
+
+            grps.add(blocker.getKey());
+        }
+
+        for (Map.Entry<String, List<String>> entry : grpsByReason.entrySet()) {
+            List<String> grps = entry.getValue();
+
+            StringBuilder line = new StringBuilder(entry.getKey())
+                .append(" (")
+                .append(grps.size())
+                .append(grps.size() == 1 ? " cache group): " : " cache groups): ");
+
+            for (int i = 0; i < Math.min(grps.size(), GRP_NAMES_LIMIT); i++) {
+                if (i > 0)
+                    line.append(", ");
+
+                line.append(grps.get(i));
+            }
+
+            if (grps.size() > GRP_NAMES_LIMIT)
+                line.append(" and ").append(grps.size() - GRP_NAMES_LIMIT).append(" more");
+
+            res.add(line.toString());
+        }
+
+        return res;
     }
 
     /**
