@@ -410,11 +410,20 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
      * Gets class for a name.
      *
      * @param clsName Class name.
-     * @param alias Optional array of aliases.
      * @return Class for given name.
      */
-    @SuppressWarnings({"StringEquality"})
-    @Nullable public IgniteBiTuple<Class<?>, Throwable> deployedClass(String clsName, String... alias) {
+    @Nullable public IgniteBiTuple<Class<?>, Throwable> deployedClass(String clsName) {
+        return deployedClass(clsName, null);
+    }
+
+    /**
+     * Gets class for a name.
+     *
+     * @param clsName Class name.
+     * @param alias Optional alias.
+     * @return Class for given name.
+     */
+    @Nullable public IgniteBiTuple<Class<?>, Throwable> deployedClass(String clsName, @Nullable String alias) {
         Class<?> cls = clss.get(clsName);
 
         Throwable err = null;
@@ -426,9 +435,8 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
                 Class<?> cur = clss.putIfAbsent(clsName, cls);
 
                 if (cur == null) {
-                    for (String a : alias) {
-                        clss.putIfAbsent(a, cls);
-                    }
+                    if (alias != null)
+                        clss.putIfAbsent(alias, cls);
 
                     onDeployed(cls);
                 }
@@ -436,32 +444,23 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
             catch (ClassNotFoundException | LinkageError e) {
                 err = e;
 
-                // Check aliases.
-                for (String a : alias) {
-                    cls = clss.get(a);
+                // Check alias.
+                if (alias != null) {
+                    cls = clss.get(alias);
 
                     if (cls != null)
                         return F.t(cls, null);
-                    else if (!a.equals(clsName)) {
+
+                    if (!alias.equals(clsName)) {
                         try {
-                            cls = ClassLoaderUtils.forName(a, clsLdr);
+                            cls = ClassLoaderUtils.forName(alias, clsLdr);
                         }
                         catch (ClassNotFoundException ignored0) {
-                            continue;
+                            return F.t(null, err);
                         }
 
-                        Class<?> cur = clss.putIfAbsent(a, cls);
-
-                        if (cur == null) {
-                            for (String a1 : alias) {
-                                // The original alias has already been put into the map,
-                                // so we don't try to put it again here.
-                                if (a1 != a)
-                                    clss.putIfAbsent(a1, cls);
-                            }
-
+                        if (clss.putIfAbsent(alias, cls) == null)
                             onDeployed(cls);
-                        }
 
                         return F.t(cls, null);
                     }
@@ -477,13 +476,13 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
     }
 
     /**
-     * Adds deployed class together with aliases.
+     * Adds deployed class together with alias.
      *
      * @param cls Deployed class.
-     * @param aliases Class aliases.
+     * @param alias Class alias.
      * @return {@code True} if class was added.
      */
-    public boolean addDeployedClass(Class<?> cls, String... aliases) {
+    public boolean addDeployedClass(Class<?> cls, @Nullable String alias) {
         boolean res = false;
 
         if (cls != null) {
@@ -495,10 +494,8 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
                 res = true;
             }
 
-            for (String alias : aliases) {
-                if (alias != null)
-                    clss.putIfAbsent(alias, cls);
-            }
+            if (alias != null)
+                clss.putIfAbsent(alias, cls);
         }
 
         return res;
