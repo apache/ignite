@@ -61,9 +61,10 @@ import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.since;
 
 /**
- * Checks that the current version reads WAL records of a released version (the old node) with the same fields as the
- * old node itself reads from them. Full node recovery from the WAL of the old node is covered by
- * {@link PersistenceBasicCompatibilityTest}.
+ * Checks that both versions agree on each WAL record's type, purpose and decoded field values.
+ * The current version may expose additional fields.
+ * {@link PersistenceBasicCompatibilityTest} checks that Ignite can start with an older version's
+ * persistent store and read the cached data.
  */
 @RunWith(Parameterized.class)
 public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCompatibilityAbstractTest {
@@ -289,14 +290,15 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         }
     }
 
-    /** @return The type seen by the filter and the decoded fields of each record in WAL order. */
+    /** @return The type and purpose seen by the filter and the decoded fields of each record in WAL order. */
     private static List<Map<String, String>> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
         List<Map<String, String>> res = new ArrayList<>();
-        List<String> types = new ArrayList<>();
+        List<WALRecord.RecordType> types = new ArrayList<>();
 
-        // Recovery applies DATA_RECORD_V2 and skips CDC_DATA_RECORD in this filter before both become DataRecord.
+        // Recovery uses the record purpose to decide what to replay.
+        // Capture the original type before DATA_RECORD_V2 and CDC_DATA_RECORD both decode to DataRecord.
         params.filter((type, ptr) -> {
-            types.add(type.name());
+            types.add(type);
 
             return true;
         });
@@ -311,8 +313,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
         assertEquals("Unexpected number of WAL types", res.size(), types.size());
 
-        for (int i = 0; i < res.size(); i++)
-            res.get(i).put("filterType", types.get(i));
+        for (int i = 0; i < res.size(); i++) {
+            WALRecord.RecordType type = types.get(i);
+
+            res.get(i).put("filterType", type.name());
+            res.get(i).put("purpose", type.purpose().name());
+        }
 
         return res;
     }
