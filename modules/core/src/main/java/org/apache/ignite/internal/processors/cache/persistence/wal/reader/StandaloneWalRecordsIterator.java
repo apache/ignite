@@ -152,7 +152,7 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         finally {
             if (!ok) {
                 try {
-                    onClose();
+                    closeReaderResources();
                 }
                 catch (Exception closeEx) {
                     log.warning("Failed to close WAL iterator resources after initialization error", closeEx);
@@ -520,6 +520,11 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
 
     /** {@inheritDoc} */
     @Override protected void onClose() throws IgniteCheckedException {
+        closeReaderResources();
+    }
+
+    /** The factory owns the standalone components until the constructor succeeds. */
+    private void closeReaderResources() throws IgniteCheckedException {
         super.onClose();
 
         curRec = null;

@@ -49,7 +49,6 @@ import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteInClosure;
-import org.apache.ignite.spi.encryption.EncryptionSpi;
 import org.apache.ignite.spi.encryption.keystore.KeystoreEncryptionSpi;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Rule;
@@ -170,9 +169,9 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             return new EncryptedWalSample(read, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });
 
-        List<Map<String, String>> readByCur = readWalWithKeys(sample.groupKey);
+        List<Map<String, String>> readByCur = readWalWithKeys(sample.groupKey());
 
-        assertSameRecords(sample.records, readByCur);
+        assertSameRecords(sample.records(), readByCur);
     }
 
     /** Writes {@code walRecords} across dedicated WAL segments {@link #FIRST_SEGMENT}..{@link #LAST_SEGMENT}. */
@@ -221,26 +220,33 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         assertEquals("Unexpected end segment", LAST_SEGMENT, lastPtr.index());
     }
 
-    /** @return Dedicated WAL segments read directly from WAL files without a node or encryption keys. */
-    static List<Map<String, String>> readWal() throws Exception {
-        NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
-
-        return readSegments(ft, null, null, null);
+    /** Reads the sample segments without an encryption key. */
+    private static List<Map<String, String>> readWal() throws Exception {
+        return readSegments("WAL without keys", offlineSegments());
     }
 
-    /**
-     * @return Dedicated WAL segments decrypted via {@code node}'s context; released versions before 2.20 cannot decrypt
-     *      WAL records without a node context.
-     */
+    /** Select only the two segments written by {@link #writeToWal}. */
+    private static IteratorParametersBuilder segments(NodeFileTree ft) {
+        return new IteratorParametersBuilder()
+            .filesOrDirs(ft.wal(), ft.walArchive())
+            .from(new WALPointer(FIRST_SEGMENT, 0, 0))
+            .to(new WALPointer(LAST_SEGMENT, Integer.MAX_VALUE, 0))
+            .strictBoundsCheck(true);
+    }
+
+    /** @return Parameters for reading the sample segments without a node. */
+    static IteratorParametersBuilder offlineSegments() throws IgniteCheckedException {
+        NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
+
+        return segments(ft).fileTree(ft);
+    }
+
+    /** Older releases need a running node's context to decrypt WAL records. */
     private static List<Map<String, String>> readWalWithKeys(Ignite node) throws Exception {
         IgniteEx nodeEx = (IgniteEx)node;
+        NodeFileTree ft = nodeEx.context().pdsFolderResolver().fileTree();
 
-        return readSegments(
-            nodeEx.context().pdsFolderResolver().fileTree(),
-            nodeEx.context().cache().context(),
-            null,
-            null
-        );
+        return readSegments("Encrypted WAL with keys", segments(ft).sharedContext(nodeEx.context().cache().context()));
     }
 
     /** Exports the active group key of {@code cacheName} encrypted with {@code node}'s master key. */
@@ -258,14 +264,13 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
     /** @return Dedicated WAL segments decrypted and read directly from WAL files without starting a node. */
     private static List<Map<String, String>> readWalWithKeys(ExportedGroupKey exportedKey) throws Exception {
-        NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
         KeystoreEncryptionSpi encSpi = keystoreEncryptionSpi();
 
         encSpi.onBeforeStart();
         encSpi.spiStart(null);
 
         try {
-            GroupKey grpKey = new GroupKey(exportedKey.keyId, encSpi.decryptKey(exportedKey.encryptedKey));
+            GroupKey grpKey = new GroupKey(exportedKey.keyId(), encSpi.decryptKey(exportedKey.encryptedKey()));
 
             EncryptionCacheKeyProvider keyProvider = new EncryptionCacheKeyProvider() {
                 @Override public @Nullable GroupKey getActiveKey(int grpId) {
@@ -273,39 +278,19 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 }
 
                 @Override public @Nullable GroupKey groupKey(int grpId, int keyId) {
-                    return grpId == exportedKey.grpId && keyId == grpKey.unsignedId() ? grpKey : null;
+                    return grpId == exportedKey.grpId() && keyId == grpKey.unsignedId() ? grpKey : null;
                 }
             };
 
-            return readSegments(ft, null, encSpi, keyProvider);
+            return readSegments("Encrypted WAL with keys", offlineSegments().decryption(encSpi, keyProvider));
         }
         finally {
             encSpi.spiStop();
         }
     }
 
-    /** Reads dedicated WAL segments {@link #FIRST_SEGMENT}..{@link #LAST_SEGMENT} and extracts fields of every record. */
-    private static List<Map<String, String>> readSegments(
-        NodeFileTree ft,
-        @Nullable GridCacheSharedContext<?, ?> cctx,
-        @Nullable EncryptionSpi encSpi,
-        @Nullable EncryptionCacheKeyProvider keyProvider
-    ) throws Exception {
-        IteratorParametersBuilder params = new IteratorParametersBuilder()
-            .filesOrDirs(ft.wal(), ft.walArchive())
-            .from(new WALPointer(FIRST_SEGMENT, 0, 0))
-            .to(new WALPointer(LAST_SEGMENT, Integer.MAX_VALUE, 0))
-            .strictBoundsCheck(true);
-
-        if (cctx != null)
-            params.sharedContext(cctx);
-        else {
-            params.fileTree(ft);
-
-            if (encSpi != null && keyProvider != null)
-                params.decryption(encSpi, keyProvider);
-        }
-
+    /** @return Fields of each record in WAL order. */
+    static List<Map<String, String>> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
         List<Map<String, String>> res = new ArrayList<>();
 
         try (WALIterator it = new IgniteWalIteratorFactory().iterator(params)) {
@@ -313,9 +298,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 res.add(WalSampleRecordsFactory.fields(tup.get2()));
         }
         catch (Exception e) {
-            String mode = cctx != null || keyProvider != null ? "with keys" : "without keys";
-
-            throw new IgniteCheckedException("Failed to read WAL record #" + res.size() + ' ' + mode, e);
+            throw new IgniteCheckedException(mode + " failed after reading " + res.size() + " records", e);
         }
 
         return res;
@@ -454,43 +437,10 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         return encSpi;
     }
 
-    /** Decrypted WAL records read on the old node paired with the group key needed to decrypt them offline. */
-    private static final class EncryptedWalSample implements Serializable {
-        /** */
-        private static final long serialVersionUID = 0L;
+    /** What the old node read and the group key used to read it. */
+    private record EncryptedWalSample(List<Map<String, String>> records, ExportedGroupKey groupKey)
+        implements Serializable { }
 
-        /** Field maps of WAL records read on the old node. */
-        private final List<Map<String, String>> records;
-
-        /** Exported cache group key. */
-        private final ExportedGroupKey groupKey;
-
-        /** */
-        private EncryptedWalSample(List<Map<String, String>> records, ExportedGroupKey groupKey) {
-            this.records = records;
-            this.groupKey = groupKey;
-        }
-    }
-
-    /** Cache group encryption key exported from the old node encrypted with the master key. */
-    private static final class ExportedGroupKey implements Serializable {
-        /** */
-        private static final long serialVersionUID = 0L;
-
-        /** Cache group id. */
-        private final int grpId;
-
-        /** Unsigned group key id. */
-        private final int keyId;
-
-        /** Group key bytes encrypted with the master key. */
-        private final byte[] encryptedKey;
-
-        /** */
-        private ExportedGroupKey(int grpId, int keyId, byte[] encryptedKey) {
-            this.grpId = grpId;
-            this.keyId = keyId;
-            this.encryptedKey = encryptedKey;
-        }
-    }
+    /** Group key encrypted with the old node's master key, identified by group and unsigned key ID. */
+    private record ExportedGroupKey(int grpId, int keyId, byte[] encryptedKey) implements Serializable { }
 }

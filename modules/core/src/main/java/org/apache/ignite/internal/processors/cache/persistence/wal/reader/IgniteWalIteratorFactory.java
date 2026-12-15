@@ -419,6 +419,8 @@ public class IgniteWalIteratorFactory {
         IteratorParametersBuilder iteratorParametersBuilder,
         IgniteLogger iterLog
     ) throws IgniteCheckedException {
+        EncryptionCacheKeyProvider keys = iteratorParametersBuilder.encKeyProvider;
+
         GridKernalContext kernalCtx = new StandaloneGridKernalContext(iterLog, iteratorParametersBuilder.ft) {
             @Override protected IgniteConfiguration prepareIgniteConfiguration() {
                 IgniteConfiguration cfg = super.prepareIgniteConfiguration();
@@ -435,36 +437,17 @@ public class IgniteWalIteratorFactory {
             }
 
             @Override public EncryptionCacheKeyProvider encryptionKeyProvider() {
-                return iteratorParametersBuilder.encKeyProvider;
+                return keys;
             }
         };
 
-        int pageSize = resolvePageSize(iteratorParametersBuilder, kernalCtx.config());
-
-        IteratorParametersBuilder.validatePageSize(pageSize, iteratorParametersBuilder.bufferSize);
-
         StandaloneIgniteCacheDatabaseSharedManager dbMgr = new StandaloneIgniteCacheDatabaseSharedManager(kernalCtx);
 
-        dbMgr.setPageSize(pageSize);
+        dbMgr.setPageSize(iteratorParametersBuilder.pageSize);
 
         return GridCacheSharedContext.builder()
             .setDatabaseManager(dbMgr)
             .build(kernalCtx, null);
-    }
-
-    /**
-     * Resolves storage page size from explicit builder parameter or {@link DataStorageConfiguration}.
-     */
-    private static int resolvePageSize(IteratorParametersBuilder params, IgniteConfiguration cfg) {
-        if (params.pageSize != null)
-            return params.pageSize;
-
-        DataStorageConfiguration dsCfg = cfg.getDataStorageConfiguration();
-
-        if (dsCfg != null && dsCfg.getPageSize() != 0)
-            return dsCfg.getPageSize();
-
-        return DataStorageConfiguration.DFLT_PAGE_SIZE;
     }
 
     /**
@@ -483,8 +466,8 @@ public class IgniteWalIteratorFactory {
         /** */
         private File[] filesOrDirs;
 
-        /** Explicitly configured page size, or {@code null} to resolve from {@link DataStorageConfiguration}. */
-        @Nullable private Integer pageSize;
+        /** */
+        private int pageSize = DataStorageConfiguration.DFLT_PAGE_SIZE;
 
         /** Wal records iterator buffer size. */
         private int bufferSize = StandaloneWalRecordsIterator.DFLT_BUF_SIZE;
@@ -726,6 +709,7 @@ public class IgniteWalIteratorFactory {
             IteratorParametersBuilder copy = new IteratorParametersBuilder()
                 .log(log)
                 .filesOrDirs(filesOrDirs)
+                .pageSize(pageSize)
                 .bufferSize(bufferSize)
                 .keepBinary(keepBinary)
                 .ioFactory(ioFactory)
@@ -737,10 +721,7 @@ public class IgniteWalIteratorFactory {
                 .filter(filter)
                 .strictBoundsCheck(strictBoundsCheck);
 
-            if (pageSize != null)
-                copy.pageSize(pageSize);
-
-            if (encSpi != null && encKeyProvider != null)
+            if (encSpi != null)
                 copy.decryption(encSpi, encKeyProvider);
 
             return copy;
@@ -750,21 +731,14 @@ public class IgniteWalIteratorFactory {
          * @throws IllegalArgumentException If validation failed.
          */
         public void validate() throws IllegalArgumentException {
-            int effectivePageSize = pageSize != null ? pageSize : DataStorageConfiguration.DFLT_PAGE_SIZE;
-
-            validatePageSize(effectivePageSize, bufferSize);
-
-            A.ensure(sharedCtx == null || ft == null, "GridCacheSharedContext and NodeFileTree can't be specified in the same time");
-            A.ensure(sharedCtx == null || encKeyProvider == null,
-                "GridCacheSharedContext and offline decryption can't be specified in the same time");
-        }
-
-        /** Validates page size and reader buffer size bounds. */
-        private static void validatePageSize(int pageSize, int bufferSize) {
             A.ensure(pageSize >= 1024 && pageSize <= 16 * 1024, "Page size must be between 1kB and 16kB.");
             A.ensure(U.isPow2(pageSize), "Page size must be a power of 2.");
 
             A.ensure(bufferSize >= pageSize * 2, "Buffer to small.");
+
+            A.ensure(sharedCtx == null || ft == null, "GridCacheSharedContext and NodeFileTree can't be specified in the same time");
+            A.ensure(sharedCtx == null || encKeyProvider == null,
+                "GridCacheSharedContext and offline decryption can't be specified in the same time");
         }
 
         /**

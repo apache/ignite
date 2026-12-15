@@ -78,6 +78,7 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
+import static org.mockito.Mockito.mock;
 
 /**
  * The test check, that StandaloneWalRecordsIterator correctly close file descriptors associated with WAL files.
@@ -402,6 +403,18 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         assertNotNull(rotatedKey);
         assertTrue(firstKey.unsignedId() != rotatedKey.unsignedId());
 
+        // Open a second segment so the iterator needs another serializer after the builder is reused.
+        GridCacheSharedContext<?, ?> ctx = node.context().cache().context();
+
+        ctx.database().checkpointReadLock();
+
+        try {
+            ctx.wal().log(new SnapshotRecord(0, false), RolloverType.NEXT_SEGMENT);
+        }
+        finally {
+            ctx.database().checkpointReadUnlock();
+        }
+
         cache.put(2, "val-2");
 
         node.context().cache().context().wal().flush(null, true);
@@ -481,51 +494,29 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         checkKeyProviderFailure(ft, lastEncPtr, lastEncPtr, failingProvider);
     }
 
-    /**
-     * Checks validation and copying of {@link IteratorParametersBuilder#decryption}.
-     */
+    /** Offline decryption requires a started SPI and its own key provider, with no external shared context. */
     @Test
-    public void testDecryptionParametersValidation() throws Exception {
-        EncryptionCacheKeyProvider keyProvider = new EncryptionCacheKeyProvider() {
-            @Override public @Nullable GroupKey getActiveKey(int grpId) {
-                return null;
-            }
+    public void testDecryptionParametersValidation() {
+        EncryptionCacheKeyProvider provider = mock(EncryptionCacheKeyProvider.class);
+        KeystoreEncryptionSpi spi = keystoreEncryptionSpi();
 
-            @Override public @Nullable GroupKey groupKey(int grpId, int keyId) {
-                return null;
-            }
-        };
-
-        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(null, keyProvider),
+        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(null, provider),
             IllegalArgumentException.class, "EncryptionSpi cannot be null.");
-        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(new NoopEncryptionSpi(), keyProvider),
+        GridTestUtils.assertThrows(log,
+            () -> new IteratorParametersBuilder().decryption(new NoopEncryptionSpi(), provider),
             IllegalArgumentException.class, "NoopEncryptionSpi cannot decrypt WAL records.");
-        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(keystoreEncryptionSpi(), null),
+        GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(spi, null),
             IllegalArgumentException.class, "EncryptionCacheKeyProvider cannot be null.");
 
-        GridTestUtils.assertThrows(log, () -> new IgniteWalIteratorFactory(log).iterator(
-            new IteratorParametersBuilder().decryption(keystoreEncryptionSpi(), keyProvider)),
+        IteratorParametersBuilder params = new IteratorParametersBuilder().decryption(spi, provider);
+
+        GridTestUtils.assertThrows(log, () -> new IgniteWalIteratorFactory(log).iterator(params),
             IllegalArgumentException.class, "EncryptionSpi must be started before WAL iteration.");
 
-        IgniteEx node = startGrid(0);
+        IteratorParametersBuilder copied = params.copy().sharedContext(mock(GridCacheSharedContext.class));
 
-        try {
-            GridCacheSharedContext<?, ?> cctx = node.context().cache().context();
-
-            IteratorParametersBuilder copied = new IteratorParametersBuilder()
-                .decryption(keystoreEncryptionSpi(), keyProvider)
-                .copy()
-                .sharedContext(cctx);
-
-            GridTestUtils.assertThrows(log, () -> {
-                copied.validate();
-
-                return null;
-            }, IllegalArgumentException.class, "GridCacheSharedContext and offline decryption can't be specified in the same time");
-        }
-        finally {
-            stopGrid(0, true);
-        }
+        GridTestUtils.assertThrows(log, () -> new IgniteWalIteratorFactory(log).iterator(copied), IllegalArgumentException.class,
+            "GridCacheSharedContext and offline decryption can't be specified in the same time");
     }
 
     /** Asserts that opening or reading from {@code fromPtr} fails with {@code keyProvider}'s error and leaks no files. */
@@ -620,7 +611,13 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
             List<WALRecord> recs = new ArrayList<>();
 
-            try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(params.copy())) {
+            IteratorParametersBuilder copy = params.copy();
+
+            try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(copy)) {
+                // Changes for a future iterator must not affect the open one.
+                if (encSpi != null)
+                    copy.decryption(encSpi, mock(EncryptionCacheKeyProvider.class));
+
                 for (IgniteBiTuple<WALPointer, WALRecord> tup : it)
                     recs.add(tup.get2());
             }
