@@ -487,6 +487,7 @@ public class SystemViewCommandTest extends GridCommandHandlerClusterByClassAbstr
             "BINARY_METADATA",
             "METASTORAGE",
             "DISTRIBUTED_METASTORAGE",
+            "DISTRIBUTED_PROCESS_PENDING_NODES",
             "STATISTICS_CONFIGURATION",
             "STATISTICS_PARTITION_DATA",
             "STATISTICS_LOCAL_DATA",
