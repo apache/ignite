@@ -221,7 +221,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /** Reads the sample segments without an encryption key. */
-    private static List<Map<String, String>> readWal() throws Exception {
+    static List<Map<String, String>> readWal() throws Exception {
         return readSegments("WAL without keys", offlineSegments());
     }
 
@@ -235,7 +235,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /** @return Parameters for reading the sample segments without a node. */
-    static IteratorParametersBuilder offlineSegments() throws IgniteCheckedException {
+    private static IteratorParametersBuilder offlineSegments() throws IgniteCheckedException {
         NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
 
         return segments(ft).fileTree(ft);
@@ -289,9 +289,17 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         }
     }
 
-    /** @return Fields of each record in WAL order. */
-    static List<Map<String, String>> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
+    /** @return The type seen by the filter and the decoded fields of each record in WAL order. */
+    private static List<Map<String, String>> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
         List<Map<String, String>> res = new ArrayList<>();
+        List<String> types = new ArrayList<>();
+
+        // Recovery applies DATA_RECORD_V2 and skips CDC_DATA_RECORD in this filter before both become DataRecord.
+        params.filter((type, ptr) -> {
+            types.add(type.name());
+
+            return true;
+        });
 
         try (WALIterator it = new IgniteWalIteratorFactory().iterator(params)) {
             for (IgniteBiTuple<WALPointer, WALRecord> tup : it)
@@ -300,6 +308,11 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         catch (Exception e) {
             throw new IgniteCheckedException(mode + " failed after reading " + res.size() + " records", e);
         }
+
+        assertEquals("Unexpected number of WAL types", res.size(), types.size());
+
+        for (int i = 0; i < res.size(); i++)
+            res.get(i).put("filterType", types.get(i));
 
         return res;
     }
@@ -379,8 +392,8 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         if (readByOld.size() != readByCur.size()) {
             fail("Record count read by current version differs from old node [expected=" + readByOld.size() +
                 ", actual=" + readByCur.size() +
-                ", oldTypes=" + readByOld.stream().map(m -> m.get("type()")).toList() +
-                ", curTypes=" + readByCur.stream().map(m -> m.get("type()")).toList() + ']');
+                ", oldTypes=" + readByOld.stream().map(m -> m.get("filterType")).toList() +
+                ", curTypes=" + readByCur.stream().map(m -> m.get("filterType")).toList() + ']');
         }
 
         List<String> diffs = new ArrayList<>();
@@ -390,7 +403,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             List<String> diff = fieldsDiff(oldFields, readByCur.get(i));
 
             if (!diff.isEmpty())
-                diffs.add("#" + i + " (" + oldFields.get("type()") + "): " + diff);
+                diffs.add("#" + i + " (" + oldFields.get("filterType") + "): " + diff);
         }
 
         if (!diffs.isEmpty())

@@ -102,7 +102,7 @@ public interface FileInput extends ByteBufferBackedDataInput {
                 // If it last message we will skip it (EOF will be thrown).
                 ensure(5);
 
-                throw new IgniteDataIntegrityViolationException(
+                throw new WalCrcMismatchException(
                     "val: " + val + " writtenCrc: " + writtenCrc
                 );
             }
@@ -254,6 +254,17 @@ public interface FileInput extends ByteBufferBackedDataInput {
         /** {@inheritDoc} */
         @Override public ByteBuffer buffer() {
             return delegate.buffer();
+        }
+    }
+
+    /** A CRC mismatch in the WAL record itself, distinct from failures in a key provider or record filter. */
+    final class WalCrcMismatchException extends IgniteDataIntegrityViolationException {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** */
+        private WalCrcMismatchException(String msg) {
+            super(msg);
         }
     }
 }

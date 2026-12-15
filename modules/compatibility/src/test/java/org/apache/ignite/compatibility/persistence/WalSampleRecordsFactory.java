@@ -546,6 +546,10 @@ class WalSampleRecordsFactory {
             GridCacheOperation.READ, GridCacheOperation.CREATE, GridCacheOperation.UPDATE, GridCacheOperation.DELETE)) {
             boolean del = op == GridCacheOperation.DELETE;
 
+            // Exceed 32 bits so a reader that truncates 64-bit DataEntry fields to int fails the comparison.
+            long expireTime = System.currentTimeMillis() + (Long)value(long.class);
+            long partCnt = (1L << Integer.SIZE) + (Long)value(long.class);
+
             res.add(new DataEntry(
                 cacheId,
                 (KeyCacheObject)value(KeyCacheObject.class),
@@ -553,9 +557,9 @@ class WalSampleRecordsFactory {
                 op,
                 del ? null : (GridCacheVersion)value(GridCacheVersion.class),
                 (GridCacheVersion)value(del ? GridCacheVersionEx.class : GridCacheVersion.class),
-                (Long)value(long.class),
+                expireTime,
                 (Integer)value(int.class),
-                (Long)value(long.class),
+                partCnt,
                 (Byte)value(byte.class)));
         }
 

@@ -22,7 +22,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,9 +44,8 @@ import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.offlineSegments;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistent;
-import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readSegments;
+import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readWal;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeToWal;
 import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.CONSTRUCTOR_ENUM_FIELDS;
 import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.IGNITE_PKG;
@@ -184,24 +182,19 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
         writeToWal(node, samples.values());
 
-        // The reader converts CDC_DATA_RECORD to DataRecord. Capture the type before that conversion.
-        List<RecordType> types = new ArrayList<>();
-        List<Map<String, String>> read = readSegments("WAL coverage", offlineSegments().filter((type, ptr) -> {
-            types.add(type);
-
-            return true;
-        }));
+        List<Map<String, String>> read = readWal();
 
         assertEquals("Unexpected sample record count read from WAL", samples.size(), read.size());
-        assertEquals("Unexpected number of WAL type codes", samples.size(), types.size());
 
         Map<String, Map<String, String>> readSamples = new HashMap<>();
         int idx = 0;
 
         for (Map.Entry<String, WALRecord> sample : samples.entrySet()) {
-            assertEquals("Unexpected WAL type for " + sample.getKey(), sample.getValue().type(), types.get(idx));
+            Map<String, String> fields = read.get(idx++);
 
-            readSamples.put(sample.getKey(), read.get(idx++));
+            assertEquals("Unexpected WAL type for " + sample.getKey(), sample.getValue().type().name(), fields.get("filterType"));
+
+            readSamples.put(sample.getKey(), fields);
         }
 
         return readSamples;

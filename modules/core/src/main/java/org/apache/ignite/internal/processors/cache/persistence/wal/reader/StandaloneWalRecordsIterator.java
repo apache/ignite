@@ -20,10 +20,7 @@ package org.apache.ignite.internal.processors.cache.persistence.wal.reader;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteLogger;
@@ -45,7 +42,6 @@ import org.apache.ignite.internal.processors.cache.persistence.wal.FileDescripto
 import org.apache.ignite.internal.processors.cache.persistence.wal.FileWriteAheadLogManager.ReadFileHandle;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WalSegmentTailReachedException;
-import org.apache.ignite.internal.processors.cache.persistence.wal.crc.IgniteDataIntegrityViolationException;
 import org.apache.ignite.internal.processors.cache.persistence.wal.io.FileInput;
 import org.apache.ignite.internal.processors.cache.persistence.wal.io.SegmentFileInputFactory;
 import org.apache.ignite.internal.processors.cache.persistence.wal.io.SegmentIO;
@@ -383,31 +379,12 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         @NotNull Exception e,
         @Nullable WALPointer ptr
     ) {
-        if (e instanceof IgniteCheckedException)
-            if (hasCrcCause(e))
-                // "curIdx" is an index in walFileDescriptors list.
-                if (curIdx == walFileDescriptors.size() - 1)
-                    // This means that there is no explicit last sengment, so we stop as if we reached the end
-                    // of the WAL.
-                    if (highBound.equals(DFLT_HIGH_BOUND))
-                        return null;
+        // An incomplete last record is expected only when the caller did not specify an end position.
+        if (e instanceof IgniteCheckedException && e.getCause() instanceof FileInput.WalCrcMismatchException
+            && curIdx == walFileDescriptors.size() - 1 && highBound.equals(DFLT_HIGH_BOUND))
+            return null;
 
         return super.handleRecordException(e, ptr);
-    }
-
-    /**
-     * Checks only the primary {@link Throwable#getCause()} chain, ignoring {@link Throwable#getSuppressed()} where
-     * {@code Crc32CheckingFileInput#close()} attaches a secondary CRC mismatch whenever reading aborts mid-record.
-     */
-    private static boolean hasCrcCause(Throwable t) {
-        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-
-        for (Throwable cur = t; cur != null && seen.add(cur); cur = cur.getCause()) {
-            if (cur instanceof IgniteDataIntegrityViolationException)
-                return true;
-        }
-
-        return false;
     }
 
     /**

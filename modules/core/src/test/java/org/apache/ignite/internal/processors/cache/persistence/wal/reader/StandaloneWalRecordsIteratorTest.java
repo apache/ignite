@@ -63,6 +63,7 @@ import org.apache.ignite.internal.processors.cache.persistence.file.RandomAccess
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
 import org.apache.ignite.internal.processors.cache.persistence.wal.FileDescriptor;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
+import org.apache.ignite.internal.processors.cache.persistence.wal.crc.IgniteDataIntegrityViolationException;
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordDataV1Serializer.EncryptedDataEntry;
 import org.apache.ignite.internal.util.lang.GridAbsPredicate;
 import org.apache.ignite.internal.util.typedef.X;
@@ -78,7 +79,9 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * The test check, that StandaloneWalRecordsIterator correctly close file descriptors associated with WAL files.
@@ -480,18 +483,11 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
         WALPointer lastEncPtr = lastEncryptedRecordPointer(ft);
 
-        EncryptionCacheKeyProvider failingProvider = new EncryptionCacheKeyProvider() {
-            @Override public @Nullable GroupKey getActiveKey(int grpId) {
-                return null;
-            }
+        checkKeyProviderFailure(ft, lastEncPtr, null, new IllegalStateException("Key provider failure"));
+        checkKeyProviderFailure(ft, lastEncPtr, lastEncPtr, new IllegalStateException("Key provider failure"));
 
-            @Override public @Nullable GroupKey groupKey(int grpId, int keyId) {
-                throw new IllegalStateException("Key provider failure");
-            }
-        };
-
-        checkKeyProviderFailure(ft, lastEncPtr, null, failingProvider);
-        checkKeyProviderFailure(ft, lastEncPtr, lastEncPtr, failingProvider);
+        // Errors reading the key store must reach the caller even on the last WAL segment.
+        checkKeyProviderFailure(ft, lastEncPtr, null, new IgniteDataIntegrityViolationException("Key store CRC mismatch"));
     }
 
     /** Offline decryption requires a started SPI and its own key provider, with no external shared context. */
@@ -519,13 +515,17 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
             "GridCacheSharedContext and offline decryption can't be specified in the same time");
     }
 
-    /** Asserts that opening or reading from {@code fromPtr} fails with {@code keyProvider}'s error and leaks no files. */
+    /** A key lookup failure must reach the caller and leave no open files. */
     private void checkKeyProviderFailure(
         NodeFileTree ft,
         WALPointer fromPtr,
         @Nullable WALPointer toPtr,
-        EncryptionCacheKeyProvider keyProvider
+        RuntimeException failure
     ) {
+        EncryptionCacheKeyProvider keyProvider = mock(EncryptionCacheKeyProvider.class);
+
+        when(keyProvider.groupKey(anyInt(), anyInt())).thenThrow(failure);
+
         CountedFileIOFactory ioFactory = new CountedFileIOFactory();
         KeystoreEncryptionSpi encSpi = startedEncryptionSpi();
 
@@ -544,9 +544,9 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
                 }
 
                 return null;
-            }, IllegalStateException.class);
+            }, failure.getClass());
 
-            assertTrue(X.hasCause(err, "Key provider failure", IllegalStateException.class));
+            assertSame(failure, X.cause(err, failure.getClass()));
         }
         finally {
             encSpi.spiStop();
