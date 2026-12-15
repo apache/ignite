@@ -313,7 +313,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
         if (cls == null)
             return;
 
-        registerClass(cls, U.detectClassLoader(cls));
+        registerClass(cls, null);
     }
 
     /**
@@ -354,7 +354,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
                 // If current deployment is either system loader or GG loader,
                 // then we don't check it, as new loader is most likely wider.
-                if (!curLdr.equals(U.gridClassLoader()) && dep.deployedClass(cls.getName()).get1() != null)
+                if (!U.isGridClassLoader(curLdr) && dep.deployedClass(cls.getName()).get1() != null)
                     // Local deployment can load this class already, so no reason
                     // to look for another class loader.
                     break;
@@ -523,13 +523,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
         GridDeployment dep = cctx.gridDeploy().getDeployment(ldrId);
 
         return dep != null ? dep.classLoader() : null;
-    }
-
-    /**
-     * @return {@code True} if context class loader is global.
-     */
-    public boolean isGlobalLoader() {
-        return cctx.gridDeploy().isGlobalLoader(Thread.currentThread().getContextClassLoader());
     }
 
     /**

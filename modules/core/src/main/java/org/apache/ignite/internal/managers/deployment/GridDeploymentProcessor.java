@@ -240,7 +240,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
             }
         }
 
-        if (clsLdr instanceof GridDeploymentClassLoader) {
+        if (isGlobalLoader(clsLdr)) {
             GridDeploymentInfo ldr = (GridDeploymentInfo)clsLdr;
 
             GridDeploymentMetadata meta = new GridDeploymentMetadata();
@@ -322,7 +322,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
         if (dep == null) {
             ClassLoader ldr = Thread.currentThread().getContextClassLoader();
 
-            if (ldr instanceof GridDeploymentClassLoader) {
+            if (isGlobalLoader(ldr)) {
                 GridDeploymentInfo depLdr = (GridDeploymentInfo)ldr;
 
                 dep = rmtStore.getDeployment(depLdr.classLoaderId());
@@ -541,14 +541,14 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
     @Nullable public IgniteUuid getClassLoaderId(ClassLoader ldr) {
         assert ldr != null;
 
-        return ldr instanceof GridDeploymentClassLoader ? ((GridDeploymentInfo)ldr).classLoaderId() : null;
+        return isGlobalLoader(ldr) ? ((GridDeploymentInfo)ldr).classLoaderId() : null;
     }
 
     /**
      * @param ldr Loader to check.
      * @return {@code True} if P2P class loader.
      */
-    public boolean isGlobalLoader(ClassLoader ldr) {
+    public static boolean isGlobalLoader(ClassLoader ldr) {
         return ldr instanceof GridDeploymentClassLoader;
     }
 

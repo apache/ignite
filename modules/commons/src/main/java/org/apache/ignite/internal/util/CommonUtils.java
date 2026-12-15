@@ -737,11 +737,21 @@ public abstract class CommonUtils {
             LOC_IGNITE_NAME.set(oldName);
     }
 
+    /** */
+    public static boolean isGridClassLoader(ClassLoader ldr) {
+        return ldr != null && (ldr == gridClassLoader || gridClassLoader.equals(ldr));
+    }
+
     /**
      * @return Class loader used to load Ignite itself.
      */
     public static ClassLoader gridClassLoader() {
         return gridClassLoader;
+    }
+
+    /** */
+    public static ClassLoader orGrid(@Nullable ClassLoader ldr) {
+        return ldr == null ? gridClassLoader : ldr;
     }
 
     /**
@@ -768,8 +778,7 @@ public abstract class CommonUtils {
     public static boolean isLoadableBy(String clsName, @Nullable ClassLoader ldr) {
         assert clsName != null;
 
-        if (ldr == null)
-            ldr = gridClassLoader;
+        ldr = orGrid(ldr);
 
         String lambdaParent = lambdaEnclosingClassName(clsName);
 

@@ -44,6 +44,7 @@ import org.apache.ignite.internal.IgniteDiagnosticAware;
 import org.apache.ignite.internal.IgniteDiagnosticPrepareContext;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentProcessor;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheInvokeEntry;
 import org.apache.ignite.internal.processors.cache.CacheLockCandidates;
@@ -441,7 +442,7 @@ public final class GridDhtTxPrepareFuture extends GridCacheCompoundFuture<Ignite
                                 IgniteThread.onEntryProcessorEntered(false);
 
                                 if (cctx.kernalContext().config().isPeerClassLoadingEnabled() &&
-                                    cctx.kernalContext().deploy().isGlobalLoader(proc.getClass().getClassLoader())) {
+                                    GridDeploymentProcessor.isGlobalLoader(proc.getClass().getClassLoader())) {
                                     U.restoreDeploymentContext(cctx.kernalContext(), cctx.kernalContext()
                                         .deploy().getClassLoaderId(proc.getClass().getClassLoader()));
                                 }

@@ -186,15 +186,10 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         // Auto-deploy.
         ClassLoader ldr = meta.classLoader();
 
-        if (ldr == null) {
-            ldr = Thread.currentThread().getContextClassLoader();
+        if (ldr == null)
+            ldr = contextClassLoader();
 
-            // Safety.
-            if (ldr == null)
-                ldr = U.resolveClassLoader(ctx.config());
-        }
-
-        if (ldr instanceof GridDeploymentClassLoader) {
+        if (GridDeploymentProcessor.isGlobalLoader(ldr)) {
             if (log.isDebugEnabled())
                 log.debug("Skipping local auto-deploy (nested execution) [ldr=" + ldr + ", meta=" + meta + ']');
 
@@ -277,12 +272,9 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
                 return dep;
             }
 
-            ClassLoader appLdr = Thread.currentThread().getContextClassLoader();
+            ClassLoader appLdr = contextClassLoader();
 
-            if (appLdr == null)
-                appLdr = U.resolveClassLoader(ctx.config());
-
-            appLdr = (appLdr instanceof GridDeploymentClassLoader) ? null : appLdr;
+            appLdr = GridDeploymentProcessor.isGlobalLoader(appLdr) ? null : appLdr;
 
             if (appLdr != null)
                 dep = deps.get(appLdr);
@@ -864,6 +856,16 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         finally {
             U.closeQuiet(in);
         }
+    }
+
+    /** */
+    private ClassLoader contextClassLoader() {
+        ClassLoader appLdr = Thread.currentThread().getContextClassLoader();
+
+        if (appLdr != null)
+            return appLdr;
+
+        return U.resolveClassLoader(ctx.config());
     }
 
     /** {@inheritDoc} */

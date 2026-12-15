@@ -762,7 +762,7 @@ public class BinaryContext {
             // Class might have been loaded by default class loader.
             if (userType
                 && ldr != null
-                && !ldr.equals(CommonUtils.gridClassLoader())
+                && !CommonUtils.isGridClassLoader(ldr)
                 && (desc = descriptorForTypeId(true, typeId, null, registerMeta)) != null)
                 return desc;
 
@@ -772,7 +772,7 @@ public class BinaryContext {
             // Class might have been loaded by default class loader.
             if (userType
                 && ldr != null
-                && !ldr.equals(CommonUtils.gridClassLoader())
+                && !CommonUtils.isGridClassLoader(ldr)
                 && (desc = descriptorForTypeId(true, typeId, null, registerMeta)) != null)
                 return desc;
 
