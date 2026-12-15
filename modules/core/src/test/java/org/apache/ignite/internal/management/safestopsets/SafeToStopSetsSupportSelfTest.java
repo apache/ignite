@@ -633,7 +633,11 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.ownershipStable(false);
 
-        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        SafeToStopSetsVerification ver = assertOutcome(
+            split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+
+        assertEquals(Collections.singletonList("The partition distribution is not final: rebalance is off or not "
+            + "finished, a partition is moving or lost, or the loss policy is IGNORE"), ver.violations());
     }
 
     // ---------------------------------------------------------------------
@@ -658,7 +662,11 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse("The faulty strategy must not read the owners", ctx.ownersRead());
 
-        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        SafeToStopSetsVerification ver = assertOutcome(
+            res, ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+
+        assertEquals(Collections.singletonList("Cache group [" + GRP + "]: copy filter without excludeNeighbors"),
+            ver.violations());
     }
 
     // ---------------------------------------------------------------------
