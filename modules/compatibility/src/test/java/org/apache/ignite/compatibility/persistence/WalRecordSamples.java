@@ -17,7 +17,6 @@
 
 package org.apache.ignite.compatibility.persistence;
 
-import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -40,14 +39,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteException;
-import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.pagemem.FullPageId;
 import org.apache.ignite.internal.pagemem.wal.record.CacheState;
@@ -58,25 +55,25 @@ import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.pagemem.wal.record.WalRecordCacheGroupAware;
 import org.apache.ignite.internal.pagemem.wal.record.delta.PartitionMetaStateRecord;
 import org.apache.ignite.internal.processors.cache.CacheObject;
-import org.apache.ignite.internal.processors.cache.CacheObjectContext;
-import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
+import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.BPlusIO;
-import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.processors.cache.tree.DataInnerIO;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionEx;
-import org.apache.ignite.internal.processors.cacheobject.IgniteCacheObjectProcessor;
 import org.apache.ignite.internal.util.GridUnsafe;
-import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.jetbrains.annotations.Nullable;
 
-/** Generates sample WAL records with random field values by field type, and lists the field values of a record. */
-class WalSampleRecordsFactory {
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.PARTITION_STATE;
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
+
+/** Discovers WAL record classes in the running Ignite version and creates named sample records in WAL write order. */
+class WalRecordSamples {
     /**
      * Types of the record classes that no node writes: the constructors of the three B+tree records throw,
      * {@code ENCRYPTED_RECORD} is created only by the reader when encryption keys are absent, and
@@ -84,16 +81,6 @@ class WalSampleRecordsFactory {
      */
     static final Set<String> NOT_WRITTEN = Set.of(
         "BTREE_FORWARD_PAGE_SPLIT", "BTREE_PAGE_INNER_REPLACE", "BTREE_PAGE_MERGE", "ENCRYPTED_RECORD", "MASTER_KEY_CHANGE_RECORD");
-
-    /**
-     * Constructor-only enums that records store in the WAL by ordinal, mapped by record class and enum class to the
-     * decoded field name in {@link #fields(WALRecord)}.
-     */
-    static final Map<Class<?>, Map<Class<?>, String>> CONSTRUCTOR_ENUM_FIELDS = Map.of(
-        PartitionMetaStateRecord.class, Map.of(GridDhtPartitionState.class, "partitionState()"));
-
-    /** Ignite package. */
-    static final String IGNITE_PKG = "org.apache.ignite.";
 
     /** IO of B+tree rows. */
     private static final BPlusIO<?> ROW_IO = DataInnerIO.VERSIONS.forVersion(1);
@@ -107,29 +94,15 @@ class WalSampleRecordsFactory {
     /** Longs already given out: the reader of {@code BTREE_META_PAGE_INIT_ROOT} asserts that two page ids of a record differ. */
     private final Set<Long> usedLongs = new HashSet<>();
 
-    /** Cache id assigned to cache-group-aware WAL records. */
-    private final int cacheId;
-
-    /** Whether the target cache has WAL and page encryption enabled. */
-    private final boolean encryptedCache;
-
-    /** Cache object processor for creating keys and values. */
-    private final IgniteCacheObjectProcessor co;
-
-    /** Cache object context for marshaling generated keys and values. */
-    private final CacheObjectContext coCtx;
+    /** Context of the target cache. */
+    private final GridCacheContext<?, ?> ctx;
 
     /** Sample data entries shared by data records. */
     private final List<DataEntry> entries;
 
     /** */
-    private WalSampleRecordsFactory(Ignite node, String cacheName) throws Exception {
-        IgniteEx nodeEx = (IgniteEx)node;
-
-        cacheId = CU.cacheId(cacheName);
-        encryptedCache = node.cache(cacheName).getConfiguration(CacheConfiguration.class).isEncryptionEnabled();
-        co = nodeEx.context().cacheObjects();
-        coCtx = nodeEx.context().cache().context().cacheContext(cacheId).cacheObjectContext();
+    private WalRecordSamples(Ignite node, String cacheName) throws Exception {
+        ctx = ((IgniteEx)node).cachex(cacheName).context();
         entries = createDataEntries();
     }
 
@@ -137,8 +110,8 @@ class WalSampleRecordsFactory {
      * @return Samples by name in the order to log them: the record type name for the sample of a record class,
      *      {@link #enumSampleName} for the sample of an enum constant accepted by record fields or constructors.
      */
-    static Map<String, WALRecord> samples(Ignite node, String cacheName) throws Exception {
-        return new WalSampleRecordsFactory(node, cacheName).createSamples();
+    static Map<String, WALRecord> create(Ignite node, String cacheName) throws Exception {
+        return new WalRecordSamples(node, cacheName).createSamples();
     }
 
     /** @return Sample key for {@code constant} stored under {@code fieldName} of {@code recCls}. */
@@ -146,23 +119,24 @@ class WalSampleRecordsFactory {
         return recCls.getSimpleName() + '.' + fieldName + '.' + constant.name();
     }
 
-    /** @return Record classes that a node writes, by type. */
-    static Map<RecordType, Class<?>> recordClasses() throws Exception {
-        Map<RecordType, Class<?>> res = new EnumMap<>(RecordType.class);
+    /** @return Record classes for which samples are logged, by type. */
+    static Map<RecordType, Class<? extends WALRecord>> sampleRecordClasses() throws Exception {
+        Map<RecordType, Class<? extends WALRecord>> res = new EnumMap<>(RecordType.class);
 
         for (String clsName : classNames()) {
-            Class<?> cls = Class.forName(clsName, false, WALRecord.class.getClassLoader());
+            Class<?> raw = Class.forName(clsName, false, WALRecord.class.getClassLoader());
 
-            if (!WALRecord.class.isAssignableFrom(cls) || Modifier.isAbstract(cls.getModifiers()))
+            if (!WALRecord.class.isAssignableFrom(raw) || Modifier.isAbstract(raw.getModifiers()))
                 continue;
 
+            Class<? extends WALRecord> cls = raw.asSubclass(WALRecord.class);
             RecordType type = ((WALRecord)GridUnsafe.allocateInstance(cls)).type();
 
             // Stubs and wrappers have no type.
             if (type == null || NOT_WRITTEN.contains(type.name()))
                 continue;
 
-            Class<?> prev = res.put(type, cls);
+            Class<? extends WALRecord> prev = res.put(type, cls);
 
             if (prev != null) {
                 throw new IgniteException("Duplicate WAL record classes for type [type=" + type +
@@ -170,42 +144,9 @@ class WalSampleRecordsFactory {
             }
         }
 
-        return res;
-    }
-
-    /** @return Field values of the record by field path. */
-    static Map<String, String> fields(WALRecord rec) throws Exception {
-        Map<String, String> res = new TreeMap<>();
-
-        res.put("type()", String.valueOf(rec.type()));
-
-        if (rec instanceof PartitionMetaStateRecord partRec) {
-            res.put(CONSTRUCTOR_ENUM_FIELDS.get(PartitionMetaStateRecord.class).get(GridDhtPartitionState.class),
-                String.valueOf(GridDhtPartitionState.fromOrdinal(partRec.state())));
-        }
-
-        addFields(rec, "", res);
-
-        return res;
-    }
-
-    /** @return Non-shadowed instance fields, except the ones of {@link WALRecord} itself or network {@code AbstractMessage}. */
-    static List<Field> instanceFields(Class<?> cls) {
-        List<Field> res = new ArrayList<>();
-        Set<String> names = new HashSet<>();
-
-        // AbstractMessage is matched by name: 2.18.0 has no such class. Its only field is not stored in the WAL.
-        for (Class<?> cur = cls;
-             cur != null && cur != WALRecord.class && cur != Object.class && !"AbstractMessage".equals(cur.getSimpleName());
-             cur = cur.getSuperclass()) {
-            for (Field fld : cur.getDeclaredFields()) {
-                if (!Modifier.isStatic(fld.getModifiers()) && names.add(fld.getName())) {
-                    fld.setAccessible(true);
-
-                    res.add(fld);
-                }
-            }
-        }
+        // Written and read by the WAL manager itself when opening and rolling over segments.
+        res.remove(RecordType.HEADER_RECORD);
+        res.remove(RecordType.SWITCH_SEGMENT_RECORD);
 
         return res;
     }
@@ -229,14 +170,74 @@ class WalSampleRecordsFactory {
         }
     }
 
-    /** @return Record with every field set to a random value matching its type. */
-    private WALRecord create(Class<?> cls) throws Exception {
-        return (WALRecord)fill(GridUnsafe.allocateInstance(cls));
+    /** @return Generated samples for all writable record classes and their enum constants. */
+    private Map<String, WALRecord> createSamples() throws Exception {
+        Map<String, WALRecord> samples = new LinkedHashMap<>();
+
+        for (Map.Entry<RecordType, Class<? extends WALRecord>> e : sampleRecordClasses().entrySet()) {
+            RecordType type = e.getKey();
+            Class<? extends WALRecord> cls = e.getValue();
+
+            // Ignite forbids CDC on encrypted caches, and RecordDataV2Serializer does not read encrypted CDC_DATA_RECORD entries.
+            if (ctx.config().isEncryptionEnabled() && type == RecordType.CDC_DATA_RECORD)
+                continue;
+
+            samples.put(type.name(), sample(cls));
+
+            addEnumSamples(cls, samples);
+
+            if (cls == PartitionMetaStateRecord.class)
+                addPartitionStates(samples);
+        }
+
+        return samples;
     }
 
-    /** @return The object with every field set to a random value matching its type. */
-    private Object fill(Object obj) throws Exception {
-        for (Field fld : instanceFields(obj.getClass())) {
+    /** Adds a sample record per constant for every direct enum field of {@code cls}. */
+    private void addEnumSamples(Class<? extends WALRecord> cls, Map<String, WALRecord> samples) throws Exception {
+        for (Field fld : instanceFields(cls)) {
+            if (!fld.getType().isEnum())
+                continue;
+
+            for (Object constant : fld.getType().getEnumConstants()) {
+                WALRecord rec = sample(cls);
+
+                fld.set(rec, constant);
+
+                samples.put(enumSampleName(cls, fld.getName(), (Enum<?>)constant), rec);
+            }
+        }
+    }
+
+    /** Adds a {@link PartitionMetaStateRecord} sample for every {@link GridDhtPartitionState} constant. */
+    private void addPartitionStates(Map<String, WALRecord> samples) throws Exception {
+        Constructor<?> ctor = Arrays.stream(PartitionMetaStateRecord.class.getDeclaredConstructors())
+            .filter(c -> Arrays.asList(c.getParameterTypes()).contains(GridDhtPartitionState.class))
+            .max(Comparator.comparingInt(Constructor::getParameterCount))
+            .orElseThrow(() -> new IgniteException("No PartitionMetaStateRecord constructor accepts GridDhtPartitionState"));
+
+        ctor.setAccessible(true);
+
+        Type[] types = ctor.getGenericParameterTypes();
+
+        for (GridDhtPartitionState state : GridDhtPartitionState.values()) {
+            Object[] args = new Object[types.length];
+
+            for (int i = 0; i < types.length; i++)
+                args[i] = types[i] == GridDhtPartitionState.class ? state : value(types[i]);
+
+            WALRecord rec = (WALRecord)ctor.newInstance(args);
+
+            assignCacheGroup(rec);
+            samples.put(enumSampleName(PartitionMetaStateRecord.class, PARTITION_STATE, state), rec);
+        }
+    }
+
+    /** @return Allocated instance of {@code cls} with every field set to a random value matching its type. */
+    private <T> T sample(Class<T> cls) throws Exception {
+        T obj = cls.cast(GridUnsafe.allocateInstance(cls));
+
+        for (Field fld : instanceFields(cls)) {
             Object val = obj instanceof DataRecord && fld.getType() == Object.class ? entries : value(fld.getGenericType());
 
             fld.set(obj, val);
@@ -247,10 +248,12 @@ class WalSampleRecordsFactory {
         return obj;
     }
 
-    /** Sets {@code grpId} of a cache-group-aware record to {@link #cacheId}. */
+    /** Sets {@code grpId} of a cache-group-aware record to the target cache id. */
     private void assignCacheGroup(Object obj) throws Exception {
         if (!(obj instanceof WalRecordCacheGroupAware grpRec))
             return;
+
+        int cacheId = ctx.cacheId();
 
         for (Field fld : instanceFields(obj.getClass())) {
             if ("grpId".equals(fld.getName()))
@@ -345,151 +348,9 @@ class WalSampleRecordsFactory {
             return special;
 
         if (cls.getName().startsWith(IGNITE_PKG) && !Modifier.isAbstract(cls.getModifiers()))
-            return fill(GridUnsafe.allocateInstance(cls));
+            return sample(cls);
 
         throw new IgniteException("No value for a field of such type [type=" + cls.getName() + ']');
-    }
-
-    /** Adds the field values of the object under the path. */
-    private static void addFields(@Nullable Object obj, String path, Map<String, String> res) throws Exception {
-        if (obj != null && obj.getClass().isArray() && !(obj instanceof byte[])) {
-            List<Object> elems = new ArrayList<>();
-
-            for (int i = 0; i < Array.getLength(obj); i++)
-                elems.add(Array.get(obj, i));
-
-            obj = elems;
-        }
-
-        if (obj == null || obj instanceof Number || obj instanceof Boolean || obj instanceof String || obj instanceof UUID)
-            res.put(path, String.valueOf(obj));
-        else if (obj instanceof Enum)
-            res.put(path, ((Enum<?>)obj).name());
-        else if (obj instanceof byte[])
-            res.put(path, Arrays.toString((byte[])obj));
-        else if (obj instanceof Collection || obj instanceof Map) {
-            List<Map<String, String>> elems = new ArrayList<>();
-
-            for (Object elem : obj instanceof Map ? ((Map<?, ?>)obj).entrySet() : (Collection<?>)obj) {
-                Map<String, String> elemVals = new TreeMap<>();
-
-                if (elem instanceof Map.Entry<?, ?> e) {
-                    addFields(e.getKey(), "key", elemVals);
-                    addFields(e.getValue(), "val", elemVals);
-                }
-                else
-                    addFields(elem, "", elemVals);
-
-                elems.add(elemVals);
-            }
-
-            // Sets and maps have no order.
-            if (!(obj instanceof List))
-                elems.sort(Comparator.comparing(Object::toString));
-
-            res.put(path + ".size", String.valueOf(elems.size()));
-
-            for (int i = 0; i < elems.size(); i++) {
-                String elemPath = path + '[' + i + ']';
-
-                elems.get(i).forEach((k, v) -> res.put(k.isEmpty() ? elemPath : elemPath + '.' + k, v));
-            }
-        }
-        else if (obj instanceof CacheObject)
-            res.put(path, ((CacheObject)obj).cacheObjectType() + ":" + Arrays.toString(((CacheObject)obj).valueBytes(null)));
-        else if (obj instanceof PageIO)
-            res.put(path, ((PageIO)obj).getType() + ":" + ((PageIO)obj).getVersion());
-        // A context of cache objects is not data.
-        else if (!(obj instanceof CacheObjectValueContext)) {
-            if (!obj.getClass().getName().startsWith(IGNITE_PKG))
-                throw new IgniteException("No rule to tell the value of a field [field=" + path + ", type=" + obj.getClass() + ']');
-
-            for (Field fld : instanceFields(obj.getClass())) {
-                Object val = obj instanceof DataRecord rec && fld.getType() == Object.class ? rec.writeEntries() : fld.get(obj);
-
-                addFields(val, path.isEmpty() ? fld.getName() : path + '.' + fld.getName(), res);
-            }
-        }
-    }
-
-    /** @return Generated samples for all writable record classes and their enum constants. */
-    private Map<String, WALRecord> createSamples() throws Exception {
-        Map<String, WALRecord> res = new LinkedHashMap<>();
-
-        for (Map.Entry<RecordType, Class<?>> e : recordClasses().entrySet()) {
-            RecordType type = e.getKey();
-            Class<?> cls = e.getValue();
-
-            // Written and read by the WAL manager itself when opening and rolling over segments.
-            if (type == RecordType.HEADER_RECORD || type == RecordType.SWITCH_SEGMENT_RECORD)
-                continue;
-
-            // Ignite forbids CDC on encrypted caches, and RecordDataV2Serializer does not read encrypted CDC_DATA_RECORD entries.
-            if (encryptedCache && type == RecordType.CDC_DATA_RECORD)
-                continue;
-
-            res.put(type.name(), create(cls));
-
-            addEnumSamples(cls, res);
-        }
-
-        return res;
-    }
-
-    /** Adds a sample record per constant for every direct enum field and WAL-stored constructor enum of {@code cls}. */
-    private void addEnumSamples(Class<?> cls, Map<String, WALRecord> res) throws Exception {
-        for (Field fld : instanceFields(cls)) {
-            if (!fld.getType().isEnum())
-                continue;
-
-            for (Object constant : fld.getType().getEnumConstants()) {
-                WALRecord rec = create(cls);
-
-                fld.set(rec, constant);
-
-                res.put(enumSampleName(cls, fld.getName(), (Enum<?>)constant), rec);
-            }
-        }
-
-        Map<Class<?>, String> ctorEnums = CONSTRUCTOR_ENUM_FIELDS.get(cls);
-
-        if (ctorEnums == null)
-            return;
-
-        List<Constructor<?>> ctors = Arrays.stream(cls.getDeclaredConstructors())
-            .sorted(Comparator.<Constructor<?>>comparingInt(Constructor::getParameterCount).reversed())
-            .toList();
-
-        for (Constructor<?> ctor : ctors) {
-            Class<?>[] rawTypes = ctor.getParameterTypes();
-            Type[] genTypes = ctor.getGenericParameterTypes();
-
-            for (int p = 0; p < rawTypes.length; p++) {
-                String fieldName = ctorEnums.get(rawTypes[p]);
-
-                if (fieldName == null)
-                    continue;
-
-                ctor.setAccessible(true);
-
-                for (Object constant : rawTypes[p].getEnumConstants()) {
-                    String sampleName = enumSampleName(cls, fieldName, (Enum<?>)constant);
-
-                    if (!res.containsKey(sampleName)) {
-                        Object[] args = new Object[genTypes.length];
-
-                        for (int j = 0; j < genTypes.length; j++)
-                            args[j] = j == p ? constant : value(genTypes[j]);
-
-                        WALRecord rec = (WALRecord)ctor.newInstance(args);
-
-                        assignCacheGroup(rec);
-
-                        res.put(sampleName, rec);
-                    }
-                }
-            }
-        }
     }
 
     /** @return Value for Ignite types with internal invariants, or {@code null} to use generic field filling. */
@@ -499,7 +360,7 @@ class WalSampleRecordsFactory {
             return ROW_IO;
 
         if (cls == FullPageId.class)
-            return new FullPageId((Long)value(long.class), cacheId);
+            return new FullPageId((Long)value(long.class), ctx.cacheId());
 
         if (cls == IgniteProductVersion.class) {
             return new IgniteProductVersion(
@@ -511,15 +372,15 @@ class WalSampleRecordsFactory {
         }
 
         if (cls == KeyCacheObject.class) {
-            KeyCacheObject key = co.toCacheKeyObject(coCtx, null, value(int.class), false);
-            key.valueBytes(coCtx);
+            KeyCacheObject key = ctx.cacheObjects().toCacheKeyObject(ctx.cacheObjectContext(), null, value(int.class), false);
+            key.valueBytes(ctx.cacheObjectContext());
 
             return key;
         }
 
         if (cls == CacheObject.class) {
-            CacheObject val = co.toCacheObject(coCtx, value(String.class), false);
-            val.valueBytes(coCtx);
+            CacheObject val = ctx.cacheObjects().toCacheObject(ctx.cacheObjectContext(), value(String.class), false);
+            val.valueBytes(ctx.cacheObjectContext());
 
             return val;
         }
@@ -551,7 +412,7 @@ class WalSampleRecordsFactory {
             long partCnt = (1L << Integer.SIZE) + (Long)value(long.class);
 
             res.add(new DataEntry(
-                cacheId,
+                ctx.cacheId(),
                 (KeyCacheObject)value(KeyCacheObject.class),
                 del ? null : (CacheObject)value(CacheObject.class),
                 op,

@@ -98,7 +98,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         List<Map<String, String>> readByOld = runOnOldNode(cfg -> persistent(cfg), oldNode -> {
             oldNode.createCache(DEFAULT_CACHE_NAME);
 
-            Collection<WALRecord> samples = WalSampleRecordsFactory.samples(oldNode, DEFAULT_CACHE_NAME).values();
+            Collection<WALRecord> samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME).values();
 
             writeToWal(oldNode, samples);
 
@@ -124,7 +124,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         List<Map<String, String>> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
             oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
 
-            Collection<WALRecord> samples = WalSampleRecordsFactory.samples(oldNode, DEFAULT_CACHE_NAME).values();
+            Collection<WALRecord> samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME).values();
 
             writeToWal(oldNode, samples);
 
@@ -154,7 +154,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         EncryptedWalSample sample = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
             oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
 
-            Collection<WALRecord> samples = WalSampleRecordsFactory.samples(oldNode, DEFAULT_CACHE_NAME).values();
+            Collection<WALRecord> samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME).values();
 
             writeToWal(oldNode, samples);
 
@@ -305,7 +305,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
         try (WALIterator it = new IgniteWalIteratorFactory().iterator(params)) {
             for (IgniteBiTuple<WALPointer, WALRecord> tup : it)
-                res.add(WalSampleRecordsFactory.fields(tup.get2()));
+                res.add(WalRecordFields.snapshot(tup.get2()));
         }
         catch (Exception e) {
             throw new IgniteCheckedException(mode + " failed after reading " + res.size() + " records", e);

@@ -37,20 +37,23 @@ import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
+import org.apache.ignite.internal.pagemem.wal.record.delta.PartitionMetaStateRecord;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.PARTITION_STATE;
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
+import static org.apache.ignite.compatibility.persistence.WalRecordSamples.NOT_WRITTEN;
+import static org.apache.ignite.compatibility.persistence.WalRecordSamples.enumSampleName;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistent;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readWal;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeToWal;
-import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.CONSTRUCTOR_ENUM_FIELDS;
-import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.IGNITE_PKG;
-import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.NOT_WRITTEN;
-import static org.apache.ignite.compatibility.persistence.WalSampleRecordsFactory.enumSampleName;
 
 /**
  * Checks that {@link WalRecordSerializationCompatibilityTest} covers every WAL record type and every constant of all
@@ -126,48 +129,39 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
             .map(Enum::name)
             .collect(Collectors.toSet());
 
-        for (Map.Entry<RecordType, Class<?>> e : WalSampleRecordsFactory.recordClasses().entrySet()) {
+        for (Map.Entry<RecordType, Class<? extends WALRecord>> e : WalRecordSamples.sampleRecordClasses().entrySet()) {
             RecordType type = e.getKey();
-            Class<?> recCls = e.getValue();
+            Class<? extends WALRecord> recCls = e.getValue();
+            Set<Class<?>> uncovered = recordEnums(recCls);
 
-            if (type == RecordType.HEADER_RECORD || type == RecordType.SWITCH_SEGMENT_RECORD)
-                continue;
-
-            Set<Class<?>> directFieldEnums = new HashSet<>();
-
-            for (Field fld : WalSampleRecordsFactory.instanceFields(recCls)) {
+            for (Field fld : instanceFields(recCls)) {
                 if (!fld.getType().isEnum())
                     continue;
 
-                directFieldEnums.add(fld.getType());
-
                 assertEnumFieldCovered(readSamples, recCls, fld.getType(), fld.getName());
+                uncovered.remove(fld.getType());
             }
 
-            for (Class<? extends Enum<?>> enumCls : recordEnums(recCls)) {
-                if (directFieldEnums.contains(enumCls))
-                    continue;
+            if (DataRecord.class.isAssignableFrom(recCls)) {
+                Set<String> actualOps = readSamples.get(type.name()).entrySet().stream()
+                    .filter(fld -> fld.getKey().endsWith(".op"))
+                    .map(Map.Entry::getValue)
+                    .collect(Collectors.toSet());
 
-                if (DataRecord.class.isAssignableFrom(recCls) && enumCls == GridCacheOperation.class) {
-                    Set<String> actualOps = readSamples.get(type.name()).entrySet().stream()
-                        .filter(fld -> fld.getKey().endsWith(".op"))
-                        .map(Map.Entry::getValue)
-                        .collect(Collectors.toSet());
+                assertEquals("Unexpected WAL coverage of GridCacheOperation [record=" +
+                    recCls.getSimpleName() + ']', expectedOps, actualOps);
 
-                    assertEquals("Unexpected WAL coverage of GridCacheOperation [record=" +
-                        recCls.getSimpleName() + ']', expectedOps, actualOps);
-
-                    continue;
-                }
-
-                String fieldName = CONSTRUCTOR_ENUM_FIELDS.getOrDefault(recCls, Map.of()).get(enumCls);
-
-                assertNotNull("Uncovered enum on WAL record: cover its constants in WalSampleRecordsFactory " +
-                    "(or CONSTRUCTOR_ENUM_FIELDS), or exclude it in this test if it is not stored in the WAL " +
-                    "[record=" + recCls.getSimpleName() + ", enum=" + enumCls.getName() + ']', fieldName);
-
-                assertEnumFieldCovered(readSamples, recCls, enumCls, fieldName);
+                uncovered.remove(GridCacheOperation.class);
             }
+
+            if (recCls == PartitionMetaStateRecord.class) {
+                assertEnumFieldCovered(readSamples, recCls, GridDhtPartitionState.class, PARTITION_STATE);
+                uncovered.remove(GridDhtPartitionState.class);
+            }
+
+            assertTrue("Uncovered enums on WAL record: cover their constants in WalRecordSamples, " +
+                "or exclude them in this test if they are not stored in the WAL " +
+                "[record=" + recCls.getSimpleName() + ", enums=" + uncovered + ']', uncovered.isEmpty());
         }
     }
 
@@ -178,7 +172,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         node.cluster().state(ClusterState.ACTIVE);
         node.createCache(DEFAULT_CACHE_NAME);
 
-        Map<String, WALRecord> samples = WalSampleRecordsFactory.samples(node, DEFAULT_CACHE_NAME);
+        Map<String, WALRecord> samples = WalRecordSamples.create(node, DEFAULT_CACHE_NAME);
 
         writeToWal(node, samples.values());
 
@@ -219,8 +213,8 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
     }
 
     /** @return All enum types reachable from {@code recCls} fields or constructors. */
-    private static Set<Class<? extends Enum<?>>> recordEnums(Class<?> recCls) {
-        Set<Class<? extends Enum<?>>> enums = new LinkedHashSet<>();
+    private static Set<Class<?>> recordEnums(Class<?> recCls) {
+        Set<Class<?>> enums = new LinkedHashSet<>();
         Set<Class<?>> visited = new HashSet<>();
 
         collectEnums(recCls, visited, enums);
@@ -237,7 +231,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
     private static void collectEnums(
         Type type,
         Set<Class<?>> visited,
-        Set<Class<? extends Enum<?>>> enums
+        Set<Class<?>> enums
     ) {
         if (type instanceof WildcardType wcType) {
             for (Type bound : wcType.getUpperBounds())
@@ -263,7 +257,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         }
 
         if (cls.isEnum()) {
-            enums.add((Class<? extends Enum<?>>)cls);
+            enums.add(cls);
 
             return;
         }
@@ -276,7 +270,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
             || !visited.add(cls))
             return;
 
-        for (Field fld : WalSampleRecordsFactory.instanceFields(cls))
+        for (Field fld : instanceFields(cls))
             collectEnums(fld.getGenericType(), visited, enums);
     }
 }
