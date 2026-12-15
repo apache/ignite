@@ -410,7 +410,7 @@ scrape_configs:
 ## Consistency Tests
 
 Consistency tests check whether the results clients observed can occur under a chosen
-consistency model. It runs transactions, records what the clients sent and received,
+consistency model. Each test runs transactions, records what the clients sent and received,
 and checks whether the model allows that history. For example, if one transaction writes
 two keys and another reads both, the two returned values show whether the reader observed
 both new values, both old values, or a mix of the two.
@@ -533,13 +533,25 @@ goes at the top level.
 
 ### Reading the Result
 
-Start with `verdict` and `reason`, then check `idleVerify` and `checkerVerdicts`.
-Use `stopReason`, `transactionsStarted`, and `loadDurationMs` to confirm that the
-planned load ran. `historyWriteError`, `unreadKeys`, and `missingFinalReads` show
-whether the run collected the history and final reads it needed.
+Start with `verdict` and `reason`. `idleVerify` reports replica agreement, and
+`checkerVerdicts` gives the result of each Elle model. The same run also reports
+how much load it ran and which directed scenarios it exercised.
 
-The example shows selected fields from a run that ended at its transaction budget.
-The final reads covered all 5,917 touched keys.
+| Verdict | Next step |
+|---|---|
+| `PASS` | Check whether the workload produced the coverage and timing you wanted. |
+| `FAIL` | Open the failing check's output. Follow Elle's event indices to the operations in the history. For a replica conflict, read the `idle_verify` output. |
+| `INCOMPLETE` | Read `reason` for the missing evidence, such as a directed operation, a final read, or a replica check. |
+| `NO_VERDICT` | Read the checker diagnostic. For a timeout or an out-of-memory error, consider more time or heap, or a smaller transaction budget. |
+
+A supported finding yields `FAIL` even when some run evidence is missing. A
+history write error makes that history unusable as evidence. Replica conflicts
+can fail the run independently.
+
+#### Run Summary
+
+This example shows selected fields from a run that ended at its transaction
+budget. The final reads covered all 5,917 touched keys.
 
 ```json
 {
@@ -554,51 +566,261 @@ The final reads covered all 5,917 touched keys.
     "missingFinalReads": 0,
     "scenarioCoverage": {
       "competing_appends": {"count": 1},
-      "read_own_write": {"count": 1799},
+      "read_own_write": {"count": 1795},
       "pair_read_different_primaries": {"count": 1}
     }
   }
 }
 ```
 
-`scenarioCoverage` lists the qualifying observations for each directed case. A witness
-includes the roles and process IDs, operations, observed values and outcomes. Its
-zero-based indices identify the corresponding events in `history.edn`. Call markers such
-as `issued0` and `returned0` give the client times for issuing and finishing operation 0. If a required case has a count of
-zero, read `missingScenarios` to see which call, outcome or placement was missing.
+- `stopReason`, `transactionsStarted`, and `loadDurationMs` describe the timed
+  load. With a budget of two, starting transactions A and B spends the budget.
+  The duration includes the time to finish the timed transactions, and the
+  directed cases run afterward.
+- The top-level `ok`, `fail`, and `info` counts cover the timed load, directed
+  cases, and final reads. If A commits and B rolls back, each outcome adds one to its count. `info` means the outcome is unknown. Use
+  `errors` for the client exception counts and `unstudiedEvents` for the
+  unclassified log events and client exceptions.
+- `historyQueueWaits` counts events that waited for space in the recorder's
+  queue across all phases. `historyQueueWaitNanos` adds up that time across workers. If A takes
+  the last queue slot and B waits 3 ms to publish its event, B contributes
+  one wait and 3,000,000 ns. Sustained waits can affect load timing. In
+  `FixedRps` mode, lower `tx_per_sec` if you want to reduce that pressure.
+- `historyStatistics.touchedKeys` counts distinct keys touched by the timed
+  and directed transactions. `finalReadKeys` counts how many of those keys
+  the final phase successfully read. If A leaves writes on `x` and `y` and
+  B successfully reads both in a final transaction, both key counts are two,
+  `missingFinalReads` is zero, and `finalReadOutcomes.ok` increases by one.
+  `unreadKeys` lists keys left unread after the final-read attempts.
+  `historyWriteError` flags a failure to record the full history.
 
-Use these fields to interpret the workload.
+#### Timed-Workload Metrics
 
-| What you want to check | What to look at and what to do next |
+The following example uses two timed transactions and a load window from 0 to
+30 ms. Both keys start empty. Key `x` is in a partition whose primary is node
+N1, and key `y` is in a different partition whose primary is N2.
+
+```text
+0 ms     A starts
+         read x [] -> append a to x -> read x [a]
+         read y [] -> append b to y
+10 ms    A commits
+
+15 ms    B starts
+         read x [a] -> read y [b]
+25 ms    B commits
+```
+
+| Field in `historyStatistics` | What it counts in this example |
 |---|---|
-| Transactions contended for the same key | `sameKeyOverlapPairs` counts overlapping transactions on a shared key, including pairs of readers. For competing writes, inspect the `competing_appends` witness and its observed lists. Use `hot_keys` to generate more same-key contention during the timed load. |
-| A transaction repeated a read or read its own append | Both lists should agree in `repeat_read`. In `read_own_write`, the second read should include the appended token. The `read_own_write` count also includes matching transactions from the timed workload. |
-| Transactions wrote to more than one primary | `multiWritePrimaryCommits` counts successful timed transactions whose write keys had different primary owners. Increase the time or budget if you want to collect more samples. The `pair_read_same_primary` and `pair_read_different_primaries` witnesses show both lists read by one transaction and the owners for the write keys. |
-| Two transactions accessed both keys | Use `competing_pair_writes` to compare the order of the writers' tokens in both lists. In `cross_key_read_first` and `cross_key_write_first`, check which operations the clients reached and whether a conflicting transaction rolled back. |
-| A reader accessed a key during a write or rollback | In `intermediate_read`, the reader can see both new tokens or neither. Seeing only the first exposes an intermediate version. In `read_around_rollback`, the rolled-back token should be absent from both reads. |
-| A reader observed an earlier completed write | `readsWithEarlierCommittedAppend` counts reads that saw an append acknowledged before the reader started. In `same_key_real_time`, the writer finishes before the reader starts, so strict serializability requires the reader to see its append. In `cross_key_real_time`, the reader overlaps the first writer, which finishes before the second writer starts. The reader must see the second writer's token to link the two keys. |
-| The client kept up with the load | Check `historyQueueWaits` and `historyQueueWaitNanos` for pauses while the recorder caught up. Reduce `tx_per_sec` in `FixedRps` mode if queue waits are changing the timing you want to exercise. Compare profiles at the same seed and transaction budget. |
+| `starts`, `outcomes`, `writeTransactions` | Two timed invocations, two `ok` outcomes, and one transaction with an append in its invocation, A. |
+| `startGapNs`, `longestWithoutCommitMs` | There is one gap between starts, so both the minimum and the 95th percentile are 15,000,000 ns. The longest gap between successful commits or the edges of the load window is 15 ms, from A's commit to B's. |
+| `maxInFlight`, `sameKeyOverlapPairs`, `successfulSameKeyOverlapPairs` | The peak is one active transaction, with zero overlapping pairs. If B starts at 5 ms and still commits, the peak is two and both pair counts are one. A pair counts once even if both keys are shared. Overlap is measured in journal order and counts reader–reader, reader–writer, and writer–writer pairs. The successful counter requires both transactions to commit. |
+| `choicesPerTransaction`, `commands` | A made three workload choices and B made two. The histogram has one of each. Each choice gives a recorded read and may add an append. The invocations contain five reads and two appends in total. |
+| `transactionsWithRepeatedKeys` | One transaction, A, chose `x` twice. B chose two distinct keys. |
+| `firstWriteAttempts`, `firstWriteCommits` | Two distinct keys, `x` and `y`, occur in a planned append. Both also occur in a committed append. Further appends to those keys leave these distinct-key counts at two. |
+| `nonemptyReads`, `maxListLength` | A's second read of `x` and both of B's reads return nonempty lists. That is three reads, each with a list length of one. These fields use successful transactions. |
+| `readsWithEarlierCommittedAppend` | Both B reads see a token whose writer's commit was recorded before B's invocation. Each read counts once, even if its list contains several such tokens. A's read of its own append contributes zero. If B starts at 5 ms and reads the same values after A commits, the count for B's reads is zero too. |
+| `multiPartitionCommits`, `multiPrimaryCommits` | Both commits touched two partitions and two primary owners, so each count is two. Reads and writes both count toward the keys touched here. |
+| `multiWritePrimaryCommits` | Only A counts. It writes `x` and `y` in one transaction, with N1 primary for `x` and N2 primary for `y`. B reads both keys and has no writes. A commit counts once when its write keys have at least two primary owners. Backup owners contribute zero to this count. |
 
-Changing the profile or rate changes the timed workload. A missing directed observation
-needs the case's trace and the client and server logs. For client profiling, set
-`jfr_enabled` alongside the `consistency` key. Ducktests collects the recording
-from the client's `jfr` directory.
+Use `hot_keys` to sample more overlaps on the same key. Compare profiles at the
+same seed and transaction budget. Increase the load time or budget to collect
+more samples of writes across primaries. Their placement depends on affinity
+in the cluster. For client profiling, set `jfr_enabled` alongside the
+`consistency` key. Ducktests collects the client recording from its `jfr`
+directory.
 
-| Verdict | Next step |
+#### Directed Scenario Coverage
+
+In `historyStatistics.scenarioCoverage`, each named scenario has a `count` of
+qualifying observations and recorded examples under `witnesses`. A qualifying
+observation shows that the relevant operations, ordering, and outcomes occurred.
+Elle decides whether the observed values fit the model. For example, an
+intermediate read can count as an exercised scenario and still be a failure.
+
+A directed example shows the transaction roles, process IDs, operations,
+values, and outcomes. A timed example for `read_own_write` shows the process ID
+and operations. For either example, `invocationIndex` and `outcomeIndex` point
+into `history.edn`, starting at zero. When the count is zero, `missingScenarios`
+identifies the missing operation, ordering, outcome, or placement.
+
+Call markers in `scenarios.json` and the report use the client's monotonic
+clock in nanoseconds. Compare their order or subtract them within the same
+client JVM. The number in a marker is the operation's position in that
+transaction, starting at zero.
+
+| Marker | Client-side event |
 |---|---|
-| `PASS` | Review the coverage and timing for the workload you wanted to exercise. Set `retain_history` to replay a passing run. |
-| `FAIL` | Read `reason` and open the failing check's output. For an Elle finding, follow the transaction indices into the history to see the operations and values. For a replica conflict, read the `idle_verify` output. |
-| `INCOMPLETE` | Read `reason` for missing evidence, such as a required scenario observation, a final read or a replica check. Inspect the corresponding trace or node log before rerunning. |
-| `NO_VERDICT` | Read the checker diagnostic. If it timed out or ran out of memory, give it more time or heap, or reduce the transaction budget. |
+| `started0` | The worker is about to execute the first operation. |
+| `issued0` | The async cache call has returned a future. The worker is about to wait for the result. For a read, this is the future from `getAsync`. For an append that first fetches the list, it is the future for that fetch. An append using a previously read list records the future from `putAsync`. |
+| `returned0` | The first operation has finished successfully. A read has its value, and an append has completed its put. |
+| `started1` | The worker is about to execute the second operation. |
+| `commit`, `rollback`, `rolledBack` | The worker is about to call commit or rollback, or has received a successful rollback response. |
+| `end` | The recorder has accepted the transaction outcome for the journal. |
 
-A supported finding yields `FAIL` even when some run evidence is missing. A history
-write error prevents Elle's result from establishing a violation. Replica conflicts
-can still fail the run.
+For a concrete example, in `intermediate_read` the writer A finishes its first
+append, reader B's async read returns a future, and A starts its second append.
 
-For example, a reader starts after a write has finished and returns the old value.
-An order that puts the reader first can satisfy serializability. Strict serializability
-requires the completed write to come first, so that same history can report the following
-outcome.
+```text
+Client time (ns)   100        200        300        400        500
+A                  returned0             started1   commit
+B                             issued0                          returned0
+```
+
+B's `getAsync` returns its future between A's two appends. B receives the
+result later, for example after waiting for A's lock. Find B's returned list
+in the journal to see what it read.
+
+### Directed Scenario Examples
+
+In these examples, `append(x, a)` adds token `a` to the list at key `x`. An
+arrow shows the order within a transaction. The placement and timing rules
+below determine when the example increases that scenario's `count`. The
+timed-workload counters above are aggregated across the timed phase.
+
+#### Competing Appends and Repeated Reads
+
+**`competing_appends`** exercises two writers on one key.
+
+```text
+A   read x []  -> append(x, a) -> commit
+B        start read x -> read returns [a] -> append(x, b) -> commit
+C, D   after both commits, each reads x [a, b] and commits
+```
+
+B issues its read after A has read `x` and before A commits. The two writers
+and the two later readers must all commit for this example to count. The lists
+from C and D should contain both tokens in the same order. A similar A/B overlap during timed load adds a pair to
+`sameKeyOverlapPairs` and, if both commit, to `successfulSameKeyOverlapPairs`.
+
+**`repeat_read`** exercises two reads by A while B attempts to update that
+same key.
+
+```text
+A   read x []  ->                          read x [] -> commit
+B              begin append(x, b) -> wait for A -> finish append -> commit
+```
+
+B must issue its access to `x` between A's two reads, and both transactions
+commit. The two lists returned to A should agree. In the timed load, two
+choices of `x` by one transaction also contribute to
+`transactionsWithRepeatedKeys`.
+
+**`read_own_write`** exercises a read, an append, and a second read within A.
+
+```text
+A   read x [] -> append(x, a) -> read x [a] -> commit
+B                                                 later read x [a] -> commit
+```
+
+A contributes one observation. Its second read should include its own token.
+B illustrates a separate read after A commits. The directed case runs A alone.
+A successful timed transaction with that same sequence of three consecutive
+operations also adds one to `read_own_write.count`, even if it contains the
+sequence more than once. The `repeat_read` count
+is independent. It requires the separate writer attempting an update between
+the reader's two reads.
+
+#### Reading Both Keys of One Write
+
+**`pair_read_same_primary`** and **`pair_read_different_primaries`** use the
+same operations with different key placements.
+
+```text
+A   append(x, a) -> append(y, b) ->          commit
+B                                issue read x -> get [a] -> read y [b] -> commit
+```
+
+B begins its first read after both appends are staged and before A commits.
+Both commit. The two values returned to B show whether it saw the pair of
+writes together. Seeing just one new token violates serializability. Inspect
+B's lists and the case's `primaryOwners` map.
+
+| Scenario | Primary for `x` | Primary for `y` |
+|---|---|---|
+| `pair_read_same_primary` | N1 | N1 |
+| `pair_read_different_primaries` | N1 | N2 |
+
+A run can count one example for each placement. A timed transaction shaped
+like A also contributes one to `multiWritePrimaryCommits` if its two write
+keys have different primaries. The directed case requires the additional
+evidence from reader B.
+
+#### Transactions Crossing the Same Pair of Keys
+
+**`cross_key_read_first`** and **`cross_key_write_first`** make each
+transaction access one key first, then attempt the other.
+
+```text
+cross_key_read_first
+A   read x -> attempt append(y, a)
+B   read y -> attempt append(x, b)
+
+cross_key_write_first
+A   append(x, a) -> attempt read y
+B   append(y, b) -> attempt read x
+```
+
+Each variant counts when both transactions finish their first operation before
+either issues its second operation. Both must reach an `ok` or `fail` outcome.
+A lock conflict can cause rollback. Inspect which operations
+completed and the values returned before interpreting the outcomes.
+
+**`competing_pair_writes`** has two writers append to the same two keys
+in the same key order.
+
+```text
+A   append(x, a) -> append(y, a) -> commit
+B        attempt append(x, b) -> append(y, b) -> commit
+C   after both commits: read x [a, b] -> read y [a, b] -> commit
+```
+
+B issues its first access after A finishes its first append and before A
+commits. A committed reader C observes both lists after both commits. Compare
+the relative order of the writers' tokens in those lists. The count here is
+independent of `competing_appends.count`, which exercises two writers on one
+key. The A/B overlap would count as one timed pair even with two shared keys.
+
+#### Reading an Intermediate Value or a Rolled-Back Write
+
+**`intermediate_read`** uses one key. A appends twice within one transaction.
+
+```text
+A   append(x, a) ->          append(x, b) -> commit
+B                   issue read x ->         get [a, b] -> commit
+```
+
+B must issue its read between A's appends, and both transactions commit.
+The reader may see the old list or the list with both new tokens. A list
+containing just the first token exposes an intermediate version.
+
+**`read_around_rollback`** exercises a read during an update and a read
+after the update is rolled back.
+
+```text
+A   append(x, a) ->          rollback succeeds
+B                    issue read x -> get [] -> commit
+C   after rollback: read x [] -> commit
+```
+
+B must issue its read after A completes the append and before A calls rollback.
+C starts after rollback succeeds. Both readers must commit, and the rolled-back
+token should be absent from both lists.
+
+#### Real-Time Order
+
+**`same_key_real_time`** has a writer commit before the reader starts.
+
+```text
+A   append(x, a) -> commit
+B                         start -> read x [a] -> commit
+```
+
+The report checks that A's outcome precedes B's invocation on another client
+worker. If B returns the old list, a serial order with B first can explain
+the values. Strict serializability requires A to come first. That history
+can give the following result.
 
 ```json
 {
@@ -608,10 +830,27 @@ outcome.
 }
 ```
 
-In Ducktape's results, open the client service's logs for `history.edn`, the directed
-call trace (`scenarios.json`), key placement (`placement.txt`), and the checker output
-(`checker-serializable.txt`, `checker-strict.txt`, and Elle's files under `elle/`). A
-passing run keeps `history.edn` when `retain_history` is enabled.
+**`cross_key_real_time`** uses two writers on different keys and a reader
+that accesses both.
+
+```text
+A   append(x, a) ->           commit
+B                                  start -> append(y, b) -> commit
+C                  issue read x -> get [a] ->                read y [b] -> commit
+```
+
+The three transactions use separate workers and must all commit. C issues its
+read of `x` after A's append finishes and before A calls commit. A finishes
+before B starts, and C issues its read of `y` after B commits. C must observe
+B's token on `y` for the case to count. Inspect both reads from C.
+The read of `y` places C after B in a serial order. If C misses A's token
+on `x`, C would need to precede A. Strict real-time order adds A before B,
+closing the cycle A → B → C → A.
+
+In Ducktape's results, open the client service's logs for `history.edn`, the
+call trace (`scenarios.json`), key placement (`placement.txt`), and the checker
+output (`checker-serializable.txt`, `checker-strict.txt`, and Elle's files under
+`elle/`). A passing run keeps `history.edn` when `retain_history` is enabled.
 
 ### Rerunning the Checker on a Kept History
 
@@ -628,6 +867,20 @@ done
 ```
 
 For a history captured after the client was interrupted, use `interrupted` in place of `completed`.
+
+### Further Reading
+
+- Jepsen's guide to histories, operation intervals, and consistency guarantees.
+  [Consistency Models](https://jepsen.io/consistency/models)
+- How read, write, and real-time dependencies relate transactions in a history.
+  [Jepsen's guide to dependencies](https://jepsen.io/consistency/dependencies)
+- Kyle Kingsbury and Peter Alvaro. 2021. *Elle: Inferring Isolation Anomalies
+  from Experimental Observations*. Proceedings of the VLDB Endowment 14(3),
+  268–280. [DOI 10.14778/3430915.3430918](https://doi.org/10.14778/3430915.3430918)
+- Atul Adya, Barbara Liskov, and Patrick E. O'Neil. 2000.
+  *Generalized Isolation Level Definitions*. In Proceedings of the 16th
+  International Conference on Data Engineering (ICDE), 67–78. IEEE.
+  [DOI 10.1109/ICDE.2000.839388](https://doi.org/10.1109/ICDE.2000.839388)
 
 ---
 
