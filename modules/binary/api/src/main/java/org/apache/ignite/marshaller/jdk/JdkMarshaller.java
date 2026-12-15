@@ -17,10 +17,36 @@
 
 package org.apache.ignite.marshaller.jdk;
 
+import java.io.InputStream;
+import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.marshaller.Marshaller;
 
 /**
  * Implementation of {@link org.apache.ignite.marshaller.Marshaller} based on JDK serialization mechanism.
  */
 public interface JdkMarshaller extends Marshaller {
+    /**
+     * Unmarshals object from byte array using given class loader.
+     *
+     * @param <T> Type of unmarshalled object.
+     * @param arr Byte array.
+     * @return Unmarshalled object.
+     * @throws IgniteCheckedException If unmarshalling failed.
+     */
+    public default <T> T unmarshal(byte[] arr) throws IgniteCheckedException {
+        return unmarshal(arr, null);
+    }
+
+    /**
+     * Unmarshals object from the input stream using given class loader.
+     * This method should not close given input stream.
+     *
+     * @param <T> Type of unmarshalled object.
+     * @param in Input stream.
+     * @return Unmarshalled object.
+     * @throws IgniteCheckedException If unmarshalling failed.
+     */
+    public default <T> T unmarshal(InputStream in) throws IgniteCheckedException {
+        return unmarshal(in, null);
+    }
 }

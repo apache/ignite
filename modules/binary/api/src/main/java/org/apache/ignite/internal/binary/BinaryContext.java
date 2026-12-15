@@ -482,11 +482,9 @@ public class BinaryContext {
 
         Collection<String> clsNames = new ArrayList<>();
 
-        ClassLoader ldr = CommonUtils.gridClassLoader();
-
         String pkgPath = pkgName.replaceAll("\\.", "/");
 
-        URL[] urls = CommonUtils.classLoaderUrls(ldr);
+        URL[] urls = CommonUtils.classLoaderUrls(CommonUtils.gridClassLoader());
 
         for (URL url : urls) {
             String proto = url.getProtocol().toLowerCase();
@@ -762,7 +760,7 @@ public class BinaryContext {
             // Class might have been loaded by default class loader.
             if (userType
                 && ldr != null
-                && !ldr.equals(CommonUtils.gridClassLoader())
+                && !CommonUtils.isGridClassLoader(ldr)
                 && (desc = descriptorForTypeId(true, typeId, null, registerMeta)) != null)
                 return desc;
 
@@ -772,7 +770,7 @@ public class BinaryContext {
             // Class might have been loaded by default class loader.
             if (userType
                 && ldr != null
-                && !ldr.equals(CommonUtils.gridClassLoader())
+                && !CommonUtils.isGridClassLoader(ldr)
                 && (desc = descriptorForTypeId(true, typeId, null, registerMeta)) != null)
                 return desc;
 
