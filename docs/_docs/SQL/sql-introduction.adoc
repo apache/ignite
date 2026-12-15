@@ -27,8 +27,12 @@ Ignite's default SQL engine is link:SQL/sql-calcite[based on Apache Calcite, win
 == How Ignite Chooses a Query Plan
 
 A query plan describes how the SQL engine will read and combine data to produce a result.
+The engine parses the SQL and resolves the tables and columns referenced by the query.
+The optimizer then compares ways to read and process the data. It chooses how to access each table
+and, for a `JOIN`, can decide the order in which to join the tables and which join algorithm to use.
+
 For example, to find events in a date range, the engine can scan the table or look up the range in an index on the event date.
-The optimizer compares the estimated cost of these alternatives. An index lookup can be cheaper for a single day,
+The optimizer compares the estimated cost of these two options. An index lookup can be cheaper for a single day,
 while a table scan can be cheaper when most rows fall within the range.
 
 One input to the cost estimate is _selectivity_, the fraction of rows expected to match a condition.
@@ -40,15 +44,13 @@ link:perf-and-troubleshooting/sql-tuning#comparing-plans-with-dynamic-parameters
 
 == Distributed Queries
 
-A distributed plan also determines where each part of the query runs and which rows move between nodes.
-For example, the Calcite-based engine can add an exchange to bring matching rows together for a
-link:SQL/distributed-joins[distributed join].
+For a distributed query against link:data-modeling/data-partitioning#partitioned[partitioned] tables,
+the parts of the plan that read the data run on the nodes that hold the required partitions.
+The plan also determines what intermediate data moves between nodes and where the final result is assembled.
 
-The H2-based engine executes a distributed query against link:data-modeling/data-partitioning#partitioned[partitioned] tables in map and reduce stages.
-
-- The query is parsed and split into multiple “map” queries and a single “reduce” query.
-- All the map queries are executed on all the nodes where required data resides.
-- All the nodes provide result sets of local execution to the query initiator that, in turn, will merge provided result sets into the final results.
+* In the H2 plan, the map queries read and process data on those nodes. The reduce query combines their results.
+* A Calcite plan can show an `IgniteExchange` operator where the plan calls for moving data between nodes.
+  See link:SQL/distributed-joins[Distributed Joins] for more examples.
 
 You can force a query to be processed locally, i.e. on the subset of data that is stored on the node where the query is executed.
 
