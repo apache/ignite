@@ -42,14 +42,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import javax.cache.CacheException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCluster;
 import org.apache.ignite.IgniteTransactions;
+import org.apache.ignite.internal.ducktest.tests.consistency.ConsistencyScenarios.Attempt;
 import org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication.Operation;
 import org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication.WorkloadProfile;
 import org.apache.ignite.internal.ducktest.utils.IgniteAwareApplication;
+import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.transactions.Transaction;
 import org.apache.ignite.transactions.TransactionHeuristicException;
 import org.apache.ignite.transactions.TransactionRollbackException;
@@ -236,6 +239,40 @@ public class ListAppendApplicationTest {
         run.get(5, TimeUnit.SECONDS);
 
         assertEquals("A failed history write must be reported", "true", historyWriteError.get());
+    }
+
+    /** A failed put stays in the outcome while later planned puts do not. */
+    @Test
+    public void testDirectedAbortKeepsIssuedPut() throws Exception {
+        ListAppendApplication app = new ListAppendApplication();
+        Transaction tx = stub(Transaction.class, (proxy, method, args) -> null);
+        IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
+        IgniteFuture<?> get = stub(IgniteFuture.class, (proxy, method, args) -> null);
+        IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> switch (method.getName()) {
+            case "getAsync" -> get;
+            case "put" -> throw new CacheException("put failed after issue");
+            default -> throw new AssertionError(method.getName());
+        });
+
+        setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class, (proxy, method, args) -> txs));
+        setField(ListAppendApplication.class, app, "cache", cache);
+
+        Method exec = ListAppendApplication.class.getDeclaredMethod("executeScenario", Attempt.class);
+        exec.setAccessible(true);
+
+        StringWriter dst = new StringWriter();
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
+            setField(ListAppendApplication.class, app, "hist", journal);
+            exec.invoke(app, new Attempt(1_000_000_000,
+                List.of(new Operation("append", 1, 1), new Operation("append", 2, 1))));
+        }
+
+        String[] evts = dst.toString().split("\\R");
+
+        assertEquals(2, evts.length);
+        assertTrue(evts[0].contains(":type :invoke") && evts[0].contains(":value [[:append 1 1][:append 2 1]]"));
+        assertTrue(evts[1].contains(":type :fail") && evts[1].contains(":value [[:append 1 1]]"));
+        assertTrue(evts[1].contains(":error \"CacheException @op\""));
     }
 
     /** A placement failure leaves the closed history available. */

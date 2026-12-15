@@ -19,10 +19,14 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from ignitetest.tests.consistency.support.scenario_coverage import Event, reads_own_write, scenario_coverage
+
 
 _EVENT = re.compile(r'^\{:type :(invoke|ok|fail|info), :process (\d+), :f :txn, :value \[(.*)\]'
                     r'(?:, :error "[^"]*")?, :time (-?\d+)\}\s*$')
 _OP = re.compile(r'\[:(r|append) (\d+) (nil|\d+|\[[\d ]*\])\]')
+_DIRECTED_START = 1_000_000_000
+_FINAL_READ_START = (2 ** 31 - 1) // 2
 
 
 @dataclass
@@ -34,7 +38,7 @@ class _Invocation:
     finished_ok_peers: int = 0
 
 
-def history_statistics(lines, *, load_start, load_end, placements=None):
+def history_statistics(lines, *, load_start, load_end, placements=None, scenarios=None):
     """Measures overlap in publication order and timing from the recorded observations."""
     active, active_by_key = {}, defaultdict(set)
     commits, starts = [load_start, load_end], []
@@ -44,6 +48,9 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
     writes = repeated = peak = overlaps = ok_overlaps = 0
     multiple_partitions = multiple_primaries = multiple_write_primaries = 0
     observed_reads = nonempty_reads = max_list_size = 0
+    scenario_events = defaultdict(dict)
+    scenario_keys = set()
+    own_write_count, own_write_example = 0, None
 
     for index, line in enumerate(lines):
         event = _EVENT.match(line)
@@ -53,6 +60,13 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
         outcome, proc, value, timestamp = event.groups()
         timestamp = int(timestamp)
         ops = [(kind, int(key), value) for kind, key, value in _OP.findall(value)]
+        if scenarios is not None and _DIRECTED_START <= int(proc) < _FINAL_READ_START:
+            stage = "invoke" if outcome == "invoke" else "outcome"
+            if stage in scenario_events[proc]:
+                return None
+            scenario_events[proc][stage] = Event(index, timestamp, outcome, ops)
+            scenario_keys.update(key for _, key, _ in ops)
+            continue
         if not ops:
             return None
 
@@ -103,6 +117,11 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
         if not success:
             continue
 
+        if scenarios is not None and reads_own_write(ops):
+            own_write_count += 1
+            if own_write_example is None:
+                own_write_example = {"process": int(proc), "invocationIndex": invocation.index, "outcomeIndex": index,
+                                     "operations": ops}
         ok_overlaps += invocation.finished_ok_peers
         commits.append(timestamp)
         if placements is not None:
@@ -125,14 +144,15 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
         for key, value in appends:
             acknowledged[key][value] = index
 
-    if active or (placements is not None and touched - placements.keys()):
+    all_touched = touched | scenario_keys
+    if active or (placements is not None and all_touched - placements.keys()):
         return None
 
     commits.sort()
     starts.sort()
     gaps = sorted(end - start for start, end in zip(starts, starts[1:]))
     max_gap = max(end - start for start, end in zip(commits, commits[1:]))
-    return {
+    summary = {
         "starts": len(starts), "outcomes": dict(outcomes), "writeTransactions": writes,
         "longestWithoutCommitMs": max_gap // 1_000_000,
         "startGapNs": {"min": gaps[0], "p95": gaps[(len(gaps) - 1) * 95 // 100]} if gaps else {},
@@ -144,7 +164,12 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
         "maxListLength": max_list_size,
         "multiPartitionCommits": multiple_partitions, "multiPrimaryCommits": multiple_primaries,
         "multiWritePrimaryCommits": multiple_write_primaries,
-        "touchedKeys": len(touched), "finalReadKeys": len(final_keys & touched),
+        "touchedKeys": len(all_touched), "finalReadKeys": len(final_keys & all_touched),
         "finalReadOutcomes": dict(final_outcomes),
-        "missingFinalReads": len(touched - final_keys),
+        "missingFinalReads": len(all_touched - final_keys),
     }
+    if scenarios is not None:
+        profile_c3 = (own_write_count, own_write_example) if own_write_count else None
+        summary["scenarioCoverage"], summary["missingScenarios"] = scenario_coverage(
+            scenarios, {int(proc): events for proc, events in scenario_events.items()}, placements, profile_c3)
+    return summary

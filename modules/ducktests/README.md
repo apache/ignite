@@ -460,7 +460,7 @@ Put these settings under the `consistency` key of `--global-json` in Docker or `
 | `duration_sec` | `240` | Maximum load window. It starts when Ducktests sees the first recorded transaction invocation |
 | `load_mode` | `FixedRps` | `FixedRps` spaces out starts across workers. `FullSpeedRps` starts as soon as a worker is ready |
 | `tx_per_sec` | `4000` | Aggregate rate of transaction starts in `FixedRps` |
-| `tx_budget` | `0` (disabled) | Optional cap on transaction starts. The client finishes the load when it reaches the cap |
+| `tx_budget` | `0` (disabled) | Optional cap on starts in the timed workload. The client runs the directed scenarios after it reaches the cap |
 | `profile` | `uniform` | `uniform` chooses all active slots equally. `hot_keys` directs 80% of choices to the hottest tenth |
 | `max_appends_per_key` | `32` | Appends issued before a key is replaced. The hot profile chooses a quota between 1 and this limit for each key |
 | `seed` | `0` | Seed for random choices. Concurrent scheduling can still change which keys workers reserve |
@@ -476,18 +476,31 @@ The report includes the effective workload settings, stop reason, start interval
 queue waits. `historyStatistics` reports concurrency and same-key overlap in history publication order.
 It also reports successful transactions across partitions and primary owners using the recorded key
 placement. Reads that saw an earlier committed append and successful final reads are counted separately.
-Both Elle models run on the published history. A finding from the strict model alone depends on the
-assumed global real-time order.
+
+The stable test runs directed scenarios after the timed workload and before final reads. They exercise
+competing appends, repeat reads, reading one's own writes, a reader of both keys of a writer on one and
+two primaries, two orders of cross-key reads and writes, competing two-key writers, and reads around
+an intermediate version and a rollback. Two further scenarios exercise real-time order between a
+writer and a reader of the same key, and between disjoint writers linked by a third transaction.
+
+`historyStatistics.scenarioCoverage` lists the count and an example for each scenario and required
+variant. The report gives the process IDs, actual operations and outcomes, zero-based indices into
+`history.edn`, and the times of the client calls used as evidence. Call times use the client's monotonic
+clock. Profile transactions also count when they witness reading one's own write.
+
+Both Elle models check the combined history in publication order. `checkerVerdicts` gives the
+per-model verdicts. The A2 label marks findings that depend on the assumed global real-time order.
 
 For client profiling, set `jfr_enabled` alongside the `consistency` key in the globals. Ducktests collects
 the recording from the client's `jfr` directory. Compare profiles at the same seed and transaction budget.
 
 - **PASS.** The history and all required checks passed.
 - **FAIL.** A check found a violation, such as a transaction anomaly or conflicting replicas.
-- **INCOMPLETE.** Required evidence is missing, for example a final read or part of the replica check.
+- **INCOMPLETE.** Required evidence is missing, such as a mandatory scenario observation, a final read
+  or a replica check. A finding supported by the history still gives **FAIL**.
 - **NO_VERDICT.** Elle could not decide and reports why, for example a timeout or a memory limit.
 
-On a failed or incomplete run, look in the client's log directory for `history.edn`, `placement.txt`,
+On a failed or incomplete run, look in the client's log directory for `history.edn`, `placement.txt`, `scenarios.json`,
 `checker-serializable.txt`, `checker-strict.txt` and Elle's reports under `elle/`.
 
 ### Rerunning the Checker on a Kept History

@@ -58,9 +58,11 @@ class ElleChecker:
         self.heap = settings.get("checker_heap", "8g")
         self.timeout_sec = settings.get("checker_timeout_sec", 600)
         self.completed = completed
+        self.mode_results = {}
 
     def check(self, node, history, out_dir):
         """Checks a history on the node and saves diagnostics in out_dir."""
+        self.mode_results.clear()
         try:
             # Elle's dependency dom-top writes generated classes into ./classes.
             node.account.mkdirs(f"{WORK_DIR}/classes {quote(out_dir)}")
@@ -68,16 +70,15 @@ class ElleChecker:
         except _IO_ERRORS as error:
             return Verdict(NO_VERDICT, f"checker setup failed: {error}", frozenset())
 
-        results = {}
         for mode in MODES:
             try:
                 lines = self._run(node, mode, history, out_dir)
             except _IO_ERRORS as error:
-                results[mode] = Verdict(NO_VERDICT, f"{mode}: {error}", frozenset())
+                self.mode_results[mode] = Verdict(NO_VERDICT, f"{mode}: {error}", frozenset())
             else:
-                results[mode] = mode_verdict(mode, lines)
+                self.mode_results[mode] = mode_verdict(mode, lines)
 
-        return history_verdict(results)
+        return history_verdict(self.mode_results)
 
     def _run(self, node, mode, history, out_dir):
         out = quote(os.path.join(out_dir, f"checker-{mode}.txt"))
@@ -130,9 +131,14 @@ def history_verdict(results):
         return Verdict(INCOMPLETE, "; ".join(incomplete + gaps), frozenset())
 
     names = serial.anomalies | strict.anomalies
-    failures = [result.reason for result in (serial, strict) if result.status == FAIL]
+    failures = [serial.reason] if serial.status == FAIL else []
+    if strict.status == FAIL:
+        reason = strict.reason
+        if serial.status == PASS:
+            reason += " (A2: assumes global real-time order)"
+        elif any(name.endswith("-realtime") for name in strict.anomalies):
+            reason += " (A2 applies to real-time findings)"
+        failures.append(reason)
     if failures:
-        if serial.status != FAIL:
-            failures[0] += " (assumes global real-time order)"
         return Verdict(FAIL, "; ".join(failures + gaps), names)
     return Verdict(NO_VERDICT if gaps else PASS, "; ".join(gaps), names)

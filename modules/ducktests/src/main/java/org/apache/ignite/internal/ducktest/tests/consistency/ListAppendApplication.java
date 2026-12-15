@@ -38,6 +38,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.cache.CacheException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cache.CacheAtomicityMode;
@@ -46,6 +47,7 @@ import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.apache.ignite.internal.ducktest.tests.consistency.ConsistencyScenarios.Attempt;
 import org.apache.ignite.internal.ducktest.utils.IgniteAwareApplication;
 import org.apache.ignite.transactions.Transaction;
 import org.apache.ignite.transactions.TransactionConcurrency;
@@ -176,6 +178,8 @@ public class ListAppendApplication extends IgniteAwareApplication {
         List<Integer> unread = List.of();
         IOException openError = null;
         String placementPath = jNode.path("placementPath").asText(null);
+        String scenarioPath = jNode.path("scenarioPath").asText(null);
+        Map<String, Map<String, Map<String, Long>>> scenarios = null;
         long topVer = placementPath == null ? 0 : ignite.cluster().topologyVersion();
 
         try (HistoryJournal journal = openHistory(jNode.path("historyPath").asText())) {
@@ -201,6 +205,11 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
             loadEnd = System.nanoTime();
 
+            if (scenarioPath != null && !hist.failed()) {
+                scenarios = new ConsistencyScenarios(() -> nextKey++, key -> appends.putIfAbsent(key, 0), ignite.affinity(CACHE_NAME),
+                    this::executeScenario).run();
+            }
+
             unread = finalReads();
         }
         catch (IOException e) {
@@ -213,6 +222,15 @@ public class ListAppendApplication extends IgniteAwareApplication {
             }
             catch (CacheException | IgniteException | IllegalStateException | IOException e) {
                 log.warn("Could not record workload key placement: {}", e.getMessage());
+            }
+        }
+
+        if (scenarios != null) {
+            try {
+                new ObjectMapper().writeValue(Paths.get(scenarioPath).toFile(), scenarios);
+            }
+            catch (IOException e) {
+                log.warn("Could not write transaction scenario observations: {}", e.getMessage());
             }
         }
 
@@ -398,31 +416,83 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
     /** Executes a transaction whose invocation is in the history. */
     private String executeStarted(int proc, List<Operation> ops) {
+        return executeStarted(proc, ops, null);
+    }
+
+    /** Runs a directed attempt through the same transaction executor and journal as the timed load. */
+    private void executeScenario(Attempt attempt) {
+        if (record(attempt.process, "invoke", attempt.ops, null)
+            && executeStarted(attempt.process, attempt.ops, attempt) != null)
+            attempt.mark("end");
+    }
+
+    /** Executes the operations with optional call boundaries for a directed scenario. */
+    private String executeStarted(int proc, List<Operation> ops, Attempt attempt) {
         boolean atCommit = false;
         boolean committed = false;
+        boolean rolledBack = false;
 
         List<Operation> done = new ArrayList<>(ops.size());
+        List<Integer> lastRead = null;
+        int lastReadKey = -1;
 
         try (Transaction tx = ignite.transactions().txStart(concurrency, isolation, txTimeout, 0)) {
-            for (Operation op : ops) {
-                List<Integer> cur = cache.get(op.key());
+            for (int step = 0; step < ops.size(); step++) {
+                Operation op = ops.get(step);
+                boolean read = "r".equals(op.kind());
+                boolean useRecordedRead = attempt != null && !read && lastReadKey == op.key();
+                List<Integer> cur;
 
-                if ("r".equals(op.kind()))
-                    done.add(new Operation("r", op.key(), cur == null ? Collections.emptyList() : cur));
+                if (attempt != null) {
+                    attempt.require("step" + step);
+                    attempt.mark("started" + step);
+                    cur = useRecordedRead ? lastRead : attempt.issued(step, cache.getAsync(op.key()));
+                }
+                else
+                    cur = cache.get(op.key());
+
+                if (read) {
+                    lastRead = cur == null ? Collections.emptyList() : cur;
+                    lastReadKey = op.key();
+                    done.add(new Operation("r", op.key(), lastRead));
+                }
                 else {
                     List<Integer> next = cur == null ? new ArrayList<>() : new ArrayList<>(cur);
 
                     next.add((Integer)op.value());
 
-                    cache.put(op.key(), next);
-
+                    // The client may observe an error after Ignite receives the put.
                     done.add(op);
+
+                    if (useRecordedRead)
+                        attempt.issued(step, cache.putAsync(op.key(), next));
+                    else
+                        cache.put(op.key(), next);
+
+                    lastReadKey = -1;
                 }
+
+                if (attempt != null)
+                    attempt.mark("returned" + step);
             }
 
-            atCommit = true;
-            tx.commit();
-            committed = true;
+            if (attempt != null)
+                attempt.require("finish");
+
+            if (attempt != null && attempt.rollback) {
+                attempt.mark("rollback");
+                tx.rollback();
+                rolledBack = true;
+                attempt.mark("rolledBack");
+            }
+            else {
+                if (attempt != null)
+                    attempt.mark("commit");
+
+                atCommit = true;
+                tx.commit();
+                committed = true;
+            }
         }
         catch (Throwable e) {
             StringJoiner causes = new StringJoiner(" <- ", "", atCommit ? " @commit" : " @op");
@@ -434,14 +504,14 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
             errors.computeIfAbsent(err, x -> new AtomicLong()).incrementAndGet();
 
-            if (!committed) {
+            if (!committed && !rolledBack) {
                 boolean unknown = atCommit && (!(e instanceof IgniteException) || e instanceof TransactionHeuristicException);
 
-                return finish(proc, unknown ? "info" : "fail", ops, err);
+                return finish(proc, unknown ? "info" : "fail", attempt == null ? ops : done, err);
             }
         }
 
-        return finish(proc, "ok", done, null);
+        return finish(proc, rolledBack ? "fail" : "ok", done, null);
     }
 
     /** Records a transaction's terminal event. */

@@ -65,3 +65,34 @@ def check_observed_overlap_placement_and_final_reads():
 def check_truncated_history_has_no_statistics():
     assert history_statistics([event("invoke", 1, 1), "{:type :ok"],
                               load_start=0, load_end=20_000_000) is None
+
+
+def check_directed_observations_and_profile_witnesses_use_the_same_journal():
+    planned = "[:r 1 nil] [:append 1 1] [:r 1 nil]"
+    observed = "[:r 1 []] [:append 1 1] [:r 1 [1]]"
+    directed = 1_000_000_000
+    lines = [event("invoke", 1, 1, planned), event("ok", 1, 2, observed),
+             event("invoke", directed, 11, planned.replace(" 1 ", " 2 ")),
+             event("ok", directed, 12, observed.replace(" 1 ", " 2 ")),
+             event("invoke", 3, 21, "[:r 1 nil] [:r 2 nil]"), event("ok", 3, 22, "[:r 1 [1]] [:r 2 [1]]")]
+    summary = history_statistics(lines, load_start=0, load_end=10_000_000,
+                                 scenarios={"C3": {"A": {"process": directed}}})
+
+    assert summary["starts"] == 1
+    assert summary["finalReadOutcomes"] == {"ok": 1}
+    assert summary["touchedKeys"] == summary["finalReadKeys"] == 2
+    coverage = summary["scenarioCoverage"]["C3"]
+    assert coverage["count"] == 2
+    scenario, profile = coverage["witnesses"]
+    assert scenario["A"]["outcomeIndex"] == 3
+    assert profile["profile"]["outcomeIndex"] == 1
+
+
+def check_missing_scenario_metadata_cannot_turn_reads_into_final_reads():
+    proc = 1_000_000_000
+    lines = [event("invoke", proc, 11), event("ok", proc, 12, "[:r 1 []]")]
+    summary = history_statistics(lines, load_start=0, load_end=10_000_000, scenarios={})
+
+    assert summary["touchedKeys"] == summary["missingFinalReads"] == 1
+    assert not summary["finalReadOutcomes"]
+    assert summary["scenarioCoverage"]["C3"]["count"] == 0

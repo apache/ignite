@@ -53,7 +53,8 @@ def check_anomalies_fail_with_names():
         "strict": ["RC=0", "CHECKER strict valid=false anomalies=[:G-single-item-realtime :G1a] ms=200"]})
 
     assert res.status == FAIL
-    assert res.reason == "serializable: [:G1a :lost-update]; strict: [:G-single-item-realtime :G1a]"
+    assert res.reason == ("serializable: [:G1a :lost-update]; strict: [:G-single-item-realtime :G1a] "
+                          "(A2 applies to real-time findings)")
     assert res.anomalies == {"G1a", "lost-update", "G-single-item-realtime"}
 
 

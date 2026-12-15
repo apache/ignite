@@ -24,12 +24,23 @@
 (def shown "Findings printed per type." 5)
 
 (defn load-ops
-  "Reads the history and identifies invocations without an outcome."
+  "Reads the history, limits failed invocations to observed operations and finds unmatched invocations."
   [path]
   (let [ops (with-open [r (io/reader path)] (mapv edn/read-string (line-seq r)))
-        open (reduce (fn [m op] (if (= :invoke (:type op)) (assoc m (:process op) op) (dissoc m (:process op))))
-                     {} ops)]
-    [ops (vals open)]))
+        shortened (volatile! {})
+        open (reduce-kv
+              (fn [m index {:keys [process type value]}]
+                (if (= :invoke type)
+                  (assoc m process index)
+                  (let [invocation (get m process)]
+                    ;; Elle can infer writes from planned appends unless the failed pair is shortened.
+                    (when (and (= :fail type) invocation
+                               (< (count value) (count (:value (ops invocation)))))
+                      (vswap! shortened assoc invocation (count value)))
+                    (dissoc m process))))
+              {} ops)]
+    [(reduce-kv (fn [events index n] (update-in events [index :value] subvec 0 n)) ops @shortened)
+     (map ops (vals open))]))
 
 (defn explain-order
   "Finds a transaction that observed each conflicting value of the key."

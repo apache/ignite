@@ -15,6 +15,7 @@
 
 """Checks transaction consistency on a stable cluster."""
 
+import json
 import os
 from shlex import quote
 
@@ -115,6 +116,7 @@ class TransactionConsistencyTest(IgniteTest):
             java_class_name=APP, shutdown_timeout_sec=600)
         app.params = dict(threads=50, keys=100, historyPath=os.path.join(app.log_dir, "history.edn"),
                           placementPath=os.path.join(app.log_dir, "placement.txt"),
+                          scenarioPath=os.path.join(app.log_dir, "scenarios.json"),
                           profile=settings.get("profile", "uniform").upper(), seed=settings.get("seed", 0),
                           maxAppendsPerKey=settings.get("max_appends_per_key", 32), maxTxLength=4,
                           txPerSec=rate, txBudget=budget, writeSync="FULL_SYNC", backups=1,
@@ -173,11 +175,14 @@ class TransactionConsistencyTest(IgniteTest):
 
         statistics = None
         if not (write_error or report_error):
-            statistics = self._history_statistics(node, history, results, app.params.get("placementPath"))
+            statistics = self._history_statistics(node, history, results, app.params.get("placementPath"),
+                                                  app.params.get("scenarioPath"))
             if statistics is None:
-                incomplete.append("could not measure workload history and key placement")
-            elif statistics["missingFinalReads"]:
-                incomplete.append(f"no successful final read for {statistics['missingFinalReads']} touched key(s)")
+                incomplete.append("could not read workload history, key placement or scenario observations")
+            else:
+                if statistics["missingFinalReads"]:
+                    incomplete.append(f"no successful final read for {statistics['missingFinalReads']} touched key(s)")
+                incomplete.extend(statistics.get("missingScenarios", ()))
 
         verdict = run_verdict(checked, incomplete=incomplete, failures=failures, history_write_error=write_error)
         stop_reason = {"true": "budget", "false": "duration"}.get(results.get("budgetHit"))
@@ -187,7 +192,8 @@ class TransactionConsistencyTest(IgniteTest):
             historyStatistics=statistics, igniteVersion=str(servers.config.version),
             workload={name: val for name, val in app.params.items() if not name.endswith("Path")},
             durationSec=settings.get("duration_sec", 240),
-            checkerModes=MODES, checkerHeap=settings.get("checker_heap", "8g"),
+            checkerModes=MODES, checkerVerdicts={mode: result.status for mode, result in checker.mode_results.items()},
+            checkerHeap=settings.get("checker_heap", "8g"),
             checkerTimeoutSec=settings.get("checker_timeout_sec", 600),
             verdict=verdict.status, reason=verdict.reason)
         if unstudied:
@@ -200,19 +206,25 @@ class TransactionConsistencyTest(IgniteTest):
         return results
 
     @staticmethod
-    def _history_statistics(node, path, results, placement_path):
+    def _history_statistics(node, path, results, placement_path, scenario_path):
         try:
-            placements, topology = None, None
+            placements, topology, scenarios = None, None, None
             if placement_path is not None:
                 placement_lines = iter(node.account.ssh_capture(f"cat -- {quote(placement_path)}"))
                 topology = int(next(placement_lines))
                 placements = {int(key): (int(part), primary)
                               for key, part, primary in (line.split() for line in placement_lines)}
+            if scenario_path is not None:
+                scenarios = json.loads("".join(node.account.ssh_capture(f"cat -- {quote(scenario_path)}")))
+                if not isinstance(scenarios, dict):
+                    return None
             lines = node.account.ssh_capture(f"cat -- {quote(path)}")
             summary = history_statistics(lines, load_start=int(results["loadStartNanos"]),
-                                         load_end=int(results["loadEndNanos"]), placements=placements)
+                                         load_end=int(results["loadEndNanos"]), placements=placements,
+                                         scenarios=scenarios)
             if summary is not None:
                 summary["placementTopology"] = topology
             return summary
-        except (OSError, RemoteAccountError, SSHException, TimeoutError, StopIteration, ValueError):
+        except (OSError, RemoteAccountError, SSHException, TimeoutError, StopIteration, AttributeError,
+                ValueError, KeyError, TypeError):
             return None

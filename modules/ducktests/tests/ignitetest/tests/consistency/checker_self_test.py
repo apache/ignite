@@ -17,12 +17,13 @@
 
 import os
 import tempfile
+from pathlib import Path
 from shlex import quote
 
 from ducktape.cluster.cluster_spec import ClusterSpec
 
 from ignitetest.services.utils.elle.checker import ElleChecker, FAIL, INCOMPLETE, MODES, NO_VERDICT, PASS
-from ignitetest.tests.consistency.support.verdict import assert_pass
+from ignitetest.tests.consistency.support.verdict import assert_pass, run_verdict
 from ignitetest.utils import cluster, reproducer
 from ignitetest.utils.ignite_test import IgniteTest
 
@@ -33,6 +34,8 @@ HISTORIES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "histories"
 SELF_TEST = {
     "correct.edn": (PASS, set()),
     "overlapping-reads.edn": (PASS, set()),
+    "partial-abort.edn": (PASS, set()),
+    "partial-abort-dirty-read.edn": (FAIL, {"G1a"}),
     "unknown-outcome-seen.edn": (PASS, set()),
     "interrupted-append.edn": (PASS, set()),
     "aborted-read.edn": (FAIL, {"G1a"}),
@@ -42,15 +45,36 @@ SELF_TEST = {
     "lost-update.edn": (FAIL, {"lost-update"}),
     "read-skew.edn": (FAIL, {"G-single-item"}),
     "write-skew.edn": (FAIL, {"G2-item"}),
+    "nonrepeatable-read.edn": (FAIL, {"internal"}),
     "own-write-unseen.edn": (FAIL, {"internal"}),
     "diverged-order.edn": (FAIL, {"incompatible-order"}),
     "stale-read.edn": (FAIL, {"G-single-item-realtime"}),
+    "disjoint-real-time.edn": (FAIL, {"G-single-item-realtime"}),
     "acknowledged-write-unseen.edn": (FAIL, {"G-single-item-realtime"}),
     "held-then-gone.edn": (FAIL, {"G-single-item-realtime"}),
     "garbage-read.edn": (NO_VERDICT, set()),
     "empty-graph.edn": (NO_VERDICT, {"empty-transaction-graph"}),
     "truncated.edn": (NO_VERDICT, set()),
 }
+
+
+def write_real_time_controls(directory):
+    """Writes valid and near-miss histories with complete invocations and outcomes."""
+    for name, completion, invocation in (("stale-read", 1, 2), ("disjoint-real-time", 2, 3)):
+        lines = (Path(HISTORIES) / f"{name}.edn").read_text(encoding="utf-8").splitlines(keepends=True)
+        yield _write_control(directory, f"{name}-valid", [line.replace("[:r :x []]", "[:r :x [1]]") for line in lines])
+        without_edge = lines.copy()
+        without_edge[completion], without_edge[invocation] = lines[invocation], lines[completion]
+        yield _write_control(directory, f"{name}-overlap", without_edge)
+        if name == "disjoint-real-time":
+            yield _write_control(directory, f"{name}-no-bridge", [
+                line.replace("[:r :y [1]]", "[:r :y []]") for line in lines])
+
+
+def _write_control(directory, name, lines):
+    path = Path(directory) / f"{name}.edn"
+    path.write_text("".join(lines), encoding="utf-8")
+    return path
 
 
 def write_serial_history(path, txs):
@@ -87,8 +111,12 @@ class CheckerSelfTest(IgniteTest):
                 serial = os.path.join(tmp, "serial.edn")
                 write_serial_history(serial, 2000)
                 node.account.copy_to(serial, work)
+                controls = {}
+                for path in write_real_time_controls(tmp):
+                    node.account.copy_to(str(path), work)
+                    controls[path.name] = (PASS, set())
 
-            cases = [(name, {}, *SELF_TEST[name]) for name in SELF_TEST] + [
+            cases = [(name, {}, *expected) for name, expected in {**SELF_TEST, **controls}.items()] + [
                 ("interrupted-append.edn", {"completed": True}, INCOMPLETE, set()),
                 ("serial.edn", {}, PASS, set()),
                 ("serial.edn", {"checker_heap": "16m"}, NO_VERDICT, set()),
@@ -98,8 +126,10 @@ class CheckerSelfTest(IgniteTest):
 
             for idx, (name, overrides, expected, found) in enumerate(cases):
                 out = os.path.join(work, f"case-{idx}")
-                res = ElleChecker(self.test_context.globals, **overrides).check(
-                    node, os.path.join(work, name), out)
+                checker = ElleChecker(self.test_context.globals, **overrides)
+                checked = checker.check(node, os.path.join(work, name), out)
+                missing = ("a mandatory scenario was unexercised",) if name == "disjoint-real-time.edn" else ()
+                res = run_verdict(checked, incomplete=missing)
 
                 self.logger.info(f"{name} {overrides or ''}: {res}")
 
@@ -122,8 +152,11 @@ class CheckerSelfTest(IgniteTest):
                         node.account.ssh(f"grep -Eq {quote(witness)} {out}/checker-serializable.txt "
                                          f"{out}/checker-strict.txt")
                 if "G-single-item-realtime" in found:
+                    assert "A2" in res.reason, res
                     node.account.ssh(f"grep -q '^CHECKER serializable valid=true ' {out}/checker-serializable.txt && "
                                      f"grep -q '^CHECKER strict valid=false ' {out}/checker-strict.txt")
+                if name in controls:
+                    assert all(checker.mode_results[mode].status == PASS for mode in MODES), checker.mode_results
                 if name == "garbage-read.edn":
                     error = "^java[.]lang[.]AssertionError: Assert failed: No transaction wrote :x = 7"
                     node.account.ssh(f"test -s {work}/{name} && grep -q {quote(error)} {out}/checker-strict.txt")
