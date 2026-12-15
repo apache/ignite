@@ -256,16 +256,17 @@ public class GridDhtPartitionDemander {
      * @return Supplier node id to partition ids of a started rebalance. Empty otherwise.
      */
     public Map<UUID, Set<Integer>> remainingPartitions() {
-        return rebalanceFut.remainingPartitions();
+        Map<UUID, Set<Integer>> parts = inProgressPartitions();
+
+        return parts == null ? Collections.emptyMap() : parts;
     }
 
     /**
-     * @return {@code true} when rebalance has started and has not finished.
+     * @return Partitions still left on the current rebalance future when it has started and has not finished.
+     *         Empty when that future is in progress and nothing is left. {@code null} when it is not in progress.
      */
-    public boolean rebalanceInProgress() {
-        RebalanceFuture fut = rebalanceFut;
-
-        return fut.state == RebalanceFutureState.STARTED && !fut.isDone();
+    @Nullable public Map<UUID, Set<Integer>> inProgressPartitions() {
+        return rebalanceFut.inProgressPartitions();
     }
 
     /**
@@ -1357,9 +1358,15 @@ public class GridDhtPartitionDemander {
             return topVer == null;
         }
 
-        /** */
-        private synchronized Map<UUID, Set<Integer>> remainingPartitions() {
-            if (state != RebalanceFutureState.STARTED || isDone() || remaining.isEmpty())
+        /**
+         * @return Partitions still left when this future has started and has not finished.
+         *         Empty when it is in progress and nothing is left. {@code null} when it is not in progress.
+         */
+        @Nullable private synchronized Map<UUID, Set<Integer>> inProgressPartitions() {
+            if (state != RebalanceFutureState.STARTED || isDone())
+                return null;
+
+            if (remaining.isEmpty())
                 return Collections.emptyMap();
 
             Map<UUID, Set<Integer>> snap = new HashMap<>(remaining.size());

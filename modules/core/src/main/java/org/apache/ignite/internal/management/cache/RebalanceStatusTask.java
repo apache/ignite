@@ -103,12 +103,15 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
 
                 GridDhtPartitionDemander demander = ((GridDhtPreloader)preldr).demander();
 
-                if (demander == null || !demander.rebalanceInProgress())
+                if (demander == null)
+                    continue;
+
+                Map<UUID, Set<Integer>> remaining = demander.inProgressPartitions();
+
+                if (remaining == null)
                     continue;
 
                 inProgress = true;
-
-                Map<UUID, Set<Integer>> remaining = demander.remainingPartitions();
 
                 for (Map.Entry<UUID, Set<Integer>> e : remaining.entrySet()) {
                     UUID supplierId = e.getKey();
