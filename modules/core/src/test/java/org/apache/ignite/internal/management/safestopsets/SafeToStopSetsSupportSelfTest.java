@@ -620,18 +620,18 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * The owners were not read and the actual ownership does not match the affinity. The configuration alone
+     * The owners were not read and the partition distribution is not final. The configuration alone
      * cannot prove that a group is safe in this state, so the strategy has to read the owners. The verification
-     * rejects the answer with {@code SPLIT_REJECTED} and names the ownership mismatch as the reason.
+     * rejects the answer with {@code SPLIT_REJECTED} and names the state of the distribution as the reason.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyRequiresOwnersReadWhenOwnershipMismatch() throws Exception {
+    public void testVerifyRequiresOwnersReadWhenDistributionNotFinal() throws Exception {
         List<UUID> nodes = ids(4);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
-        ctx.ownershipMatchesAffinity(false);
+        ctx.ownershipStable(false);
 
         assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
     }

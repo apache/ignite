@@ -86,10 +86,10 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
                 printer.accept(CommandUtils.INDENT + "Reason: " + reason);
         }
 
-        if (!res.caveats().isEmpty()) {
+        if (!res.warnings().isEmpty()) {
             printer.accept("Partition distribution warnings:");
 
-            for (Map.Entry<String, String> e : new TreeMap<>(res.caveats()).entrySet())
+            for (Map.Entry<String, String> e : new TreeMap<>(res.warnings()).entrySet())
                 printer.accept(CommandUtils.INDENT + e.getKey() + " - " + e.getValue());
         }
 

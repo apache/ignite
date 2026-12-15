@@ -75,11 +75,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     static final String NO_BACKUP_REASON = "has no backups: every partition exists in a single copy";
 
     /** Warning of a cache group whose partition distribution lists the affinity plan, not the actual copies. */
-    static final String REBALANCE_NONE_CAVEAT = "rebalance: none - the cache group does not rebalance on start, "
+    static final String REBALANCE_NONE_WARNING = "rebalance: none - the cache group does not rebalance on start, "
         + "so the partition distribution lists every primary and backup, although they hold no data";
 
     /** Warning of a cache group whose partition distribution does not track the loss of a partition. */
-    static final String LOSS_POLICY_IGNORE_CAVEAT = "loss-policy: ignore - the cache group does not track the loss "
+    static final String LOSS_POLICY_IGNORE_WARNING = "loss-policy: ignore - the cache group does not track the loss "
         + "of a partition, so the partition distribution still looks complete after a partition is lost";
 
     /** Ignite instance the snapshot is taken from. */
@@ -124,7 +124,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     private final Map<String, String> excludedCacheGroups;
 
     /** Cache groups whose partition distribution does not describe the actual copies, with the warning text. */
-    private final Map<String, String> caveats;
+    private final Map<String, String> warnings;
 
     /** Whether the actual partition owners can be read. */
     private final boolean ownersAvailable;
@@ -198,7 +198,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.configOnlyBlockers = snap.cfgCalculationBlockers;
         this.gracefulShutdownNodeIds = snap.gracefulShutdownNodeIds;
         this.excludedCacheGroups = snap.excludedCacheGroups;
-        this.caveats = snap.caveats;
+        this.warnings = snap.warnings;
         this.ownersAvailable = snap.ownersAvailable;
         this.reasons = new ArrayList<>(snap.reasons);
         this.notReady = !snap.ownersAvailable;
@@ -293,7 +293,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /** {@inheritDoc} */
-    @Override public boolean ownershipMatchesAffinity() {
+    @Override public boolean ownershipStable() {
         if (!ownersAvailable)
             return false;
 
@@ -366,8 +366,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @return Cache groups whose partition distribution does not describe the actual copies, mapped to the warning
      *      text, ordered by name.
      */
-    Map<String, String> caveats() {
-        return caveats;
+    Map<String, String> warnings() {
+        return warnings;
     }
 
     /**
@@ -642,16 +642,16 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.excludedCacheGroups = Collections.unmodifiableMap(new TreeMap<>(exclGrps));
 
         // The warnings are taken after the exclusions: a group outside the answer cannot weaken it.
-        Map<String, String> caveats = new TreeMap<>();
+        Map<String, String> warnings = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
-            String caveat = checkForUntrastedConfiguration(grp);
+            String warning = checkForUntrastedConfiguration(grp);
 
-            if (caveat != null)
-                caveats.put(grp.cacheOrGroupName(), caveat);
+            if (warning != null)
+                warnings.put(grp.cacheOrGroupName(), warning);
         }
 
-        snap.caveats = Collections.unmodifiableMap(caveats);
+        snap.warnings = Collections.unmodifiableMap(warnings);
 
         Map<Integer, AffinityAssignment> affs = new HashMap<>();
         Map<String, Integer> affNodes = new LinkedHashMap<>();
@@ -824,11 +824,11 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     private static String checkForUntrastedConfiguration(CacheGroupContext grp) {
         // The partitions of the affinity plan are seeded as OWNING, so a copy looks live whatever it holds.
         if (!grp.rebalanceEnabled())
-            return REBALANCE_NONE_CAVEAT;
+            return REBALANCE_NONE_WARNING;
 
         // A lost partition is re-owned instead of being marked LOST, so the owner set keeps a dead copy.
         if (grp.config().getPartitionLossPolicy() == PartitionLossPolicy.IGNORE)
-            return LOSS_POLICY_IGNORE_CAVEAT;
+            return LOSS_POLICY_IGNORE_WARNING;
 
         return null;
     }
@@ -966,7 +966,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         private Map<String, String> excludedCacheGroups = Collections.emptyMap();
 
         /** Cache groups whose partition distribution does not describe the actual copies, with the warning text. */
-        private Map<String, String> caveats = Collections.emptyMap();
+        private Map<String, String> warnings = Collections.emptyMap();
 
         /** Whether the actual partition owners can be read. */
         private boolean ownersAvailable;

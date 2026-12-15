@@ -43,7 +43,7 @@ import static org.junit.Assert.fail;
  * Tests the default {@code backups-count} strategy against the snapshot contract, without a cluster: the
  * answer is derived from the configuration, the group bound is {@code min(mcopies) - 1} over all groups, where
  * {@code mcopies} is the smallest number of copies of a partition, and the partition owners are read only when
- * the ownership is not yet equal to the affinity assignment.
+ * the partition distribution is not final.
  */
 public class SafeToStopSetsBackupsCountStrategySelfTest {
     /** Name of the group used in the configuration. */
@@ -198,8 +198,8 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         assertEquals("The affinity node count is not the copy count", 2,
             SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
 
-        // The ownership differs from the affinity: the strategy reads the owners and packs by the hypergraph.
-        ctx.ownershipMatchesAffinity(false);
+        // The partition distribution is not final: the strategy reads the owners and packs by the hypergraph.
+        ctx.ownershipStable(false);
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -291,14 +291,14 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
     }
 
     /**
-     * The state guard is not a refusal: when the ownership is not yet equal to the affinity assignment the
+     * The state guard is not a refusal: when the partition distribution is not final the
      * strategy reads the partition owners and computes from them. The engine itself is wired by
      * the next stage, so the read is observed here and the computation is not.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testOwnershipMismatchReadsOwners() throws Exception {
+    public void testDistributionNotFinalReadsOwners() throws Exception {
         List<UUID> nodes = ids(6);
 
         // A node was drained, the rebalance is not finished: three partitions are down to the two copies
@@ -308,7 +308,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3), owners);
 
-        ctx.ownershipMatchesAffinity(false);
+        ctx.ownershipStable(false);
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
@@ -333,13 +333,13 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testOwnershipMismatchOnNonReadySnapshot() throws Exception {
+    public void testDistributionNotFinalOnNonReadySnapshot() throws Exception {
         List<UUID> nodes = ids(6);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 3),
             Collections.emptyList());
 
-        ctx.ownershipMatchesAffinity(false);
+        ctx.ownershipStable(false);
         ctx.ownersAvailable(false);
 
         try {

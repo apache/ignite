@@ -150,15 +150,16 @@ public interface SafeToStopSetsContext {
     boolean ownersRead();
 
     /**
-     * Whether the actual ownership of every group equals its affinity assignment at {@link #topologyVersion()}.
-     * The only state-level precondition that makes the number of copies {@code backups + 1}: rebalance enabled and
-     * finished, loss policy not {@code IGNORE}, no moving and no lost partitions. The state of the copies is not
-     * a part of this check: it decides whether the number of copies can be counted from the configuration, while
-     * {@link #partitionOwners()} reports the copies that hold the data.
+     * Whether the partition distribution of every group is final at {@link #topologyVersion()}, that is whether
+     * the affinity assignment describes the actual copies. Five conditions must hold: the partition owners are
+     * available, rebalance is enabled and finished, the loss policy is not {@code IGNORE}, no partition is moving
+     * and no partition is lost. The method does not compare the actual owners with the affinity assignment: it
+     * decides whether the number of copies can be counted from the configuration, while {@link #partitionOwners()}
+     * reports the copies that hold the data.
      *
-     * @return {@code True} if the configuration-only derivation of the number of copies is sound.
+     * @return {@code True} if the number of copies can be counted from the configuration.
      */
-    boolean ownershipMatchesAffinity();
+    boolean ownershipStable();
 
     /**
      * Whether the cluster is still at {@link #topologyVersion()} and the affinity of every group is ready for it.

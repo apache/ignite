@@ -189,7 +189,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * A stable cluster: the ownership matches the affinity assignment, so the default strategy does not read
+     * A stable cluster: the partition distribution is final, so the default strategy does not read
      * the partition owners and the answer is derived from the configuration only. The verification is marked
      * configuration-only with the reason, exit code 0. The cache uses a non-{@code IGNORE} loss policy: with the
      * default policy the topology does not track partition loss and the configuration-only proof is not safe.
@@ -206,7 +206,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         awaitPartitionMapExchange();
 
-        waitForOwnershipMatched();
+        waitForDistributionFinal();
 
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
@@ -219,7 +219,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * When a cache has rebalance disabled one cannot make sure that the partition distribution matches the affinity.
+     * When a cache has rebalance disabled one cannot make sure that the partition distribution is final.
      * As a result, the default strategy reads the actual partition owners
      * and the answer is verified against them: partition distribution, exit code 0.
      * Command output warns the user that the stop needs his own check.
@@ -526,7 +526,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * Writes enough entries to touch every partition and settle the DHT: the partition supply completes and
-     * the ownership matches the affinity assignment, which is the precondition of the configuration-only proof.
+     * the partition distribution is final, which is the precondition of the configuration-only proof.
      *
      * @param name Cache name.
      * @throws Exception If failed.
@@ -539,17 +539,17 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * Waits until a fresh snapshot of the cluster reports that the actual ownership matches the affinity
-     * assignment: the precondition of the configuration-only proof. The DHT settles only after the partition
-     * supply completes, which may take a moment beyond {@link #awaitPartitionMapExchange()}.
+     * Waits until a fresh snapshot of the cluster reports a final partition distribution: the precondition of the
+     * configuration-only proof. The DHT settles only after the partition supply completes, which may take a moment
+     * beyond {@link #awaitPartitionMapExchange()}.
      *
      * @throws Exception If the condition is not met within the timeout.
      */
-    private void waitForOwnershipMatched() throws Exception {
-        assertTrue("The ownership did not settle to match the affinity", GridTestUtils.waitForCondition(() -> {
+    private void waitForDistributionFinal() throws Exception {
+        assertTrue("The partition distribution did not settle to a final state", GridTestUtils.waitForCondition(() -> {
             SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl((IgniteEx)grid(0));
 
-            return ctx.partitionOwnersAvailable() && ctx.ownershipMatchesAffinity();
+            return ctx.partitionOwnersAvailable() && ctx.ownershipStable();
         }, 15_000));
     }
 }

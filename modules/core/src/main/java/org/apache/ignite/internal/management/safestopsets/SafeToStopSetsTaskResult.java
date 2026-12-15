@@ -83,7 +83,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
 
     /** Cache groups whose partition distribution does not describe the actual copies, mapped to the warning text. */
     @Order(9)
-    Map<String, String> caveats;
+    Map<String, String> warnings;
 
     /**
      * For externalization only.
@@ -111,7 +111,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param strategyClass Simple class name of the strategy implementation.
      * @param gracefulShutdownNodeIds IDs of the nodes planned to stop gracefully.
      * @param excludedCacheGroups Cache groups excluded from the computation, mapped to the reason why.
-     * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
+     * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
      *      warning text.
      */
     public SafeToStopSetsTaskResult(
@@ -124,7 +124,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         String strategyClass,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedCacheGroups,
-        Map<String, String> caveats
+        Map<String, String> warnings
     ) {
         this.nodes = nodes;
         this.topVer = topVer;
@@ -135,7 +135,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.strategyClass = strategyClass;
         this.gracefulShutdownNodeIds = gracefulShutdownNodeIds;
         this.excludedCacheGroups = excludedCacheGroups;
-        this.caveats = caveats;
+        this.warnings = warnings;
     }
 
     /** @return Server nodes of the snapshot, ordered by consistent id. */
@@ -187,8 +187,8 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @return Cache groups whose partition distribution does not describe the actual copies, mapped to the warning
      *      text, ordered by name.
      */
-    public Map<String, String> caveats() {
-        return caveats;
+    public Map<String, String> warnings() {
+        return warnings;
     }
 
     /** {@inheritDoc} */

@@ -170,7 +170,7 @@ public class SafeToStopSetsTask
                 strategy.getClass().getSimpleName(),
                 ctx.gracefulShutdownNodeIds(),
                 ctx.excludedCacheGroups(),
-                ctx.caveats()
+                ctx.warnings()
             );
         }
 
