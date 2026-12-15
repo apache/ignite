@@ -221,8 +221,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
      * @return Grid deployment.
      */
     @Nullable public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
-        if (clsLdr == null)
-            clsLdr = getClass().getClassLoader();
+        clsLdr = U.orGrid(clsLdr);
 
         String clsName = cls.getName();
 

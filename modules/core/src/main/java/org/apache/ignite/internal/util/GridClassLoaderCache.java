@@ -74,6 +74,7 @@ public final class GridClassLoaderCache {
      */
     private static ClassLoader detectClassLoader(Class<?> cls) {
         ClassLoader ctxClsLdr = Thread.currentThread().getContextClassLoader();
+
         ClassLoader clsLdr = U.orGrid(cls.getClassLoader());
 
         if (U.p2pLoader(ctxClsLdr))

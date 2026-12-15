@@ -737,11 +737,6 @@ public abstract class CommonUtils {
             LOC_IGNITE_NAME.set(oldName);
     }
 
-    /** */
-    public static boolean isGridClassLoader(ClassLoader ldr) {
-        return ldr != null && (ldr == gridClassLoader || gridClassLoader.equals(ldr));
-    }
-
     /**
      * @return Class loader used to load Ignite itself.
      */
@@ -749,9 +744,20 @@ public abstract class CommonUtils {
         return gridClassLoader;
     }
 
-    /** */
+    /**
+     * @param ldr Class loader.
+     * @return Class loader passed as param in case it is not null or class loader used to load Ignite itself.
+     */
     public static ClassLoader orGrid(@Nullable ClassLoader ldr) {
         return ldr == null ? gridClassLoader : ldr;
+    }
+
+    /**
+     * @param ldr Class loader to check.
+     * @return {@code True} if given class loader is the one used to load Ignite itself.
+     */
+    public static boolean isGridClassLoader(@Nullable ClassLoader ldr) {
+        return ldr == gridClassLoader;
     }
 
     /**
@@ -760,11 +766,9 @@ public abstract class CommonUtils {
      * @return ClassLoader passed as param in case it is not null or cfgLdr  in case it is not null or ClassLoader used to start Ignite.
      */
     public static ClassLoader resolveClassLoader(@Nullable ClassLoader ldr, @Nullable ClassLoader cfgLdr) {
-        return (ldr != null && ldr != gridClassLoader)
+        return (ldr != null && !isGridClassLoader(ldr))
             ? ldr
-            : cfgLdr != null
-                ? cfgLdr
-                : gridClassLoader;
+            : orGrid(cfgLdr);
     }
 
     /**

@@ -1164,12 +1164,10 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
 
     /** {@inheritDoc} */
     @Override public Class<?> deployClass() {
-        ClassLoader clsLdr = getClass().getClassLoader();
-
         CacheObject val = value();
 
         // First of all check classes that may be loaded by class loader other than application one.
-        return key != null && !clsLdr.equals(key.getClass().getClassLoader()) ?
+        return key != null && !U.isGridClassLoader(key.getClass().getClassLoader()) ?
             key.getClass() : val != null ? val.getClass() : getClass();
     }
 

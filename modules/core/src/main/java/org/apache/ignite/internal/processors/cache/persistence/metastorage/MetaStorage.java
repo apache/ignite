@@ -69,7 +69,6 @@ import org.apache.ignite.internal.util.lang.GridCursor;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
-import org.apache.ignite.marshaller.Marshaller;
 import org.apache.ignite.marshaller.jdk.JdkMarshaller;
 import org.jetbrains.annotations.NotNull;
 
@@ -314,7 +313,7 @@ public class MetaStorage implements CheckpointListener, ReadWriteMetastorage {
         Serializable res = null;
 
         if (data != null)
-            res = marshaller.unmarshal(data, null);
+            res = marshaller.unmarshal(data);
 
         return res;
     }
@@ -400,7 +399,7 @@ public class MetaStorage implements CheckpointListener, ReadWriteMetastorage {
     ) throws IgniteCheckedException {
         if (valBytes != TOMBSTONE) {
             if (unmarshal) {
-                Serializable val = marshaller.unmarshal(valBytes, null);
+                Serializable val = marshaller.unmarshal(valBytes);
 
                 cb.accept(key, val);
             }
@@ -713,11 +712,6 @@ public class MetaStorage implements CheckpointListener, ReadWriteMetastorage {
             else
                 removeData(key);
         }
-    }
-
-    /** */
-    public JdkMarshaller marshaller() {
-        return marshaller;
     }
 
     /**

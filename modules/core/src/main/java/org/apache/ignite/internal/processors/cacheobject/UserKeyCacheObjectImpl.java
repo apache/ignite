@@ -73,10 +73,9 @@ public class UserKeyCacheObjectImpl extends KeyCacheObjectImpl {
                 if (valBytes == null)
                     valBytes = ctx.marshal(val);
 
-                boolean p2pEnabled = ctx.isPeerClassLoadingEnabled();
-
-                ClassLoader ldr = p2pEnabled ?
-                    IgniteUtils.detectClassLoader(IgniteUtils.detectClass(this.val)) : U.gridClassLoader();
+                ClassLoader ldr = ctx.isPeerClassLoadingEnabled()
+                    ? IgniteUtils.detectClassLoader(IgniteUtils.detectClass(this.val))
+                    : U.gridClassLoader();
 
                 Object val = ctx.unmarshal(valBytes, ldr);
 

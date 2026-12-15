@@ -280,11 +280,7 @@ public class GridDeploymentPerLoaderStore extends GridDeploymentStoreAdapter {
                     }
                 }
 
-                ClassLoader parent = meta.parentLoader() == null ? ctxLdr : meta.parentLoader();
-
-                // Safety.
-                if (parent == null)
-                    parent = getClass().getClassLoader();
+                ClassLoader parent = U.orGrid(meta.parentLoader() == null ? ctxLdr : meta.parentLoader());
 
                 // Create peer class loader.
                 ClassLoader clsLdr = new GridDeploymentClassLoader(

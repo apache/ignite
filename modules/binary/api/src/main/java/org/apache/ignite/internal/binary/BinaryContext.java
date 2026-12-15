@@ -482,11 +482,9 @@ public class BinaryContext {
 
         Collection<String> clsNames = new ArrayList<>();
 
-        ClassLoader ldr = CommonUtils.gridClassLoader();
-
         String pkgPath = pkgName.replaceAll("\\.", "/");
 
-        URL[] urls = CommonUtils.classLoaderUrls(ldr);
+        URL[] urls = CommonUtils.classLoaderUrls(CommonUtils.gridClassLoader());
 
         for (URL url : urls) {
             String proto = url.getProtocol().toLowerCase();
