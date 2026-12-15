@@ -36,6 +36,8 @@ import org.junit.Test;
 
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
 import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNode;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNodeFilter;
 
 /**
  * Tests the safe-to-stop-sets task job: the success path on the coordinator, the user rejections that fail
@@ -47,6 +49,9 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /** Test cache name of the group without backups. */
     private static final String NO_BACKUP_CACHE_NAME = "safe-to-stop-sets-task-no-backup-cache";
+
+    /** Test cache name of the group that the coordinator does not start. */
+    private static final String FILTERED_CACHE_NAME = "safe-to-stop-sets-task-filtered-cache";
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
@@ -291,6 +296,53 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             assertTrue(msg, msg.contains("Nothing to compute"));
             assertTrue(msg, msg.contains(NO_BACKUP_CACHE_NAME));
             assertTrue(msg, msg.contains("without --no-backup"));
+        }
+    }
+
+    /**
+     * A cache group whose node filter excludes the coordinator has a descriptor on the coordinator, but the
+     * coordinator does not start the group, so it cannot read the affinity assignment or the partition
+     * distribution of the group. The job fails closed with the {@code not-ready} rejection (exit code 4) and names
+     * the group. Answering for the groups the coordinator starts would miss the data of the filtered group and
+     * could report the whole cluster as safe to stop.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testGroupNotStartedOnCoordinatorFailsClosed() throws Exception {
+        startGrid(0);
+
+        startGrid(1, cacheNode());
+        startGrid(2, cacheNode());
+
+        awaitPartitionMapExchange();
+
+        // The group is created on a node that starts it: the coordinator knows the configuration but not the group.
+        grid(1).createCache(new CacheConfiguration<>(FILTERED_CACHE_NAME)
+            .setCacheMode(PARTITIONED)
+            .setBackups(1)
+            .setPartitionLossPolicy(READ_WRITE_SAFE)
+            .setNodeFilter(cacheNodeFilter())
+            .setAffinity(new RendezvousAffinityFunction(false, 32)));
+
+        awaitPartitionMapExchange();
+
+        assertNull("The coordinator must not start the filtered group", grid(0).cachex(FILTERED_CACHE_NAME));
+
+        try {
+            executeTask();
+
+            fail("The answer must not ignore the group the coordinator does not start");
+        }
+        catch (Exception e) {
+            assertTrue("Expected an unexpected error: " + e, X.hasCause(e, IgniteException.class));
+            assertFalse("The rejection must not be a usage error: " + e,
+                X.hasCause(e, IllegalArgumentException.class));
+
+            String msg = causeChain(e);
+
+            assertTrue(msg, msg.contains("not-ready:"));
+            assertTrue(msg, msg.contains(FILTERED_CACHE_NAME));
         }
     }
 

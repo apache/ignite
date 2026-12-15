@@ -42,6 +42,7 @@ import org.apache.ignite.internal.managers.discovery.DiscoCache;
 import org.apache.ignite.internal.processors.affinity.AffinityAssignment;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheGroupContext;
+import org.apache.ignite.internal.processors.cache.CacheGroupDescriptor;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionTopology;
 import org.apache.ignite.internal.processors.cluster.DiscoveryDataClusterState;
@@ -57,8 +58,8 @@ import org.jetbrains.annotations.Nullable;
  * baseline) are executed against it.
  * <p>
  * The snapshot fails closed: a non-ready affinity or DHT topology, a non-active cluster, an unreadable graceful
- * shutdown set and a partition without a copy that holds the whole data all make
- * {@link #partitionOwnersAvailable()} return {@code false} (or {@link #partitionOwners()} throw) instead of
+ * shutdown set, a partition without a copy that holds the whole data and a cache group that the node does not start
+ * all make {@link #partitionOwnersAvailable()} return {@code false} (or {@link #partitionOwners()} throw) instead of
  * producing a partial answer. {@link #notReadyReasons()} explains what exactly is not ready.
  */
 public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
@@ -73,6 +74,10 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
     /** Reason why a cache group without backups is excluded from the snapshot on the user's request. */
     static final String NO_BACKUP_REASON = "has no backups: every partition exists in a single copy";
+
+    /** Reason why a cache group that exists in the cluster but is not started on the executing node is not covered. */
+    static final String NOT_STARTED_HERE_REASON = "Cache group is not started on the node that runs the command, "
+        + "so its partition distribution cannot be read";
 
     /** Warning of a cache group whose partition distribution lists the affinity plan, not the actual copies. */
     static final String REBALANCE_NONE_WARNING = "rebalance: none - the cache group does not rebalance on start, "
@@ -589,13 +594,24 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.nodes = Collections.unmodifiableList(srvNodes);
 
         List<CacheGroupContext> grps = new ArrayList<>();
+        Set<String> startedNames = new HashSet<>();
 
         for (CacheGroupContext grp : ignite.context().cache().cacheGroups()) {
-            if (!grp.systemCache())
+            if (!grp.systemCache()) {
                 grps.add(grp);
+                startedNames.add(grp.cacheOrGroupName());
+            }
         }
 
         grps.sort(Comparator.comparing(CacheGroupContext::cacheOrGroupName));
+
+        // The loop above sees the groups this node starts. A group that another node starts has a descriptor here,
+        // but no started group, so its affinity assignment and partition distribution are not readable here. The
+        // snapshot fails closed instead of answering for the groups that happen to be started on this node.
+        List<String> notStartedHere = groupsNotStartedHere(ignite, startedNames);
+
+        for (String grpName : notStartedHere)
+            snap.reasons.add(NOT_STARTED_HERE_REASON + " [cacheGroup=" + grpName + ']');
 
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
         // the exclusions made by strategies. Each excluded group is shown in the output with the exclusion reason.
@@ -657,7 +673,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         Map<String, Integer> affNodes = new LinkedHashMap<>();
         Map<String, Integer> minCopiesByGrp = new LinkedHashMap<>();
 
-        boolean ownersAvailable = true;
+        boolean ownersAvailable = notStartedHere.isEmpty();
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -701,6 +717,36 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.ownersAvailable = ownersAvailable;
 
         return snap;
+    }
+
+    /**
+     * Finds the cache groups that exist in the cluster but are not started on the node that takes the snapshot.
+     * Every node registers the descriptor of the group, but only the nodes that match the node filter of the group
+     * start it, and a node without the started group has neither the affinity assignment nor the partition
+     * distribution of the group. Such a group cannot leave the answer silently, because the data it holds would be
+     * missing from the answer.
+     *
+     * @param ignite Ignite instance the snapshot is taken from.
+     * @param startedNames Names of the cache groups started on this node, without the system group.
+     * @return Names of the cache groups this node does not start, ordered by name.
+     */
+    private static List<String> groupsNotStartedHere(IgniteEx ignite, Set<String> startedNames) {
+        List<String> res = new ArrayList<>();
+
+        for (CacheGroupDescriptor desc : ignite.context().cache().cacheGroupDescriptors().values()) {
+            String grpName = desc.cacheOrGroupName();
+
+            // The same rule as the loop over the started groups: the system group is outside the answer.
+            if (!desc.sharedGroup() && CU.isSystemCache(grpName))
+                continue;
+
+            if (!startedNames.contains(grpName))
+                res.add(grpName);
+        }
+
+        res.sort(Comparator.naturalOrder());
+
+        return res;
     }
 
     /**
