@@ -72,6 +72,8 @@ public interface SafeToStopSetsContext {
      * Cache group configurations in scope of the answer, ordered by group name. The cheapest input: no partition
      * data is read. A group excluded by the user under {@code --no-backup} or by the strategy via
      * {@link SafeToStopSetsStrategy#excludeCacheGroups(Map, Map)} is absent from every view of the topology snapshot.
+     * A group that the executing node does not start is also absent, and the snapshot reports itself as not ready:
+     * the node has no affinity assignment and no partition distribution of the group, so the answer cannot cover it.
      *
      * @return Cache group name to configuration mapping.
      */

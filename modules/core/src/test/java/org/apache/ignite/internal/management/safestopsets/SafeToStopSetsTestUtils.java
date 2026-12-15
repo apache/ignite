@@ -20,12 +20,17 @@ package org.apache.ignite.internal.management.safestopsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
+import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.lang.IgnitePredicate;
 import org.junit.function.ThrowingRunnable;
 
 import static org.junit.Assert.assertEquals;
@@ -42,6 +47,9 @@ import static org.junit.Assert.assertTrue;
 final class SafeToStopSetsTestUtils {
     /** Name of the group of a snapshot built by {@link #ctx(List, List, int)}. */
     static final String GRP = "grp";
+
+    /** Attribute of a node that starts the cache group whose node filter matches only such nodes. */
+    static final String CACHE_NODE_ATTR = "safe-to-stop-sets-cache-node";
 
     /**
      * @param n Number of nodes.
@@ -304,5 +312,25 @@ final class SafeToStopSetsTestUtils {
         return Arrays.asList(
             Arrays.asList(nodes.get(0), nodes.get(1)),
             Arrays.asList(nodes.get(2), nodes.get(3)));
+    }
+
+    /**
+     * @return Node configuration that marks the node as a node of the filtered cache group.
+     */
+    static UnaryOperator<IgniteConfiguration> cacheNode() {
+        return cfg -> cfg.setUserAttributes(Collections.singletonMap(CACHE_NODE_ATTR, Boolean.TRUE));
+    }
+
+    /**
+     * @return Node filter that matches only the nodes configured by {@link #cacheNode()}, so the other nodes never
+     *      start the filtered cache group although they know its configuration.
+     */
+    static IgnitePredicate<ClusterNode> cacheNodeFilter() {
+        return new IgnitePredicate<ClusterNode>() {
+            /** {@inheritDoc} */
+            @Override public boolean apply(ClusterNode node) {
+                return node.attribute(CACHE_NODE_ATTR) != null;
+            }
+        };
     }
 }

@@ -57,6 +57,8 @@ import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNode;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNodeFilter;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
 
 /**
@@ -748,6 +750,57 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         catch (RuntimeException expected) {
             // Expected: the command fails closed instead of printing a partial answer.
         }
+    }
+
+    /**
+     * A cache group whose node filter excludes the snapshot node is known there by its descriptor only: the group
+     * is not started, so the snapshot has no affinity assignment and no partition distribution of it. The snapshot
+     * reports the group as a reason and says the partition owners are not available, instead of answering for the
+     * groups it sees. On a node that starts the group, the same snapshot is ready: the refusal follows from the
+     * locality of the group, not from its configuration.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testGroupNotStartedHereIsNotReady() throws Exception {
+        startGrid(0);
+
+        startGrid(1, cacheNode());
+        startGrid(2, cacheNode());
+
+        awaitPartitionMapExchange();
+
+        grid(1).createCache(new CacheConfiguration<>(CACHE_NAME)
+            .setCacheMode(CacheMode.PARTITIONED)
+            .setBackups(1)
+            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
+            .setNodeFilter(cacheNodeFilter())
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
+        awaitPartitionMapExchange();
+
+        assertNull("The snapshot node must not start the filtered group", grid(0).cachex(CACHE_NAME));
+        assertNotNull("The group that starts the cache must have the context", grid(1).cachex(CACHE_NAME));
+
+        SafeToStopSetsContextImpl notStarted = new SafeToStopSetsContextImpl(grid(0));
+
+        assertFalse(notStarted.partitionOwnersAvailable());
+        assertTrue(notStarted.notReady());
+        assertTrue("An unsupported group must not enter the answer: " + notStarted.cacheGroups(),
+            notStarted.cacheGroups().isEmpty());
+
+        String reasons = notStarted.notReadyReasons().toString();
+
+        assertTrue(reasons, reasons.contains(SafeToStopSetsContextImpl.NOT_STARTED_HERE_REASON));
+        assertTrue(reasons, reasons.contains(CACHE_NAME));
+
+        SafeToStopSetsContextImpl started = new SafeToStopSetsContextImpl(grid(1));
+
+        assertTrue(started.notReadyReasons().toString(), started.partitionOwnersAvailable());
+
+        assertEquals("The affinity node set is the two nodes the filter matches", 2,
+            started.affinityNodesCount(CACHE_NAME));
+        assertEquals("Every partition has a primary and one backup", 2, started.minCopiesCount(CACHE_NAME));
     }
 
     /**
