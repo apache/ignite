@@ -73,6 +73,7 @@ import org.apache.ignite.internal.processors.cache.persistence.metastorage.ReadW
 import org.apache.ignite.internal.processors.cluster.baseline.autoadjust.BaselineAutoAdjustStatus;
 import org.apache.ignite.internal.processors.cluster.baseline.autoadjust.BaselineTopologyUpdater;
 import org.apache.ignite.internal.processors.configuration.distributed.DistributePropertyListener;
+import org.apache.ignite.internal.processors.metastorage.persistence.DistributedMetaStorageImpl;
 import org.apache.ignite.internal.processors.security.SecurityUtils;
 import org.apache.ignite.internal.processors.subscription.GridInternalSubscriptionProcessor;
 import org.apache.ignite.internal.systemview.BaselineNodeAttributeViewWalker;
@@ -1355,6 +1356,14 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
         if (req.activeChanged()) {
             if (req.activate()) {
                 try {
+                    if (!ctx.clientNode()) {
+                        // Stop metastorage writes before closing storage.
+                        if (ctx.distributedMetastorage() instanceof DistributedMetaStorageImpl dms)
+                            dms.onDeActivate(ctx);
+
+                        ctx.encryption().onDeActivate(ctx);
+                    }
+
                     cacheProc.onKernalStopCaches(true);
 
                     cacheProc.stopCaches(true);
