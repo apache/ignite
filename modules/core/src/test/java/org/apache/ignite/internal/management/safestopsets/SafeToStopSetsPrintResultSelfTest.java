@@ -171,16 +171,16 @@ public class SafeToStopSetsPrintResultSelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testPrintResultListsCaveats() {
-        Map<String, String> caveats = new LinkedHashMap<>();
+    public void testPrintResultListsWarnings() {
+        Map<String, String> warnings = new LinkedHashMap<>();
 
-        caveats.put("cache-b", "rebalance: none - no data");
-        caveats.put("cache-a", "loss-policy: ignore - loss is not tracked");
+        warnings.put("cache-b", "rebalance: none - no data");
+        warnings.put("cache-a", "loss-policy: ignore - loss is not tracked");
 
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, caveats);
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, warnings);
 
         List<String> out = print(res);
 
@@ -222,7 +222,7 @@ public class SafeToStopSetsPrintResultSelfTest {
      * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
      * @param gracefulShutdownNodeIds Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
-     * @param caveats Cache groups whose partition distribution does not describe the actual copies, mapped to the
+     * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
      *      warning text.
      * @return The result.
      */
@@ -232,7 +232,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         List<String> configOnlySafeReasons,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedGroups,
-        Map<String, String> caveats
+        Map<String, String> warnings
     ) {
         List<NodeInfo> nodes = new ArrayList<>();
         List<List<UUID>> nodeGrps = new ArrayList<>();
@@ -260,7 +260,7 @@ public class SafeToStopSetsPrintResultSelfTest {
             BackupsCountStrategy.class.getSimpleName(),
             gracefulShutdownNodeIds,
             excludedGroups,
-            caveats
+            warnings
         );
     }
 }

@@ -58,7 +58,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
 
         int maxGrpSize = SafeToStopSetsSupport.maxSafeSetSize(ctx);
 
-        if (!ctx.ownershipMatchesAffinity())
+        if (!ctx.ownershipStable())
             return splitByOwners(ctx);
 
         if (maxGrpSize <= 1)

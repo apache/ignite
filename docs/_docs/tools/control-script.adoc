@@ -519,7 +519,7 @@ Once the safe-to-stop sets are computed, they are verified against the cluster s
 |===
 | Value | Description
 | `partition distribution`| The sets were verified against the partition distribution: the actual owners of every partition, read from the cluster. A cache group can weaken this verification, and then the answer carries a warning, see below.
-| `configuration-only`| The actual partition distribution was not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution matches the affinity, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
+| `configuration-only`| The actual partition distribution was not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution is final, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
 |===
 
 A configuration-only answer takes the number of copies from the affinity assignment, not from the partition states: a
@@ -534,7 +534,7 @@ actual copies, which only an answer verified against the cluster can report:
 [source, text]
 ----
 Verified: configuration-only
-  Reason: The actual partition distribution was not read from the cluster: the answer is derived from the configuration only (rendezvous affinity without filters in effect, the partition distribution matches the affinity, every safe-to-stop set within the safe size bound)
+  Reason: The actual partition distribution was not read from the cluster: the answer is derived from the configuration only (rendezvous affinity without filters in effect, the partition distribution is final, every safe-to-stop set within the safe size bound)
 ----
 
 [source, text]

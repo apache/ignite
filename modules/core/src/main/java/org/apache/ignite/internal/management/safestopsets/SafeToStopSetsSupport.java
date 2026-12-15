@@ -339,7 +339,7 @@ public final class SafeToStopSetsSupport {
      * If actual partition owners were read, the resulting split ends up in "OWNERSHIP" (successful) or "SPLIT_REJECTED"
      * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
      * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual owners
-     * to count its copies, the actual ownership matches the affinity and every set fits into
+     * to count its copies, the partition distribution is final and every set fits into
      * {@link #maxSafeSetSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
      * <p>
      * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
@@ -384,7 +384,7 @@ public final class SafeToStopSetsSupport {
         if (!ctx.ownersRead()) {
             Map<String, String> blockers = ctx.configOnlyBlockers();
 
-            if (blockers.isEmpty() && ctx.ownershipMatchesAffinity()) {
+            if (blockers.isEmpty() && ctx.ownershipStable()) {
                 List<String> oversized = oversizedSets(nodeSets, maxSafeSetSize(ctx));
 
                 if (oversized.isEmpty()) {
@@ -394,7 +394,7 @@ public final class SafeToStopSetsSupport {
                         Collections.singletonList(
                             "The actual partition distribution was not read from the cluster: the answer is "
                                 + "derived from the configuration only (rendezvous affinity without filters in "
-                                + "effect, the partition distribution matches the affinity, every safe-to-stop "
+                                + "effect, the partition distribution is final, every safe-to-stop "
                                 + "set within the safe size bound)"));
                 }
 
@@ -412,10 +412,11 @@ public final class SafeToStopSetsSupport {
                         + blocker.getKey() + "]: " + blocker.getValue());
             }
 
-            if (!ctx.ownershipMatchesAffinity()) {
+            if (!ctx.ownershipStable()) {
                 reasons.add(
-                    "The actual partition distribution does not match the affinity assignment, the answer must be "
-                        + "checked against the actual partition owners");
+                    "The partition distribution is not final for this topology version: rebalance is disabled or "
+                        + "not finished, partitions are moving or lost, or the loss policy is ignore - the answer "
+                        + "must be checked against the actual partition owners");
             }
 
             reasons.add("The strategy must read the partition owners, the sets produced without the read: "

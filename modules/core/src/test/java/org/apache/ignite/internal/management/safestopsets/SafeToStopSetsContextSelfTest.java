@@ -151,8 +151,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         assertFalse(ctx.notReady());
         assertTrue(ctx.partitionOwnersAvailable());
         assertTrue(ctx.topologyStable());
-        assertTrue(ctx.ownershipMatchesAffinity());
-        assertTrue(ctx.caveats().toString(), ctx.caveats().isEmpty());
+        assertTrue(ctx.ownershipStable());
+        assertTrue(ctx.warnings().toString(), ctx.warnings().isEmpty());
 
         List<ClusterNode> nodes = ctx.nodes();
 
@@ -751,12 +751,13 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A group with the disabled rebalance cannot have the actual ownership equal to the affinity assignment.
+     * A group with the disabled rebalance cannot have a final partition distribution: the copies are not moved to
+     * the affinity nodes, so the affinity assignment does not describe them.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testRebalanceDisabledBreaksOwnershipMatch() throws Exception {
+    public void testRebalanceDisabledMakesDistributionNotFinal() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(partitionedCache(NO_REBALANCE_CACHE_NAME, 1)
@@ -767,18 +768,18 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
         assertTrue(ctx.partitionOwnersAvailable());
-        assertFalse(ctx.ownershipMatchesAffinity());
-        assertEquals(Collections.singleton(NO_REBALANCE_CACHE_NAME), ctx.caveats().keySet());
+        assertFalse(ctx.ownershipStable());
+        assertEquals(Collections.singleton(NO_REBALANCE_CACHE_NAME), ctx.warnings().keySet());
     }
 
     /**
-     * A group with the {@code IGNORE} partition loss policy cannot have the actual ownership equal to the
-     * affinity assignment: the topology does not track the loss of such a group.
+     * A group with the {@code IGNORE} partition loss policy cannot have a final partition distribution: the topology
+     * does not track the loss of such a group.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testIgnoreLossPolicyBreaksOwnershipMatch() throws Exception {
+    public void testIgnoreLossPolicyMakesDistributionNotFinal() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(partitionedCache(IGNORE_LOSS_CACHE_NAME, 1)
@@ -789,8 +790,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
         assertTrue(ctx.partitionOwnersAvailable());
-        assertFalse(ctx.ownershipMatchesAffinity());
-        assertEquals(Collections.singleton(IGNORE_LOSS_CACHE_NAME), ctx.caveats().keySet());
+        assertFalse(ctx.ownershipStable());
+        assertEquals(Collections.singleton(IGNORE_LOSS_CACHE_NAME), ctx.warnings().keySet());
     }
 
     /**
@@ -880,8 +881,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertTrue(ctx.gracefulShutdownNodeIds().toString(), ctx.gracefulShutdownNodeIds().isEmpty());
         assertEquals(3, ctx.nodes().size());
-        assertTrue("The affinity assignment describes the actual copies", ctx.ownershipMatchesAffinity());
-        assertTrue(ctx.caveats().toString(), ctx.caveats().isEmpty());
+        assertTrue("The affinity assignment describes the actual copies", ctx.ownershipStable());
+        assertTrue(ctx.warnings().toString(), ctx.warnings().isEmpty());
         assertTrue(ctx.notReadyReasons().toString(), ctx.notReadyReasons().isEmpty());
 
         assertEquals("The baseline keeps the stopped node, so the affinity node set loses one node",
@@ -944,7 +945,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
         assertTrue(ctx.partitionOwnersAvailable());
-        assertFalse("A group with moving partitions must not match its affinity", ctx.ownershipMatchesAffinity());
+        assertFalse("A group with moving partitions must not report a final distribution", ctx.ownershipStable());
 
         List<PartitionOwners> owners = groupOwners(ctx, CACHE_NAME);
 

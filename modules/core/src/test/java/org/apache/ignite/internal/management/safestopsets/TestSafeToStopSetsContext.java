@@ -60,11 +60,11 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     /** Whether the owners can be read. */
     private boolean ownersAvailable = true;
 
-    /** Whether the actual ownership equals the affinity assignment. */
-    private boolean ownershipMatches = true;
+    /** Whether the partition distribution is final, served by {@link #ownershipStable()}. */
+    private boolean ownershipStable = true;
 
-    /** Whether the topology is still stable. */
-    private boolean stable = true;
+    /** Whether the topology is still at the snapshot version, served by {@link #topologyStable()}. */
+    private boolean topologyStable = true;
 
     /** Current live topology version; a test seam for the job re-check. */
     private String currentVersion = TOP_VER;
@@ -119,17 +119,17 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     }
 
     /**
-     * @param matches Whether the actual ownership equals the affinity assignment.
+     * @param stable Whether the partition distribution is final.
      */
-    void ownershipMatchesAffinity(boolean matches) {
-        this.ownershipMatches = matches;
+    void ownershipStable(boolean stable) {
+        this.ownershipStable = stable;
     }
 
     /**
      * @param stable Whether the topology is still stable.
      */
     void topologyStable(boolean stable) {
-        this.stable = stable;
+        this.topologyStable = stable;
     }
 
     /**
@@ -220,12 +220,12 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     }
 
     /** {@inheritDoc} */
-    @Override public boolean ownershipMatchesAffinity() {
-        return ownershipMatches;
+    @Override public boolean ownershipStable() {
+        return ownershipStable;
     }
 
     /** {@inheritDoc} */
     @Override public boolean topologyStable() {
-        return stable;
+        return topologyStable;
     }
 }
