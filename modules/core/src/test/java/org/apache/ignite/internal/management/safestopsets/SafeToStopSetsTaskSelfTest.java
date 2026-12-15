@@ -252,8 +252,13 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
             String msg = causeChain(e);
 
-            assertTrue(msg, msg.contains("The split computed by strategy " + TestOwnersStrategy.NAME + " was rejected"));
-            assertTrue(msg, msg.contains("The strategy must read the partition owners"));
+            assertTrue(msg, msg.contains("The split computed by strategy \"" + TestOwnersStrategy.NAME
+                + "\" was rejected."));
+            assertTrue(msg, msg.contains("Reasons:"));
+            assertTrue(msg, msg.contains("  - Cache group [" + CACHE_NAME + "]: affinity is "
+                + CustomAffinityFunction.class.getName() + ", not RendezvousAffinityFunction"));
+            assertTrue(msg, msg.contains("The problem is in the strategy, not in the cluster state or in the "
+                + "command options."));
         }
     }
 

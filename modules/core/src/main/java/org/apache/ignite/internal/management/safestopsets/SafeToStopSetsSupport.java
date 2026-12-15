@@ -406,21 +406,13 @@ public final class SafeToStopSetsSupport {
 
             List<String> reasons = new ArrayList<>();
 
-            for (Map.Entry<String, String> blocker : blockers.entrySet()) {
-                reasons.add(
-                    "The configuration does not allow a configuration-only answer for cache group ["
-                        + blocker.getKey() + "]: " + blocker.getValue());
-            }
+            for (Map.Entry<String, String> blocker : blockers.entrySet())
+                reasons.add("Cache group [" + blocker.getKey() + "]: " + blocker.getValue());
 
             if (!ctx.ownershipStable()) {
-                reasons.add(
-                    "The partition distribution is not final for this topology version: rebalance is disabled or "
-                        + "not finished, partitions are moving or lost, or the loss policy is ignore - the answer "
-                        + "must be checked against the actual partition owners");
+                reasons.add("The partition distribution is not final: rebalance is off or not finished, "
+                    + "a partition is moving or lost, or the loss policy is IGNORE");
             }
-
-            reasons.add("The strategy must read the partition owners, the sets produced without the read: "
-                + nodeSets);
 
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
