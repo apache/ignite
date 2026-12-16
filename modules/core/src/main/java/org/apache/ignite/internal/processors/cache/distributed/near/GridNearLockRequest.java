@@ -90,16 +90,6 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
     @Order(value = 9, introducedBy = "VERSIONED_TX_LOCK_FEATURE")
     GridCacheVersion[] expectedVers;
 
-    /** @param ver Expected data version for the last added key. */
-    public void expectedVersion(@Nullable GridCacheVersion ver) {
-        if (ver != null) {
-            if (expectedVers == null)
-                expectedVers = new GridCacheVersion[dhtVers.length];
-
-            expectedVers[idx - 1] = ver;
-        }
-    }
-
     /** @return Whether the request permits partial lock acquisition. */
     public boolean skipLocked() {
         return isFlag(SKIP_LOCKED_FLAG_MASK);
@@ -309,13 +299,25 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
      *
      * @param key Key.
      * @param retVal Flag indicating whether value should be returned.
-     * @param dhtVer DHT version.
+     * @param dhtVer DHT version to match the remote DHT entry.
+     * @param expectedVer Expected data version for a conditional lock, or {@code null} for an unconditional lock.
      */
-    public void addKeyBytes(KeyCacheObject key, boolean retVal, @Nullable GridCacheVersion dhtVer) {
+    public void addKeyBytes(
+        KeyCacheObject key,
+        boolean retVal,
+        @Nullable GridCacheVersion dhtVer,
+        @Nullable GridCacheVersion expectedVer
+    ) {
         dhtVers[idx] = dhtVer;
 
-        // Delegate to super.
-        addKeyBytes(key, retVal);
+        if (expectedVer != null) {
+            if (expectedVers == null)
+                expectedVers = new GridCacheVersion[dhtVers.length];
+
+            expectedVers[idx] = expectedVer;
+        }
+
+        super.addKeyBytes(key, retVal);
     }
 
     /**

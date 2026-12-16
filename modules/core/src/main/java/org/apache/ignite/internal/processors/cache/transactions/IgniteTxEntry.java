@@ -238,6 +238,16 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
         return expectedLockVer != null && versionedLockRes == null;
     }
 
+    /** @return Whether the primary rejected the conditional lock for this entry. */
+    public boolean versionedLockRejected() {
+        return Boolean.FALSE.equals(versionedLockRes);
+    }
+
+    /** @return Whether the primary acquired the conditional lock for this entry. */
+    public boolean versionedLockAcquired() {
+        return Boolean.TRUE.equals(versionedLockRes);
+    }
+
     /** @return Expected data version, or {@code null} for an unconditional lock. */
     @Nullable public GridCacheVersion expectedLockVersion() {
         return expectedLockVer;

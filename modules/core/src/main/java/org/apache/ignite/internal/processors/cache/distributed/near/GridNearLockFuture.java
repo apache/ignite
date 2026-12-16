@@ -657,7 +657,7 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
                     while (true) {
                         GridCacheEntryEx cached = entries.get(i);
 
-                        if (inTx() && Boolean.FALSE.equals(tx.entry(cached.txKey()).versionedLockResult()))
+                        if (inTx() && tx.entry(cached.txKey()).versionedLockRejected())
                             break;
 
                         try {
@@ -1127,11 +1127,8 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
                                         req.addKeyBytes(
                                             key,
                                             retval && dhtVer == null,
-                                            dhtVer); // Include DHT version to match remote DHT entry.
-
-                                        if (versionedLock)
-                                            req.expectedVersion(tx.entry(txKey).expectedLockVersion());
-
+                                            dhtVer,
+                                            versionedLock ? tx.entry(txKey).expectedLockVersion() : null);
                                     }
 
                                     if (cand.reentry())

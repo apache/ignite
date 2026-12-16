@@ -777,7 +777,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
                     if (ret.success()) {
                         postLockWrite(cacheCtx,
                             versionedLock ? F.view(passedKeys, key ->
-                                !Boolean.FALSE.equals(entry(cacheCtx.txKey(key)).versionedLockResult())) : passedKeys,
+                                !entry(cacheCtx.txKey(key)).versionedLockRejected()) : passedKeys,
                             ret,
                             /*remove*/false,
                             /*retval*/false,

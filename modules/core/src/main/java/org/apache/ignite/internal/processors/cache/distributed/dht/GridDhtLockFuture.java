@@ -352,10 +352,8 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         trackable = false;
     }
 
-    /**
-     * @return Entries.
-     */
-    public Collection<GridDhtCacheEntry> entries() {
+    /** @return Live view of entries excluding rejected lock attempts. */
+    public Collection<GridDhtCacheEntry> nonRejectedEntries() {
         return F.view(entries, entry -> !rejected(entry));
     }
 
@@ -363,8 +361,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
     private boolean rejected(GridCacheEntryEx entry) {
         IgniteTxEntry txEntry = tx == null ? null : tx.entry(entry.txKey());
 
-        return versionedEntries.containsKey(entry) && txEntry != null
-            && Boolean.FALSE.equals(txEntry.versionedLockResult());
+        return versionedEntries.containsKey(entry) && txEntry != null && txEntry.versionedLockRejected();
     }
 
     /** Rejects only this entry, preserving the other locks and the transaction. */
@@ -392,8 +389,8 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
             }
         }
 
-        // The caller releases earlier primary batches; the transaction itself remains usable.
-        onComplete(false, false, false, false);
+        // The caller releases earlier primary batches.
+        completeWithoutRollback();
     }
 
     /**
@@ -506,7 +503,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
             else if (CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout)) {
                 // Initiators without VERSIONED_TX_LOCK_FEATURE can send waitTimeout without expectedVersions.
                 // Remove this branch when compatibility with those initiators is dropped.
-                onComplete(false, false, false, false);
+                completeWithoutRollback();
             }
             else
                 onFailed();
@@ -709,7 +706,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
 
                             // We did not send any requests yet.
                             if (CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout))
-                                onComplete(false, false, false, false);
+                                completeWithoutRollback();
                             else
                                 onFailed();
 
@@ -777,7 +774,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
             }
 
             if (isEmpty)
-                map(entries());
+                map(nonRejectedEntries());
 
             return true;
         }
@@ -826,9 +823,18 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         }
 
         if (!success && err == null && CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout))
-            return onComplete(false, false, false, false);
+            return completeWithoutRollback();
 
         return onComplete(success, err instanceof NodeStoppingException, true);
+    }
+
+    /**
+     * Completes an unsuccessful lock attempt without rolling back the transaction.
+     *
+     * @return {@code True} if this call completed the future.
+     */
+    private boolean completeWithoutRollback() {
+        return onComplete(false, false, false, false);
     }
 
     /**
@@ -912,7 +918,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
 
         // Removing rejected candidates does not notify this future of a new owner.
         if (!versionedEntries.isEmpty() && checkLocks())
-            map(entries());
+            map(nonRejectedEntries());
 
         if (lockTimeout() > 0 && !isDone()) { // Prevent memory leak if future is completed by call to readyLocks.
             timeoutObj = new LockTimeoutObject();
@@ -937,6 +943,51 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
     }
 
     /**
+     * Checks expected versions on the primary after acquiring local locks and before sending backup requests.
+     * With {@code skipLocked}, a rejected entry is excluded from mapping and the remaining checks continue.
+     *
+     * @return {@code True} if mapping may proceed.
+     */
+    private boolean checkLockVersions() {
+        for (Map.Entry<GridDhtCacheEntry, GridCacheVersion> versionedEntry : versionedEntries.entrySet()) {
+            GridDhtCacheEntry entry = versionedEntry.getKey();
+
+            if (rejected(entry))
+                continue;
+
+            try {
+                entry.unswap(false);
+
+                if (entry.checkLockVersion(lockVer, versionedEntry.getValue()))
+                    tx.entry(entry.txKey()).versionedLockResult(true);
+                else if (skipLocked)
+                    rejectEntry(entry);
+                else {
+                    rejectVersionedLocks();
+
+                    return false;
+                }
+            }
+            catch (GridCacheEntryRemovedException e) {
+                if (!skipLocked) {
+                    rejectVersionedLocks();
+
+                    return false;
+                }
+
+                tx.entry(entry.txKey()).versionedLockResult(false);
+            }
+            catch (IgniteCheckedException e) {
+                onError(e);
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @param entries Entries.
      */
     private void map(Iterable<GridDhtCacheEntry> entries) {
@@ -947,41 +998,8 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
             mapped = true;
         }
 
-        // All local candidates are owners now. Validate on the primary before sending any backup requests.
-        // Ownership remains held across the comparison and replication, so another transaction cannot write
-        // between this check and the successful reply, including when this future previously waited for a lock.
-        for (Map.Entry<GridDhtCacheEntry, GridCacheVersion> entry : versionedEntries.entrySet()) {
-            if (rejected(entry.getKey()))
-                continue;
-
-            try {
-                entry.getKey().unswap(false);
-
-                if (entry.getKey().checkLockVersion(lockVer, entry.getValue()))
-                    tx.entry(entry.getKey().txKey()).versionedLockResult(true);
-                else if (skipLocked)
-                    rejectEntry(entry.getKey());
-                else {
-                    rejectVersionedLocks();
-
-                    return;
-                }
-            }
-            catch (GridCacheEntryRemovedException e) {
-                if (!skipLocked) {
-                    rejectVersionedLocks();
-
-                    return;
-                }
-
-                tx.entry(entry.getKey().txKey()).versionedLockResult(false);
-            }
-            catch (IgniteCheckedException e) {
-                onError(e);
-
-                return;
-            }
-        }
+        if (!checkLockVersions())
+            return;
 
         try {
             if (log.isDebugEnabled())
@@ -1221,7 +1239,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
 
             final GridCacheVersion ver = version();
 
-            for (GridDhtCacheEntry entry : entries()) {
+            for (GridDhtCacheEntry entry : nonRejectedEntries()) {
                 try {
                     entry.unswap(false);
 
@@ -1311,38 +1329,14 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         /** {@inheritDoc} */
         @Override public void onTimeout() {
             long longOpsDumpTimeout = cctx.tm().longOperationsDumpTimeout();
+            boolean waitTimeoutFirst = CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout);
 
             synchronized (GridDhtLockFuture.this) {
-                // A conditional wait limit applies to acquiring primary ownership. Once mapping starts we
-                // already own every entry; replication is governed by the transaction deadline. Rejecting here
-                // would race with outgoing backup requests and require a distributed partial-lock cancellation.
-                if (!versionedEntries.isEmpty() && mapped && CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout))
-                    return;
-
-                if (!versionedEntries.isEmpty() && CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout)) {
-                    if (!skipLocked) {
-                        rejectVersionedLocks();
-
-                        return;
-                    }
-
-                    for (GridDhtCacheEntry entry : versionedEntries.keySet()) {
-                        if (!pendingLocks.contains(entry.key()))
-                            continue;
-
-                        try {
-                            if (entry.lockedBy(lockVer))
-                                pendingLocks.remove(entry.key());
-                            else
-                                rejectEntry(entry);
-                        }
-                        catch (GridCacheEntryRemovedException e) {
-                            tx.entry(entry.txKey()).versionedLockResult(false);
-                            pendingLocks.remove(entry.key());
-                        }
-                    }
-
-                    map(entries());
+                if (!versionedEntries.isEmpty() && waitTimeoutFirst) {
+                    // The wait limit applies only to acquiring primary locks. Once mapping starts,
+                    // the transaction deadline governs replication to backups.
+                    if (!mapped)
+                        onVersionedLockWaitTimeout();
 
                     return;
                 }
@@ -1364,13 +1358,43 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
                 clear();
             }
 
-            if (CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout))
-                onComplete(false, false, false, false);
+            if (waitTimeoutFirst)
+                completeWithoutRollback();
             else {
                 boolean releaseLocks = !(inTx() && cctx.tm().deadlockDetectionEnabled());
 
                 onComplete(false, false, releaseLocks);
             }
+        }
+
+        /**
+         * Rejects the entire batch or, with {@code skipLocked}, only entries still waiting for a lock.
+         * Called while holding the {@link GridDhtLockFuture} monitor.
+         */
+        private void onVersionedLockWaitTimeout() {
+            if (!skipLocked) {
+                rejectVersionedLocks();
+
+                return;
+            }
+
+            for (GridDhtCacheEntry entry : versionedEntries.keySet()) {
+                if (!pendingLocks.contains(entry.key()))
+                    continue;
+
+                try {
+                    if (entry.lockedBy(lockVer))
+                        pendingLocks.remove(entry.key());
+                    else
+                        rejectEntry(entry);
+                }
+                catch (GridCacheEntryRemovedException e) {
+                    tx.entry(entry.txKey()).versionedLockResult(false);
+                    pendingLocks.remove(entry.key());
+                }
+            }
+
+            map(nonRejectedEntries());
         }
 
         /** {@inheritDoc} */
