@@ -89,6 +89,10 @@ def summarize_events(node_lines, client_errors, strict):
         if denied or _LOST in line:
             continue
 
+        # A deployment may name an exception class even when no exception was thrown.
+        if "[INFO ]" in line and "[GridDeploymentLocalStore] Removed undeployed class: GridDeployment " in line:
+            line = re.sub(r"\bsampleClsName=[\w.$]+(?=,|\])", "", line)
+
         classes = set(_EXCEPTION.findall(line)) - _NORMAL_LOG_EXCEPTIONS
         # Cross-key transactions can time out on one another. A lock reply may arrive after deadlock detection.
         if _LOCK_TIMEOUT in line and (_LOCK_REQUEST in line or _LATE_REPLY in line):

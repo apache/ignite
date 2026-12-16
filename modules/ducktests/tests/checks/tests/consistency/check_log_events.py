@@ -64,6 +64,19 @@ def check_lock_failure_needs_its_timeout_cause():
     assert summarize_events([("server", timeout)], "{}", strict=True)[0]
 
 
+def check_undeployed_sample_class_is_not_a_thrown_exception():
+    cls = "org.apache.ignite.internal.transactions.IgniteTxTimeoutCheckedException"
+    line = ("[INFO ][main][GridDeploymentLocalStore] Removed undeployed class: GridDeployment "
+            f"[sampleClsName={cls}, pendingUndeploy=false, undeployed=true, usage=0]")
+    assert summarize_events([("client", line)], "{}", strict=True) == ([], [], [])
+
+    for event, expected in ((line + " java.io.IOException: closed", "IOException"),
+                            (line.replace("[INFO ]", "[ERROR]"), "IgniteTxTimeoutCheckedException"),
+                            (f"Caused by: {cls}: timeout", "IgniteTxTimeoutCheckedException")):
+        failures, _, _ = summarize_events([("client", event)], "{}", strict=True)
+        assert failures == [f"client: {expected}"]
+
+
 def check_console_error():
     """Console errors go through the same classification as logger errors."""
     lines = [("server-1", "[12:34:56] (err) Failed to execute compound future reducer: GridNearTxFinishFuture"),
