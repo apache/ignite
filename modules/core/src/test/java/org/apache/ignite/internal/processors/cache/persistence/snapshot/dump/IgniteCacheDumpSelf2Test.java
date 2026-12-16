@@ -179,7 +179,10 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
         }
 
         TestRecordingCommunicationSpi spi = new TestRecordingCommunicationSpi();
-        IgniteEx pending = startGrid(getConfiguration(getTestIgniteInstanceName(1)).setClientMode(dump).setCommunicationSpi(spi));
+
+        IgniteEx pending = startGrid(getConfiguration(getTestIgniteInstanceName(1))
+            .setClientMode(dump)
+            .setCommunicationSpi(spi));
 
         if (persistence) {
             assertTrue(crd.cluster().currentBaselineTopology().stream()
@@ -191,12 +194,15 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
         spi.blockMessages((node, msg) ->
             msg instanceof SingleNodeMessage<?> single && single.type() == END_SNAPSHOT.ordinal());
 
-        IgniteFuture<Void> fut = dump ? crd.snapshot().createDump(DMP_NAME, null) : crd.snapshot().createSnapshot(DMP_NAME);
+        IgniteFuture<Void> fut = dump
+            ? crd.snapshot().createDump(DMP_NAME, null)
+            : crd.snapshot().createSnapshot(DMP_NAME);
 
         try {
             assertTrue(waitForCondition(spi::hasBlockedMessages, getTestTimeout()));
 
             SystemViewCommandArg cmd = new SystemViewCommandArg();
+
             cmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
 
             VisorTaskArgument<SystemViewCommandArg> arg = new VisorTaskArgument<>(crd.localNode().id(), cmd, false);

@@ -49,7 +49,13 @@ public class DistributedProcessPendingNodeView {
      * @param elapsed Process age in milliseconds.
      * @param node Node whose result is pending.
      */
-    public DistributedProcessPendingNodeView(DistributedProcessType type, UUID procId, UUID crdId, long elapsed, ClusterNode node) {
+    public DistributedProcessPendingNodeView(
+        DistributedProcessType type,
+        UUID procId,
+        UUID crdId,
+        long elapsed,
+        ClusterNode node
+    ) {
         this.type = type;
         this.procId = procId;
         this.crdId = crdId;

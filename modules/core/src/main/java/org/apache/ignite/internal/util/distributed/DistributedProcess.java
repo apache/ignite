@@ -415,7 +415,10 @@ public class DistributedProcess<I extends Message, R extends Message> {
      * @return Process age in milliseconds at which the next report is due.
      */
     long nextWaitingReport(long elapsed) {
-        return elapsed < FIRST_REPORT_DELAY ? FIRST_REPORT_DELAY : elapsed - elapsed % REPORT_INTERVAL + REPORT_INTERVAL;
+        if (elapsed < FIRST_REPORT_DELAY)
+            return FIRST_REPORT_DELAY;
+
+        return elapsed - elapsed % REPORT_INTERVAL + REPORT_INTERVAL;
     }
 
     /**
@@ -443,6 +446,7 @@ public class DistributedProcess<I extends Message, R extends Message> {
                 return;
 
             elapsed = U.millisSinceNanos(p.startNanos);
+
             scheduleWaitingReport(p, nextWaitingReport(elapsed));
 
             if (!log.isInfoEnabled() || elapsed < reportAt)

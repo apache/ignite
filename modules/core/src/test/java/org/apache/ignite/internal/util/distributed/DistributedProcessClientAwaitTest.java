@@ -116,6 +116,7 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         List<DistributedProcess<Message, Message>> processes = new ArrayList<>(NODES_CNT + 1);
 
         TestRecordingCommunicationSpi clnCommSpi = TestRecordingCommunicationSpi.spi(grid(NODES_CNT));
+
         clnCommSpi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage);
 
         Set<UUID> nodeIdsRes = new HashSet<>();
@@ -125,7 +126,10 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         for (int n = 0; n < NODES_CNT + 1; n++) {
             DistributedProcess<Message, Message> dp = new TestDistributedProcess(
-                nodeIdsRes, grid(n).context(), (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true)) {
+                nodeIdsRes,
+                grid(n).context(),
+                (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true)
+            ) {
                 @Override long nextWaitingReport(long elapsed) {
                     return elapsed + 100;
                 }
@@ -136,10 +140,14 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         UUID id = UUID.randomUUID();
         UUID clientId = grid(NODES_CNT).localNode().id();
-        LogListener waiting = LogListener.matches(s -> s.contains("Still waiting") && s.contains("type=TEST_PROCESS") &&
-            s.contains(id.toString()) && s.contains(clientId.toString())).build();
+
+        LogListener waiting = LogListener.matches(s ->
+            s.contains("Still waiting") && s.contains("type=TEST_PROCESS") &&
+            s.contains(id.toString()) && s.contains(clientId.toString())
+        ).build();
 
         crdLog.registerListener(waiting);
+
         processes.get(0).start(id, null);
 
         clnCommSpi.waitForBlocked();
@@ -164,6 +172,7 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         List<DistributedProcess<Message, Message>> processes = new ArrayList<>(NODES_CNT + 1);
 
         TestRecordingCommunicationSpi clnCommSpi = TestRecordingCommunicationSpi.spi(grid(NODES_CNT));
+
         clnCommSpi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage);
 
         Set<UUID> nodeIdsRes = new HashSet<>();
@@ -173,7 +182,10 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         for (int n = 0; n < NODES_CNT + 1; n++) {
             DistributedProcess<Message, Message> dp = new TestDistributedProcess(
-                nodeIdsRes, grid(n).context(), (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true));
+                nodeIdsRes,
+                grid(n).context(),
+                (id, req) -> new InitMessage<>(id, TEST_PROCESS, req, true)
+            );
 
             processes.add(dp);
         }
@@ -189,6 +201,7 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         stopGrid(0);
 
         DistributedProcess<?, ?> crd = processes.get(1);
+
         assertEquals(MINUTES.toMillis(1), crd.nextWaitingReport(0));
         assertEquals(MINUTES.toMillis(5), crd.nextWaitingReport(MINUTES.toMillis(1)));
         assertEquals(MINUTES.toMillis(10), crd.nextWaitingReport(MINUTES.toMillis(5)));

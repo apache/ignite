@@ -273,9 +273,11 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
     /** Checks that an older command initiator can read pending nodes from an upgraded coordinator. */
     private void checkPendingNodeView(UUID crdId, UUID pendingId) throws Exception {
         SystemViewCommandArg cmd = new SystemViewCommandArg();
+
         cmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
 
         List<UUID> nodes = grid(0).cluster().nodes().stream().map(ClusterNode::id).toList();
+
         SystemViewTaskResult res = withCoreVersion("2.18.0", () -> {
             VisorTaskArgument<SystemViewCommandArg> arg = new VisorTaskArgument<>(nodes, cmd, false);
 
