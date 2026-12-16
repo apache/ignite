@@ -35,6 +35,7 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertThrowsMsg;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copies;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copiesOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
@@ -365,11 +366,16 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
 
-        assertOutcome(
+        SafeToStopSetsVerification ver = assertOutcome(
             Arrays.asList(
                 Arrays.asList(nodes.get(0), nodes.get(1)),
                 Arrays.asList(nodes.get(0), nodes.get(2))), ctx,
             SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+
+        assertEquals(
+            Collections.singletonList(
+                "Node [" + ctx.nodes().get(0).consistentId() + "] belongs to more than one set"),
+            ver.violations());
     }
 
     /**
@@ -393,7 +399,9 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * A group that holds every owner of a partition is unsafe and is rejected.
+     * A group that holds every owner of a partition is unsafe and is rejected. The reason names the set, the cache
+     * group and the number of its partitions, and uses the singular forms when the set covers one group with one
+     * partition.
      *
      * @throws Exception If failed.
      */
@@ -406,7 +414,15 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertFalse("The owners must be read for the ownership to be verified", ctx.partitionOwners().isEmpty());
 
-        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        SafeToStopSetsVerification ver = assertOutcome(
+            split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+
+        assertEquals(
+            Collections.singletonList(
+                "Set #0 [" + ctx.nodes().get(0).consistentId() + ", " + ctx.nodes().get(1).consistentId()
+                    + "] fully contains all owners of partitions of the following cache group: " + GRP
+                    + " (1 partition)"),
+            ver.violations());
     }
 
     /**
@@ -483,6 +499,46 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(nodes.get(0), nodes.get(2)),
                 Arrays.asList(nodes.get(1), nodes.get(3))), ctx,
             SafeToStopSetsVerification.Outcome.OWNERSHIP);
+    }
+
+    /**
+     * A set that covers the owners of partitions of many cache groups gets one reason: the cache groups are listed
+     * with the number of their partitions, the largest first, the names of the same count are sorted by name, and
+     * the list stops after five names with the count of the rest printed after them.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testDataSafetyReasonCutsTheListOfCacheGroups() throws Exception {
+        List<UUID> nodes = ids(2);
+
+        String[] names = {"Orders", "Payments", "Quotes", "Extra1", "Extra2", "Reports", "Trades"};
+        int[] counts = {12, 8, 5, 1, 1, 1, 1};
+
+        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
+        List<PartitionOwners> owners = new ArrayList<>();
+
+        for (int gi = 0; gi < names.length; gi++) {
+            grps.put(names[gi], grp(names[gi], 1));
+
+            for (int p = 0; p < counts[gi]; p++)
+                owners.add(new PartitionOwners(names[gi], p, nodes));
+        }
+
+        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes, grps, new LinkedHashMap<>(),
+            copiesOf(grps.values(), nodes.size()), owners);
+
+        assertEquals("The owners must be read for the ownership to be verified", 29, ctx.partitionOwners().size());
+
+        SafeToStopSetsVerification ver = assertOutcome(
+            Collections.singletonList(new ArrayList<>(nodes)), ctx,
+            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+
+        assertEquals(
+            Collections.singletonList(
+                "Set #0 " + nodeNames(ctx) + " fully contains all owners of partitions of the following cache "
+                    + "groups: Orders (12 partitions), Payments (8), Quotes (5), Extra1 (1), Extra2 (1) and 2 more"),
+            ver.violations());
     }
 
     // ---------------------------------------------------------------------
@@ -569,10 +625,11 @@ public class SafeToStopSetsSupportSelfTest {
             Collections.singletonList(new ArrayList<>(nodes)), ctx,
             SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
 
-        String reason = ver.violations().get(0);
-
-        assertTrue(reason, reason.contains("Set #0"));
-        assertTrue(reason, reason.contains("4"));
+        assertEquals(
+            Collections.singletonList(
+                "Set #0 " + nodeNames(ctx) + " of size 4 is not allowed without reading the owners: the limit of an "
+                    + "answer from the configuration only is 1 node per set"),
+            ver.violations());
     }
 
     /**
@@ -967,6 +1024,19 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
+
+    /**
+     * @param ctx Snapshot of the cluster state.
+     * @return Consistent IDs of the snapshot nodes in snapshot order, in square brackets.
+     */
+    private static String nodeNames(SafeToStopSetsContext ctx) {
+        List<String> ids = new ArrayList<>();
+
+        for (ClusterNode node : ctx.nodes())
+            ids.add(String.valueOf(node.consistentId()));
+
+        return "[" + String.join(", ", ids) + "]";
+    }
 
     /**
      * @param names Group names, in the order of the map.
