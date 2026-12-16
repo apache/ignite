@@ -381,7 +381,7 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         @Nullable WALPointer ptr
     ) {
         if (e instanceof IgniteCheckedException)
-            // A suppressed CRC error on close must not hide a failed key lookup.
+            // Closing a partially read record can add a suppressed CRC error to a key lookup failure.
             if (e.getCause() instanceof IgniteDataIntegrityViolationException)
                 // "curIdx" is an index in walFileDescriptors list.
                 if (curIdx == walFileDescriptors.size() - 1)
@@ -506,7 +506,7 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         closeReaderResources();
     }
 
-    /** The factory owns the standalone components until the constructor succeeds. */
+    /** Calling {@code onClose()} from the constructor would stop the factory's components twice on failure. */
     private void closeReaderResources() throws IgniteCheckedException {
         super.onClose();
 

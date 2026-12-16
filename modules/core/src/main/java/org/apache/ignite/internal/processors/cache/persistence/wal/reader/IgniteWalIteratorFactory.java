@@ -628,12 +628,12 @@ public class IgniteWalIteratorFactory {
         }
 
         /**
-         * Configures offline WAL record decryption using {@code encSpi} and {@code encKeyProvider}. The caller must
-         * start {@code encSpi} before creating the iterator and stop it after closing the iterator.
+         * Enables offline WAL decryption. Cannot be combined with {@link #sharedContext(GridCacheSharedContext)}.
+         * If the provider returns {@code null}, the iterator returns a placeholder for the encrypted record or entry.
          *
-         * @param encSpi Started encryption SPI.
-         * @param encKeyProvider Cache group encryption key provider.
-         * @return IteratorParametersBuilder Self reference.
+         * @param encSpi The caller must start this SPI before creating the iterator and stop it after closing the iterator.
+         * @param encKeyProvider Supplies cache group keys by group ID and key ID.
+         * @return This builder.
          */
         public IteratorParametersBuilder decryption(
             EncryptionSpi encSpi,

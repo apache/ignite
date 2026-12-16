@@ -463,11 +463,7 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      */
     public GridEncryptionManager encryption();
 
-    /**
-     * Gets cache group encryption key provider.
-     *
-     * @return Cache group encryption key provider.
-     */
+    /** @return Cache group key provider, or {@code null} for offline WAL reads without keys. */
     @Nullable public default EncryptionCacheKeyProvider encryptionKeyProvider() {
         return encryption();
     }

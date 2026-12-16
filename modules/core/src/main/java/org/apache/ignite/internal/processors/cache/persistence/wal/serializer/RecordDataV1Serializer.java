@@ -190,7 +190,6 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
 
         encryptionDisabled = encSpi instanceof NoopEncryptionSpi;
 
-        //This happen on offline WAL iteration(we don't have encryption keys available).
         if (encSpi != null)
             this.realPageSize = CU.encryptedPageSize(pageSize, encSpi);
         else
@@ -293,18 +292,9 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
 
         int keyId = readKeyId ? in.readUnsignedByte() : GridEncryptionManager.INITIAL_KEY_ID;
 
-        // Encryption key provider can be null during offline WAL iteration
-        if (encKeyProvider == null || encSpi == null) {
-            int skipped = in.skipBytes(encRecSz);
+        // Keys may be unavailable during offline reads or MetaStorage recovery.
+        GroupKey grpKey = encKeyProvider == null || encSpi == null ? null : encKeyProvider.groupKey(grpId, keyId);
 
-            assert skipped == encRecSz;
-
-            return new DecryptionResult(null, plainRecType, grpId);
-        }
-
-        GroupKey grpKey = encKeyProvider.groupKey(grpId, keyId);
-
-        // Encryption key is not available when restoring the MetaStorage
         if (grpKey == null) {
             int skipped = in.skipBytes(encRecSz);
 

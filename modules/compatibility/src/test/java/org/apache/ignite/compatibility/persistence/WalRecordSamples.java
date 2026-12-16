@@ -72,29 +72,28 @@ import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.PARTITION_STATE;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
 
-/** Discovers WAL record classes in the running Ignite version and creates named sample records in WAL write order. */
+/** Builds samples from the WAL classes available in the JVM that writes the segments. */
 class WalRecordSamples {
     /**
-     * Types of the record classes that no node writes: the constructors of the three B+tree records throw,
-     * {@code ENCRYPTED_RECORD} is created only by the reader when encryption keys are absent, and
-     * {@code MASTER_KEY_CHANGE_RECORD} is superseded by V2.
+     * The three B+tree constructors throw. The reader creates {@code ENCRYPTED_RECORD} when keys are missing.
+     * The tested releases write {@code MASTER_KEY_CHANGE_RECORD_V2} for master key changes.
      */
     static final Set<String> NOT_WRITTEN = Set.of(
         "BTREE_FORWARD_PAGE_SPLIT", "BTREE_PAGE_INNER_REPLACE", "BTREE_PAGE_MERGE", "ENCRYPTED_RECORD", "MASTER_KEY_CHANGE_RECORD");
 
-    /** IO of B+tree rows. */
+    /** The writer and reader must agree on the B+tree row size for this IO type and version. */
     private static final BPlusIO<?> ROW_IO = DataInnerIO.VERSIONS.forVersion(1);
 
-    /** Size of a collection. */
+    /** Entries per sample collection. */
     private static final int ELEM_CNT = 2;
 
-    /** Random source. */
+    /** */
     private final Random rnd = ThreadLocalRandom.current();
 
-    /** Longs already given out: the reader of {@code BTREE_META_PAGE_INIT_ROOT} asserts that two page ids of a record differ. */
+    /** The reader of {@code BTREE_META_PAGE_INIT_ROOT} requires distinct page IDs within a record. */
     private final Set<Long> usedLongs = new HashSet<>();
 
-    /** Context of the target cache. */
+    /** */
     private final GridCacheContext<?, ?> ctx;
 
     /** Sample data entries shared by data records. */
@@ -106,20 +105,35 @@ class WalRecordSamples {
         entries = createDataEntries();
     }
 
-    /**
-     * @return Samples by name in the order to log them: the record type name for the sample of a record class,
-     *      {@link #enumSampleName} for the sample of an enum constant accepted by record fields or constructors.
-     */
+    /** @return Samples in WAL order, keyed by record type name or {@link #enumSampleName}. */
     static Map<String, WALRecord> create(Ignite node, String cacheName) throws Exception {
         return new WalRecordSamples(node, cacheName).createSamples();
     }
 
-    /** @return Sample key for {@code constant} stored under {@code fieldName} of {@code recCls}. */
-    static String enumSampleName(Class<?> recCls, String fieldName, Enum<?> constant) {
-        return recCls.getSimpleName() + '.' + fieldName + '.' + constant.name();
+    /** */
+    private Map<String, WALRecord> createSamples() throws Exception {
+        Map<String, WALRecord> samples = new LinkedHashMap<>();
+
+        for (Map.Entry<RecordType, Class<? extends WALRecord>> e : sampleRecordClasses().entrySet()) {
+            RecordType type = e.getKey();
+            Class<? extends WALRecord> cls = e.getValue();
+
+            // The CDC_DATA_RECORD reader expects plain entries. The unencrypted WAL test covers this type.
+            if (ctx.config().isEncryptionEnabled() && type == RecordType.CDC_DATA_RECORD)
+                continue;
+
+            samples.put(type.name(), sample(cls));
+
+            addEnumSamples(cls, samples);
+
+            if (cls == PartitionMetaStateRecord.class)
+                addPartitionStates(samples);
+        }
+
+        return samples;
     }
 
-    /** @return Record classes for which samples are logged, by type. */
+    /** @return One concrete class per record type that the test writes directly. */
     static Map<RecordType, Class<? extends WALRecord>> sampleRecordClasses() throws Exception {
         Map<RecordType, Class<? extends WALRecord>> res = new EnumMap<>(RecordType.class);
 
@@ -132,7 +146,7 @@ class WalRecordSamples {
             Class<? extends WALRecord> cls = raw.asSubclass(WALRecord.class);
             RecordType type = ((WALRecord)GridUnsafe.allocateInstance(cls)).type();
 
-            // Stubs and wrappers have no type.
+            // FilteredRecord.type() returns null.
             if (type == null || NOT_WRITTEN.contains(type.name()))
                 continue;
 
@@ -144,14 +158,14 @@ class WalRecordSamples {
             }
         }
 
-        // Written and read by the WAL manager itself when opening and rolling over segments.
+        // The WAL manager writes these records at segment boundaries.
         res.remove(RecordType.HEADER_RECORD);
         res.remove(RecordType.SWITCH_SEGMENT_RECORD);
 
         return res;
     }
 
-    /** @return Names of the classes located with {@link WALRecord}. */
+    /** Scan only the JAR or directory containing {@link WALRecord} to exclude test subclasses. */
     private static List<String> classNames() throws Exception {
         Path src = Path.of(WALRecord.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
@@ -168,29 +182,6 @@ class WalRecordSamples {
                     .toList();
             }
         }
-    }
-
-    /** @return Generated samples for all writable record classes and their enum constants. */
-    private Map<String, WALRecord> createSamples() throws Exception {
-        Map<String, WALRecord> samples = new LinkedHashMap<>();
-
-        for (Map.Entry<RecordType, Class<? extends WALRecord>> e : sampleRecordClasses().entrySet()) {
-            RecordType type = e.getKey();
-            Class<? extends WALRecord> cls = e.getValue();
-
-            // Ignite forbids CDC on encrypted caches, and RecordDataV2Serializer does not read encrypted CDC_DATA_RECORD entries.
-            if (ctx.config().isEncryptionEnabled() && type == RecordType.CDC_DATA_RECORD)
-                continue;
-
-            samples.put(type.name(), sample(cls));
-
-            addEnumSamples(cls, samples);
-
-            if (cls == PartitionMetaStateRecord.class)
-                addPartitionStates(samples);
-        }
-
-        return samples;
     }
 
     /** Adds a sample record per constant for every direct enum field of {@code cls}. */
@@ -233,7 +224,12 @@ class WalRecordSamples {
         }
     }
 
-    /** @return Allocated instance of {@code cls} with every field set to a random value matching its type. */
+    /** @return Sample key for {@code constant} stored under {@code fieldName} of {@code recCls}. */
+    static String enumSampleName(Class<?> recCls, String fieldName, Enum<?> constant) {
+        return recCls.getSimpleName() + '.' + fieldName + '.' + constant.name();
+    }
+
+    /** Populates fields directly so the sample does not depend on a particular constructor signature. */
     private <T> T sample(Class<T> cls) throws Exception {
         T obj = cls.cast(GridUnsafe.allocateInstance(cls));
 
@@ -255,7 +251,7 @@ class WalRecordSamples {
         return obj;
     }
 
-    /** Sets {@code grpId} of a cache-group-aware record to the target cache id. */
+    /** Use the test cache group so encrypted samples are written with its key. */
     private void assignCacheGroup(Object obj) throws Exception {
         if (!(obj instanceof WalRecordCacheGroupAware grpRec))
             return;
@@ -273,7 +269,7 @@ class WalRecordSamples {
         }
     }
 
-    /** @return Random non-default value of the type. */
+    /** @return A value that fits the WAL format used for this field type. */
     private Object value(Type type) throws Exception {
         if (type instanceof ParameterizedType paramType) {
             Class<?> raw = (Class<?>)paramType.getRawType();
@@ -305,23 +301,22 @@ class WalRecordSamples {
 
         Class<?> cls = U.box((Class<?>)type);
 
-        // Always true: catches both uninitialized default false and inverted values.
+        // A skipped boolean field defaults to false.
         if (cls == Boolean.class)
             return true;
 
-        // 1..4: non-zero and a valid partition state ordinal, the reader of PART_META_UPDATE_STATE fails on an unknown one.
+        // PART_META_UPDATE_STATE needs a valid partition state ordinal. Use a nonzero one.
         if (cls == Byte.class)
             return (byte)(1 + rnd.nextInt(4));
 
-        // At least 256: a non-zero high byte shows a cut to one byte. At most 32767: some int fields are stored
-        // in two bytes and read back signed (inlineSize of a B+tree meta page).
+        // Expose truncation to one byte, but fit a signed short where WAL narrows an int (e.g. B+tree inline size).
         if (cls == Short.class)
             return (short)(256 + rnd.nextInt(30_000));
 
         if (cls == Integer.class)
             return 256 + rnd.nextInt(30_000);
 
-        // Below 2^32: the partition id inside a page id stays 0, so InitNewPageRecord does not rewrite newPageId on read.
+        // Keep the partition bits clear so InitNewPageRecord preserves the page ID on read.
         if (cls == Long.class) {
             long val;
 
@@ -339,7 +334,6 @@ class WalRecordSamples {
         if (cls == UUID.class)
             return new UUID(rnd.nextLong(), rnd.nextLong());
 
-        // A B+tree row.
         if (cls == byte[].class)
             return randomBytes(ROW_IO.getItemSize());
 
@@ -362,7 +356,6 @@ class WalRecordSamples {
 
     /** @return Value for Ignite types with internal invariants, or {@code null} to use generic field filling. */
     @Nullable private Object igniteValue(Class<?> cls) throws Exception {
-        // Must be an IO that PageIO.getBPlusIO() knows: the reader looks it up by type and version.
         if (BPlusIO.class.isAssignableFrom(cls))
             return ROW_IO;
 
@@ -392,9 +385,10 @@ class WalRecordSamples {
             return val;
         }
 
-        // Partitions must ascend.
         if (cls == CacheState.class) {
             CacheState state = new CacheState(ELEM_CNT);
+
+            // CacheState requires strictly increasing partition IDs.
             int basePart = (Integer)value(int.class);
 
             for (int i = 0; i < ELEM_CNT; i++)
@@ -406,7 +400,7 @@ class WalRecordSamples {
         return null;
     }
 
-    /** @return Random {@link DataEntry} samples for all four WAL-allowed {@link GridCacheOperation}s. */
+    /** @return One entry per cache operation allowed in the WAL, including a delete with no value. */
     private List<DataEntry> createDataEntries() throws Exception {
         List<DataEntry> res = new ArrayList<>();
 
@@ -414,7 +408,7 @@ class WalRecordSamples {
             GridCacheOperation.READ, GridCacheOperation.CREATE, GridCacheOperation.UPDATE, GridCacheOperation.DELETE)) {
             boolean del = op == GridCacheOperation.DELETE;
 
-            // Exceed 32 bits so a reader that truncates 64-bit DataEntry fields to int fails the comparison.
+            // Both the expiration time and partition counter must expose truncation to 32 bits.
             long expireTime = System.currentTimeMillis() + (Long)value(long.class);
             long partCnt = partitionCounter();
 
@@ -439,7 +433,7 @@ class WalRecordSamples {
         return (1L << Integer.SIZE) + (Long)value(long.class);
     }
 
-    /** @return Random byte array of length {@code len}. */
+    /** */
     private byte[] randomBytes(int len) {
         byte[] bytes = new byte[len];
 

@@ -56,11 +56,10 @@ import static org.apache.ignite.compatibility.persistence.WalRecordSerialization
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeToWal;
 
 /**
- * Checks that {@link WalRecordSerializationCompatibilityTest} covers every WAL record type and every constant of all
- * enums reachable from WAL record fields or constructors.
+ * Checks the samples written by the current version. A new record type or nested enum needs a sample or an explicit exclusion.
  */
 public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
-    /** Types without a record class: no node writes them. */
+    /** Reserved and legacy types without a writable record class in the current version. */
     private static final Set<RecordType> NO_CLASS = EnumSet.of(
         RecordType.DATA_RECORD, RecordType.ENCRYPTED_DATA_RECORD, RecordType.ENCRYPTED_DATA_RECORD_V2, RecordType.RESERVED,
         RecordType.RESERVED_IDX2, RecordType.CONSISTENT_CUT, RecordType.OUT_OF_ORDER_UPDATE,
@@ -69,7 +68,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         RecordType.MVCC_DATA_PAGE_MARK_UPDATED_RECORD, RecordType.MVCC_DATA_PAGE_TX_STATE_HINT_UPDATED_RECORD,
         RecordType.MVCC_DATA_PAGE_NEW_TX_STATE_HINT_UPDATED_RECORD);
 
-    /** Wire-only types without a record class, written for encrypted caches in {@link WalRecordSerializationCompatibilityTest}. */
+    /** The WAL serializer chooses these types when writing the encrypted compatibility samples. */
     private static final Set<RecordType> ENCRYPTED = EnumSet.of(RecordType.ENCRYPTED_RECORD_V2, RecordType.ENCRYPTED_DATA_RECORD_V3);
 
     /** Cache operations that {@link DataEntry} forbids in the WAL. */
@@ -111,24 +110,23 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         super.afterTestsStopped();
     }
 
-    /**
-     * Each record type is logged and read back, is written by the WAL manager at a segment boundary, or is listed here.
-     */
+    /** Each record type must be covered or explicitly excluded, never both. */
     @Test
     public void testAllRecordTypesAreCovered() throws Exception {
         for (RecordType type : RecordType.values()) {
             boolean covered = type == RecordType.HEADER_RECORD || type == RecordType.SWITCH_SEGMENT_RECORD
                 || readSamples.containsKey(type.name());
+            boolean excluded = NOT_WRITTEN.contains(type.name()) || NO_CLASS.contains(type) || ENCRYPTED.contains(type);
 
             assertFalse("Covered WAL record type is also listed as excluded [type=" + type + ']',
-                covered && (NOT_WRITTEN.contains(type.name()) || NO_CLASS.contains(type) || ENCRYPTED.contains(type)));
+                covered && excluded);
 
             assertTrue("WAL record type is not covered: give it a record class, or list it in this test [type=" + type + ']',
-                covered || NOT_WRITTEN.contains(type.name()) || NO_CLASS.contains(type) || ENCRYPTED.contains(type));
+                covered || excluded);
         }
     }
 
-    /** Each enum reachable from covered record classes has a sample per constant verified at its exact field. */
+    /** Checks direct enum fields and requires explicit coverage of nested enums and encoded partition states. */
     @Test
     public void testAllRecordEnumsAreCovered() throws Exception {
         Set<String> expectedOps = EnumSet.complementOf(NOT_WRITTEN_OPS).stream()
@@ -171,36 +169,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Writes all generated samples to WAL on a local node and reads them back from disk, indexed by sample name. */
-    private Map<String, Map<String, String>> writeAndReadSamples() throws Exception {
-        IgniteEx node = startGrid(0);
-
-        node.cluster().state(ClusterState.ACTIVE);
-        node.createCache(DEFAULT_CACHE_NAME);
-
-        Map<String, WALRecord> samples = WalRecordSamples.create(node, DEFAULT_CACHE_NAME);
-
-        writeToWal(node, samples.values());
-
-        List<Map<String, String>> read = readWal();
-
-        assertEquals("Unexpected sample record count read from WAL", samples.size(), read.size());
-
-        Map<String, Map<String, String>> res = new HashMap<>();
-        int idx = 0;
-
-        for (Map.Entry<String, WALRecord> sample : samples.entrySet()) {
-            Map<String, String> fields = read.get(idx++);
-
-            assertEquals("Unexpected WAL type for " + sample.getKey(), sample.getValue().type().name(), fields.get("filterType"));
-
-            res.put(sample.getKey(), fields);
-        }
-
-        return res;
-    }
-
-    /** Verifies that every constant of {@code enumCls} has a sample whose {@code fieldName} equals the constant name. */
+    /** Checks that each sample decodes to the expected constant in the specified field. */
     private static void assertEnumFieldCovered(
         Class<?> recCls,
         Class<?> enumCls,
@@ -217,7 +186,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         }
     }
 
-    /** @return All enum types reachable from {@code recCls} fields or constructors. */
+    /** Constructor parameters also reveal enums stored as ordinals or hidden behind Object fields. */
     private static Set<Class<?>> recordEnums(Class<?> recCls) {
         Set<Class<?>> enums = new LinkedHashSet<>();
         Set<Class<?>> visited = new HashSet<>();
@@ -232,7 +201,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         return enums;
     }
 
-    /** Collects enum types reachable from {@code type} across Ignite data classes, arrays, and generic parameters. */
+    /** Walks nested field types once per record class, including array elements and generic arguments. */
     private static void collectEnums(
         Type type,
         Set<Class<?>> visited,
@@ -277,5 +246,34 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
         for (Field fld : instanceFields(cls))
             collectEnums(fld.getGenericType(), visited, enums);
+    }
+
+    /** Matches records to sample names in write order and checks the type seen by the WAL filter. */
+    private Map<String, Map<String, String>> writeAndReadSamples() throws Exception {
+        IgniteEx node = startGrid(0);
+
+        node.cluster().state(ClusterState.ACTIVE);
+        node.createCache(DEFAULT_CACHE_NAME);
+
+        Map<String, WALRecord> samples = WalRecordSamples.create(node, DEFAULT_CACHE_NAME);
+
+        writeToWal(node, samples.values());
+
+        List<Map<String, String>> read = readWal();
+
+        assertEquals("Unexpected sample record count read from WAL", samples.size(), read.size());
+
+        Map<String, Map<String, String>> res = new HashMap<>();
+        int idx = 0;
+
+        for (Map.Entry<String, WALRecord> sample : samples.entrySet()) {
+            Map<String, String> fields = read.get(idx++);
+
+            assertEquals("Unexpected WAL type for " + sample.getKey(), sample.getValue().type().name(), fields.get("filterType"));
+
+            res.put(sample.getKey(), fields);
+        }
+
+        return res;
     }
 }
