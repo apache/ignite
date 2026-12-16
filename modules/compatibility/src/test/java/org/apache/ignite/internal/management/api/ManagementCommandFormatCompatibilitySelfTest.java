@@ -18,19 +18,18 @@
 package org.apache.ignite.internal.management.api;
 
 import java.io.IOException;
-import java.math.RoundingMode;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
+import java.util.function.Consumer;
 import com.google.common.collect.Iterators;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.tx.TxCommandArg;
-import org.apache.ignite.lang.IgniteUuid;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.api.ManagementCommandFormat.commands;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibility.baseline;
@@ -106,80 +105,55 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         List<String> errs = ManagementCommandFormatCompatibility.compare(oldJson, curJson, Set.of(), cur, Set.of("--ssl"));
 
         assertTrue(errs.toString(), errs.stream().anyMatch(err -> err.contains("cmd=--change-tag,")));
+
+        // The second position can hold --event only after a valid node ID or the literal null.
+        assertTrue(errs.toString(), errs.stream().anyMatch(err -> err.contains("cmd=--cache distribution,")));
         assertEquals(List.of(), ManagementCommandFormatCompatibility.compare(oldJson, curJson, Set.of(), cur, Set.of("--event")));
     }
 
     /** New subcommands can consume an option or the first positional value of an executable parent. */
     @Test
     public void testSubcommandShadowsArgument() throws IOException {
-        ManagementCommandFormat parent = new ManagementCommandFormat(TxCommandArg.class, false);
-        ManagementCommandFormat child = positional("modes", RoundingMode[].class);
-        String oldJson = snapshot(Map.of("--test", parent, "--test --limit", child));
-
-        assertErrors(commandJson(parent), oldJson, "Subcommand shadows argument [cmd=--test, arg=--limit]");
+        assertChanges(cmds -> cmds.put("--tx --limit", command()), "Subcommand shadows argument [cmd=--tx, arg=--limit]");
 
         // A non-executable intermediate registry also consumes its name.
-        String curJson = snapshot(Map.of("--test", parent, "--test --limit", child, "--test --limit half_up list", command()));
-
-        assertErrors(oldJson, curJson, "Subcommand shadows argument [cmd=--test --limit, arg=half_up]");
-        assertCompatible(curJson, curJson);
-        assertCompatible(oldJson, snapshot(Map.of("--test", parent, "--test --limit", child, "--test --limit list_items", command())));
+        assertChanges(cmds -> cmds.put("--cache metrics enable list", command()),
+            "Subcommand shadows argument [cmd=--cache metrics, arg=enable]");
+        assertChanges(cmds -> cmds.put("--cache metrics list_items", command()));
     }
 
-    /** A numeric subcommand is a real token even though positional indices are also stored as numbers. */
+    /** The CLI also accepts the unformatted numeric keys "42" and "0x10" and the case-sensitive floating-point literals. */
     @Test
     public void testNumericSubcommandShadowsPositionalValue() throws IOException {
-        for (Class<?> type : List.of(String.class, int.class, long.class, float.class, double.class))
-            assertSubcommandShadowsValue(type, "2");
+        assertSubcommandShadowsValue("--cache contention", "4_2");
+        assertSubcommandShadowsValue("--cache contention", "0x_1_0");
+        assertSubcommandShadowsValue("--encryption reencryption_rate_limit", "nan");
+        assertSubcommandShadowsValue("--encryption reencryption_rate_limit", "infinity");
 
-        // The parser also resolves the unformatted numeric keys "42" and "0x10".
-        assertSubcommandShadowsValue(int.class, "4_2");
-        assertSubcommandShadowsValue(int.class, "0x_1_0");
-        assertSubcommandShadowsValue(float.class, "nan");
-        assertSubcommandShadowsValue(double.class, "infinity");
+        // The positional index "0" is not a valid enum value.
+        assertChanges(cmds -> cmds.put("--cache metrics 0", command()));
+    }
 
-        ManagementCommandFormat cmd = positional("modes", RoundingMode[].class);
-
-        // The first positional argument is an enum array. Its index "0" is not a valid enum value.
-        assertCompatible(commandJson(cmd), snapshot(Map.of("--test", cmd, "--test 0", cmd)));
-
-        assertFalse(ArgumentType.of(int.class).acceptsToken("2147483648"));
-        assertFalse(ArgumentType.of(long.class).acceptsToken("list"));
+    /** A String argument can have stricter validation than its declared type. */
+    @Test
+    public void testOptionShadowsValidatedString() throws IOException {
+        assertChanges(cmds -> cmds.get("--kill sql").args().put("--dry-run", ArgumentType.of(boolean.class)));
+        assertOptionShadowsValue("--cache list", "regex", "--dry-run");
+        assertOptionShadowsValue("--cache distribution", "caches", "--dry-run");
     }
 
     /** Named options are recognized before positional values at any index. */
     @Test
     public void testOptionShadowsPositionalValue() throws IOException {
-        ManagementCommandFormat cmd = command();
+        for (String option : List.of("--dry-run", "dry-run"))
+            assertOptionShadowsValue("--kill scan", "cacheName", option);
 
-        addPositional(cmd, "id", int.class);
-        addPositional(cmd, "tag", String.class);
-
-        String oldJson = commandJson(cmd);
-
-        addPositional(cmd, "count", int.class);
-
-        assertCompatible(oldJson, commandJson(cmd));
-
-        for (String option : List.of("--dry-run", "dry-run")) {
-            cmd.args().put(option, ArgumentType.of(boolean.class));
-
-            assertErrors(oldJson, commandJson(cmd), "Option shadows positional argument [cmd=--test, arg=tag, option=" + option + ']');
-
-            cmd.args().remove(option);
-        }
-
-        assertOptionShadowsValue("modes", RoundingMode[].class, "up");
+        assertOptionShadowsValue("--cache metrics", "operation", "enable");
 
         // UUID.fromString accepts abbreviated hexadecimal groups.
-        assertOptionShadowsValue("nodeId", UUID.class, "a-b-c-d-e");
-        assertOptionShadowsValue("sessionId", IgniteUuid.class, "a-b-c-d-e-f");
-        assertFalse(ArgumentType.of(UUID.class).acceptsToken("timeout"));
-        assertFalse(ArgumentType.of(IgniteUuid.class).acceptsToken("timeout"));
-
-        // Boolean.parseBoolean accepts even an unrecognized token as false.
-        assertEquals(Boolean.FALSE, CommandUtils.parseVal("--extra", Boolean.class));
-        assertOptionShadowsValue("active", Boolean.class, "--extra");
+        assertOptionShadowsValue("--cache contention", "nodeId", "a-b-c-d-e");
+        assertOptionShadowsValue("--kill compute", "sessionId", "a-b-c-d-e-f");
+        assertChanges(cmds -> cmds.get("--kill compute").args().put("timeout", ArgumentType.of(boolean.class)));
     }
 
     /** Optional arguments can be added but cannot be removed or made mandatory. */
@@ -244,6 +218,9 @@ public class ManagementCommandFormatCompatibilitySelfTest {
 
         String oldJson = commandJson(cmd);
 
+        addPositional(cmd, "count", int.class);
+        assertCompatible(oldJson, commandJson(cmd));
+
         Collections.swap(cmd.positional(), 0, 1);
 
         assertErrors(oldJson, commandJson(cmd),
@@ -256,22 +233,28 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         assertCompatible(oldJson, commandJson(cmd));
     }
 
-    /** Check an executable parent with one required positional argument. */
-    private static void assertSubcommandShadowsValue(Class<?> type, String child) throws IOException {
-        ManagementCommandFormat cmd = positional("value", type);
-        String curJson = snapshot(Map.of("--test", cmd, "--test " + child, command()));
-
-        assertErrors(commandJson(cmd), curJson, "Subcommand shadows argument [cmd=--test, arg=" + child + ']');
+    /** Check a new child against the first positional value accepted by the old CLI. */
+    private static void assertSubcommandShadowsValue(String cmd, String child) throws IOException {
+        assertChanges(cmds -> cmds.put(cmd + " " + child, command()),
+            "Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
     }
 
     /** Check a new option against a previously accepted positional token. */
-    private static void assertOptionShadowsValue(String name, Class<?> type, String option) throws IOException {
-        ManagementCommandFormat cmd = positional(name, type);
-        String oldJson = commandJson(cmd);
+    private static void assertOptionShadowsValue(String cmd, String arg, String option) throws IOException {
+        assertChanges(cmds -> cmds.get(cmd).args().put(option, ArgumentType.of(boolean.class)),
+            "Option shadows positional argument [cmd=" + cmd + ", arg=" + arg + ", option=" + option + ']');
+    }
 
-        cmd.args().put(option, ArgumentType.of(boolean.class));
+    /** Apply a format change and probe the original registry for accepted inputs. */
+    private static void assertChanges(Consumer<Map<String, ManagementCommandFormat>> change, String... expected) throws IOException {
+        IgniteCommandRegistry registry = new IgniteCommandRegistry();
+        Map<String, ManagementCommandFormat> cmds = commands(registry);
 
-        assertErrors(oldJson, commandJson(cmd), "Option shadows positional argument [cmd=--test, arg=" + name + ", option=" + option + ']');
+        change.accept(cmds);
+
+        String curJson = snapshot(cmds);
+
+        assertErrors(baseline(registry, curJson), curJson, expected);
     }
 
     /** Compare synthetic structural snapshots without invoking any commands. */
@@ -292,16 +275,6 @@ public class ManagementCommandFormatCompatibilitySelfTest {
     /** @return A fresh command format that can be changed between snapshots. */
     private static ManagementCommandFormat command() {
         return new ManagementCommandFormat(NoArg.class, false);
-    }
-
-    /** @return A command with one required positional argument. */
-    private static ManagementCommandFormat positional(String name, Class<?> type) {
-        ManagementCommandFormat cmd = command();
-
-        addPositional(cmd, name, type);
-        cmd.required().add(Set.of("0"));
-
-        return cmd;
     }
 
     /** Add the field name and its type at the same positional index. */

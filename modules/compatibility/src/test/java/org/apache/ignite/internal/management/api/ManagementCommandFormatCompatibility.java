@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import com.google.common.collect.Sets;
 import org.apache.ignite.internal.commandline.ManagementCommandParser;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
@@ -58,20 +57,21 @@ public final class ManagementCommandFormatCompatibility {
     public static String baseline(IgniteCommandRegistry registry, String curJson) throws IOException {
         Map<String, ManagementCommandFormat> oldCmds = ManagementCommandFormat.commands(registry);
         Map<String, ManagementCommandFormat> curCmds = readSnapshot(curJson);
-        Set<String> added = addedCommands(oldCmds, curCmds).getOrDefault("", Set.of());
+        Map<String, Set<String>> added = addedCommands(oldCmds, curCmds);
 
         oldCmds.forEach((name, old) -> {
             ManagementCommandFormat cur = curCmds.get(name);
 
             if (cur != null)
-                new ManagementCommandParser(registry, name).collect(old, cur, added);
+                new ManagementCommandParser(registry, name).collect(old, cur, added.getOrDefault("", Set.of()),
+                    added.getOrDefault(name, Set.of()));
         });
 
         return snapshot(oldCmds);
     }
 
     /**
-     * @param oldJson Baseline registry snapshot.
+     * @param oldJson Snapshot produced by {@link #baseline} for the same current registry.
      * @param curJson Snapshot to check.
      * @param allowedRemovals Command paths deliberately removed with their descendants since this baseline.
      * @param registry Registry corresponding to the current snapshot.
@@ -181,14 +181,10 @@ public final class ManagementCommandFormatCompatibility {
         }
 
         // Only the first token after the parent can select a subcommand.
-        ArgumentType firstPositional = old.args().get("0");
-
         for (String child : added.getOrDefault(cmd, Set.of())) {
-            // A key such as "42" is printed as "4_2". Both spellings select the same subcommand.
-            boolean numeric = Character.isDigit(child.charAt(0));
-            String token = numeric ? CommandUtils.fromFormattedCommandName(child, CommandUtils.PARAM_WORDS_DELIM) : child;
+            boolean option = !Character.isDigit(child.charAt(0)) && old.args().containsKey(child);
 
-            if ((!numeric && old.args().containsKey(child)) || (firstPositional != null && firstPositional.acceptsToken(token)))
+            if (option || old.positionalValues().getOrDefault(0, Set.of()).contains(child))
                 errs.add("Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
         }
     }
@@ -207,7 +203,7 @@ public final class ManagementCommandFormatCompatibility {
 
     /** Check positional order and whether a new option can consume an old positional value. */
     private void comparePositionalArguments() {
-        Set<String> addedArgs = Sets.difference(cur.args().keySet(), old.args().keySet());
+        Set<String> options = cur.addedOptions(old);
 
         for (int i = 0; i < old.positional().size(); i++) {
             String name = old.positional().get(i);
@@ -216,11 +212,8 @@ public final class ManagementCommandFormatCompatibility {
             if (idx >= 0 && idx != i)
                 errs.add("Positional argument moved [cmd=" + cmd + ", arg=" + name + ", old=" + i + ", cur=" + idx + ']');
 
-            ArgumentType type = old.args().get(String.valueOf(i));
-
-            for (String option : addedArgs) {
-                // Exclude positional indices from the new option names.
-                if (!Character.isDigit(option.charAt(0)) && type.acceptsToken(option))
+            for (String option : old.positionalValues().getOrDefault(i, Set.of())) {
+                if (options.contains(option))
                     errs.add("Option shadows positional argument [cmd=" + cmd + ", arg=" + name + ", option=" + option + ']');
             }
         }

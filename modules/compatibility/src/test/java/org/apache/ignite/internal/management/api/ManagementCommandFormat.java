@@ -23,19 +23,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import java.util.stream.Collectors;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.common.collect.Maps;
 import com.google.common.primitives.Primitives;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
-import org.apache.ignite.lang.IgniteUuid;
 
 /**
  * CLI format of one executable command.
@@ -45,6 +43,7 @@ import org.apache.ignite.lang.IgniteUuid;
  * @param required Mandatory standalone arguments and required groups as declared on the argument class.
  * @param onlyOneOf Groups in which at most one argument may count as present.
  * @param defaults Initial scalar values by group member. Arrays have no matching literal default.
+ * @param positionalValues New option and subcommand names accepted as positional values by the baseline CLI, by index.
  * @param invocations Inputs accepted by the baseline CLI to replay on the new version.
  * @param experimental Whether the invocation requires experimental commands to be enabled.
  */
@@ -54,6 +53,7 @@ public record ManagementCommandFormat(
     List<Set<String>> required,
     List<Set<String>> onlyOneOf,
     Map<String, String> defaults,
+    Map<Integer, Set<String>> positionalValues,
     List<List<String>> invocations,
     boolean experimental
 ) {
@@ -63,7 +63,7 @@ public record ManagementCommandFormat(
     /** Use one argument instance for the initial values of all groups, as in CommandUtils.argument. */
     ManagementCommandFormat(Class<? extends IgniteDataTransferObject> argCls, boolean experimental) {
         this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
-            new LinkedHashMap<>(), new ArrayList<>(), experimental);
+            new LinkedHashMap<>(), new LinkedHashMap<>(), new ArrayList<>(), experimental);
 
         try {
             IgniteDataTransferObject dflts = argCls.getDeclaredConstructor().newInstance();
@@ -167,6 +167,16 @@ public record ManagementCommandFormat(
         return !defaults.containsKey(name) && required.contains(Set.of(name));
     }
 
+    /** Newly recognized option names, excluding the numeric keys of positional arguments. */
+    public Set<String> addedOptions(ManagementCommandFormat old) {
+        Set<String> options = new LinkedHashSet<>(args.keySet());
+
+        options.removeAll(old.args.keySet());
+        options.removeIf(name -> Character.isDigit(name.charAt(0)));
+
+        return options;
+    }
+
     /** Only named Boolean arguments are flags. Positional arguments are indexed by number. */
     public boolean isFlag(String name) {
         return !Character.isDigit(name.charAt(0)) && ArgumentType.of(boolean.class).equals(args.get(name));
@@ -202,11 +212,6 @@ public record ManagementCommandFormat(
 
     /** The parser accepts comma-separated lists of scalar values and matches enum constants by name. */
     public record ArgumentType(String name, boolean array, Set<String> values) {
-        /** Scalar CLI types indexed by the names stored in the snapshot. */
-        private static final Map<String, Class<?>> TYPES = Maps.uniqueIndex(List.of(
-            boolean.class, char[].class, String.class, UUID.class, IgniteUuid.class, int.class, long.class, float.class, double.class
-        ), Class::getTypeName);
-
         /** CLI widenings preserve all input formats, including hexadecimal integers. */
         private static final Map<String, String> WIDER_TYPES = Map.of(
             "int", "long",
@@ -236,32 +241,6 @@ public record ManagementCommandFormat(
         boolean accepts(ArgumentType old) {
             return array == old.array && (name.equals(WIDER_TYPES.get(old.name))
                 || name.equals(old.name) && values.containsAll(old.values));
-        }
-
-        /** @return Whether a command or option name could have been parsed as a positional value. */
-        boolean acceptsToken(String token) {
-            if ("enum".equals(name))
-                return values.contains(token.toUpperCase(Locale.ROOT));
-
-            Class<?> type = TYPES.get(name);
-
-            if (type == null)
-                return false;
-
-            // Command and option lookup ignores case, but the floating-point parser requires these spellings.
-            if ("nan".equals(token))
-                token = "NaN";
-            else if ("infinity".equals(token))
-                token = "Infinity";
-
-            try {
-                CommandUtils.parseVal(token, type);
-
-                return true;
-            }
-            catch (IllegalArgumentException ignored) {
-                return false;
-            }
         }
     }
 }

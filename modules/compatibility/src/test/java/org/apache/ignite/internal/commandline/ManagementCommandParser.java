@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import com.google.common.collect.Lists;
+import com.google.common.collect.Sets;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandUtils;
@@ -64,42 +66,95 @@ public class ManagementCommandParser {
         return new ArgumentParser(new NullLogger(), registry, null);
     }
 
-    /** Collect group combinations and positional values that may select a new command before the old one. */
-    public void collect(ManagementCommandFormat old, ManagementCommandFormat cur, Set<String> added) {
+    /** Check group combinations and names that could consume an old positional value. */
+    public void collect(ManagementCommandFormat old, ManagementCommandFormat cur, Set<String> roots, Set<String> children) {
         if (!old.defaults().isEmpty() || !cur.defaults().isEmpty()) {
-            inputs(old, cur, List.of()).stream().filter(input -> error(input, Set.of()) == null)
+            inputs(old, cur, path).stream().filter(input -> error(input, Set.of()) == null)
                 .forEach(old.invocations()::add);
 
             if (old.invocations().isEmpty())
                 throw new IllegalStateException("No valid baseline invocation for " + path);
         }
 
-        if (added.isEmpty())
+        Set<String> options = cur.addedOptions(old);
+
+        if (roots.isEmpty() && options.isEmpty() && children.isEmpty())
             return;
 
-        // findCommand leaves preceding tokens for the argument parser, including positional values.
-        List<String> prefix = new ArrayList<>();
+        List<List<String>> preceding = new ArrayList<>();
 
         for (int i = 0; i < old.positional().size(); i++) {
-            prefix.add(values(String.valueOf(i), old, cur).iterator().next());
+            // The CLI searches for a root command even after positional values.
+            for (String root : roots) {
+                List<String> input = acceptedInput(old, cur, preceding, root, true);
 
-            for (String name : added) {
-                List<String> before = new ArrayList<>(prefix);
-
-                before.set(i, name);
-
-                // One accepted invocation proves that the new command name was a valid positional value.
-                inputs(old, cur, before).stream().filter(input -> error(input, Set.of()) == null)
-                    .findFirst().ifPresent(old.invocations()::add);
+                if (input != null)
+                    old.invocations().add(input);
             }
+
+            Set<String> names = i == 0 ? Sets.union(options, children) : options;
+
+            // A new option can silently take a positional value even when the new CLI still accepts the input.
+            for (String name : names) {
+                if (acceptedInput(old, cur, preceding, positionalToken(name), false) != null)
+                    old.positionalValues().computeIfAbsent(i, k -> new LinkedHashSet<>()).add(name);
+            }
+
+            if (i + 1 < old.positional().size())
+                preceding.add(positionalValues(i, old, cur));
         }
     }
 
-    /** Combine required options, positional slots and members of either version's groups. */
-    private List<List<String>> inputs(ManagementCommandFormat old, ManagementCommandFormat cur, List<String> prefix) {
-        List<String> base = new ArrayList<>(prefix);
+    /** Earlier slots must pass their setters before the CLI can accept a later positional value. */
+    private static List<String> positionalValues(int idx, ManagementCommandFormat old, ManagementCommandFormat cur) {
+        String name = String.valueOf(idx);
+        List<String> vals = new ArrayList<>(values(name, old, cur));
 
-        base.addAll(path);
+        // Some String setters parse a node ID, e.g. the first argument of cache distribution.
+        if (old.args().get(name).name().equals(String.class.getName()))
+            vals.add(new UUID(0, 1).toString());
+
+        return vals;
+    }
+
+    /** Exercise spellings accepted by both the command lookup and the positional value parser. */
+    private static String positionalToken(String name) {
+        // A numeric subcommand key such as "42" is printed as "4_2".
+        if (Character.isDigit(name.charAt(0)))
+            return CommandUtils.fromFormattedCommandName(name, CommandUtils.PARAM_WORDS_DELIM);
+
+        if ("nan".equals(name))
+            return "NaN";
+
+        return "infinity".equals(name) ? "Infinity" : name;
+    }
+
+    /** Try each prefix until the old parser accepts the entire invocation, including the argument setters. */
+    @Nullable private List<String> acceptedInput(
+        ManagementCommandFormat old,
+        ManagementCommandFormat cur,
+        List<List<String>> preceding,
+        String token,
+        boolean beforeCmd
+    ) {
+        for (List<String> prefix : Lists.cartesianProduct(preceding)) {
+            List<String> start = new ArrayList<>(prefix);
+
+            start.add(token);
+            start.addAll(beforeCmd ? start.size() : 0, path);
+
+            for (List<String> input : inputs(old, cur, start)) {
+                if (error(input, Set.of()) == null)
+                    return input;
+            }
+        }
+
+        return null;
+    }
+
+    /** Combine required options, positional slots and members of either version's groups. */
+    private List<List<String>> inputs(ManagementCommandFormat old, ManagementCommandFormat cur, List<String> start) {
+        List<String> base = new ArrayList<>(start);
 
         if (old.experimental())
             base.add(ArgumentParser.CMD_ENABLE_EXPERIMENTAL);
@@ -109,7 +164,7 @@ public class ManagementCommandParser {
         for (String name : old.args().keySet()) {
             boolean positional = Character.isDigit(name.charAt(0));
 
-            if (positional && Integer.parseInt(name) < prefix.size())
+            if (positional && Integer.parseInt(name) < start.size() - path.size())
                 continue;
 
             boolean mandatory = old.mandatory(name);

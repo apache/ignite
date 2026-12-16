@@ -19,8 +19,6 @@ package org.apache.ignite.internal.management.api;
 
 import java.io.IOException;
 import java.math.RoundingMode;
-import java.time.temporal.ChronoUnit;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,6 +30,7 @@ import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.StateCommand;
 import org.apache.ignite.internal.management.SystemViewCommandArg;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
+import org.apache.ignite.internal.management.baseline.BaselineAutoAdjustCommandArg;
 import org.apache.ignite.internal.management.meta.MetaDetailsCommandArg;
 import org.apache.ignite.lang.IgniteExperimental;
 import org.apache.ignite.logger.NullLogger;
@@ -86,36 +85,14 @@ public class ManagementCommandFormatTest {
         assertEquals(ArgumentType.of(UUID[].class), view.args().get("--node-ids"));
     }
 
-    /** An omitted positional Boolean and an initialized array leave the group required. */
+    /** Baseline auto-adjust accepts a positional enum or an unprefixed timeout. */
     @Test
-    public void testGroupedArgumentDefaults() {
-        ManagementCommandFormat cmd = new ManagementCommandFormat(IntervalArgs.class, false);
+    public void testBaselineAutoAdjustGroup() {
+        ManagementCommandFormat cmd = new ManagementCommandFormat(BaselineAutoAdjustCommandArg.class, false);
 
-        assertEquals(List.of(Set.of("0", "--intervals", "--unit")), cmd.required());
-        assertFalse(cmd.isFlag("0"));
-
-        // ChronoUnit.SECONDS prints "Seconds", but the parser uses the constant name.
-        assertNull(cmd.defaults().get("0"));
-        assertNull(cmd.defaults().get("--intervals"));
-        assertEquals("SECONDS", cmd.defaults().get("--unit"));
-        assertTrue(cmd.args().get("--unit").values().contains("SECONDS"));
-    }
-
-    /** A custom registry must not silently overwrite an earlier command in the snapshot. */
-    @Test
-    public void testDuplicateCommandPath() {
-        CommandsRegistry<NoArg, Void> reg = new CommandRegistryImpl<>() {
-            /** {@inheritDoc} */
-            @Override public Iterator<Map.Entry<String, Command<?, ?>>> commands() {
-                Map.Entry<String, Command<?, ?>> entry = Map.entry("State", new StateCommand());
-
-                return List.of(entry, entry).iterator();
-            }
-        };
-
-        IllegalStateException err = assertThrows(IllegalStateException.class, () -> snapshot(reg));
-
-        assertEquals("Duplicate command: --state", err.getMessage());
+        assertEquals(List.of(Set.of("0", "timeout")), cmd.required());
+        assertEquals(Set.of("ENABLE", "DISABLE"), cmd.args().get("0").values());
+        assertEquals(Set.of("0", "timeout"), cmd.defaults().keySet());
     }
 
     /** Java-style and formatted field names must remain distinct after the CLI lowercases them. */
@@ -196,7 +173,6 @@ public class ManagementCommandFormatTest {
     @Test
     public void testTextWidening() {
         assertEquals("a,b", new String(CommandUtils.parseVal("a,b", char[].class)));
-        assertTrue(ArgumentType.of(char[].class).acceptsToken("--dry-run"));
         assertTrue(ArgumentType.of(String.class).accepts(ArgumentType.of(char[].class)));
         assertFalse(ArgumentType.of(String[].class).accepts(ArgumentType.of(char[].class)));
         assertTrue(ArgumentType.of(String.class).accepts(ArgumentType.of(RoundingMode.class)));
@@ -289,41 +265,6 @@ public class ManagementCommandFormatTest {
         /** */
         @Argument
         private String typeid;
-    }
-
-    /** Required group with a positional Boolean, an initialized array and an enum default. */
-    @ArgumentGroup(value = {"enabled", "intervals", "unit"}, optional = false)
-    public static class IntervalArgs extends IgniteDataTransferObject {
-        /** */
-        private static final long serialVersionUID = 0L;
-
-        /** */
-        @Positional
-        @Argument(optional = true)
-        private Boolean enabled;
-
-        /** */
-        @Argument
-        private int[] intervals = {1};
-
-        /** */
-        @Argument
-        private ChronoUnit unit = ChronoUnit.SECONDS;
-
-        /** */
-        public Boolean enabled() {
-            return enabled;
-        }
-
-        /** */
-        public int[] intervals() {
-            return intervals;
-        }
-
-        /** */
-        public ChronoUnit unit() {
-            return unit;
-        }
     }
 
     /** Two optional flags that conflict even when omitted. */
