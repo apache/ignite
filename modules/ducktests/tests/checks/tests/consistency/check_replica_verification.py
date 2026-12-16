@@ -102,6 +102,25 @@ def check_replica_verification_requires_all_servers(monkeypatch, before, after, 
         assert "2 of 3" in result.reason
 
 
+@pytest.mark.parametrize("output,expected", [
+    ("The check procedure has finished, no conflicts have been found.", INCOMPLETE),
+    ("The check procedure has failed, conflict partitions has been found: [hashConflicts=1]", FAIL),
+])
+def check_missing_exit_status_after_result_line(monkeypatch, output, expected):
+    """The channel can close before idle_verify lists skipped partitions."""
+    nodes = [Mock(), Mock(), Mock()]
+    control = Mock()
+    control.run.side_effect = replica_check.ControlUtilityError(nodes[0].account, "idle_verify", -1, output)
+    monkeypatch.setattr(replica_check, "ControlUtility", Mock(return_value=control))
+
+    result = replica_check.verify_replicas(Mock(nodes=nodes, alive_nodes=nodes))
+
+    assert result.status == expected
+    assert "exit code -1" in result.reason
+    if expected == FAIL:
+        assert "hashConflicts=1" in result.reason
+
+
 def check_replica_conflict_survives_disconnect_after_verification(monkeypatch):
     nodes = [Mock(), Mock(), Mock()]
     servers = Mock(nodes=nodes)

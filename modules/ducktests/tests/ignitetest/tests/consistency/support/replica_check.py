@@ -51,6 +51,8 @@ def verify_replicas(servers):
         # A partial cluster can still report a conflict. Use a node from the same snapshot.
         output = ControlUtility(servers).run("--cache idle_verify", node=alive[0])
     except ControlUtilityError as error:
+        # The success line can precede a list of skipped partitions.
+        gaps.append(f"idle_verify: exit code {error.exit_status}")
         output = error.msg
     except REMOTE_ERRORS as error:
         gaps.append(f"idle_verify: {type(error).__name__}")
