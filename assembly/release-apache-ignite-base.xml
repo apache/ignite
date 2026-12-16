@@ -24,12 +24,6 @@
     <files>
         <!-- Other files. -->
         <file>
-            <source>assembly/LICENSE_IGNITE</source>
-            <destName>LICENSE</destName>
-            <outputDirectory>/</outputDirectory>
-        </file>
-
-        <file>
             <source>assembly/NOTICE_IGNITE</source>
             <destName>NOTICE</destName>
             <outputDirectory>/</outputDirectory>
