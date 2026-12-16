@@ -75,7 +75,7 @@ public final class PartitionOwnersHypergraph {
         this.nodes = nodes;
         this.edges = edges;
 
-        Map<UUID, Integer> nodeIdx = new HashMap<>(nodes.size() * 2);
+        Map<UUID, Integer> nodeIdx = new HashMap<>(nodes.size());
 
         for (int i = 0; i < nodes.size(); i++)
             nodeIdx.put(nodes.get(i).id(), i);

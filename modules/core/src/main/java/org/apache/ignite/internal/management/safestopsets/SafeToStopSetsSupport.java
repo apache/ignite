@@ -36,12 +36,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The common building blocks of the safe-to-stop-sets calculation: the exclusions declared by a strategy, the
- * owner hypergraph, the greedy pass, the local search and the verification. Static methods, no state,
- * deterministic: the same snapshot always produces the same result.
- * <p>
- * Safety is not a property of any single block: the greedy pass and the local search only ever return safe
- * sets (they never create a set that contains an edge), and the verification re-checks the final result
- * against the actual partition owners. A strategy can only affect the quality of the answer, never its safety.
+ * owner hypergraph, the greedy pass, the local search and the verification. The class has no state, its methods
+ * are static, and the same snapshot always produces the same result.
  */
 @IgniteExperimental
 public final class SafeToStopSetsSupport {
@@ -57,12 +53,12 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Parses the raw {@code --strategy-options} tokens into the mapping carried to the strategy.
+     * Parses the raw {@code --strategy-options} tokens into the map that the task passes to the strategy.
      * <p>
      * A token is either a name or a {@code name=value} pair.
      * <p>
-     * Every broken token is a user error of the command line, it fails with an {@link IllegalArgumentException}
-     * and is reported to the user with exit code 1.
+     * The command treats an invalid token as a user error: the method throws {@link IllegalArgumentException},
+     * and the user gets exit code 1.
      *
      * @param options Raw tokens of {@code --strategy-options} or {@code null} if the option was not given.
      * @return Name to value mapping of the options; empty when no option was given.
@@ -135,13 +131,13 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Asks the strategy which cache groups must be excluded additionally.
+     * Returns the cache groups that the strategy excludes, ordered as {@code cacheGroupInfos}.
      *
      * @param strategy Strategy that declares the exclusions.
      * @param options Exclusion options for the strategy.
      * @param cacheGroupInfos Configurations of the cache groups in scope of the command.
      * @return Cache group name and the reason why it is excluded, empty when the strategy excludes nothing.
-     * @throws IllegalStateException If the declaration names an unknown cache group or omits the reason.
+     * @throws IllegalStateException If the declaration names an unknown cache group or gives no reason.
      */
     public static Map<String, String> applyExclusions(
         SafeToStopSetsStrategy strategy,
@@ -190,7 +186,8 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Maximum size of a safe-to-stop set: the minimum number of copies over all cache groups minus one.
+     * The largest set size that the configuration of the snapshot guarantees to be safe: every partition keeps at
+     * least one copy outside a set of this size. The value is the smallest copy count of the snapshot minus one.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe-to-stop set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
@@ -208,10 +205,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Upper bound used as the capacity of a set for the greedy pass. The safety of a set is decided by the owner
-     * hypergraph, this number only tells how many nodes may be put together. It is never smaller than
-     * {@link #maxSafeSetSize(SafeToStopSetsContext)}: the affinity node count bounds the copies of any partition
-     * from above, so a smaller capacity would only throw away safe sets.
+     * The largest set size that the configuration of the snapshot allows: the copy count of each group is bounded
+     * by its affinity node count, and the value is the smallest of these counts minus one. It is never smaller
+     * than {@link #maxSafeSetSize(SafeToStopSetsContext)}.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
@@ -244,9 +240,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Greedy packing of the nodes into sets: each node joins the smallest set that has room left and does not
-     * contain a whole edge after the addition, otherwise a new set is opened. No set of more than one node then
-     * holds an edge. A node whose own owner set is that node alone never shares a set with another node.
+     * Splits the nodes into sets of at most {@code maxSetSize} nodes, such that no set of more than one node
+     * holds a whole edge of {@code hg}: no such set contains all owners of a partition. A node that is the only
+     * owner of a partition is alone in its set.
      *
      * @param hg Owner hypergraph.
      * @param nodes Nodes to split.
@@ -336,24 +332,27 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Verifies a candidate split. The split is considered as failed if there is a single violation.
-     * Splits produced by strategies are subject to verification too.
+     * Verifies a candidate split against the snapshot. Splits produced by strategies are subject to verification too.
      * <p>
-     * If actual partition owners were read, the resulting split ends up in "OWNERSHIP" (successful) or "SPLIT_REJECTED"
-     * (failed) state. Otherwise, the split is deduced from cache groups' configurations only, and the successful
-     * outcome is called "CONFIG_ONLY" in this case. It is accepted only if no cache group needs the actual owners
-     * to count its copies, the partition distribution is final and every set fits into
-     * {@link #maxSafeSetSize(SafeToStopSetsContext)}; otherwise the split is "SPLIT_REJECTED" as well.
+     * The split must cover the snapshot nodes exactly: no set is empty, every snapshot node is in exactly one
+     * set, and no node outside the snapshot is present. When the actual partition owners were read, the split
+     * must also be safe: no set of more than one node may contain every owner of a partition. An accepted split
+     * then rests on the actual partition distribution.
      * <p>
-     * The "NOT_READY" (the partition owners or the affinity are not ready) and "UNSTABLE" (the topology changed
-     * during the verification) states are failures too.
-     * "SPLIT_REJECTED" is a strategy fault and not a consequence of the state of the cluster.
+     * Otherwise the split follows from the configuration only and the owners are not read. The check then uses
+     * the copy bound: no cache group may need the actual partition owners to count its copies, the partition
+     * distribution must be final, and every set must fit into {@link #maxSafeSetSize(SafeToStopSetsContext)}.
+     * An accepted split is safe by construction, not verified against the actual owners. A split that fails any
+     * of these conditions is rejected, and no split is accepted when the partition owners are not available or
+     * the topology changed during the verification.
      *
-     * @param nodeSets Candidate split of the snapshot nodes: a set of more than one node is a stop candidate, a
-     *      singleton is not, it only says that the node cannot be stopped with any other node.
+     * @param nodeSets Candidate split of the snapshot nodes: a set of more than one node is a stop candidate; a
+     *      singleton is not a stop candidate and only says that the node cannot be stopped together with any other
+     *      node.
      * @param ctx Snapshot of the cluster state.
      * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the command must
-     *      fail instead of printing the sets.
+     *      fail instead of printing the sets. The outcome names and the reason why a split was refused are described
+     *      in {@link SafeToStopSetsVerification}.
      */
     public static SafeToStopSetsVerification verify(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
         if (!ctx.partitionOwnersAvailable()) {
@@ -436,10 +435,9 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Renders the blocking reasons of the snapshot for the user. A cluster with a few blocking cache groups gets
-     * one line per group, a cluster with many of them gets one line per distinct reason: the number of lines then
-     * does not grow with the number of groups. The names of one reason are cut after a few of them and the count of
-     * the rest is printed, so a line never becomes long.
+     * Returns the blocking reasons of the snapshot as text: one line per blocking cache group when there are no
+     * more than {@link #GRP_NAMES_LIMIT} of them, otherwise one line per distinct reason with the group count and
+     * the first {@link #GRP_NAMES_LIMIT} group names. The lines keep the same order for the same snapshot.
      *
      * @param blockers Cache group name to reason mapping of the snapshot.
      * @return One line per blocking cache group, or one line per distinct reason if there are many of them.
@@ -497,12 +495,11 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Checks a configuration-only split against the largest set size the configuration guarantees: a bigger
-     * set may hold all copies of a partition, which is exactly what the answer claims cannot happen.
+     * Checks a configuration-only split against the largest set size the configuration guarantees.
      *
      * @param nodeSets Candidate split of the snapshot nodes, already verified for the split integrity.
      * @param maxSetSize The largest set size the configuration guarantees.
-     * @return Empty when every set fits the bound, otherwise one human-readable reason per offending set.
+     * @return Empty when every set fits the bound, otherwise one human-readable reason per set that exceeds it.
      */
     private static List<String> oversizedSets(List<List<UUID>> nodeSets, int maxSetSize) {
         if (maxSetSize == Integer.MAX_VALUE)
@@ -563,9 +560,8 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * The data safety level: no set of more than one node may contain every owner of a partition. Singletons are
-     * not stop candidates (they are printed as "cannot be stopped together with any other node without data
-     * loss"), and the task rejects an all-singletons result as "no safe-to-stop set" instead.
+     * The data safety level: no set of more than one node may contain every owner of a partition. A singleton is
+     * not a stop candidate and is not checked.
      */
     private static List<String> dataSafetyViolations(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
         List<String> res = new ArrayList<>();
@@ -587,9 +583,8 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Local search that merges singleton nodes into the sets of a safe split. A node either joins a set or
-     * replaces a node that then joins another set; a move is made only if no set holds a whole edge after it,
-     * so the result is safe whenever the input is.
+     * Merges singleton sets of a safe split into the other sets where the result stays safe. The result holds the
+     * same nodes as the input split, and no set becomes larger than {@code maxSetSize}.
      *
      * @param grps Initial split (typically from {@link #greedy}), all sets safe.
      * @param hg Owner hypergraph.
@@ -745,11 +740,10 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Tells whether a node can join a set: it cannot if the set already holds the other owners of some edge, as
-     * the set would then hold the whole edge.
+     * Tells whether adding the node to the set would make the set contain a whole edge.
      *
      * @param requireds Edges that contain the node, each without the node itself; an empty one is an edge made of
-     *      the node alone, which no set can take.
+     *      the node alone, which no set can contain.
      * @param grp The set, as a bit set over the hypergraph nodes.
      * @return {@code true} if the node cannot join the set.
      */
