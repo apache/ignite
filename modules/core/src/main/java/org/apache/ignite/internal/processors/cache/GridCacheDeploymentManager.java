@@ -75,21 +75,21 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     };
 
     /** */
-    private final boolean depEnabled;
+    private final boolean peerClassLoadingEnabled;
 
     /** Class loader id for local thread. */
     private final ThreadLocal<IgniteUuid> localLdrId = new ThreadLocal<>();
 
     /** */
     public GridCacheDeploymentManager(IgniteConfiguration cfg) {
-        depEnabled = cfg.isPeerClassLoadingEnabled();
+        peerClassLoadingEnabled = cfg.isPeerClassLoadingEnabled();
     }
 
     /** {@inheritDoc} */
     @Override public void start0() throws IgniteCheckedException {
         globalLdr = new CacheClassLoader(U.resolveClassLoader(cctx.gridConfig()));
 
-        if (depEnabled) {
+        if (peerClassLoadingEnabled) {
             discoLsnr = new GridLocalEventListener() {
                 @Override public void onEvent(Event evt) {
                     assert evt.type() == EVT_NODE_FAILED || evt.type() == EVT_NODE_LEFT : "Unexpected event: " + evt;
@@ -178,7 +178,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     ) throws IgnitePeerToPeerClassLoadingException {
         localLdrId.set(ldrId);
 
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         DeploymentMode mode = cctx.gridConfig().getDeploymentMode();
 
@@ -322,7 +322,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @throws IgniteCheckedException If registration failed.
      */
     public void registerClass(Class<?> cls, ClassLoader ldr) throws IgniteCheckedException {
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         if (cls == null || GridCacheInternal.class.isAssignableFrom(cls))
             return;
@@ -388,7 +388,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @param deployable Deployable object.
      */
     public void prepare(GridCacheDeployable deployable) throws IgnitePeerToPeerClassLoadingException {
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         // Only set deployment info if it was not set automatically.
         if (deployable.deployInfo() == null) {
@@ -443,7 +443,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @return First global deployment.
      */
     @Nullable public GridDeploymentInfoMessage globalDeploymentInfo() {
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         // Do not return info if mode is CONTINUOUS.
         // In this case deployment info will be set by GridCacheMessage.deployObject().
