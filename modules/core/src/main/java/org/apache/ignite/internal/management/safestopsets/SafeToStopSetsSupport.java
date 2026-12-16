@@ -20,6 +20,7 @@ package org.apache.ignite.internal.management.safestopsets;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -374,7 +375,9 @@ public final class SafeToStopSetsSupport {
                 Collections.emptyList());
         }
 
-        List<String> violations = splitIntegrityViolations(nodeSets, ctx);
+        Map<UUID, String> nodeNames = nodeNames(ctx);
+
+        List<String> violations = splitIntegrityViolations(nodeSets, ctx, nodeNames);
 
         if (!violations.isEmpty()) {
             return new SafeToStopSetsVerification(
@@ -387,7 +390,7 @@ public final class SafeToStopSetsSupport {
             Map<String, String> blockers = ctx.configOnlyBlockers();
 
             if (blockers.isEmpty() && ctx.ownershipStable()) {
-                List<String> oversized = oversizedSets(nodeSets, maxSafeSetSize(ctx));
+                List<String> oversized = oversizedSets(nodeSets, maxSafeSetSize(ctx), nodeNames);
 
                 if (oversized.isEmpty()) {
                     return new SafeToStopSetsVerification(
@@ -419,7 +422,7 @@ public final class SafeToStopSetsSupport {
                 Collections.emptyList());
         }
 
-        violations = dataSafetyViolations(nodeSets, ctx);
+        violations = dataSafetyViolations(nodeSets, ctx, nodeNames);
 
         if (!violations.isEmpty()) {
             return new SafeToStopSetsVerification(
@@ -499,22 +502,27 @@ public final class SafeToStopSetsSupport {
      *
      * @param nodeSets Candidate split of the snapshot nodes, already verified for the split integrity.
      * @param maxSetSize The largest set size the configuration guarantees.
-     * @return Empty when every set fits the bound, otherwise one human-readable reason per set that exceeds it.
+     * @param nodeNames Node id to consistent ID mapping of the snapshot.
+     * @return Empty when every set fits the bound, otherwise one reason per set that exceeds it.
      */
-    private static List<String> oversizedSets(List<List<UUID>> nodeSets, int maxSetSize) {
+    private static List<String> oversizedSets(
+        List<List<UUID>> nodeSets,
+        int maxSetSize,
+        Map<UUID, String> nodeNames
+    ) {
         if (maxSetSize == Integer.MAX_VALUE)
             return Collections.emptyList();
 
         List<String> res = new ArrayList<>();
 
         for (int i = 0; i < nodeSets.size(); i++) {
-            int size = nodeSets.get(i).size();
+            List<UUID> nodeSet = nodeSets.get(i);
+            int size = nodeSet.size();
 
             if (size > maxSetSize)
-                res.add("Set #" + i + " of " + size + " node(s) exceeds the largest set size the configuration "
-                    + "guarantees (" + maxSetSize + "): the answer was not checked against the actual "
-                    + "partition owners, so the strategy must read them instead of assuming the copy count of "
-                    + "the configuration");
+                res.add("Set #" + i + " " + nodesAsText(nodeSet, nodeNames) + " of size " + size
+                    + " is not allowed without reading the owners: the limit of an answer from the configuration "
+                    + "only is " + maxSetSize + (maxSetSize == 1 ? " node per set" : " nodes per set"));
         }
 
         return res;
@@ -524,7 +532,11 @@ public final class SafeToStopSetsSupport {
      * The split integrity level: the list of sets must be a partition of the snapshot nodes — every snapshot node
      * in exactly one set, no empty sets, no unknown nodes.
      */
-    private static List<String> splitIntegrityViolations(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
+    private static List<String> splitIntegrityViolations(
+        List<List<UUID>> nodeSets,
+        SafeToStopSetsContext ctx,
+        Map<UUID, String> nodeNames
+    ) {
         List<String> res = new ArrayList<>();
         Set<UUID> snapshot = new HashSet<>();
 
@@ -544,16 +556,17 @@ public final class SafeToStopSetsSupport {
 
             for (UUID node : nodeSet) {
                 if (!seen.add(node))
-                    res.add("Node [" + node + "] belongs to more than one set");
+                    res.add("Node [" + nodeAsText(node, nodeNames) + "] belongs to more than one set");
 
+                // The node is not in the snapshot, so it has no consistent ID to print.
                 if (!snapshot.contains(node))
-                    res.add("Set #" + i + " contains a node outside the snapshot: [" + node + "]");
+                    res.add("Set #" + i + " contains a node outside the snapshot: node id [" + node + "]");
             }
         }
 
         for (ClusterNode node : ctx.nodes()) {
             if (!seen.contains(node.id()))
-                res.add("Node [" + node.id() + "] is not in any set");
+                res.add("Node [" + nodeAsText(node.id(), nodeNames) + "] is not in any set");
         }
 
         return res;
@@ -561,25 +574,114 @@ public final class SafeToStopSetsSupport {
 
     /**
      * The data safety level: no set of more than one node may contain every owner of a partition. A singleton is
-     * not a stop candidate and is not checked.
+     * not a stop candidate and is not checked. A set that breaks the level gets one reason, which names the cache
+     * groups whose partitions it covers completely and the number of such partitions in each group.
      */
-    private static List<String> dataSafetyViolations(List<List<UUID>> nodeSets, SafeToStopSetsContext ctx) {
-        List<String> res = new ArrayList<>();
+    private static List<String> dataSafetyViolations(
+        List<List<UUID>> nodeSets,
+        SafeToStopSetsContext ctx,
+        Map<UUID, String> nodeNames
+    ) {
+        // Set index to cache group name to number of partitions whose owners the set contains completely.
+        Map<Integer, Map<String, Integer>> grpsBySet = new TreeMap<>();
 
         for (PartitionOwners owners : ctx.partitionOwners()) {
             List<UUID> ownerIds = owners.nodeIds();
 
-            for (List<UUID> nodeSet : nodeSets) {
+            for (int i = 0; i < nodeSets.size(); i++) {
+                List<UUID> nodeSet = nodeSets.get(i);
+
                 if (nodeSet.size() > 1 && nodeSet.size() >= ownerIds.size() && nodeSet.containsAll(ownerIds)) {
-                    res.add("Set " + nodeSet + " fully contains the owners of partition ["
-                        + owners.cacheGroupName() + '/' + owners.partition() + "]: " + ownerIds);
+                    grpsBySet.computeIfAbsent(i, idx -> new TreeMap<>())
+                        .merge(owners.cacheGroupName(), 1, Integer::sum);
 
                     break;
                 }
             }
         }
 
+        List<String> res = new ArrayList<>(grpsBySet.size());
+
+        for (Map.Entry<Integer, Map<String, Integer>> entry : grpsBySet.entrySet()) {
+            int setIdx = entry.getKey();
+
+            List<Map.Entry<String, Integer>> grps = new ArrayList<>(entry.getValue().entrySet());
+
+            grps.sort((one, other) -> {
+                int cmp = Integer.compare(other.getValue(), one.getValue());
+
+                return cmp != 0 ? cmp : one.getKey().compareTo(other.getKey());
+            });
+
+            StringBuilder line = new StringBuilder("Set #")
+                .append(setIdx)
+                .append(' ')
+                .append(nodesAsText(nodeSets.get(setIdx), nodeNames))
+                .append(" fully contains all owners of partitions of the following ")
+                .append(grps.size() == 1 ? "cache group: " : "cache groups: ");
+
+            for (int i = 0; i < Math.min(grps.size(), GRP_NAMES_LIMIT); i++) {
+                if (i > 0)
+                    line.append(", ");
+
+                Map.Entry<String, Integer> grp = grps.get(i);
+
+                line.append(grp.getKey()).append(" (").append(grp.getValue());
+
+                // The word "partition" is printed for the first group only, the rest show the number alone.
+                if (i == 0)
+                    line.append(grp.getValue() == 1 ? " partition)" : " partitions)");
+                else
+                    line.append(')');
+            }
+
+            if (grps.size() > GRP_NAMES_LIMIT)
+                line.append(" and ").append(grps.size() - GRP_NAMES_LIMIT).append(" more");
+
+            res.add(line.toString());
+        }
+
         return res;
+    }
+
+    /**
+     * Maps the id of every snapshot node to its consistent ID.
+     *
+     * @param ctx Snapshot of the cluster state.
+     * @return Node id to consistent ID mapping of the snapshot.
+     */
+    private static Map<UUID, String> nodeNames(SafeToStopSetsContext ctx) {
+        Map<UUID, String> res = new HashMap<>();
+
+        for (ClusterNode node : ctx.nodes())
+            res.put(node.id(), String.valueOf(node.consistentId()));
+
+        return res;
+    }
+
+    /**
+     * @param nodeId Node id from the snapshot.
+     * @param nodeNames Node id to consistent ID mapping of the snapshot.
+     * @return Consistent ID of the node, or the node id when the node is not in the snapshot.
+     */
+    private static String nodeAsText(UUID nodeId, Map<UUID, String> nodeNames) {
+        String name = nodeNames.get(nodeId);
+
+        return name != null ? name : nodeId.toString();
+    }
+
+    /**
+     * @param nodeIds Nodes of one set.
+     * @param nodeNames Node id to consistent ID mapping of the snapshot.
+     * @return Consistent IDs of the nodes in the order of the set, in square brackets.
+     */
+    private static String nodesAsText(List<UUID> nodeIds, Map<UUID, String> nodeNames) {
+        List<String> ids = new ArrayList<>(nodeIds.size());
+
+        for (UUID nodeId : nodeIds)
+            ids.add(nodeAsText(nodeId, nodeNames));
+
+        return "[" + String.join(", ", ids) + "]";
     }
 
     /**
