@@ -119,11 +119,11 @@ public class GridCacheLocalQueryFuture<K, V, R> extends GridCacheQueryFutureAdap
 
             IgniteReducer<Object, Object> rdc = qry.reducer() != null ?
                 U.<IgniteReducer<Object, Object>>unmarshal(marsh, U.marshal(marsh, qry.reducer()),
-                    U.resolveClassLoader(cctx.gridConfig())) : null;
+                    cctx.kernalContext().configClassLoader()) : null;
 
             IgniteClosure<Object, Object> trans = qry.transform() != null ?
                 U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, qry.transform()),
-                    U.resolveClassLoader(cctx.gridConfig())) : null;
+                    cctx.kernalContext().configClassLoader()) : null;
 
             return new GridCacheQueryInfo(
                 true,

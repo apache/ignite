@@ -64,6 +64,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.UUID;
@@ -750,11 +751,22 @@ public abstract class CommonUtils {
      * @return ClassLoader passed as param in case it is not null or cfgLdr  in case it is not null or ClassLoader used to start Ignite.
      */
     public static ClassLoader resolveClassLoader(@Nullable ClassLoader ldr, @Nullable ClassLoader cfgLdr) {
-        return (ldr != null && ldr != gridClassLoader)
+        return (ldr != null && !isGridClassLoader(ldr))
             ? ldr
-            : cfgLdr != null
-                ? cfgLdr
-                : gridClassLoader;
+            : orGridLoader(cfgLdr);
+    }
+
+    /**
+     * @param ldr Class loader to check.
+     * @return {@code True} if given class loader is the one used to load Ignite itself.
+     */
+    public static boolean isGridClassLoader(@Nullable ClassLoader ldr) {
+        return Objects.equals(ldr, gridClassLoader);
+    }
+
+    /** */
+    public static ClassLoader orGridLoader(ClassLoader ldr) {
+        return ldr != null ? ldr : gridClassLoader;
     }
 
     /**
@@ -768,8 +780,7 @@ public abstract class CommonUtils {
     public static boolean isLoadableBy(String clsName, @Nullable ClassLoader ldr) {
         assert clsName != null;
 
-        if (ldr == null)
-            ldr = gridClassLoader;
+        ldr = orGridLoader(ldr);
 
         String lambdaParent = lambdaEnclosingClassName(clsName);
 

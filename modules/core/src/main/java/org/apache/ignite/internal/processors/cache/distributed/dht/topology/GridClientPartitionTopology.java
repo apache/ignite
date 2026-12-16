@@ -1032,7 +1032,7 @@ public class GridClientPartitionTopology implements GridDhtPartitionTopology {
             boolean isInMemoryCluster = CU.isInMemoryCluster(
                     cctx.kernalContext().discovery().allNodes(),
                     cctx.kernalContext().marshallerContext().jdkMarshaller(),
-                    U.resolveClassLoader(cctx.kernalContext().config())
+                    cctx.kernalContext().configClassLoader()
             );
 
             boolean compatibleWithIgnorePlc = isInMemoryCluster

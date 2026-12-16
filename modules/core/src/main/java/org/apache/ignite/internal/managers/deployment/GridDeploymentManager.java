@@ -76,7 +76,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
             locDep = ann != null ?
                 new LocalDeployment(
-                    ctx.config().getClassLoader() != null ? ctx.config().getClassLoader() : U.gridClassLoader(),
+                    U.orGridLoader(ctx.config().getClassLoader()),
                     IgniteUuid.fromUuid(ctx.localNodeId()),
                     ctx.userVersion(U.gridClassLoader()),
                     String.class.getName()) :
@@ -386,9 +386,9 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     public ClassLoader classLoader(@Nullable GridDeploymentInfo depInfo, String clsName, UUID sndNodeId)
         throws IgniteDeploymentCheckedException {
         if (depInfo == null)
-            return U.resolveClassLoader(ctx.config());
+            return ctx.configClassLoader();
 
-        return U.resolveClassLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader(), ctx.config());
+        return ctx.firstDefinedLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader());
     }
 
     /**

@@ -388,11 +388,11 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         Marshaller marsh = ctx.marshaller();
 
         rdc = rdc != null ? U.unmarshal(marsh, U.marshal(marsh, rdc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
+            ctx.kernalContext().configClassLoader()) : null;
         trans = trans != null ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
+            ctx.kernalContext().configClassLoader()) : null;
         idxQryDesc = idxQryDesc != null ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
+            ctx.kernalContext().configClassLoader()) : null;
     }
 
     /**

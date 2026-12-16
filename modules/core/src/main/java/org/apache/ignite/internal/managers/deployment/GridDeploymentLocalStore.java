@@ -179,7 +179,7 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             // Safety.
             if (ldr == null)
-                ldr = U.resolveClassLoader(ctx.config());
+                ldr = ctx.configClassLoader();
         }
 
         if (ldr instanceof GridDeploymentClassLoader) {
@@ -268,7 +268,7 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
             ClassLoader appLdr = Thread.currentThread().getContextClassLoader();
 
             if (appLdr == null)
-                appLdr = U.resolveClassLoader(ctx.config());
+                appLdr = ctx.configClassLoader();
 
             appLdr = (appLdr instanceof GridDeploymentClassLoader) ? null : appLdr;
 
