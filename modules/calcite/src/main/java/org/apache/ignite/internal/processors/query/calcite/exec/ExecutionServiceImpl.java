@@ -709,8 +709,9 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         // Use one quota for both execution-node buffers and the rows retained by SELECT FOR UPDATE.
         qry.createMemoryTracker(forUpdateMemoryTracker, 0);
 
-        // Run the inner SELECT (with _KEY, _VAL, _VER appended) and collect all rows.
-        ListFieldsQueryCursor<?> innerCursor = mapAndExecutePlan(qry, plan.innerPlan());
+        // Keep the appended lock columns in their original form even when the caller requests deserialization.
+        int userColCnt = plan.userColumnCount();
+        ListFieldsQueryCursor<?> innerCursor = mapAndExecutePlan(qry, plan.innerPlan(), userColCnt);
         List<List<?>> rows = new ArrayList<>();
         RowTracker<List<?>> rowTracker = ExecutionNodeMemoryTracker.create(
             forUpdateMemoryTracker,
@@ -722,8 +723,6 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 rowTracker.onRowAdded(row);
                 rows.add(row);
             });
-
-            int userColCnt = plan.userColumnCount();
 
             if (rows.isEmpty())
                 return createResultCursor(qry, plan, rows, userColCnt);
@@ -1063,6 +1062,15 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         RootQuery<Row> qry,
         MultiStepPlan plan
     ) {
+        return mapAndExecutePlan(qry, plan, plan.fieldsMetadata().rowType().getFieldCount());
+    }
+
+    /** @param userColCnt Number of leading columns subject to the caller's keepBinary setting. */
+    private ListFieldsQueryCursor<?> mapAndExecutePlan(
+        RootQuery<Row> qry,
+        MultiStepPlan plan,
+        int userColCnt
+    ) {
         qry.mapping();
 
         Map<String, Object> qryParams = Commons.parametersMap(qry.parameters());
@@ -1276,7 +1284,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
             };
 
             Iterator<List<?>> it = iteratorsHolder().iterator(new ConvertingClosableIterator<>(qry.iterator(), ectx,
-                fieldConverter, rowConverter, onClose));
+                userColCnt, fieldConverter, rowConverter, onClose));
 
             // Make yet another tracking layer for cursor.getAll(), so tracking hierarchy will look like:
             // Row tracker -> Cursor memory tracker -> Query memory tracker -> Global memory tracker.

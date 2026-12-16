@@ -37,6 +37,9 @@ public class ConvertingClosableIterator<Row> implements Iterator<List<?>>, AutoC
     /** Row handler. */
     private final RowHandler<Row> rowHnd;
 
+    /** Number of leading columns to which the field converter applies. */
+    private final int userColCnt;
+
     /** */
     @Nullable private final Function<Object, Object> fieldConverter;
 
@@ -53,12 +56,14 @@ public class ConvertingClosableIterator<Row> implements Iterator<List<?>>, AutoC
     public ConvertingClosableIterator(
         Iterator<Row> it,
         ExecutionContext<Row> ectx,
+        int userColCnt,
         @Nullable Function<Object, Object> fieldConverter,
         @Nullable Function<List<Object>, List<Object>> rowConverter,
         @Nullable Runnable onClose
     ) {
         this.it = it;
         rowHnd = ectx.rowHandler();
+        this.userColCnt = userColCnt;
         this.fieldConverter = fieldConverter;
         this.rowConverter = rowConverter;
         this.onClose = onClose;
@@ -81,8 +86,11 @@ public class ConvertingClosableIterator<Row> implements Iterator<List<?>>, AutoC
 
         List<Object> res = new ArrayList<>(rowSize);
 
-        for (int i = 0; i < rowSize; i++)
-            res.add(fieldConverter == null ? rowHnd.get(i, next) : fieldConverter.apply(rowHnd.get(i, next)));
+        for (int i = 0; i < rowSize; i++) {
+            Object val = rowHnd.get(i, next);
+
+            res.add(fieldConverter != null && i < userColCnt ? fieldConverter.apply(val) : val);
+        }
 
         return rowConverter == null ? res : rowConverter.apply(res);
     }
