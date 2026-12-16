@@ -2122,52 +2122,6 @@ public class GridQueryProcessor extends GridProcessorAdapter {
         }
     }
 
-    /** */
-    private void rollbackIndexCreation(SchemaProposeDiscoveryMessage proposeMsg) throws IgniteCheckedException {
-        SchemaIndexCreateOperation op = (SchemaIndexCreateOperation)proposeMsg.operation();
-
-        IgniteUuid depId = proposeMsg.deploymentId();
-
-        GridCacheContextInfo<?, ?> cacheInfo = schemaMgr.cacheInfo(op.cacheName());
-        DynamicCacheDescriptor cacheDesc = ctx.cache().cacheDescriptor(op.cacheName());
-
-        if (cacheInfo == null || !Objects.equals(depId, cacheInfo.dynamicDeploymentId()) // Cache is stopped on this node.
-            || cacheDesc == null || !Objects.equals(depId, cacheDesc.deploymentId()) // Cache is destroyed or recreated.
-            || indexExists(op.schemaName(), op.indexName()) // Index existed before the operation.
-        )
-            return;
-
-        // Index removal takes the checkpoint read lock under the index DDL lock, while cache stop takes them in reverse order.
-        // Acquiring the checkpoint read lock first keeps cache stop's order and avoids a deadlock with a pending checkpoint.
-        ctx.cache().context().database().checkpointReadLock();
-
-        try {
-            schemaMgr.dropIndex(op.schemaName(), op.indexName(), true);
-
-            ctx.indexProcessor().removeIndex(new IndexName(op.cacheName(), op.schemaName(), op.tableName(), op.indexName()), false);
-        }
-        finally {
-            ctx.cache().context().database().checkpointReadUnlock();
-        }
-
-        onLocalOperationFinished(
-            new SchemaIndexDropOperation(UUID.randomUUID(), op.cacheName(), op.schemaName(), op.indexName(), true),
-            type(op.cacheName(), op.tableName())
-        );
-    }
-
-    /** */
-    private boolean indexExists(String schemaName, String idxName) {
-        return ctx.cache().cacheDescriptors().values().stream()
-            .filter(desc -> Objects.equals(
-                schemaName,
-                QueryUtils.normalizeSchemaName(desc.cacheName(), desc.cacheConfiguration().getSqlSchema())
-            ))
-            .flatMap(desc -> desc.schema().entities().stream())
-            .flatMap(entity -> entity.getIndexes().stream())
-            .anyMatch(idx -> Objects.equals(idxName, idx.getName()));
-    }
-
     /**
      * Process schema operation.
      *
@@ -4259,15 +4213,13 @@ public class GridQueryProcessor extends GridProcessorAdapter {
             // so we chain to operation future instead of doing synchronous unwind.
             mgr.worker().future().listen(new IgniteInClosure<IgniteInternalFuture>() {
                 @Override public void apply(IgniteInternalFuture fut) {
-                    if (!finishMsg.hasError() || !(proposeMsg.operation() instanceof SchemaIndexCreateOperation)) {
+                    if (finishMsg.hasError() && proposeMsg.operation() instanceof SchemaIndexCreateOperation)
+                        rollbackIndexCreationAsync(opId, schemaName);
+                    else {
                         synchronized (stateMux) {
                             completeOperation(opId, schemaName);
                         }
-
-                        return;
                     }
-
-                    rollbackIndexCreationAsync(opId, schemaName);
                 }
             });
         }
@@ -4537,5 +4489,51 @@ public class GridQueryProcessor extends GridProcessorAdapter {
     /** */
     public boolean isLockedByCurrentThread() {
         return Thread.holdsLock(stateMux);
+    }
+
+    /** */
+    private void rollbackIndexCreation(SchemaProposeDiscoveryMessage proposeMsg) throws IgniteCheckedException {
+        SchemaIndexCreateOperation op = (SchemaIndexCreateOperation)proposeMsg.operation();
+
+        IgniteUuid depId = proposeMsg.deploymentId();
+
+        GridCacheContextInfo<?, ?> cacheInfo = schemaMgr.cacheInfo(op.cacheName());
+        DynamicCacheDescriptor cacheDesc = ctx.cache().cacheDescriptor(op.cacheName());
+
+        if (cacheInfo == null || !Objects.equals(depId, cacheInfo.dynamicDeploymentId()) // Cache is stopped on this node.
+            || cacheDesc == null || !Objects.equals(depId, cacheDesc.deploymentId()) // Cache is destroyed or recreated.
+            || indexExists(op.schemaName(), op.indexName()) // Index existed before the operation.
+        )
+            return;
+
+        // Index removal takes the checkpoint read lock under the index DDL lock, while cache stop takes them in reverse order.
+        // Acquiring the checkpoint read lock first keeps cache stop's order and avoids a deadlock with a pending checkpoint.
+        ctx.cache().context().database().checkpointReadLock();
+
+        try {
+            schemaMgr.dropIndex(op.schemaName(), op.indexName(), true);
+
+            ctx.indexProcessor().removeIndex(new IndexName(op.cacheName(), op.schemaName(), op.tableName(), op.indexName()), false);
+        }
+        finally {
+            ctx.cache().context().database().checkpointReadUnlock();
+        }
+
+        onLocalOperationFinished(
+            new SchemaIndexDropOperation(UUID.randomUUID(), op.cacheName(), op.schemaName(), op.indexName(), true),
+            type(op.cacheName(), op.tableName())
+        );
+    }
+
+    /** */
+    private boolean indexExists(String schemaName, String idxName) {
+        return ctx.cache().cacheDescriptors().values().stream()
+            .filter(desc -> Objects.equals(
+                schemaName,
+                QueryUtils.normalizeSchemaName(desc.cacheName(), desc.cacheConfiguration().getSqlSchema())
+            ))
+            .flatMap(desc -> desc.schema().entities().stream())
+            .flatMap(entity -> entity.getIndexes().stream())
+            .anyMatch(idx -> Objects.equals(idxName, idx.getName()));
     }
 }

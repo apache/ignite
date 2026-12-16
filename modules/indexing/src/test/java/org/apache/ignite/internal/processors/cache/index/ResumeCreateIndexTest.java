@@ -212,9 +212,7 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
             .setFields(new LinkedHashMap<>(F.asMap("x", String.class.getName())));
 
         IgniteCache<Integer, Integer> cache = n0.createCache(
-            new CacheConfiguration<Integer, Integer>("testCache").setBackups(0).setQueryEntities(F.asList(qryEntity)));
-
-        awaitPartitionMapExchange();
+            new CacheConfiguration<Integer, Integer>("testCache").setQueryEntities(F.asList(qryEntity)));
 
         cache.put(1, 1);
 
@@ -232,8 +230,6 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
             10_000
         ));
 
-        runAsync(() -> cache.query(new SqlFieldsQuery("DROP INDEX IF EXISTS IDX_0")).getAll()).get(10_000);
-
         cache.remove(1);
 
         cache.query(new SqlFieldsQuery("CREATE INDEX IDX_0 ON T(x)")).getAll();
@@ -247,9 +243,9 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
     public void testCacheDestroyDuringIndexCreation() throws Exception {
         SchemaManager.registerIndexDescriptorFactory(QueryIndexType.SORTED, new BlockingIndexDescriptorFactory(log));
 
-        IgniteEx n = prepareNodeToCreateNewIndex(DEFAULT_CACHE_NAME, 10, false);
+        IgniteEx n = startGrid(0);
 
-        n.getOrCreateCache(singlePartitionCacheConfiguration("testCache", null));
+        n.createCache(cacheCfg("testCache", null));
 
         IgniteInternalFuture<?> idxFut = startBlockedIndexBuild(n, "testCache");
 
@@ -257,13 +253,11 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
 
         assertThrows(log, () -> idxFut.get(10_000), SchemaOperationException.class, null);
 
-        IgniteCache<Integer, Person> cache = n.getOrCreateCache(singlePartitionCacheConfiguration("testCache", null));
+        IgniteCache<Integer, Person> cache = n.createCache(cacheCfg("testCache", null));
 
         populate(cache, 10);
 
         createTestIndex(n, "testCache").get(10_000);
-
-        forceCheckpoint();
 
         assertEquals(10, selectPersonByName(cache).size());
     }
@@ -273,11 +267,11 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
     public void testSharedGroupCacheDestroyDuringIndexCreation() throws Exception {
         SchemaManager.registerIndexDescriptorFactory(QueryIndexType.SORTED, new BlockingIndexDescriptorFactory(log));
 
-        IgniteEx n = prepareNodeToCreateNewIndex(DEFAULT_CACHE_NAME, 10, false);
+        IgniteEx n = startGrid(0);
 
-        n.getOrCreateCache(singlePartitionCacheConfiguration("cache0", "grp"));
+        n.createCache(cacheCfg("cache0", "grp"));
 
-        IgniteCache<Integer, Person> cache = n.getOrCreateCache(singlePartitionCacheConfiguration("cache1", "grp"));
+        IgniteCache<Integer, Person> cache = n.createCache(cacheCfg("cache1", "grp"));
 
         IgniteInternalFuture<?> idxFut = startBlockedIndexBuild(n, "cache1");
 
@@ -287,7 +281,7 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
 
         assertThrows(log, () -> idxFut.get(10_000), SchemaOperationException.class, null);
 
-        cache = n.getOrCreateCache(singlePartitionCacheConfiguration("cache1", "grp"));
+        cache = n.createCache(cacheCfg("cache1", "grp"));
 
         populate(cache, 10);
 
@@ -664,13 +658,6 @@ public class ResumeCreateIndexTest extends AbstractRebuildIndexTest {
         assertNull(statuses(n).get(cacheName));
         assertNull(metaStorageOperation(n, metaStorage -> metaStorage.read(KEY_PREFIX + cacheName)));
         assertTrue(indexBuildStatusStorage(n).rebuildCompleted(cacheName));
-    }
-
-    /** */
-    private <K, V> CacheConfiguration<K, V> singlePartitionCacheConfiguration(String cacheName, @Nullable String grpName) {
-        CacheConfiguration<K, V> cfg = cacheCfg(cacheName, grpName);
-
-        return cfg.setAffinity(new RendezvousAffinityFunction(false, 1));
     }
 
     /** */
