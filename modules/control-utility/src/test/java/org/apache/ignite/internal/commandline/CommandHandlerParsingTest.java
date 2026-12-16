@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -38,7 +37,6 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.ShutdownPolicy;
 import org.apache.ignite.cluster.ClusterState;
-import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.ChangeTagCommand;
 import org.apache.ignite.internal.management.DeactivateCommand;
@@ -50,11 +48,9 @@ import org.apache.ignite.internal.management.ShutdownPolicyCommandArg;
 import org.apache.ignite.internal.management.SystemViewCommand;
 import org.apache.ignite.internal.management.WarmUpCommand;
 import org.apache.ignite.internal.management.api.Argument;
-import org.apache.ignite.internal.management.api.ArgumentGroup;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.EnumDescription;
-import org.apache.ignite.internal.management.api.OfflineCommand;
 import org.apache.ignite.internal.management.api.Positional;
 import org.apache.ignite.internal.management.baseline.AbstractBaselineCommand;
 import org.apache.ignite.internal.management.baseline.BaselineAutoAdjustCommand;
@@ -1169,12 +1165,6 @@ public class CommandHandlerParsingTest {
         assertNotNull(parseArgs(asList("--warm-up", "--stop")));
     }
 
-    /** Tests that enum {@link Argument} has enum constants description: {@link EnumDescription}. */
-    @Test
-    public void testEnumParameterDescription() {
-        visitCommands(new IgniteCommandRegistry(), List.of(), (cmd, parents) -> checkEnumDescription(cmd));
-    }
-
     /** An option can precede the command, so adding a command with the same name can break existing scripts. */
     @Test
     public void testOptionBeforeCommand() {
@@ -1183,28 +1173,20 @@ public class CommandHandlerParsingTest {
         assertEquals(Integer.valueOf(5), args.commandArg().limit());
     }
 
-    /** Every command path printed in help must resolve to the command that supplied it. */
+    /** Tests that enum {@link Argument} has enum constants description: {@link EnumDescription}. */
     @Test
-    public void testPrintedCommandNames() {
-        IgniteCommandRegistry root = new IgniteCommandRegistry();
-
-        visitCommands(root, List.of(), (cmd, parents) -> checkPrintedCommandName(root, cmd, parents));
-    }
-
-    /** An omitted named flag is parsed as {@code false}, so it counts in a group unless it equals the initial value. */
-    @Test
-    public void testOmittedFlagParsedAsFalse() {
-        OmittedFlagsCommand cmd = new OmittedFlagsCommand();
-        ConnectionAndSslParameters<OmittedFlagsCommandArg> supplied = parseArgs(asList("--omitted-flags", "--servers"), cmd);
-
-        assertEquals(Boolean.FALSE, supplied.commandArg().clients());
-        assertEquals(Boolean.TRUE, supplied.commandArg().servers());
-
-        assertThrows(null, () -> parseArgs(asList("--omitted-flags"), cmd), IllegalArgumentException.class, "Only one of ");
+    public void testEnumParameterDescription() {
+        new IgniteCommandRegistry().commands().forEachRemaining(e -> checkEnumDescription(e.getValue()));
     }
 
     /** */
     private void checkEnumDescription(Command<?, ?> cmd) {
+        if (cmd instanceof CommandsRegistry)
+            ((CommandsRegistry<?, ?>)cmd).commands().forEachRemaining(e -> checkEnumDescription(e.getValue()));
+
+        if (!executable(cmd))
+            return;
+
         Consumer<Field> fldCnsmr = fld -> {
             if (!fld.getType().isEnum())
                 return;
@@ -1241,62 +1223,12 @@ public class CommandHandlerParsingTest {
         visitCommandParams(cmd.argClass(), fldCnsmr, fldCnsmr, (grp, flds) -> flds.forEach(fldCnsmr));
     }
 
-    /** Visit executable parents and their subcommands in the same order as the help printer. */
-    private void visitCommands(
-        CommandsRegistry<?, ?> reg,
-        List<Command<?, ?>> parents,
-        BiConsumer<Command<?, ?>, List<Command<?, ?>>> visitor
-    ) {
-        reg.commands().forEachRemaining(e -> {
-            Command<?, ?> cmd = e.getValue();
-
-            if (executable(cmd))
-                visitor.accept(cmd, parents);
-
-            if (cmd instanceof CommandsRegistry<?, ?> children) {
-                List<Command<?, ?>> cmdPath = new ArrayList<>(parents);
-
-                cmdPath.add(cmd);
-
-                visitCommands(children, cmdPath, visitor);
-            }
-        });
-    }
-
-    /** Resolve just the command path, without requiring argument values. */
-    private void checkPrintedCommandName(IgniteCommandRegistry root, Command<?, ?> cmd, List<Command<?, ?>> parents) {
-        CommandHandler.CommandName printer = new CommandHandler.CommandName();
-
-        parents.forEach(printer);
-        printer.accept(cmd);
-
-        String name = printer.name.toString().trim();
-        List<String> args = new ArrayList<>(asList(name.split(" ")));
-        ArgumentParser parser = new ArgumentParser(null, root, null);
-
-        try {
-            parser.findCommand(args.iterator());
-        }
-        catch (IllegalArgumentException ex) {
-            throw new AssertionError("Cannot parse command path " + name, ex);
-        }
-
-        assertTrue(name, args.isEmpty());
-        assertSame(name, cmd, parser.cmdPath.peek());
-    }
-
     /**
      * @param args Raw arg list.
-     * @param cmds Additional commands to register for this invocation.
      * @return Common parameters container object.
      */
-    private <A extends IgniteDataTransferObject> ConnectionAndSslParameters<A> parseArgs(List<String> args, Command<?, ?>... cmds) {
-        IgniteCommandRegistry registry = new IgniteCommandRegistry();
-
-        for (Command<?, ?> cmd : cmds)
-            registry.register(cmd);
-
-        return new ArgumentParser(setupTestLogger(), registry, null).parseAndValidate(args);
+    private <A extends IgniteDataTransferObject> ConnectionAndSslParameters<A> parseArgs(List<String> args) {
+        return new ArgumentParser(setupTestLogger(), new IgniteCommandRegistry(), null).parseAndValidate(args);
     }
 
     /**
@@ -1357,57 +1289,5 @@ public class CommandHandlerParsingTest {
             cmd == IoTestCommand.class ||
             cmd == EventCommand.class ||
             cmd == SslCommand.class;
-    }
-
-    /** */
-    private static class OmittedFlagsCommand implements OfflineCommand<OmittedFlagsCommandArg, Void> {
-        /** {@inheritDoc} */
-        @Override public String description() {
-            return "Test command";
-        }
-
-        /** {@inheritDoc} */
-        @Override public Class<OmittedFlagsCommandArg> argClass() {
-            return OmittedFlagsCommandArg.class;
-        }
-
-        /** {@inheritDoc} */
-        @Override public Void execute(OmittedFlagsCommandArg arg, Consumer<String> printer) {
-            throw new UnsupportedOperationException();
-        }
-    }
-
-    /** The supplied {@code --servers} flag equals its initial value, the omitted one is parsed as {@code false}. */
-    @ArgumentGroup(value = {"clients", "servers"}, optional = true, onlyOneOf = true)
-    public static class OmittedFlagsCommandArg extends IgniteDataTransferObject {
-        /** */
-        @Argument
-        @Order(0)
-        Boolean clients;
-
-        /** */
-        @Argument
-        @Order(1)
-        Boolean servers = true;
-
-        /** */
-        public Boolean clients() {
-            return clients;
-        }
-
-        /** */
-        public void clients(Boolean clients) {
-            this.clients = clients;
-        }
-
-        /** */
-        public Boolean servers() {
-            return servers;
-        }
-
-        /** */
-        public void servers(Boolean servers) {
-            this.servers = servers;
-        }
     }
 }

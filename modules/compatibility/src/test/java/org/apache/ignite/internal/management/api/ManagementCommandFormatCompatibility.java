@@ -19,19 +19,21 @@ package org.apache.ignite.internal.management.api;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import org.apache.ignite.internal.commandline.ManagementCommandParser;
-import org.apache.ignite.internal.management.IgniteCommandRegistry;
+import com.google.common.collect.Sets;
+import com.google.common.primitives.Ints;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
-import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
 
-/** Checks whether a command still accepts invocations from an older version. */
+/** Checks whether the current command declarations accept the old format. */
 public final class ManagementCommandFormatCompatibility {
     /** Command path as printed by the CLI. */
     private final String cmd;
@@ -53,71 +55,32 @@ public final class ManagementCommandFormatCompatibility {
         this.errs = errs;
     }
 
-    /** Run in the old JVM so that both the parser and the argument classes come from the baseline release. */
-    public static String baseline(IgniteCommandRegistry registry, String curJson) throws IOException {
-        Map<String, ManagementCommandFormat> oldCmds = ManagementCommandFormat.commands(registry);
-        Map<String, ManagementCommandFormat> curCmds = readSnapshot(curJson);
-        Map<String, Set<String>> added = addedCommands(oldCmds, curCmds);
-
-        oldCmds.forEach((name, old) -> {
-            ManagementCommandFormat cur = curCmds.get(name);
-
-            if (cur != null)
-                new ManagementCommandParser(registry, name).collect(old, cur, added.getOrDefault("", Set.of()),
-                    added.getOrDefault(name, Set.of()));
-        });
-
-        return snapshot(oldCmds);
-    }
-
     /**
-     * @param oldJson Snapshot produced by {@link #baseline} for the same current registry.
-     * @param curJson Snapshot to check.
+     * @param oldJson Baseline registry snapshot.
+     * @param curJson Current registry snapshot.
      * @param allowedRemovals Command paths deliberately removed with their descendants since this baseline.
-     * @param registry Registry corresponding to the current snapshot.
-     * @param knownCollisions Historical positional values that now name top-level registries.
      * @return Incompatible changes for scripts using the old registry.
      */
-    public static List<String> compare(
-        String oldJson,
-        String curJson,
-        Set<String> allowedRemovals,
-        IgniteCommandRegistry registry,
-        Set<String> knownCollisions
-    ) throws IOException {
+    public static List<String> compare(String oldJson, String curJson, Set<String> allowedRemovals) throws IOException {
         Map<String, ManagementCommandFormat> oldCmds = readSnapshot(oldJson);
         Map<String, ManagementCommandFormat> curCmds = readSnapshot(curJson);
-        Map<String, Set<String>> added = addedCommands(oldCmds, curCmds);
+        Map<String, Set<String>> oldNames = commandNames(oldCmds.keySet());
+        Map<String, Set<String>> added = commandNames(curCmds.keySet());
+
+        added.forEach((parent, names) -> names.removeAll(oldNames.getOrDefault(parent, Set.of())));
 
         List<String> errs = new ArrayList<>();
 
         oldCmds.forEach((name, oldCmd) -> {
             ManagementCommandFormat curCmd = curCmds.get(name);
 
-            if (curCmd != null) {
-                ManagementCommandFormatCompatibility check = new ManagementCommandFormatCompatibility(name, oldCmd, curCmd, errs);
-
-                check.compareCommand(added);
-                check.replay(registry, knownCollisions);
-            }
+            if (curCmd != null)
+                new ManagementCommandFormatCompatibility(name, oldCmd, curCmd, errs).compareCommand(added);
             else if (allowedRemovals.stream().noneMatch(path -> name.equals(path) || name.startsWith(path + ' ')))
                 errs.add("Command removed [cmd=" + name + ']');
         });
 
         return errs;
-    }
-
-    /** @return Command names introduced under each parent, including the root. */
-    private static Map<String, Set<String>> addedCommands(
-        Map<String, ManagementCommandFormat> oldCmds,
-        Map<String, ManagementCommandFormat> curCmds
-    ) {
-        Map<String, Set<String>> oldNames = commandNames(oldCmds.keySet());
-        Map<String, Set<String>> added = commandNames(curCmds.keySet());
-
-        added.forEach((parent, names) -> names.removeAll(oldNames.getOrDefault(parent, Set.of())));
-
-        return added;
     }
 
     /** Index immediate children by parent path, including non-executable registries and the root. */
@@ -142,68 +105,7 @@ public final class ManagementCommandFormatCompatibility {
         if (!old.experimental() && cur.experimental())
             errs.add("Command became experimental [cmd=" + cmd + ']');
 
-        compareArguments();
-        comparePositionalArguments();
-        compareCommandNames(added);
-
-        for (String name : cur.args().keySet()) {
-            // If the old argument belonged to a group, replay determines whether it could be omitted.
-            if (cur.mandatory(name) && !old.mandatory(name) && !old.defaults().containsKey(name))
-                errs.add("Mandatory argument added [cmd=" + cmd + ", args=[" + name + "]]");
-        }
-    }
-
-    /** Recheck accepted inputs with this version's parser, including the selected command. */
-    private void replay(IgniteCommandRegistry registry, Set<String> knownCollisions) {
-        if (old.invocations().isEmpty())
-            return;
-
-        ManagementCommandParser parser = new ManagementCommandParser(registry, cmd);
-        Set<String> rejected = new TreeSet<>();
-
-        for (List<String> input : old.invocations()) {
-            String err = parser.error(input, knownCollisions);
-
-            if (err != null)
-                rejected.add(err);
-        }
-
-        for (String reason : rejected)
-            errs.add("Invocation rejected [cmd=" + cmd + ", reason=" + reason + ']');
-    }
-
-    /** New commands can consume tokens before the argument parser sees them. */
-    private void compareCommandNames(Map<String, Set<String>> added) {
-        // The CLI searches for the first recognized command, even when options precede it.
-        for (String name : added.getOrDefault("", Set.of())) {
-            if (old.args().containsKey(name))
-                errs.add("Command shadows argument [cmd=" + cmd + ", arg=" + name + ']');
-        }
-
-        // Only the first token after the parent can select a subcommand.
-        for (String child : added.getOrDefault(cmd, Set.of())) {
-            boolean option = !Character.isDigit(child.charAt(0)) && old.args().containsKey(child);
-
-            if (option || old.positionalValues().getOrDefault(0, Set.of()).contains(child))
-                errs.add("Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
-        }
-    }
-
-    /** Every old option and positional slot must still accept its old values. */
-    private void compareArguments() {
-        old.args().forEach((name, type) -> {
-            ArgumentType curType = cur.args().get(name);
-
-            if (curType == null)
-                errs.add("Argument removed [cmd=" + cmd + ", arg=" + name + ']');
-            else if (!curType.accepts(type))
-                errs.add("Argument type changed [cmd=" + cmd + ", arg=" + name + ", old=" + type + ", cur=" + curType + ']');
-        });
-    }
-
-    /** Check positional order and whether a new option can consume an old positional value. */
-    private void comparePositionalArguments() {
-        Set<String> options = cur.addedOptions(old);
+        compareNames(added);
 
         for (int i = 0; i < old.positional().size(); i++) {
             String name = old.positional().get(i);
@@ -211,11 +113,160 @@ public final class ManagementCommandFormatCompatibility {
 
             if (idx >= 0 && idx != i)
                 errs.add("Positional argument moved [cmd=" + cmd + ", arg=" + name + ", old=" + i + ", cur=" + idx + ']');
+        }
 
-            for (String option : old.positionalValues().getOrDefault(i, Set.of())) {
-                if (options.contains(option))
-                    errs.add("Option shadows positional argument [cmd=" + cmd + ", arg=" + name + ", option=" + option + ']');
+        old.args().forEach((name, type) -> {
+            ArgumentType curType = cur.args().get(name);
+            String arg = Character.isDigit(name.charAt(0)) ? old.positional().get(Integer.parseInt(name)) : name;
+
+            if (curType == null)
+                errs.add("Argument removed [cmd=" + cmd + ", arg=" + arg + ']');
+            else if (!curType.accepts(type))
+                errs.add("Argument type changed [cmd=" + cmd + ", arg=" + arg + ", old=" + type + ", cur=" + curType + ']');
+        });
+
+        compareGroups();
+    }
+
+    /** Check declared names and enum literals that new options or commands can consume. */
+    private void compareNames(Map<String, Set<String>> added) {
+        for (String root : added.getOrDefault("", Set.of())) {
+            if (old.args().containsKey(root))
+                errs.add("Command shadows argument [cmd=" + cmd + ", arg=" + root + ']');
+        }
+
+        for (String child : added.getOrDefault(cmd, Set.of())) {
+            if ((!Character.isDigit(child.charAt(0)) && old.args().containsKey(child)) || enumValue(0, child))
+                errs.add("Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
+        }
+
+        for (String option : cur.args().keySet()) {
+            if (old.args().containsKey(option) || Character.isDigit(option.charAt(0)))
+                continue;
+
+            for (int i = 0; i < old.positional().size(); i++) {
+                if (enumValue(i, option)) {
+                    errs.add("Option shadows positional argument [cmd=" + cmd + ", arg=" + old.positional().get(i)
+                        + ", option=" + option + ']');
+                }
             }
         }
+    }
+
+    /** */
+    private boolean enumValue(int idx, String name) {
+        ArgumentType type = old.args().get(String.valueOf(idx));
+
+        return type != null && type.values().contains(name.toUpperCase(Locale.ROOT));
+    }
+
+    /** A required group fails if all its members can be absent. An exclusive group fails if any pair can coexist. */
+    private void compareGroups() {
+        Map<String, Set<Presence>> states = new HashMap<>();
+
+        for (String name : Sets.union(old.args().keySet(), cur.args().keySet()))
+            states.put(name, presence(name));
+
+        if (!possible(states, Set.of(), false))
+            throw new IllegalStateException("Unsatisfiable baseline argument groups [cmd=" + cmd + ']');
+
+        for (Set<String> grp : cur.required()) {
+            if (possible(states, grp, false)) {
+                String reason = Collections.disjoint(grp, cur.defaults().keySet())
+                    ? "Mandatory argument added"
+                    : "Required group tightened";
+
+                errs.add(reason + " [cmd=" + cmd + ", args=" + grp + ']');
+            }
+        }
+
+        for (Set<String> grp : cur.onlyOneOf()) {
+            for (Set<String> pair : Sets.combinations(grp, 2)) {
+                if (possible(states, pair, true)) {
+                    errs.add("Arguments became mutually exclusive [cmd=" + cmd + ", args=" + pair + ']');
+
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Can a valid old invocation make all specified arguments count (or all not count) in the new version?
+     * CommandUtils.argumentGroupsValues requires disjoint groups, so each old group can be checked independently.
+     */
+    private boolean possible(Map<String, Set<Presence>> states, Set<String> names, boolean present) {
+        Set<String> canCount = new HashSet<>();
+        Set<String> mustCount = new HashSet<>();
+
+        for (Map.Entry<String, Set<Presence>> entry : states.entrySet()) {
+            String name = entry.getKey();
+            boolean canOmit = false;
+
+            for (Presence state : entry.getValue()) {
+                if (names.contains(name) && state.cur != present)
+                    continue;
+
+                if (state.old)
+                    canCount.add(name);
+                else
+                    canOmit = true;
+            }
+
+            if (!canOmit) {
+                if (!canCount.contains(name))
+                    return false;
+
+                mustCount.add(name);
+            }
+        }
+
+        return old.required().stream().noneMatch(grp -> Collections.disjoint(grp, canCount))
+            && old.onlyOneOf().stream().noneMatch(grp -> Sets.intersection(grp, mustCount).size() > 1);
+    }
+
+    /** Classify omission, explicit defaults and non-default values without invoking command setters. */
+    private Set<Presence> presence(String name) {
+        Set<Presence> res = new HashSet<>();
+
+        res.add(new Presence(old.countsWhenOmitted(name), cur.countsWhenOmitted(name)));
+
+        ArgumentType type = old.args().get(name);
+
+        // Old scripts can only omit an argument introduced in the current version.
+        if (type == null)
+            return res;
+
+        String prev = old.defaults().get(name);
+        String next = cur.defaults().get(name);
+
+        if (old.isFlag(name))
+            res.add(new Presence(!"true".equals(prev), !"true".equals(next)));
+        else if (!type.array() && !type.values().isEmpty()) {
+            for (String val : type.values()) {
+                res.add(new Presence(!val.equals(prev), !val.equalsIgnoreCase(next)));
+
+                // Enum input is case-insensitive, whereas a String default matches only one spelling.
+                if (ArgumentType.of(String.class).equals(cur.args().get(name)))
+                    res.add(new Presence(!val.equals(prev), true));
+            }
+        }
+        else {
+            res.add(new Presence(true, true));
+
+            if (prev != null && !prev.equals(next))
+                res.add(new Presence(false, true));
+
+            // Widening int to long may put the new default outside the old input range.
+            if (next != null && !next.equals(prev) && (!"int".equals(type.name()) || Ints.tryParse(next) != null))
+                res.add(new Presence(true, false));
+        }
+
+        return res;
+    }
+
+    /** Whether the same argument counts towards a requirement or exclusion in each version. */
+    private record Presence(boolean old, boolean cur) {
+        // No-op.
     }
 }

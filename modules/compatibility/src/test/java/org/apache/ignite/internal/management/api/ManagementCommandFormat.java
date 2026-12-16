@@ -21,7 +21,6 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -43,8 +42,6 @@ import org.apache.ignite.internal.dto.IgniteDataTransferObject;
  * @param required Mandatory standalone arguments and required groups as declared on the argument class.
  * @param onlyOneOf Groups in which at most one argument may count as present.
  * @param defaults Initial scalar values by group member. Arrays have no matching literal default.
- * @param positionalValues New option and subcommand names accepted as positional values by the baseline CLI, by index.
- * @param invocations Inputs accepted by the baseline CLI to replay on the new version.
  * @param experimental Whether the invocation requires experimental commands to be enabled.
  */
 public record ManagementCommandFormat(
@@ -53,8 +50,6 @@ public record ManagementCommandFormat(
     List<Set<String>> required,
     List<Set<String>> onlyOneOf,
     Map<String, String> defaults,
-    Map<Integer, Set<String>> positionalValues,
-    List<List<String>> invocations,
     boolean experimental
 ) {
     /** JSON mapper shared by both registry snapshots. */
@@ -62,8 +57,7 @@ public record ManagementCommandFormat(
 
     /** Use one argument instance for the initial values of all groups, as in CommandUtils.argument. */
     ManagementCommandFormat(Class<? extends IgniteDataTransferObject> argCls, boolean experimental) {
-        this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
-            new LinkedHashMap<>(), new LinkedHashMap<>(), new ArrayList<>(), experimental);
+        this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(), experimental);
 
         try {
             IgniteDataTransferObject dflts = argCls.getDeclaredConstructor().newInstance();
@@ -85,16 +79,11 @@ public record ManagementCommandFormat(
      * @return JSON describing all executable commands, including executable parents.
      */
     public static String snapshot(CommandsRegistry<?, ?> reg) throws IOException {
-        return snapshot(commands(reg));
-    }
-
-    /** @return Mutable command formats to populate with accepted invocations before serialization. */
-    static Map<String, ManagementCommandFormat> commands(CommandsRegistry<?, ?> reg) {
         Map<String, ManagementCommandFormat> cmds = new LinkedHashMap<>();
 
         collectCommands(reg, "", cmds);
 
-        return cmds;
+        return snapshot(cmds);
     }
 
     /** Serialize registry entries and individual test cases using the same format. */
@@ -103,7 +92,7 @@ public record ManagementCommandFormat(
     }
 
     /** @return Commands indexed by their CLI invocation. */
-    static Map<String, ManagementCommandFormat> readSnapshot(String json) throws IOException {
+    public static Map<String, ManagementCommandFormat> readSnapshot(String json) throws IOException {
         return MAPPER.readValue(json, new TypeReference<>() {});
     }
 
@@ -141,9 +130,9 @@ public record ManagementCommandFormat(
             required.add(Set.of(name));
     }
 
-    /** Collect candidate values. The parser in each version decides which members count. */
+    /** A group member counts only when the parsed value differs from its initial value. */
     private void addArgumentGroup(ArgumentGroup grp, List<Field> flds, IgniteDataTransferObject dflts) {
-        Set<String> names = new HashSet<>();
+        Set<String> names = new LinkedHashSet<>();
 
         for (Field fld : flds) {
             String name = addArgument(fld);
@@ -158,28 +147,18 @@ public record ManagementCommandFormat(
         if (!grp.optional())
             required.add(names);
 
-        if (grp.onlyOneOf())
+        if (grp.onlyOneOf() && names.size() > 1)
             onlyOneOf.add(names);
     }
 
-    /** Standalone mandatory arguments must be explicitly supplied, even when they are flags. */
-    public boolean mandatory(String name) {
-        return !defaults.containsKey(name) && required.contains(Set.of(name));
-    }
-
-    /** Newly recognized option names, excluding the numeric keys of positional arguments. */
-    public Set<String> addedOptions(ManagementCommandFormat old) {
-        Set<String> options = new LinkedHashSet<>(args.keySet());
-
-        options.removeAll(old.args.keySet());
-        options.removeIf(name -> Character.isDigit(name.charAt(0)));
-
-        return options;
-    }
-
     /** Only named Boolean arguments are flags. Positional arguments are indexed by number. */
-    public boolean isFlag(String name) {
+    boolean isFlag(String name) {
         return !Character.isDigit(name.charAt(0)) && ArgumentType.of(boolean.class).equals(args.get(name));
+    }
+
+    /** The CLI supplies false for an omitted flag. Other omitted arguments are absent. */
+    boolean countsWhenOmitted(String name) {
+        return isFlag(name) && defaults.containsKey(name) && !"false".equals(defaults.get(name));
     }
 
     /** Address positional arguments by index and keep their field names to detect reordering. */
@@ -221,7 +200,7 @@ public record ManagementCommandFormat(
         );
 
         /** @return The CLI type, treating boxed and primitive values alike. */
-        static ArgumentType of(Class<?> cls) {
+        public static ArgumentType of(Class<?> cls) {
             // CommandUtils.parseVal preserves commas in a single char[] value.
             if (cls == char[].class)
                 return new ArgumentType("char[]", false, Set.of());

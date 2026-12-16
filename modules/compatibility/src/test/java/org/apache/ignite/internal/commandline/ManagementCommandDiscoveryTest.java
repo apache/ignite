@@ -1,0 +1,126 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.ignite.internal.commandline;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.apache.ignite.internal.dto.IgniteDataTransferObject;
+import org.apache.ignite.internal.management.IgniteCommandRegistry;
+import org.apache.ignite.internal.management.api.Argument;
+import org.apache.ignite.internal.management.api.Command;
+import org.apache.ignite.internal.management.api.CommandUtils;
+import org.apache.ignite.internal.management.api.CommandsRegistry;
+import org.apache.ignite.internal.management.api.ManagementCommandFormat;
+import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
+import org.apache.ignite.internal.management.api.Positional;
+import org.junit.Test;
+
+import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
+import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+/** A shared omission in both snapshot builders would be invisible in the version comparison. */
+public class ManagementCommandDiscoveryTest {
+    /** Use the help printer for paths and inspect annotated fields independently of the snapshot visitor. */
+    @Test
+    public void testAllCommandsAndArguments() throws Exception {
+        IgniteCommandRegistry root = new IgniteCommandRegistry();
+        Map<String, ManagementCommandFormat> formats = readSnapshot(snapshot(root));
+
+        checkCommands(root, root, List.of(), formats);
+
+        assertTrue("Unexpected commands: " + formats.keySet(), formats.isEmpty());
+    }
+
+    /** Include executable parents as well as their descendants. */
+    private static void checkCommands(
+        IgniteCommandRegistry root,
+        CommandsRegistry<?, ?> reg,
+        List<Command<?, ?>> parents,
+        Map<String, ManagementCommandFormat> formats
+    ) {
+        reg.commands().forEachRemaining(entry -> {
+            Command<?, ?> cmd = entry.getValue();
+            List<Command<?, ?>> path = new ArrayList<>(parents);
+
+            path.add(cmd);
+
+            if (CommandUtils.executable(cmd)) {
+                CommandHandler.CommandName printer = new CommandHandler.CommandName();
+
+                path.forEach(printer);
+
+                String name = printer.name.toString().trim();
+                List<String> tokens = new ArrayList<>(List.of(name.split(" ")));
+                ArgumentParser parser = new ArgumentParser(null, root, null);
+
+                parser.findCommand(tokens.iterator());
+
+                assertTrue(name, tokens.isEmpty());
+                assertSame(name, cmd, parser.cmdPath.peek());
+
+                ManagementCommandFormat fmt = formats.remove(name);
+
+                assertNotNull(name, fmt);
+                checkArguments(name, cmd.argClass(), fmt);
+            }
+
+            if (cmd instanceof CommandsRegistry<?, ?> children)
+                checkCommands(root, children, path, formats);
+        });
+    }
+
+    /** Check every declared argument, including inherited fields and named arrays. */
+    private static void checkArguments(String cmd, Class<?> cls, ManagementCommandFormat fmt) {
+        Map<String, ArgumentType> args = new LinkedHashMap<>();
+        List<Set<String>> groups = CommandUtils.argumentGroupsValues(cls);
+
+        for (Class<?> type = cls; type != IgniteDataTransferObject.class; type = type.getSuperclass()) {
+            for (Field fld : type.getDeclaredFields()) {
+                Argument arg = fld.getAnnotation(Argument.class);
+
+                if (arg == null)
+                    continue;
+
+                String name = fld.isAnnotationPresent(Positional.class)
+                    ? String.valueOf(fmt.positional().indexOf(fld.getName()))
+                    : CommandUtils.toFormattedFieldName(fld).toLowerCase(Locale.ROOT);
+
+                args.put(name, ArgumentType.of(fld.getType()));
+
+                boolean grouped = CommandUtils.argumentGroupIdx(groups, fld.getName()) >= 0;
+                String msg = cmd + ' ' + fld.getName();
+
+                assertEquals(msg, grouped, fmt.defaults().containsKey(name));
+
+                if (!grouped)
+                    assertEquals(msg, !arg.optional(), fmt.required().contains(Set.of(name)));
+            }
+        }
+
+        assertEquals(cmd, args, fmt.args());
+    }
+}
