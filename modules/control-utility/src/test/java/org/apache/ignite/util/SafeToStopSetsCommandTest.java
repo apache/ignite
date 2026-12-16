@@ -464,7 +464,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
 
         GridTestUtils.assertContains(log, out, "No safe-to-stop set of more than one node");
-        GridTestUtils.assertContains(log, out, "every node can be stopped only on its own");
+        GridTestUtils.assertContains(log, out,
+            "The command does not check whether a single node can be stopped without data loss");
         assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
