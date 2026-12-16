@@ -50,6 +50,7 @@ import org.apache.ignite.internal.pagemem.FullPageId;
 import org.apache.ignite.internal.pagemem.wal.record.CacheState;
 import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
+import org.apache.ignite.internal.pagemem.wal.record.PageSnapshot;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.pagemem.wal.record.WalRecordCacheGroupAware;
@@ -64,6 +65,7 @@ import org.apache.ignite.internal.processors.cache.tree.DataInnerIO;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionEx;
 import org.apache.ignite.internal.util.GridUnsafe;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.jetbrains.annotations.Nullable;
@@ -238,7 +240,14 @@ class WalRecordSamples {
         T obj = cls.cast(GridUnsafe.allocateInstance(cls));
 
         for (Field fld : instanceFields(cls)) {
-            Object val = obj instanceof DataRecord && fld.getType() == Object.class ? entries : value(fld.getGenericType());
+            Object val;
+
+            if (obj instanceof DataRecord && fld.getType() == Object.class)
+                val = entries;
+            else if (obj instanceof PageSnapshot && fld.getType() == byte[].class)
+                val = randomBytes(ctx.dataRegion().pageMemory().pageSize());
+            else
+                val = value(fld.getGenericType());
 
             fld.set(obj, val);
         }
@@ -255,10 +264,10 @@ class WalRecordSamples {
 
         int cacheId = ctx.cacheId();
 
-        for (Field fld : instanceFields(obj.getClass())) {
-            if ("grpId".equals(fld.getName()))
-                fld.set(obj, cacheId);
-        }
+        Field grpId = U.findField(obj.getClass(), "grpId");
+
+        if (grpId != null && !Modifier.isStatic(grpId.getModifiers()))
+            grpId.set(obj, cacheId);
 
         if (grpRec.groupId() != cacheId && !(obj instanceof WALRecord rec && rec.type() == RecordType.METASTORE_DATA_RECORD)) {
             throw new IgniteException("Cache-group record was not assigned to target cache [cls=" +

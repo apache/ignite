@@ -17,7 +17,6 @@
 
 package org.apache.ignite.compatibility.persistence;
 
-import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -39,6 +38,7 @@ import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.jetbrains.annotations.Nullable;
+import org.springframework.util.CollectionUtils;
 
 /** Extracts field paths and string values from a decoded WAL record without a running node or cache context. */
 class WalRecordFields {
@@ -89,14 +89,8 @@ class WalRecordFields {
 
     /** Adds the field values of the object under the path. */
     private static void addFields(@Nullable Object obj, String path, Map<String, String> res) throws Exception {
-        if (obj != null && obj.getClass().isArray() && !(obj instanceof byte[])) {
-            List<Object> elems = new ArrayList<>();
-
-            for (int i = 0; i < Array.getLength(obj); i++)
-                elems.add(Array.get(obj, i));
-
-            obj = elems;
-        }
+        if (obj != null && obj.getClass().isArray() && !(obj instanceof byte[]))
+            obj = CollectionUtils.arrayToList(obj);
 
         if (obj == null || obj instanceof Number || obj instanceof Boolean || obj instanceof String || obj instanceof UUID)
             res.put(path, String.valueOf(obj));

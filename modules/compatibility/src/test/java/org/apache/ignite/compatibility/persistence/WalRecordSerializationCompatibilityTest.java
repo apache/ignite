@@ -34,7 +34,6 @@ import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.encryption.AbstractEncryptionTest;
 import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.managers.encryption.GroupKey;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
@@ -59,6 +58,7 @@ import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.since;
+import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 
 /**
  * Checks that both versions agree on each WAL record's type, purpose and decoded field values.
@@ -265,7 +265,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
     /** @return Dedicated WAL segments decrypted and read directly from WAL files without starting a node. */
     private static List<Map<String, String>> readWalWithKeys(ExportedGroupKey exportedKey) throws Exception {
-        KeystoreEncryptionSpi encSpi = keystoreEncryptionSpi();
+        KeystoreEncryptionSpi encSpi = encryptionSpi();
 
         encSpi.onBeforeStart();
         encSpi.spiStart(null);
@@ -443,17 +443,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     private static void persistentEncrypted(IgniteConfiguration cfg) {
         persistent(cfg);
 
-        cfg.setEncryptionSpi(keystoreEncryptionSpi());
-    }
-
-    /** @return Keystore encryption SPI configured with the test keystore. */
-    private static KeystoreEncryptionSpi keystoreEncryptionSpi() {
-        KeystoreEncryptionSpi encSpi = new KeystoreEncryptionSpi();
-
-        encSpi.setKeyStorePath(AbstractEncryptionTest.KEYSTORE_PATH);
-        encSpi.setKeyStorePassword(AbstractEncryptionTest.KEYSTORE_PASSWORD.toCharArray());
-
-        return encSpi;
+        cfg.setEncryptionSpi(encryptionSpi());
     }
 
     /** What the old node read and the group key used to read it. */

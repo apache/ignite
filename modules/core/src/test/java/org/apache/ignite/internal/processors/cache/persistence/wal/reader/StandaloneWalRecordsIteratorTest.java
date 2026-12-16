@@ -42,7 +42,6 @@ import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.DiskPageCompression;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.encryption.AbstractEncryptionTest;
 import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.managers.encryption.GroupKey;
 import org.apache.ignite.internal.pagemem.wal.IgniteWriteAheadLogManager;
@@ -77,6 +76,7 @@ import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 import static org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
@@ -490,7 +490,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
     @Test
     public void testDecryptionParametersValidation() {
         EncryptionCacheKeyProvider provider = mock(EncryptionCacheKeyProvider.class);
-        KeystoreEncryptionSpi spi = keystoreEncryptionSpi();
+        KeystoreEncryptionSpi spi = encryptionSpi();
 
         GridTestUtils.assertThrows(log, () -> new IteratorParametersBuilder().decryption(null, provider),
             IllegalArgumentException.class, "EncryptionSpi cannot be null.");
@@ -573,7 +573,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
     /** Starts a persistent node configured with {@link KeystoreEncryptionSpi}. */
     private IgniteEx startEncryptedGrid() throws Exception {
         IgniteConfiguration cfg = getConfiguration(getTestIgniteInstanceName(0))
-            .setEncryptionSpi(keystoreEncryptionSpi());
+            .setEncryptionSpi(encryptionSpi());
 
         return startGrid(cfg);
     }
@@ -676,19 +676,9 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         return entries;
     }
 
-    /** @return Keystore encryption SPI configured with the test keystore. */
-    private static KeystoreEncryptionSpi keystoreEncryptionSpi() {
-        KeystoreEncryptionSpi encSpi = new KeystoreEncryptionSpi();
-
-        encSpi.setKeyStorePath(AbstractEncryptionTest.KEYSTORE_PATH);
-        encSpi.setKeyStorePassword(AbstractEncryptionTest.KEYSTORE_PASSWORD.toCharArray());
-
-        return encSpi;
-    }
-
     /** @return Started {@link KeystoreEncryptionSpi} for offline WAL decryption. */
     private static KeystoreEncryptionSpi startedEncryptionSpi() {
-        KeystoreEncryptionSpi encSpi = keystoreEncryptionSpi();
+        KeystoreEncryptionSpi encSpi = encryptionSpi();
 
         encSpi.onBeforeStart();
         encSpi.spiStart(null);
