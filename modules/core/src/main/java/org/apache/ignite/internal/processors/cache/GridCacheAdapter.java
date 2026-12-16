@@ -3066,9 +3066,11 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             return new GridFinishedFuture<>(
                 new IgniteCheckedException("Failed to acquire transactional lock in optimistic transaction."));
 
-        if (!ctx.kernalContext().rollingUpgrade().features().isActive(VERSIONED_TX_LOCK_FEATURE))
+        boolean checkOnPrimary = ctx.kernalContext().rollingUpgrade().features().isActive(VERSIONED_TX_LOCK_FEATURE);
+
+        if (skipLocked && !checkOnPrimary)
             return new GridFinishedFuture<>(new IgniteCheckedException(
-                "Primary-side versioned transactional locks require rolling upgrade to be finalized."));
+                "SKIP LOCKED requires rolling upgrade to be finalized."));
 
         tx.txState().awaitLastFuture();
 
@@ -3132,7 +3134,8 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                     CU.isNearEnabled(ctx)
                 );
 
-                txEntry.expectedLockVersion((GridCacheVersion)entry.version());
+                // Until VERSIONED_TX_LOCK_FEATURE is active, send ordinary locks and check versions here.
+                txEntry.expectedLockVersion(checkOnPrimary ? (GridCacheVersion)entry.version() : null);
                 txEntry.versionedLockResult(null);
                 enlisted.put(key, txEntry);
             }
@@ -3161,11 +3164,12 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             }
         }
 
-        // Keep the existing distributed mapping and lock order: one request per consecutive primary group,
-        // rather than one request per entry. Individual outcomes travel in the primary's batch response.
+        long timeout = tx.remainingTime();
+        long waitEndTime = checkOnPrimary ? 0 : lockWaitEndTime(waitTimeout, timeout);
+
         IgniteInternalFuture<Boolean> lockFut = txLockAsync(
             enlisted.keySet(),
-            tx.remainingTime(),
+            timeout,
             waitTimeout,
             tx,
             /*isRead*/true,
@@ -3184,8 +3188,19 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                 if (tx.isRollbackOnly())
                     throw tx.rollbackException();
 
+                if (!checkOnPrimary && completed) {
+                    try {
+                        completed = checkLockVersionsLocally(tx, inputs, enlisted, waitTimeout, waitEndTime);
+                    }
+                    catch (IgniteCheckedException | RuntimeException e) {
+                        tx.removeAndUnlockTxEntries(enlisted.values(), snapshots, checkOnPrimary);
+
+                        throw e;
+                    }
+                }
+
                 if (!skipLocked && !completed) {
-                    tx.removeAndUnlockTxEntries(enlisted.values(), snapshots);
+                    tx.removeAndUnlockTxEntries(enlisted.values(), snapshots, checkOnPrimary);
 
                     for (CacheEntry<K, V> entry : inputs) {
                         if (!results.containsKey(entry))
@@ -3204,9 +3219,9 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                     KeyCacheObject key = ctx.toCacheKeyObject(entry.getKey());
                     IgniteTxEntry txEntry = enlisted.get(key);
 
-                    assert !completed || txEntry.versionedLockResult() != null;
+                    assert !checkOnPrimary || !completed || txEntry.versionedLockResult() != null;
 
-                    boolean locked = completed && txEntry.versionedLockAcquired();
+                    boolean locked = completed && (!checkOnPrimary || txEntry.versionedLockAcquired());
 
                     results.put(entry, locked);
 
@@ -3224,6 +3239,72 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
         });
 
         return res;
+    }
+
+    /** @return Deadline for renewing obsolete entries, or zero for an unlimited wait. */
+    private static long lockWaitEndTime(long waitTimeout, long timeout) {
+        long wait = CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout) ? waitTimeout : timeout;
+
+        return wait == 0 ? 0 : U.currentTimeMillis() + Math.max(0, wait);
+    }
+
+    /**
+     * Checks versions on the initiator for clusters without VERSIONED_TX_LOCK_FEATURE.
+     *
+     * @param tx Current transaction.
+     * @param inputs Entries supplied by the caller.
+     * @param enlisted Entries locked by this attempt, excluding locks already held by the transaction.
+     * @param waitTimeout Requested lock wait timeout.
+     * @param waitEndTime Deadline shared with lock acquisition, or zero for an unlimited wait.
+     * @return {@code False} if an entry disappeared or changed before it was locked.
+     * @throws IgniteCheckedException If reading a locked entry failed.
+     */
+    private boolean checkLockVersionsLocally(
+        GridNearTxLocal tx,
+        List<CacheEntry<K, V>> inputs,
+        Map<KeyCacheObject, IgniteTxEntry> enlisted,
+        long waitTimeout,
+        long waitEndTime
+    ) throws IgniteCheckedException {
+        for (CacheEntry<K, V> entry : inputs) {
+            KeyCacheObject key = ctx.toCacheKeyObject(entry.getKey());
+            IgniteTxEntry txEntry = enlisted.get(key);
+
+            if (txEntry == null)
+                continue;
+
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    EntryGetResult res = txEntry.cached().innerGetVersioned(
+                        null,
+                        tx,
+                        /*updateMetrics*/false,
+                        /*evt*/false,
+                        null,
+                        tx.resolveTaskName(),
+                        null,
+                        /*keepBinary*/false,
+                        null);
+
+                    if (res == null || !entry.version().equals(res.version()))
+                        return false;
+
+                    break;
+                }
+                catch (GridCacheEntryRemovedException ignored) {
+                    // NOWAIT permits one immediate renewal because it does not wait for a lock.
+                    boolean nowaitRetry = waitTimeout < 0 && attempt == 0;
+
+                    if (!nowaitRetry && waitEndTime != 0 && U.currentTimeMillis() >= waitEndTime)
+                        return false;
+
+                    txEntry.cached(ctx.isColocated() ? ctx.colocated().entryExx(key, tx.topologyVersion(), true)
+                        : entryEx(key, tx.topologyVersion()));
+                }
+            }
+        }
+
+        return true;
     }
 
     /** {@inheritDoc} */
