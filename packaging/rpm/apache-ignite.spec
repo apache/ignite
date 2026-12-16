@@ -19,7 +19,7 @@ Group:            Development/System
 License:          ASF 2.0
 URL:              https://ignite.apache.org/
 Source:           %{name}-%{version}-bin.zip
-Requires:         java-17, chkconfig
+Requires:         java-17-openjdk-headless, chkconfig
 Requires(pre):    shadow-utils
 Provides:         %{name}
 AutoReq:          no
@@ -196,7 +196,7 @@ mkdir -p %{buildroot}%{_sysconfdir}/systemd/system
 mkdir -p %{buildroot}%{_bindir}
 
 # Copy nessessary files and remove *.bat files
-cp -rf benchmarks bin platforms %{buildroot}%{_datadir}/%{name}
+cp -rf bin platforms %{buildroot}%{_datadir}/%{name}
 cp -rf docs/* examples %{buildroot}%{_datadir}/doc/%{name}-%{version}
 find %{buildroot}%{_datadir}/%{name}/ -name *.bat -exec rm -rf {} \;
 
@@ -235,7 +235,6 @@ ln -sf %{_log}/%{name} %{buildroot}%{_sharedstatedir}/%{name}/log
 %dir %{_sharedstatedir}/%{name}
 %dir %{_log}/%{name}
 
-%{_datadir}/%{name}/benchmarks
 %{_datadir}/%{name}/bin
 %{_datadir}/%{name}/config
 %{_datadir}/%{name}/libs
