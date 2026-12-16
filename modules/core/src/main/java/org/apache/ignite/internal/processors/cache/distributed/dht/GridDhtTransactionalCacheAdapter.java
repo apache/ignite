@@ -1094,14 +1094,13 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                                 boolean rejectAll = !req.skipLocked() && !lockAcquired && entries.stream().anyMatch(entry -> {
                                     IgniteTxEntry txEntry = t.entry(entry.txKey());
 
-                                    return txEntry != null && Boolean.FALSE.equals(txEntry.versionedLockResult());
+                                    return txEntry != null && txEntry.versionedLockRejected();
                                 });
 
                                 for (GridCacheEntryEx entry : entries) {
                                     IgniteTxEntry txEntry = t.entry(entry.txKey());
 
-                                    if (txEntry != null && (rejectAll
-                                        || Boolean.FALSE.equals(txEntry.versionedLockResult())))
+                                    if (txEntry != null && (rejectAll || txEntry.versionedLockRejected()))
                                         t.clearEntry(entry.txKey());
                                 }
 
@@ -1275,7 +1274,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                 for (int i = 0; i < entries.size(); i++) {
                     IgniteTxEntry txEntry = tx.entry(entries.get(i).txKey());
 
-                    results[i] = txEntry != null && Boolean.TRUE.equals(txEntry.versionedLockResult());
+                    results[i] = txEntry != null && txEntry.versionedLockAcquired();
                 }
 
                 res.lockResults(results);

@@ -3232,7 +3232,7 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
         Map<KeyCacheObject, IgniteTxEntry> snapshots
     ) {
         // The failed primary batch has already released its candidates before replying.
-        unlockTxEntries(F.view(entries, entry -> Boolean.TRUE.equals(entry.versionedLockResult())));
+        unlockTxEntries(F.view(entries, IgniteTxEntry::versionedLockAcquired));
 
         for (IgniteTxEntry entry : entries)
             removeFailedLockEntry(entry, snapshots.get(entry.key()));

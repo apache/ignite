@@ -1162,10 +1162,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
                                 req.addKeyBytes(
                                     key,
                                     retval,
-                                    dhtVer); // Include DHT version to match remote DHT entry.
-
-                                if (versionedLock)
-                                    req.expectedVersion(tx.entry(txKey).expectedLockVersion());
+                                    dhtVer,
+                                    versionedLock ? tx.entry(txKey).expectedLockVersion() : null);
                             }
 
                             explicit = inTx() && cand == null;
@@ -1393,7 +1391,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
             for (KeyCacheObject key : keys) {
                 IgniteTxEntry entry = tx.entry(cctx.txKey(key));
 
-                if (!Boolean.FALSE.equals(entry.versionedLockResult()))
+                if (!entry.versionedLockRejected())
                     entry.markLocked();
             }
         }

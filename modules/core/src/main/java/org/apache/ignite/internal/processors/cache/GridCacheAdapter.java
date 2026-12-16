@@ -3206,7 +3206,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
 
                     assert !completed || txEntry.versionedLockResult() != null;
 
-                    boolean locked = completed && Boolean.TRUE.equals(txEntry.versionedLockResult());
+                    boolean locked = completed && txEntry.versionedLockAcquired();
 
                     results.put(entry, locked);
 
