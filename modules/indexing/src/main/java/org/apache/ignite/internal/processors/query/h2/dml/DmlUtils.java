@@ -89,8 +89,7 @@ public class DmlUtils {
 
             // User-given UUID is always serialized by H2 to byte array, so we have to deserialize manually
             if (type == Value.UUID && currCls == byte[].class) {
-                return U.unmarshal(desc.context().marshaller(), (byte[])val,
-                    U.resolveClassLoader(desc.context().gridConfig()));
+                return U.unmarshal(desc.context().marshaller(), (byte[])val, desc.context().kernalContext().configClassLoader());
             }
 
             if (val instanceof Timestamp && LocalDateTimeUtils.LOCAL_DATE_TIME == expCls)

@@ -69,7 +69,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
         locDep = ctx.config().isPeerClassLoadingEnabled()
             ? null
             : new LocalDeployment(
-                U.resolveClassLoader(ctx.config()),
+                ctx.configClassLoader(),
                 IgniteUuid.fromUuid(ctx.localNodeId()),
                 ctx.userVersion(U.gridClassLoader()),
                 String.class.getName());
@@ -366,7 +366,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
     public ClassLoader classLoader(@Nullable GridDeploymentInfo depInfo, String clsName, UUID sndNodeId)
         throws IgniteDeploymentCheckedException {
         if (depInfo == null)
-            return U.resolveClassLoader(ctx.config());
+            return ctx.configClassLoader();
 
         return U.resolveClassLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader(), ctx.config());
     }

@@ -2098,7 +2098,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
         SecurityContext secCtx;
 
         try {
-            secCtx = nodeSecurityContext(marsh, U.resolveClassLoader(ctx.config()), node);
+            secCtx = nodeSecurityContext(marsh, ctx.configClassLoader(), node);
 
             assert secCtx != null;
         }

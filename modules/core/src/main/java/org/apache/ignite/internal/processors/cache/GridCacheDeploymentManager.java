@@ -87,7 +87,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
     /** {@inheritDoc} */
     @Override public void start0() throws IgniteCheckedException {
-        globalLdr = new CacheClassLoader(U.resolveClassLoader(cctx.gridConfig()));
+        globalLdr = new CacheClassLoader(cctx.kernalContext().configClassLoader());
 
         if (peerClassLoadingEnabled) {
             discoLsnr = new GridLocalEventListener() {

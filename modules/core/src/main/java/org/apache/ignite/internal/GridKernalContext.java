@@ -82,6 +82,7 @@ import org.apache.ignite.internal.processors.timeout.GridTimeoutProcessor;
 import org.apache.ignite.internal.suggestions.GridPerformanceSuggestions;
 import org.apache.ignite.internal.thread.context.DistributedOperationContext;
 import org.apache.ignite.internal.util.IgniteExceptionRegistry;
+import org.apache.ignite.internal.util.IgniteUtils;
 import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.worker.WorkersRegistry;
 import org.apache.ignite.maintenance.MaintenanceRegistry;
@@ -681,4 +682,9 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      * @return Marshaller instance.
      */
     public BinaryMarshaller marshaller();
+
+    /**
+     * @see IgniteUtils#resolveClassLoader(IgniteConfiguration)
+     */
+    public ClassLoader configClassLoader();
 }

@@ -865,7 +865,7 @@ public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         if (appLdr != null)
             return appLdr;
 
-        return U.resolveClassLoader(ctx.config());
+        return ctx.configClassLoader();
     }
 
     /** {@inheritDoc} */

@@ -483,7 +483,7 @@ public class IgniteSnapshotManagerSelfTest extends AbstractSnapshotSelfTest {
 
                 // Invariant for cache: cache key always equals to cache value.
                 assertEquals("Invalid key/value pair [key=" + row.key() + ", val=" + row.value() + ']',
-                    row.key().value(coctx, false, U.resolveClassLoader(ignite.configuration())),
+                    row.key().value(coctx, false, ignite.context().configClassLoader()),
                     (Integer)row.value().value(coctx, false));
 
                 rows++;

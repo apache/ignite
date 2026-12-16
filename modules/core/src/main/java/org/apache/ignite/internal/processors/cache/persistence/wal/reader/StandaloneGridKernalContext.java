@@ -179,6 +179,9 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     /** Marshaller. */
     private final BinaryMarshaller marsh;
 
+    /** Config class loader. */
+    private final ClassLoader cfgLdr;
+
     /** Distributed operation context. */
     private final DistributedOperationContext distrOpCtx = new DistributedOperationContext();
 
@@ -209,6 +212,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
         marshallerCtx = new MarshallerContextImpl(null);
         cfg = prepareIgniteConfiguration();
+        cfgLdr = U.resolveClassLoader(cfg);
 
         try {
             pluginProc = new StandaloneIgnitePluginProcessor(this, cfg);
@@ -782,6 +786,11 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     /** {@inheritDoc} */
     @Override public BinaryMarshaller marshaller() {
         return marsh;
+    }
+
+    /** {@inheritDoc} */
+    @Override public ClassLoader configClassLoader() {
+        return cfgLdr;
     }
 
     /**
