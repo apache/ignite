@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -75,11 +74,15 @@ import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 import static org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -158,24 +161,21 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         return archiveWalDir;
     }
 
-    /**
-     * Check correct closing file descriptors.
-     *
-     * @throws Exception if test failed.
-     */
+    /** Exhausting the iterator must close every segment before the iterator itself is closed. */
     @Test
     public void testCorrectClosingFileDescriptors() throws Exception {
+        CountedFileIOFactory ioFactory = new CountedFileIOFactory();
 
-        // Iterate by all archived WAL segments.
-        createWalIterator(createWalFiles()).forEach(x -> {
-        });
+        IteratorParametersBuilder params = new IteratorParametersBuilder()
+            .ioFactory(ioFactory)
+            .filesOrDirs(createWalFiles());
 
-        assertTrue("At least one WAL file must be opened!", CountedFileIO.getCountOpenedWalFiles() > 0);
+        try (WALIterator it = new IgniteWalIteratorFactory(log).iterator(params)) {
+            while (it.hasNext())
+                it.next();
 
-        assertTrue(
-            "All WAL files must be closed at least ones!",
-            CountedFileIO.getCountOpenedWalFiles() <= CountedFileIO.getCountClosedWalFiles()
-        );
+            ioFactory.assertAllFilesClosed();
+        }
     }
 
     /** */
@@ -430,30 +430,18 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         assertTrue(hasUndecryptedRecords(withoutKeys));
         assertTrue(hasUndecryptedDataEntries(withoutKeys));
 
-        Set<Integer> requestedKeyIds = new HashSet<>();
-        Map<Integer, GroupKey> keysById = Map.of(
-            firstKey.unsignedId(), firstKey,
-            rotatedKey.unsignedId(), rotatedKey
-        );
+        EncryptionCacheKeyProvider keyProvider = mock(EncryptionCacheKeyProvider.class);
 
-        EncryptionCacheKeyProvider keyProvider = new EncryptionCacheKeyProvider() {
-            @Override public @Nullable GroupKey getActiveKey(int group) {
-                return null;
-            }
-
-            @Override public @Nullable GroupKey groupKey(int group, int keyId) {
-                if (group != grpId)
-                    return null;
-
-                requestedKeyIds.add(keyId);
-
-                return keysById.get(keyId);
-            }
-        };
+        when(keyProvider.groupKey(grpId, firstKey.unsignedId())).thenReturn(firstKey);
+        when(keyProvider.groupKey(grpId, rotatedKey.unsignedId())).thenReturn(rotatedKey);
 
         List<WALRecord> withKeys = readWal(ft, keyProvider);
 
-        assertEquals(Set.of(firstKey.unsignedId(), rotatedKey.unsignedId()), requestedKeyIds);
+        ArgumentCaptor<Integer> keyIds = ArgumentCaptor.forClass(Integer.class);
+
+        verify(keyProvider, atLeastOnce()).groupKey(eq(grpId), keyIds.capture());
+
+        assertEquals(Set.of(firstKey.unsignedId(), rotatedKey.unsignedId()), Set.copyOf(keyIds.getAllValues()));
         assertFalse(hasUndecryptedRecords(withKeys));
         assertFalse(hasUndecryptedDataEntries(withKeys));
         assertEquals(Map.of(1, "val-1", 2, "val-2"), unwrappedEntries(withKeys));
@@ -544,8 +532,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
             encSpi.spiStop();
         }
 
-        assertTrue(ioFactory.openedFiles() > 0);
-        assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
+        ioFactory.assertAllFilesClosed();
     }
 
     /** @return Pointer to an {@link EncryptedRecord} located in the last WAL segment of {@code ft}. */
@@ -565,7 +552,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
         assertNotNull(lastEncPtr);
         assertEquals(maxSegIdx, lastEncPtr.index());
-        assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
+        ioFactory.assertAllFilesClosed();
 
         return lastEncPtr;
     }
@@ -614,8 +601,7 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
                     recs.add(tup.get2());
             }
 
-            assertTrue(ioFactory.openedFiles() > 0);
-            assertEquals(ioFactory.openedFiles(), ioFactory.closedFiles());
+            ioFactory.assertAllFilesClosed();
 
             return recs;
         }
@@ -627,16 +613,11 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
 
     /** Builds read-only iterator parameters over WAL work and archive directories of {@code ft}. */
     private IteratorParametersBuilder walParams(NodeFileTree ft, FileIOFactory ioFactory) {
-        IteratorParametersBuilder params = new IteratorParametersBuilder()
+        return new IteratorParametersBuilder()
             .log(log)
             .fileTree(ft)
             .ioFactory(ioFactory)
-            .filesOrDirs(ft.wal());
-
-        if (ft.walArchive().exists())
-            params.filesOrDirs(ft.walArchive());
-
-        return params;
+            .filesOrDirs(ft.wal(), ft.walArchive());
     }
 
     /** @return {@code True} if {@code recs} contain undecrypted {@link EncryptedRecord} placeholders. */
@@ -684,21 +665,6 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         encSpi.spiStart(null);
 
         return encSpi;
-    }
-
-    /**
-     * Creates WALIterator associated with files inside walDir.
-     *
-     * @param walDir - path to WAL directory.
-     * @return WALIterator associated with files inside walDir.
-     * @throws IgniteCheckedException if error occur.
-     */
-    private WALIterator createWalIterator(String walDir) throws IgniteCheckedException {
-        IteratorParametersBuilder params = new IteratorParametersBuilder();
-
-        params.ioFactory(new CountedFileIOFactory());
-
-        return new IgniteWalIteratorFactory(log).iterator(params.filesOrDirs(walDir));
     }
 
     /**
@@ -763,93 +729,41 @@ public class StandaloneWalRecordsIteratorTest extends GridCommonAbstractTest {
         return ((IgniteEx)ignite).context().pdsFolderResolver().fileTree().walArchive().getAbsolutePath();
     }
 
-    /**
-     *
-     */
+    /** Counts open and close operations for one WAL iteration. */
     private static class CountedFileIOFactory extends RandomAccessFileIOFactory {
-        /** Opened file counter for this factory instance. */
+        /** Opened files. */
         private final AtomicInteger opened = new AtomicInteger();
 
-        /** Closed file counter for this factory instance. */
+        /** Closed files. */
         private final AtomicInteger closed = new AtomicInteger();
 
         /** {@inheritDoc} */
         @Override public FileIO create(File file, OpenOption... modes) throws IOException {
             assertEquals(Collections.singletonList(StandardOpenOption.READ), Arrays.asList(modes));
 
+            FileIO io = new RandomAccessFileIO(file, modes) {
+                /** A second close must not mask a leak of another file. */
+                private boolean counted;
+
+                @Override public synchronized void close() throws IOException {
+                    super.close();
+
+                    if (!counted) {
+                        closed.incrementAndGet();
+                        counted = true;
+                    }
+                }
+            };
+
             opened.incrementAndGet();
 
-            return new CountedFileIO(file, closed, modes);
+            return io;
         }
 
-        /** @return Number of files opened through this factory. */
-        int openedFiles() {
-            return opened.get();
-        }
-
-        /** @return Number of files closed through this factory. */
-        int closedFiles() {
-            return closed.get();
-        }
-    }
-
-    /**
-     *
-     */
-    private static class CountedFileIO extends RandomAccessFileIO {
-        /** Wal open counter. */
-        private static final AtomicInteger WAL_OPEN_COUNTER = new AtomicInteger();
-
-        /** Wal close counter. */
-        private static final AtomicInteger WAL_CLOSE_COUNTER = new AtomicInteger();
-
-        /** File. */
-        private final File file;
-
-        /** Per-factory close counter. */
-        private final AtomicInteger factoryClosed;
-
-        /** Guard against double-counting repeated {@link #close()} calls. */
-        private boolean closed;
-
-        /** */
-        public CountedFileIO(File file, AtomicInteger factoryClosed, OpenOption... modes) throws IOException {
-            super(file, modes);
-
-            this.file = file;
-            this.factoryClosed = factoryClosed;
-
-            if (NodeFileTree.walSegment(file))
-                WAL_OPEN_COUNTER.incrementAndGet();
-        }
-
-        /** {@inheritDoc} */
-        @Override public void close() throws IOException {
-            super.close();
-
-            if (!closed) {
-                closed = true;
-                factoryClosed.incrementAndGet();
-            }
-
-            if (NodeFileTree.walSegment(file))
-                WAL_CLOSE_COUNTER.incrementAndGet();
-        }
-
-        /**
-         *
-         * @return number of opened files.
-         */
-        public static int getCountOpenedWalFiles() {
-            return WAL_OPEN_COUNTER.get();
-        }
-
-        /**
-         *
-         * @return number of closed files.
-         */
-        public static int getCountClosedWalFiles() {
-            return WAL_CLOSE_COUNTER.get();
+        /** Checks that iteration opened files and closed every one of them. */
+        void assertAllFilesClosed() {
+            assertTrue("No WAL files were opened", opened.get() > 0);
+            assertEquals("Not all WAL files were closed", opened.get(), closed.get());
         }
     }
 }

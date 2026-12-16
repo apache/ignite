@@ -26,7 +26,6 @@ import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -41,7 +40,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteException;
@@ -155,9 +153,9 @@ class WalRecordSamples {
 
     /** @return Names of the classes located with {@link WALRecord}. */
     private static List<String> classNames() throws Exception {
-        Path src = Paths.get(WALRecord.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path src = Path.of(WALRecord.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 
-        try (FileSystem jar = Files.isDirectory(src) ? null : FileSystems.newFileSystem(src, (ClassLoader)null)) {
+        try (FileSystem jar = Files.isDirectory(src) ? null : FileSystems.newFileSystem(src)) {
             Path root = jar == null ? src : jar.getPath("/");
 
             String ext = ".class";
@@ -167,7 +165,7 @@ class WalRecordSamples {
                     .map(file -> root.relativize(file).toString().replace(root.getFileSystem().getSeparator(), "."))
                     .filter(name -> name.startsWith(IGNITE_PKG) && name.endsWith(ext))
                     .map(name -> name.substring(0, name.length() - ext.length()))
-                    .collect(Collectors.toList());
+                    .toList();
             }
         }
     }
@@ -305,26 +303,26 @@ class WalRecordSamples {
             type = raw;
         }
 
-        Class<?> cls = (Class<?>)type;
+        Class<?> cls = U.box((Class<?>)type);
 
         // Always true: catches both uninitialized default false and inverted values.
-        if (cls == boolean.class || cls == Boolean.class)
+        if (cls == Boolean.class)
             return true;
 
         // 1..4: non-zero and a valid partition state ordinal, the reader of PART_META_UPDATE_STATE fails on an unknown one.
-        if (cls == byte.class || cls == Byte.class)
+        if (cls == Byte.class)
             return (byte)(1 + rnd.nextInt(4));
 
         // At least 256: a non-zero high byte shows a cut to one byte. At most 32767: some int fields are stored
         // in two bytes and read back signed (inlineSize of a B+tree meta page).
-        if (cls == short.class || cls == Short.class)
+        if (cls == Short.class)
             return (short)(256 + rnd.nextInt(30_000));
 
-        if (cls == int.class || cls == Integer.class)
+        if (cls == Integer.class)
             return 256 + rnd.nextInt(30_000);
 
         // Below 2^32: the partition id inside a page id stays 0, so InitNewPageRecord does not rewrite newPageId on read.
-        if (cls == long.class || cls == Long.class) {
+        if (cls == Long.class) {
             long val;
 
             do {
