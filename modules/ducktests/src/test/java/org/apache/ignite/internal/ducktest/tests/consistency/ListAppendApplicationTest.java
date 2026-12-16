@@ -110,8 +110,15 @@ public class ListAppendApplicationTest {
         List<String> lines = dst.toString().lines().toList();
 
         assertEquals(8, lines.size());
-        assertTrue(lines.get(1).contains(":type :ok") && lines.get(1).contains("[:r 42 [1"));
-        assertTrue(lines.get(3).contains(":type :ok") && lines.get(3).contains("[:r 42 [2"));
+
+        for (int i = 0; i < 4; i++) {
+            String outcome = lines.get(2 * i + 1);
+
+            assertTrue(outcome, outcome.contains("[:r 42 [" + (i + 1) + " ]]"));
+        }
+
+        assertTrue(lines.get(1).contains(":type :ok"));
+        assertTrue(lines.get(3).contains(":type :ok"));
         assertTrue(lines.get(5).contains(":type :fail") && lines.get(5).contains("TransactionRollbackException"));
         assertTrue(lines.get(7).contains(":type :info") && lines.get(7).contains("TransactionHeuristicException"));
     }
@@ -131,32 +138,14 @@ public class ListAppendApplicationTest {
     /** @throws Exception If the workload does not report that it could not open the journal. */
     @Test
     public void testHistoryOpenFailureIsReported() throws Exception {
-        AtomicReference<String> historyWriteError = new AtomicReference<>();
-        ListAppendApplication app = new ListAppendApplication() {
-            @Override protected void markInitialized() {
-                // Skip the supervisor.
-            }
-
-            @Override protected void waitForActivation() {
-                // The client is a stub.
-            }
-
-            @Override protected void markFinished() {
-                // Skip the supervisor.
-            }
-
-            @Override protected void recordResult(String name, String val) {
-                if ("historyWriteError".equals(name))
-                    historyWriteError.set(val);
-            }
-        };
+        TestApplication app = new TestApplication();
         setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class, (proxy, method, args) -> null));
 
         Path dir = Files.createTempDirectory("history-open-failure");
         try {
             app.run(new ObjectMapper().createObjectNode().put("historyPath", dir.toString()));
 
-            assertEquals("true", historyWriteError.get());
+            assertEquals("true", app.historyWriteError);
         }
         finally {
             Files.delete(dir);
@@ -169,21 +158,8 @@ public class ListAppendApplicationTest {
         CountDownLatch writing = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicReference<HistoryJournal> journal = new AtomicReference<>();
-        AtomicReference<String> historyWriteError = new AtomicReference<>();
 
-        ListAppendApplication app = new ListAppendApplication() {
-            @Override protected void markInitialized() {
-                // There is no ducktests supervisor in JUnit.
-            }
-
-            @Override protected void waitForActivation() {
-                // The test supplies the cache directly.
-            }
-
-            @Override protected void markFinished() {
-                // There is no ducktests supervisor in JUnit.
-            }
-
+        TestApplication app = new TestApplication() {
             @Override HistoryJournal openHistory(String path) {
                 BufferedWriter sink = new BufferedWriter(new StringWriter()) {
                     @Override public void flush() throws IOException {
@@ -197,11 +173,6 @@ public class ListAppendApplicationTest {
                 journal.set(opened);
 
                 return opened;
-            }
-
-            @Override protected void recordResult(String name, String val) {
-                if ("historyWriteError".equals(name))
-                    historyWriteError.set(val);
             }
         };
 
@@ -238,7 +209,7 @@ public class ListAppendApplicationTest {
 
         run.get(5, TimeUnit.SECONDS);
 
-        assertEquals("A failed history write must be reported", "true", historyWriteError.get());
+        assertEquals("A failed history write must be reported", "true", app.historyWriteError);
     }
 
     /** A failed put stays in the outcome while later planned puts do not. */
@@ -278,25 +249,7 @@ public class ListAppendApplicationTest {
     /** A placement failure leaves the closed history available. */
     @Test
     public void testPlacementFailureKeepsHistory() throws Exception {
-        AtomicReference<String> historyWriteError = new AtomicReference<>();
-        ListAppendApplication app = new ListAppendApplication() {
-            @Override protected void markInitialized() {
-                // Skip the supervisor.
-            }
-
-            @Override protected void waitForActivation() {
-                // The client is a stub.
-            }
-
-            @Override protected void markFinished() {
-                // Skip the supervisor.
-            }
-
-            @Override protected void recordResult(String name, String val) {
-                if ("historyWriteError".equals(name))
-                    historyWriteError.set(val);
-            }
-        };
+        TestApplication app = new TestApplication();
 
         Transaction tx = stub(Transaction.class, (proxy, method, args) -> null);
         IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
@@ -318,7 +271,7 @@ public class ListAppendApplicationTest {
             app.run(new ObjectMapper().createObjectNode().put("threads", 1).put("txBudget", 1)
                 .put("historyPath", history.toString()).put("placementPath", placement.toString()));
 
-            assertEquals("false", historyWriteError.get());
+            assertEquals("false", app.historyWriteError);
             assertTrue(Files.size(history) > 0);
             assertTrue(Files.notExists(placement));
         }
@@ -335,21 +288,9 @@ public class ListAppendApplicationTest {
         AtomicInteger txStarts = new AtomicInteger();
         CountDownLatch committing = new CountDownLatch(1);
         CountDownLatch finishCommit = new CountDownLatch(1);
-        ListAppendApplication app = new ListAppendApplication() {
+        TestApplication app = new TestApplication() {
             @Override protected boolean terminated() {
                 return stopping.get();
-            }
-
-            @Override protected void markInitialized() {
-                // There is no ducktests supervisor in JUnit.
-            }
-
-            @Override protected void waitForActivation() {
-                // The test supplies the cache directly.
-            }
-
-            @Override protected void markFinished() {
-                // There is no ducktests supervisor in JUnit.
             }
         };
 
@@ -467,19 +408,7 @@ public class ListAppendApplicationTest {
     @Test
     public void testFullSpeedWorkersBypassRateLimiter() throws Exception {
         AtomicBoolean paced = new AtomicBoolean();
-        ListAppendApplication app = new ListAppendApplication() {
-            @Override protected void markInitialized() {
-                // There is no ducktests supervisor in JUnit.
-            }
-
-            @Override protected void waitForActivation() {
-                // The test supplies the cache directly.
-            }
-
-            @Override protected void markFinished() {
-                // There is no ducktests supervisor in JUnit.
-            }
-
+        TestApplication app = new TestApplication() {
             @Override List<Operation> publishPaced(
                 LongSupplier clock,
                 LongConsumer park,
@@ -758,5 +687,32 @@ public class ListAppendApplicationTest {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
         field.set(app, val);
+    }
+
+    /** Runs the workload with a scripted client and no ducktests supervisor. */
+    private static class TestApplication extends ListAppendApplication {
+        /** Recorder status reported by the workload. */
+        private String historyWriteError;
+
+        /** {@inheritDoc} */
+        @Override protected void markInitialized() {
+            // No-op.
+        }
+
+        /** {@inheritDoc} */
+        @Override protected void waitForActivation() {
+            // No-op.
+        }
+
+        /** {@inheritDoc} */
+        @Override protected void markFinished() {
+            // No-op.
+        }
+
+        /** {@inheritDoc} */
+        @Override protected void recordResult(String name, String val) {
+            if ("historyWriteError".equals(name))
+                historyWriteError = val;
+        }
     }
 }

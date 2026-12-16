@@ -31,6 +31,9 @@ _LOST = "Detected lost partitions"
 _EXCEPTION = re.compile(r"\b(?:[a-z][\w$]*\.)+([A-Z][\w$]*(?:Exception|Error))\b")
 _ERROR = re.compile(r"\[ERROR\]|\] \(err\) ")
 _CANDIDATES = f"{_ERROR.pattern}|Exception|Error|Critical system error detected|Detected lost partitions"
+_LOCK_REQUEST = "[GridDhtColocatedCache] <list-append> Failed to acquire lock for request: GridNearLockRequest"
+_LOCK_TIMEOUT = "IgniteTxTimeoutCheckedException: Failed to acquire lock within provided timeout for transaction"
+_LATE_REPLY = "[lock] Collocated lock fut, failed to find mini future"
 _NORMAL_ERRORS = (
     ("TcpCommunicationSpi", "Failed to process selector key"),
     ("GridDhtTxFinishFuture", "Unable to send message"),
@@ -46,11 +49,36 @@ _NORMAL_CLIENT_EXCEPTIONS = {
 }
 
 
+def _join_lock_timeouts(node_lines):
+    """Pair a lock error with its timeout cause on the same node."""
+    pending = None
+    for node, line in node_lines:
+        if pending:
+            if pending[0] == node and line.startswith("class org.apache.ignite.internal.transactions." + _LOCK_TIMEOUT):
+                yield node, pending[1] + line
+                pending = None
+                continue
+            yield pending
+            pending = None
+        if _LOCK_REQUEST in line:
+            pending = node, line
+        else:
+            yield node, line
+    if pending:
+        yield pending
+
+
 def summarize_events(node_lines, client_errors, strict):
     """Distinguishes unexpected events, certain failures and missing evidence."""
     failures, incomplete, unstudied = set(), set(), set()
     ignored_trace = None
-    for node, line in node_lines:
+    for node, line in _join_lock_timeouts(node_lines):
+        denied = _DENIED.search(line)
+        if denied:
+            failures.add(f"{node}: {denied.group()}")
+        if _LOST in line:
+            incomplete.add(f"{node}: {_LOST}")
+
         if "Could not record the complete transaction history" in line:
             ignored_trace = node
             continue
@@ -58,15 +86,15 @@ def summarize_events(node_lines, client_errors, strict):
             continue
         ignored_trace = None
 
-        denied = _DENIED.search(line)
-        if denied:
-            failures.add(f"{node}: {denied.group()}")
-        if _LOST in line:
-            incomplete.add(f"{node}: {_LOST}")
         if denied or _LOST in line:
             continue
 
         classes = set(_EXCEPTION.findall(line)) - _NORMAL_LOG_EXCEPTIONS
+        # Cross-key transactions can time out on one another. A lock reply may arrive after deadlock detection.
+        if _LOCK_TIMEOUT in line and (_LOCK_REQUEST in line or _LATE_REPLY in line):
+            classes.discard("IgniteTxTimeoutCheckedException")
+            if not classes:
+                continue
         unstudied.update(f"{node}: {cls}" for cls in classes)
         if _ERROR.search(line) and not classes and not any(a in line and b in line for a, b in _NORMAL_ERRORS):
             signature = re.sub(r"\b\d+\b", "#", line.strip())

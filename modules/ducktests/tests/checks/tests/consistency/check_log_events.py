@@ -49,6 +49,21 @@ def check_unstudied_event_is_warning_by_default():
     assert summarize_events(lines, "{}", strict=True)[0] == unstudied
 
 
+def check_lock_failure_needs_its_timeout_cause():
+    header = ("server", "[ERROR][GridDhtColocatedCache] <list-append> Failed to acquire lock for request: "
+              "GridNearLockRequest [isInTx=true]")
+    timeout = ("class org.apache.ignite.internal.transactions.IgniteTxTimeoutCheckedException: "
+               "Failed to acquire lock within provided timeout for transaction [timeout=5000]")
+    late_reply = ("client", f"[WARN ][lock] Collocated lock fut, failed to find mini future [err={timeout}]")
+    assert summarize_events([header, ("server", timeout), late_reply], "{}", strict=True) == ([], [], [])
+
+    for other in ([], [("another", timeout)], [("server", "java.io.IOException: connection closed")]):
+        failures, _, _ = summarize_events([header, *other], "{}", strict=True)
+        assert any("Failed to acquire lock" in message for message in failures)
+
+    assert summarize_events([("server", timeout)], "{}", strict=True)[0]
+
+
 def check_console_error():
     """Console errors go through the same classification as logger errors."""
     lines = [("server-1", "[12:34:56] (err) Failed to execute compound future reducer: GridNearTxFinishFuture"),
@@ -65,6 +80,14 @@ def check_recorder_diagnostic_is_not_a_cluster_failure():
              ("client", "java.io.IOException: device full"),
              ("client", "[INFO] -XX:+HeapDumpOnOutOfMemoryError")]
     assert summarize_events(lines, "{}", strict=True) == ([], [], [])
+
+
+def check_forbidden_error_in_recorder_trace_fails_in_both_modes():
+    lines = [("client", "[ERROR] Could not record the complete transaction history"),
+             ("client", "java.io.IOException: writer failed"),
+             ("client", "Caused by: java.lang.AssertionError: invariant failed")]
+    for strict in (False, True):
+        assert summarize_events(lines, "{}", strict) == (["client: AssertionError"], [], [])
 
 
 def check_archive_does_not_hide_missing_active_log():

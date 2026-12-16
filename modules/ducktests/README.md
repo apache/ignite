@@ -458,6 +458,11 @@ find the relevant operations before investigating a live failure. A passing self
 means the checker reported the expected results, including the expected failures on
 anomalous histories.
 
+Open `checker-self-test/` in the test results for the input histories and
+diagnostics. The test log names the directory for each case, such as
+`case-00-correct/`. It contains `checker-serializable.txt` and `checker-strict.txt`
+when both models ran.
+
 ```bash
 ./docker/run_tests.sh -t ./ignitetest/tests/consistency/checker_self_test.py::CheckerSelfTest.test_checker_self_test \
   -n 2 --global-json '{"consistency_checker_self_test": true}'
@@ -499,7 +504,7 @@ transaction limit. The directed cases and final reads run afterward.
 | `tx_per_sec` | `4000` | Maximum starts per second across all workers in `FixedRps` mode. |
 | `tx_budget` | `0` | Maximum starts during the timed load. Use `0` for no cap. |
 | `profile` | `uniform` | `uniform` chooses active keys equally. `hot_keys` sends about 80% of choices to the hottest tenth of active keys. |
-| `max_appends_per_key` | `32` | Appends issued before the workload replaces a key. The hot profile chooses a limit from 1 to this value for each new key. |
+| `max_appends_per_key` | `32` | Planned appends before the workload replaces a key. An append counts even if the transaction stops before the put. The hot profile draws a limit from 1 to this value for each new key. |
 | `seed` | `0` | Seed for key and operation choices. Worker timing can still vary between runs. |
 | `retain_history` | `false` | Keep `history.edn` after a passing run for replay. |
 | `checker_home` | `/opt/consistency-checker` | `CHECKER_HOME` on the client's host. |
@@ -764,8 +769,10 @@ B   append(y, b) -> attempt read x
 
 Each variant counts when both transactions finish their first operation before
 either issues its second operation. Both must reach an `ok` or `fail` outcome.
-A lock conflict can cause rollback. Inspect which operations
-completed and the values returned before interpreting the outcomes.
+A lock conflict can cause rollback. The log check recognizes lock requests
+that time out and late replies carrying the same timeout. A lock request
+failure without the timeout diagnostic still needs investigation. Inspect
+which operations completed and the values returned before interpreting the outcomes.
 
 **`competing_pair_writes`** has two writers append to the same two keys
 in the same key order.

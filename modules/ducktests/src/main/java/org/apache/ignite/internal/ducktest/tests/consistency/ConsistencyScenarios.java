@@ -99,80 +99,149 @@ final class ConsistencyScenarios {
 
     /** Each scenario uses fresh keys and completes before the next starts. */
     private void runCases(ExecutorService workers) throws InterruptedException, ExecutionException {
+        competingAppends(workers);
+        repeatRead(workers);
+        readOwnWrite(workers);
+        pairRead(workers, true);
+        pairRead(workers, false);
+        crossKeyReadFirst(workers);
+        crossKeyWriteFirst(workers);
+        competingPairWrites(workers);
+        intermediateRead(workers);
+        readAroundRollback(workers);
+        sameKeyRealTime(workers);
+        crossKeyRealTime(workers);
+    }
+
+    /** Two writers contend for one key before two independent reads. */
+    private void competingAppends(ExecutorService workers) throws InterruptedException, ExecutionException {
         int x = freshKey.getAsInt();
-        Attempt a = tx("competing_appends", "writer", read(x), append(x, 1));
-        Attempt b = tx("competing_appends", "contender", read(x), append(x, 2)).after("start", a, "returned0");
-        Attempt c = tx("competing_appends", "first_reader", read(x));
-        Attempt d = tx("competing_appends", "second_reader", read(x));
 
-        run(workers, a.after("finish", b, "issued0"), b);
-        run(workers, c, d);
+        Attempt writer = tx("competing_appends", "writer", read(x), append(x, 1));
+        Attempt contender = tx("competing_appends", "contender", read(x), append(x, 2))
+            .after("start", writer, "returned0");
+        Attempt firstReader = tx("competing_appends", "first_reader", read(x));
+        Attempt secondReader = tx("competing_appends", "second_reader", read(x));
 
-        x = freshKey.getAsInt();
-        a = tx("repeat_read", "reader", read(x), read(x));
-        b = tx("repeat_read", "writer", append(x, 1)).after("start", a, "returned0");
-        run(workers, a.after("step1", b, "issued0"), b);
+        run(workers, writer.after("finish", contender, "issued0"), contender);
+        run(workers, firstReader, secondReader);
+    }
 
-        x = freshKey.getAsInt();
+    /** A writer attempts an update between two reads in one transaction. */
+    private void repeatRead(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+
+        Attempt reader = tx("repeat_read", "reader", read(x), read(x));
+        Attempt writer = tx("repeat_read", "writer", append(x, 1)).after("start", reader, "returned0");
+
+        run(workers, reader.after("step1", writer, "issued0"), writer);
+    }
+
+    /** The writer reads its own append before committing. */
+    private void readOwnWrite(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+
         run(workers, tx("read_own_write", "writer", read(x), append(x, 1), read(x)));
+    }
 
-        for (boolean samePrimary : new boolean[] {true, false}) {
-            x = freshKey.getAsInt();
+    /** The reader requests the pair after both puts and before commit. */
+    private void pairRead(ExecutorService workers, boolean samePrimary) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+        Integer y = placedKey(x, samePrimary);
 
-            Integer y = placedKey(x, samePrimary);
+        if (y == null)
+            return;
 
-            if (y != null) {
-                String name = samePrimary ? "pair_read_same_primary" : "pair_read_different_primaries";
+        String name = samePrimary ? "pair_read_same_primary" : "pair_read_different_primaries";
+        Attempt writer = tx(name, "writer", append(x, 1), append(y, 1));
+        Attempt reader = tx(name, "reader", read(x), read(y)).after("start", writer, "returned1");
 
-                a = tx(name, "writer", append(x, 1), append(y, 1));
-                b = tx(name, "reader", read(x), read(y)).after("start", a, "returned1");
-                run(workers, a.after("finish", b, "issued0"), b);
-            }
-        }
+        run(workers, writer.after("finish", reader, "issued0"), reader);
+    }
 
-        x = freshKey.getAsInt();
+    /** Both transactions read before trying to update each other's key. */
+    private void crossKeyReadFirst(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
         int y = freshKey.getAsInt();
-        a = tx("cross_key_read_first", "first_key_transaction", read(x), append(y, 1));
-        b = tx("cross_key_read_first", "second_key_transaction", read(y), append(x, 1));
-        run(workers, a.after("step1", b, "returned0"), b.after("step1", a, "returned0"));
 
-        x = freshKey.getAsInt();
-        y = freshKey.getAsInt();
-        a = tx("cross_key_write_first", "first_key_transaction", append(x, 1), read(y));
-        b = tx("cross_key_write_first", "second_key_transaction", append(y, 1), read(x));
-        run(workers, a.after("step1", b, "returned0"), b.after("step1", a, "returned0"));
+        Attempt first = tx("cross_key_read_first", "first_key_transaction", read(x), append(y, 1));
+        Attempt second = tx("cross_key_read_first", "second_key_transaction", read(y), append(x, 1));
 
-        x = freshKey.getAsInt();
-        y = freshKey.getAsInt();
-        a = tx("competing_pair_writes", "writer", append(x, 1), append(y, 1));
-        b = tx("competing_pair_writes", "contender", append(x, 2), append(y, 2)).after("start", a, "returned0");
-        c = tx("competing_pair_writes", "reader", read(x), read(y));
-        run(workers, a.after("step1", b, "issued0"), b);
-        run(workers, c);
+        run(workers, first.after("step1", second, "returned0"), second.after("step1", first, "returned0"));
+    }
 
-        x = freshKey.getAsInt();
-        a = tx("intermediate_read", "writer", append(x, 1), append(x, 2));
-        b = tx("intermediate_read", "reader", read(x)).after("start", a, "returned0");
-        run(workers, a.after("step1", b, "issued0"), b);
+    /** Both transactions write before trying to read each other's key. */
+    private void crossKeyWriteFirst(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+        int y = freshKey.getAsInt();
 
-        x = freshKey.getAsInt();
-        a = tx("read_around_rollback", "writer", append(x, 1));
-        a.rollback = true;
-        b = tx("read_around_rollback", "overlapping_reader", read(x)).after("start", a, "returned0");
-        c = tx("read_around_rollback", "later_reader", read(x)).after("start", a, "rolledBack");
-        run(workers, a.after("finish", b, "issued0"), b, c);
+        Attempt first = tx("cross_key_write_first", "first_key_transaction", append(x, 1), read(y));
+        Attempt second = tx("cross_key_write_first", "second_key_transaction", append(y, 1), read(x));
 
-        x = freshKey.getAsInt();
-        a = tx("same_key_real_time", "first_writer", append(x, 1));
-        b = tx("same_key_real_time", "reader", read(x)).after("start", a, "end");
-        run(workers, a, b);
+        run(workers, first.after("step1", second, "returned0"), second.after("step1", first, "returned0"));
+    }
 
-        x = freshKey.getAsInt();
-        y = freshKey.getAsInt();
-        a = tx("cross_key_real_time", "first_writer", append(x, 1));
-        b = tx("cross_key_real_time", "second_writer", append(y, 1)).after("start", a, "end");
-        c = tx("cross_key_real_time", "reader", read(x), read(y)).after("start", a, "returned0").after("step1", b, "end");
-        run(workers, a.after("finish", c, "issued0"), b, c);
+    /** The reader observes both lists after two writers append in the same key order. */
+    private void competingPairWrites(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+        int y = freshKey.getAsInt();
+
+        Attempt writer = tx("competing_pair_writes", "writer", append(x, 1), append(y, 1));
+        Attempt contender = tx("competing_pair_writes", "contender", append(x, 2), append(y, 2))
+            .after("start", writer, "returned0");
+        Attempt reader = tx("competing_pair_writes", "reader", read(x), read(y));
+
+        run(workers, writer.after("step1", contender, "issued0"), contender);
+        run(workers, reader);
+    }
+
+    /** A reader requests the list between two appends in one transaction. */
+    private void intermediateRead(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+
+        Attempt writer = tx("intermediate_read", "writer", append(x, 1), append(x, 2));
+        Attempt reader = tx("intermediate_read", "reader", read(x)).after("start", writer, "returned0");
+
+        run(workers, writer.after("step1", reader, "issued0"), reader);
+    }
+
+    /** One reader overlaps the rollback and another starts after it succeeds. */
+    private void readAroundRollback(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+
+        Attempt writer = tx("read_around_rollback", "writer", append(x, 1));
+        Attempt overlappingReader = tx("read_around_rollback", "overlapping_reader", read(x))
+            .after("start", writer, "returned0");
+        Attempt laterReader = tx("read_around_rollback", "later_reader", read(x)).after("start", writer, "rolledBack");
+
+        writer.rollback = true;
+
+        run(workers, writer.after("finish", overlappingReader, "issued0"), overlappingReader, laterReader);
+    }
+
+    /** A reader starts after a different worker has committed its append. */
+    private void sameKeyRealTime(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+
+        Attempt writer = tx("same_key_real_time", "first_writer", append(x, 1));
+        Attempt reader = tx("same_key_real_time", "reader", read(x)).after("start", writer, "end");
+
+        run(workers, writer, reader);
+    }
+
+    /** A reader overlaps two disjoint writers whose commits are ordered in real time. */
+    private void crossKeyRealTime(ExecutorService workers) throws InterruptedException, ExecutionException {
+        int x = freshKey.getAsInt();
+        int y = freshKey.getAsInt();
+
+        Attempt firstWriter = tx("cross_key_real_time", "first_writer", append(x, 1));
+        Attempt secondWriter = tx("cross_key_real_time", "second_writer", append(y, 1))
+            .after("start", firstWriter, "end");
+        Attempt reader = tx("cross_key_real_time", "reader", read(x), read(y))
+            .after("start", firstWriter, "returned0")
+            .after("step1", secondWriter, "end");
+
+        run(workers, firstWriter.after("finish", reader, "issued0"), secondWriter, reader);
     }
 
     /** Finds a fresh key whose primary has the required placement relative to x. */

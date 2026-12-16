@@ -18,7 +18,7 @@ Checks how the consistency checker's output maps to a verdict.
 """
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -26,6 +26,7 @@ from ducktape.cluster.remoteaccount import RemoteCommandError
 from paramiko import SSHException
 from ignitetest.services.utils.elle.checker import (
     ElleChecker, FAIL, INCOMPLETE, NO_VERDICT, PASS, history_verdict, mode_verdict)
+from ignitetest.tests.consistency import checker_self_test
 from ignitetest.tests.consistency.support.verdict import run_verdict
 
 SERIALIZABLE_PASS = "CHECKER serializable valid=true anomalies=[] ms=4900"
@@ -175,3 +176,29 @@ def check_checker_connection_failure_preserves_completed_mode():
     assert checked.status == FAIL
     assert checked.anomalies == {"G1a"}
     assert "strict: channel closed" in checked.reason
+
+
+def check_self_test_collects_diagnostics_before_freeing_node(tmp_path):
+    """Keep the original diagnostic even if a witness assertion fails."""
+    ctx = Mock(test_index=1)
+    ctx.results_dir.return_value = str(tmp_path)
+    node = Mock()
+    ctx.cluster.alloc.return_value = [node]
+    work = "/tmp/consistency-self-test.12345678"
+    node.account.ssh_output.return_value = f"{work}\n".encode()
+    scenario = Mock(test_context=ctx)
+    scenario._check_histories.side_effect = AssertionError("missing witness")
+    calls = Mock()
+    calls.attach_mock(node.account.copy_from, "copy")
+    calls.attach_mock(node.account.remove, "remove")
+    calls.attach_mock(ctx.cluster.free, "free")
+
+    with pytest.raises(AssertionError, match="missing witness"):
+        checker_self_test.CheckerSelfTest.test_checker_self_test(scenario)
+
+    scenario._check_histories.assert_called_once_with(node, work)
+    assert calls.mock_calls == [
+        call.copy(work, str(tmp_path / "checker-self-test")),
+        call.remove(work),
+        call.free(node),
+    ]

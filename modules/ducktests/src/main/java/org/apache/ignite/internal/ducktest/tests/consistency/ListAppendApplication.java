@@ -55,8 +55,7 @@ import org.apache.ignite.transactions.TransactionHeuristicException;
 import org.apache.ignite.transactions.TransactionIsolation;
 
 /**
- * Runs list-append transactions from many threads and writes their history for the consistency checker:
- * one EDN operation per line, in the order the operations happened.
+ * Runs concurrent list-append transactions. The journal stores one EDN event per line in publication order.
  */
 public class ListAppendApplication extends IgniteAwareApplication {
     /** Cache name. */
@@ -507,7 +506,10 @@ public class ListAppendApplication extends IgniteAwareApplication {
             if (!committed && !rolledBack) {
                 boolean unknown = atCommit && (!(e instanceof IgniteException) || e instanceof TransactionHeuristicException);
 
-                return finish(proc, unknown ? "info" : "fail", attempt == null ? ops : done, err);
+                // At commit every read has returned. A directed abort also records the prefix it reached.
+                List<Operation> recorded = atCommit || attempt != null ? done : ops;
+
+                return finish(proc, unknown ? "info" : "fail", recorded, err);
             }
         }
 

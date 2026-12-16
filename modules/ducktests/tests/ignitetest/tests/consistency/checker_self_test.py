@@ -97,78 +97,86 @@ class CheckerSelfTest(IgniteTest):
         """
         Runs the checker on prepared histories whose verdict is known.
         """
-        node = self.test_context.cluster.alloc(ClusterSpec.simple_linux(1))[0]
-        work = "/tmp/consistency-self-test"
+        ctx = self.test_context
+        results = os.path.join(ctx.results_dir(ctx, ctx.test_index), "checker-self-test")
+        node = ctx.cluster.alloc(ClusterSpec.simple_linux(1))[0]
 
         try:
-            node.account.mkdirs(work)
-
-            for name in SELF_TEST:
-                node.account.copy_to(os.path.join(HISTORIES, name), work)
-
-            # Too large for 16 MB of heap: the checker runs out of memory.
-            with tempfile.TemporaryDirectory() as tmp:
-                serial = os.path.join(tmp, "serial.edn")
-                write_serial_history(serial, 2000)
-                node.account.copy_to(serial, work)
-                controls = {}
-                for path in write_real_time_controls(tmp):
-                    node.account.copy_to(str(path), work)
-                    controls[path.name] = (PASS, set())
-
-            cases = [(name, {}, *expected) for name, expected in {**SELF_TEST, **controls}.items()] + [
-                ("interrupted-append.edn", {"completed": True}, INCOMPLETE, set()),
-                ("serial.edn", {}, PASS, set()),
-                ("serial.edn", {"checker_heap": "16m"}, NO_VERDICT, set()),
-                ("correct.edn", {"checker_timeout_sec": 2}, NO_VERDICT, set())]
-
-            wrong = []
-
-            for idx, (name, overrides, expected, found) in enumerate(cases):
-                out = os.path.join(work, f"case-{idx}")
-                checker = ElleChecker(self.test_context.globals, **overrides)
-                checked = checker.check(node, os.path.join(work, name), out)
-                missing = ("a mandatory scenario was unexercised",) if name == "disjoint-real-time.edn" else ()
-                res = run_verdict(checked, incomplete=missing)
-
-                self.logger.info(f"{name} {overrides or ''}: {res}")
-
-                try:
-                    assert_pass(res)
-                except AssertionError as error:
-                    assertion = str(error)
-                    assertion_ok = expected != PASS and assertion.startswith(f"{expected}:")
-                else:
-                    assertion = "accepted"
-                    assertion_ok = expected == PASS
-
-                if not assertion_ok or res.status != expected or not found <= res.anomalies:
-                    wrong.append(f"{name} {overrides or ''}: expected {expected} {sorted(found)}, "
-                                 f"assertion gave {assertion!r}, checker gave {res}")
-
-                if expected == FAIL:
-                    for anomaly in sorted(found):
-                        witness = rf"^ANOMALY (serializable|strict) {anomaly} .*:index [0-9]+"
-                        node.account.ssh(f"grep -Eq {quote(witness)} {out}/checker-serializable.txt "
-                                         f"{out}/checker-strict.txt")
-                if "G-single-item-realtime" in found:
-                    statuses = tuple(checker.mode_results[mode].status for mode in MODES)
-                    assert statuses == (PASS, FAIL), checker.mode_results
-                if name in controls:
-                    assert all(checker.mode_results[mode].status == PASS for mode in MODES), checker.mode_results
-                if name == "garbage-read.edn":
-                    error = "^java[.]lang[.]AssertionError: Assert failed: No transaction wrote :x = 7"
-                    node.account.ssh(f"test -s {work}/{name} && grep -q {quote(error)} {out}/checker-strict.txt")
-                if name == "interrupted-append.edn" and expected == PASS:
-                    for mode in MODES:
-                        witness = f"NORMALIZED {mode} {{:info 1}}"
-                        node.account.ssh(f"grep -Fxq {quote(witness)} {out}/checker-{mode}.txt")
-                if name == "diverged-order.edn":
-                    node.account.ssh(f"grep -q '^ANOMALY strict incompatible-order.*:key :x' {out}/checker-strict.txt")
-                if name == "held-then-gone.edn":
-                    witness = r"^ANOMALY strict G-single-item-realtime .*\[:r :x \[1\]\]"
-                    node.account.ssh(f"grep -qE {quote(witness)} {out}/checker-strict.txt")
-
-            assert not wrong, "\n".join(wrong)
+            work = node.account.ssh_output("mktemp -d /tmp/consistency-self-test.XXXXXXXX").decode().strip()
+            try:
+                self._check_histories(node, work)
+            finally:
+                node.account.copy_from(work, results)
+                node.account.remove(quote(work))
         finally:
-            self.test_context.cluster.free(node)
+            ctx.cluster.free(node)
+
+    def _check_histories(self, node, work):
+        for name in SELF_TEST:
+            node.account.copy_to(os.path.join(HISTORIES, name), work)
+
+        # Too large for 16 MB of heap: the checker runs out of memory.
+        with tempfile.TemporaryDirectory() as tmp:
+            serial = os.path.join(tmp, "serial.edn")
+            write_serial_history(serial, 2000)
+            node.account.copy_to(serial, work)
+            controls = {}
+            for path in write_real_time_controls(tmp):
+                node.account.copy_to(str(path), work)
+                controls[path.name] = (PASS, set())
+
+        cases = [(name, {}, *expected) for name, expected in {**SELF_TEST, **controls}.items()] + [
+            ("interrupted-append.edn", {"completed": True}, INCOMPLETE, set()),
+            ("serial.edn", {}, PASS, set()),
+            ("serial.edn", {"checker_heap": "16m"}, NO_VERDICT, set()),
+            ("correct.edn", {"checker_timeout_sec": 2}, NO_VERDICT, set())]
+
+        wrong = []
+
+        for idx, (name, overrides, expected, found) in enumerate(cases):
+            case = f"case-{idx:02d}-{Path(name).stem}"
+            out = os.path.join(work, case)
+            checker = ElleChecker(self.test_context.globals, **overrides)
+            checked = checker.check(node, os.path.join(work, name), out)
+            missing = ("a mandatory scenario was unexercised",) if name == "disjoint-real-time.edn" else ()
+            res = run_verdict(checked, incomplete=missing)
+
+            self.logger.info("checker-self-test/%s %s: %s", case, overrides, res)
+
+            try:
+                assert_pass(res)
+            except AssertionError as error:
+                assertion = str(error)
+                assertion_ok = expected != PASS and assertion.startswith(f"{expected}:")
+            else:
+                assertion = "accepted"
+                assertion_ok = expected == PASS
+
+            if not assertion_ok or res.status != expected or not found <= res.anomalies:
+                wrong.append(f"{name} {overrides or ''}: expected {expected} {sorted(found)}, "
+                             f"assertion gave {assertion!r}, checker gave {res}")
+
+            if expected == FAIL:
+                for anomaly in sorted(found):
+                    witness = rf"^ANOMALY (serializable|strict) {anomaly} .*:index [0-9]+"
+                    node.account.ssh(f"grep -Eq {quote(witness)} {out}/checker-serializable.txt "
+                                     f"{out}/checker-strict.txt")
+            if "G-single-item-realtime" in found:
+                statuses = tuple(checker.mode_results[mode].status for mode in MODES)
+                assert statuses == (PASS, FAIL), checker.mode_results
+            if name in controls:
+                assert all(checker.mode_results[mode].status == PASS for mode in MODES), checker.mode_results
+            if name == "garbage-read.edn":
+                error = "^java[.]lang[.]AssertionError: Assert failed: No transaction wrote :x = 7"
+                node.account.ssh(f"test -s {work}/{name} && grep -q {quote(error)} {out}/checker-strict.txt")
+            if name == "interrupted-append.edn" and expected == PASS:
+                for mode in MODES:
+                    witness = f"NORMALIZED {mode} {{:info 1}}"
+                    node.account.ssh(f"grep -Fxq {quote(witness)} {out}/checker-{mode}.txt")
+            if name == "diverged-order.edn":
+                node.account.ssh(f"grep -q '^ANOMALY strict incompatible-order.*:key :x' {out}/checker-strict.txt")
+            if name == "held-then-gone.edn":
+                witness = r"^ANOMALY strict G-single-item-realtime .*\[:r :x \[1\]\]"
+                node.account.ssh(f"grep -qE {quote(witness)} {out}/checker-strict.txt")
+
+        assert not wrong, "\n".join(wrong)
