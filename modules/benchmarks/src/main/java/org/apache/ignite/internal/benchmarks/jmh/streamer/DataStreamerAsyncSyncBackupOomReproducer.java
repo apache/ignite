@@ -44,11 +44,9 @@ import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 /**
- * H3: Write is faster (acked after local apply), but each write spawns 2 async
- * backup replications which fill up memory on backup nodes.
- * <p>
- * Topology: 3 servers, PRIMARY_SYNC, 2 backups.
- * Run: {@code -Xmx768m}.
+ * H3: Write is acked after local apply, but each write spawns 2 async backup replications:
+ * the in-flight window fills the heap while async backup requests accumulate on the servers.
+ * Topology: 3 servers, PRIMARY_SYNC, 2 backups. Run: {@code -Xmx768m}.
  */
 public class DataStreamerAsyncSyncBackupOomReproducer {
     /** Logger with an isolated console handler. Assigned after grid start. */

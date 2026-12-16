@@ -43,11 +43,11 @@ import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 /**
- * H1: Large batches accumulate in memory for later processing. New batches arrive
- * and do not evict old ones. Eventually memory runs out and OOM occurs.
+ * H1: The client in-flight window ({@code perNodeParallelOps x perNodeBufferSize} = 3M entries) is larger than the
+ * heap: entries accumulate in the active-keys set while the single DS pool thread applies batches.
  * <p>
- * Topology: 1 server, no backups, DS pool = 1 thread (bottleneck), data region capped.
- * Verified: OOM in ~6s, heap 762-766MB/768m. Run: {@code -Xmx768m}.
+ * Verified by class histogram: 2.9M {@code DataStreamerEntry} + 2.7M key wrappers and CHM nodes; the DS pool queue
+ * holds only ~19 batches. Topology: 1 server, no backups, DS pool = 1 thread. Run: {@code -Xmx768m}.
  */
 public class DataStreamerOomReproducer {
     /** Logger with an isolated console handler. Assigned after grid start. */

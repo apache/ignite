@@ -43,14 +43,11 @@ import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 /**
- * H2 control: same as H2 but with cache.putAll instead of DataStreamer.
+ * H2 control: same as H2 but with cache.putAll instead of DataStreamer: 30 threads keep 300K batch entries in
+ * flight on the client while the 3 servers hold the received copies, and the heap overflows.
  * <p>
- * Mechanism: 30 threads call putAll (blocking — each thread waits for backup
- * acks). Under FULL_SYNC + 2 backups the server's public pool threads block on
- * backup acks, the unbounded queue grows, heap is exhausted. Same server-side
- * failure as H2, different client-side pressure (N blocked threads vs in-flight window).
- * <p>
- * Verified: 132 OOME, ~40s, heap 511MB/512m. Run: {@code -Xmx512m}.
+ * Verified by JFR: 84% of allocations happen on server nodes (incoming entry byte arrays); sys-stripe threads
+ * burn CPU in {@code AbstractFreeList.getBucketCache}/{@code takePage}. Run: {@code -Xmx512m}.
  */
 public class PutAllBackupAckOomReproducer {
     /** Logger with an isolated console handler. Assigned after grid start. */

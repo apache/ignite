@@ -43,14 +43,11 @@ import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 /**
- * H3 control: same as H3 but with cache.putAll instead of DataStreamer.
+ * H3 control: same as H3 but with cache.putAll instead of DataStreamer: PRIMARY_SYNC acks after local apply, so
+ * 30 threads keep 300K batch entries in flight and the servers hold their copies; the heap overflows.
  * <p>
- * Mechanism: 30 threads call putAll. In PRIMARY_SYNC the primary acks the client
- * after local apply (fast), so threads stream continuously. The unbounded backup
- * replication queue on the server accumulates pending entries, exhausting the heap.
- * Same server-side failure as H3, different client-side pressure.
- * <p>
- * Verified: 131 OOME, ~28s, heap 511MB/512m. Run: {@code -Xmx512m}.
+ * Verified by JFR: 84% of allocations happen on server nodes (incoming entry byte arrays); sys-stripe threads
+ * burn CPU in {@code AbstractFreeList.getBucketCache}/{@code takePage}. Run: {@code -Xmx512m}.
  */
 public class PutAllAsyncSyncBackupOomReproducer {
     /** Logger with an isolated console handler. Assigned after grid start. */

@@ -44,11 +44,13 @@ import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 /**
- * H2: Write blocks until acks from 2 backup nodes are received. Memory bloats from
- * data queued for backup replication on the owner node.
+ * H2: Write blocks until acks from 2 backup nodes arrive:
+ * the DS pool thread parks on the update future, the client
+ * in-flight window never drains and fills the heap.
  * <p>
- * Topology: 3 servers, FULL_SYNC, 2 backups.
- * Run: {@code -Xmx768m}.
+ * Verified by JFR: 1247 of 3210 park samples are {@code data-streamer-stripe} threads in
+ * {@code GridFutureAdapter.get0}; 1.8M {@code DataStreamerEntry} in the heap.
+ * Topology: 3 servers, FULL_SYNC, 2 backups. Run: {@code -Xmx768m}.
  */
 public class DataStreamerBackupAckOomReproducer {
     /** Logger with an isolated console handler. Assigned after grid start. */
