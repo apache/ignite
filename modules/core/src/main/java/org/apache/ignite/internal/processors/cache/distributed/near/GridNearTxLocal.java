@@ -3226,21 +3226,22 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
      *
      * @param entries Entries enlisted by the attempt, including successful earlier primary batches.
      * @param snapshots Previous entry states, indexed by key.
+     * @param checkOnPrimary Whether primaries check versions and release rejected locks themselves.
      */
     public void removeAndUnlockTxEntries(
         Collection<IgniteTxEntry> entries,
-        Map<KeyCacheObject, IgniteTxEntry> snapshots
+        Map<KeyCacheObject, IgniteTxEntry> snapshots,
+        boolean checkOnPrimary
     ) {
-        // The failed primary batch has already released its candidates before replying.
-        unlockTxEntries(F.view(entries, IgniteTxEntry::versionedLockAcquired));
+        // Before VERSIONED_TX_LOCK_FEATURE, primaries report no per-key outcomes and expect an explicit unlock.
+        unlockTxEntries(checkOnPrimary ? F.view(entries, IgniteTxEntry::versionedLockAcquired) : entries);
 
         for (IgniteTxEntry entry : entries)
             removeFailedLockEntry(entry, snapshots.get(entry.key()));
     }
 
     /**
-     * Removes the initiating-side state of a conditional lock rejected and cleaned up by the primary.
-     * No distributed unlock is needed: the primary has not replicated or acknowledged this lock.
+     * Restores the initiating-side state after a failed lock attempt. The caller handles distributed unlocks.
      *
      * @param entry Entry enlisted by the failed attempt.
      * @param snapshot Previous read entry state, if the entry was already enlisted before this attempt.

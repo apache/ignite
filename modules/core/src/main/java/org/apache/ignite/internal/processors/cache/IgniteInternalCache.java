@@ -1362,8 +1362,10 @@ public interface IgniteInternalCache<K, V> extends Iterable<Cache.Entry<K, V>> {
     public boolean lockTxEntry(CacheEntry<K, V> entry, long waitTimeout) throws IgniteCheckedException;
 
     /**
-     * Attempts to acquire a transactional lock for each entry, validating its data version on the primary while
-     * owning the transactional lock and holding the entry mutex. This method works only in a
+     * Attempts to acquire a transactional lock for each entry and validates its data version while locked.
+     * Until VERSIONED_TX_LOCK_FEATURE is active, the initiator checks versions after acquiring all locks and
+     * {@code skipLocked} is unavailable. Once active, each primary checks versions before replication.
+     * This method works only in a
      * {@link TransactionConcurrency#PESSIMISTIC} transaction. A conflicting, missing or changed entry is reported
      * as {@code false}. With {@code skipLocked}, other entries are still attempted and successful locks are retained
      * until transaction end (or an explicit rollback to a savepoint). Otherwise the first rejection stops the attempt,

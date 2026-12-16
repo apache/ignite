@@ -663,7 +663,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         if (err != null)
             success = false;
 
-        if (!success && err == null && versionedLock)
+        // Before VERSIONED_TX_LOCK_FEATURE, SELECT FOR UPDATE sends a wait timeout without expected versions.
+        if (!success && err == null && (versionedLock || CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout)))
             return onComplete(false, true, false);
 
         return onComplete(success, true);
