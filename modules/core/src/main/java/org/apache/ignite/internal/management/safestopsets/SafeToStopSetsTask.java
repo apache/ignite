@@ -262,8 +262,9 @@ public class SafeToStopSetsTask
                 ? "the cluster has a single server node"
                 : "no cache group allows more than one node to be stopped together";
 
-            return new IgniteException("No safe-to-stop set of more than one node exists; every node can be "
-                + "stopped only on its own: " + singletons + " (" + reason + ')');
+            return new IgniteException("No safe-to-stop set of more than one node exists: " + singletons + " ("
+                + reason + "). The command does not check whether a single node can be stopped without data "
+                + "loss.");
         }
 
         /**
