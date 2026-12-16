@@ -468,9 +468,9 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
 
             // Check local exclusions.
             if (!sndNodeId.equals(ctx.localNodeId())) {
-                String[] p2pExc = ctx.config().getPeerClassLoadingLocalClassPathExclude();
+                String[] alwaysP2pClss = ctx.config().getPeerClassLoadingLocalClassPathExclude();
 
-                reuse = !U.isLocallyExcluded(p2pExc, meta.alias()) && !U.isLocallyExcluded(p2pExc, meta.className());
+                reuse = !U.isAlwaysP2p(alwaysP2pClss, meta.alias()) && !U.isAlwaysP2p(alwaysP2pClss, meta.className());
 
                 if (!reuse && log.isDebugEnabled())
                     log.debug("Will not reuse local deployment because resource is excluded [meta=" + meta + ']');

@@ -530,7 +530,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      */
     private class CacheClassLoader extends ClassLoader implements CacheClassLoaderMarker {
         /** */
-        private final String[] p2pExclude;
+        private final String[] alwaysP2pClss;
 
         /**
          * Sets context class loader.
@@ -541,7 +541,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
         private CacheClassLoader(ClassLoader classLdr) {
             super(classLdr);
 
-            p2pExclude = cctx.gridConfig().getPeerClassLoadingLocalClassPathExclude();
+            alwaysP2pClss = cctx.gridConfig().getPeerClassLoadingLocalClassPathExclude();
         }
 
         /** {@inheritDoc} */
@@ -553,7 +553,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
         /** {@inheritDoc} */
         @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
             // Try local deployment first.
-            if (!U.isLocallyExcluded(p2pExclude, name)) {
+            if (!U.isAlwaysP2p(alwaysP2pClss, name)) {
                 GridDeployment d = cctx.gridDeploy().getLocalDeployment(name);
 
                 if (d != null) {
