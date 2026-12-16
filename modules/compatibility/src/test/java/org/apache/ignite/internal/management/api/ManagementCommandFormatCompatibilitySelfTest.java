@@ -24,32 +24,29 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.google.common.collect.Iterators;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
-import org.apache.ignite.internal.management.api.ManagementCommandFormatTest.InitializedFlags;
-import org.apache.ignite.internal.management.api.ManagementCommandFormatTest.NullableFlags;
-import org.apache.ignite.internal.management.meta.MetaDetailsCommandArg;
 import org.apache.ignite.internal.management.tx.TxCommandArg;
 import org.apache.ignite.lang.IgniteUuid;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
-import static org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibility.compare;
+import static org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibility.baseline;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /** Tests whether a change to the command format breaks existing CLI invocations. */
 public class ManagementCommandFormatCompatibilitySelfTest {
-    /** Named flags used together in required and exclusive groups. */
-    private static final Set<String> FLAGS = Set.of("--clients", "--servers");
-
     /** The registry must be compatible with itself, including existing command and option names. */
     @Test
     public void testUnchangedRegistry() throws IOException {
-        String json = snapshot(new IgniteCommandRegistry());
+        IgniteCommandRegistry registry = new IgniteCommandRegistry();
+        String json = snapshot(registry);
 
-        assertCompatible(json, json);
+        assertCompatible(baseline(registry, json), json);
     }
 
     /** A removal exception covers a command and its descendants without hiding similarly named siblings. */
@@ -91,6 +88,25 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         }
 
         assertCompatible(oldJson, snapshot(Map.of("--test", cmd, "--limits", cmd)));
+    }
+
+    /** A positional value preceding the command can select a newly introduced root, including a non-executable one. */
+    @Test
+    public void testCommandShadowsPositionalValue() throws IOException {
+        IgniteCommandRegistry old = new IgniteCommandRegistry();
+        IgniteCommandRegistry cur = new IgniteCommandRegistry();
+
+        assertTrue(Iterators.removeIf(old.commands(), e -> e.getKey().equals("Event")));
+
+        String curJson = snapshot(cur);
+        String oldJson = baseline(old, curJson);
+
+        assertTrue(readSnapshot(oldJson).get("--change-tag").invocations().contains(List.of("--event", "--change-tag")));
+
+        List<String> errs = ManagementCommandFormatCompatibility.compare(oldJson, curJson, Set.of(), cur, Set.of("--ssl"));
+
+        assertTrue(errs.toString(), errs.stream().anyMatch(err -> err.contains("cmd=--change-tag,")));
+        assertEquals(List.of(), ManagementCommandFormatCompatibility.compare(oldJson, curJson, Set.of(), cur, Set.of("--event")));
     }
 
     /** New subcommands can consume an option or the first positional value of an executable parent. */
@@ -186,6 +202,10 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         assertErrors(optional, empty, "Argument removed [cmd=--test, arg=--size]");
         assertErrors(optional, mandatory, added);
         assertCompatible(mandatory, optional);
+
+        cmd.args().put("--size", ArgumentType.of(boolean.class));
+
+        assertErrors(empty, commandJson(cmd), added);
     }
 
     /** Scalar and array arguments follow the same widening rules. */
@@ -214,145 +234,6 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         assertFalse(ArgumentType.of(long[].class).accepts(ArgumentType.of(int.class)));
     }
 
-    /** Adding alternatives relaxes a required group. Requiring fewer alternatives or excluding combinations breaks scripts. */
-    @Test
-    public void testArgumentGroups() throws IOException {
-        ManagementCommandFormat cmd = new ManagementCommandFormat(MetaDetailsCommandArg.class, false);
-        String exclusive = commandJson(cmd);
-
-        cmd.onlyOneOf().clear();
-
-        String either = commandJson(cmd);
-
-        cmd.required().set(0, Set.of("--typeid"));
-
-        String single = commandJson(cmd);
-
-        assertCompatible(single, either);
-        assertErrors(either, single, "Mandatory argument added [cmd=--test, args=[--typeid]]");
-        assertErrors(either, exclusive, "Arguments became mutually exclusive [cmd=--test, args=[--typeid, --typename]]");
-        assertCompatible(exclusive, either);
-    }
-
-    /** A null default always counts, false counts a supplied flag and true counts an omitted flag. */
-    @Test
-    public void testGroupedFlagDefaults() throws IOException {
-        ManagementCommandFormat omitted = requiredFlags();
-        ManagementCommandFormat supplied = requiredFlags();
-        ManagementCommandFormat always = requiredFlags();
-
-        supplied.defaults().put("--clients", "false");
-        always.defaults().put("--clients", null);
-        always.required().clear();
-
-        String changed = "Default changed in required group [cmd=--test, args=[--clients, --servers]]";
-        String added = "Mandatory argument added [cmd=--test, args=[--clients, --servers]]";
-        String conflict = "Argument default excludes other arguments [cmd=--test, arg=--clients]";
-
-        assertErrors(commandJson(supplied), commandJson(omitted), changed);
-        assertErrors(commandJson(omitted), commandJson(supplied), changed);
-        assertErrors(commandJson(always), commandJson(supplied), added);
-        assertErrors(commandJson(always), commandJson(omitted), added);
-        assertCompatible(commandJson(supplied), commandJson(always));
-        assertCompatible(commandJson(omitted), commandJson(always));
-
-        for (ManagementCommandFormat cmd : List.of(omitted, supplied, always))
-            cmd.onlyOneOf().add(FLAGS);
-
-        assertErrors(commandJson(supplied), commandJson(always), conflict);
-        assertErrors(commandJson(always), commandJson(supplied), added);
-        assertErrors(commandJson(supplied), commandJson(omitted), changed, conflict);
-    }
-
-    /** Inverting both defaults preserves exactly one counted flag and swaps the two individual constraints. */
-    @Test
-    public void testInvertedFlagDefaults() throws IOException {
-        ManagementCommandFormat old = requiredFlags();
-        ManagementCommandFormat cur = invertedFlags();
-
-        String required = commandJson(old);
-        String exclusive = commandJson(cur);
-
-        assertCompatible(required, exclusive);
-        assertCompatible(exclusive, required);
-
-        old.onlyOneOf().addAll(old.required());
-        cur.required().addAll(cur.onlyOneOf());
-
-        assertCompatible(commandJson(old), commandJson(cur));
-    }
-
-    /** A nullable flag or an omitted new flag can make the inverted pair conflict. */
-    @Test
-    public void testConflictingInvertedFlagDefaults() throws IOException {
-        String oldJson = commandJson(requiredFlags());
-        ManagementCommandFormat cur = invertedFlags();
-
-        cur.defaults().put("--clients", null);
-
-        List<String> errs = compare(oldJson, commandJson(cur), Set.of());
-
-        assertTrue(errs.toString(), errs.contains("Argument default excludes other arguments [cmd=--test, arg=--clients]"));
-
-        // The exclusive group forces --servers to be supplied, which satisfies the required group in reverse.
-        assertCompatible(commandJson(cur), oldJson);
-
-        cur = invertedFlags();
-
-        cur.args().put("--extra", ArgumentType.of(boolean.class));
-        cur.defaults().put("--extra", "true");
-        cur.onlyOneOf().set(0, Set.of("--clients", "--servers", "--extra"));
-
-        errs = compare(oldJson, commandJson(cur), Set.of());
-
-        assertTrue(errs.toString(), errs.contains("Argument default excludes other arguments [cmd=--test, arg=--extra]"));
-    }
-
-    /** Old scripts omit new flags. The parser supplies false, which differs from both true and null. */
-    @Test
-    public void testNewFlags() throws IOException {
-        String empty = commandJson(command());
-        ManagementCommandFormat nullable = new ManagementCommandFormat(NullableFlags.class, false);
-
-        assertErrors(empty, commandJson(nullable), "Conflicting flag defaults [cmd=--test, args=[--clients, --servers]]");
-        assertCompatible(empty, commandJson(requiredFlags()));
-    }
-
-    /** A changed scalar default can prevent a value from satisfying a group or make it conflict with another value. */
-    @Test
-    public void testGroupedScalarDefault() throws IOException {
-        ManagementCommandFormat cmd = new ManagementCommandFormat(MetaDetailsCommandArg.class, false);
-        String oldJson = commandJson(cmd);
-
-        cmd.defaults().put("--typeid", "1");
-
-        String curJson = commandJson(cmd);
-
-        cmd.defaults().remove("--typeid");
-
-        String noDflt = commandJson(cmd);
-        String required = "Default changed in required group [cmd=--test, args=[--typeid, --typename]]";
-        String conflict = "Argument default excludes other arguments [cmd=--test, arg=--typeid]";
-
-        assertErrors(noDflt, curJson, required);
-        assertErrors(curJson, noDflt, conflict);
-        assertErrors(oldJson, curJson, required, conflict);
-    }
-
-    /** A new default can only exclude values accepted by the old integer type. */
-    @Test
-    public void testWidenedIntegerDefaultInRequiredGroup() throws IOException {
-        String oldJson = scalarGroup(Integer.class, null, false);
-        String changed = "Default changed in required group [cmd=--test, args=[--mode, --name]]";
-
-        for (int bound : List.of(Integer.MIN_VALUE, Integer.MAX_VALUE)) {
-            long outside = (long)bound + Integer.signum(bound);
-
-            assertCompatible(oldJson, scalarGroup(long.class, String.valueOf(outside), false));
-            assertErrors(oldJson, scalarGroup(long.class, String.valueOf(bound), false), changed);
-        }
-    }
-
     /** Moving a positional field changes the meaning of an invocation even if the types match. */
     @Test
     public void testPositionalOrder() throws IOException {
@@ -375,27 +256,6 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         assertCompatible(oldJson, commandJson(cmd));
     }
 
-    /** An enum ignores "up" when the default is UP. A string counts it and can conflict with another option. */
-    @Test
-    public void testEnumDefaultInExclusiveGroup() throws IOException {
-        assertErrors(scalarGroup(RoundingMode.class, "UP", true), scalarGroup(String.class, "UP", true),
-            "Argument default excludes other arguments [cmd=--test, arg=--mode]");
-    }
-
-    /** A value rounded to the float default can count as a second argument after widening to double. */
-    @Test
-    public void testWidenedFloatDefaultInExclusiveGroup() throws IOException {
-        String token = "1.00000001";
-
-        assertEquals(Float.valueOf(1), CommandUtils.parseVal(token, Float.class));
-        assertTrue(CommandUtils.parseVal(token, Double.class) > 1);
-
-        assertErrors(scalarGroup(float.class, "1.0", true), scalarGroup(double.class, "1.0", true),
-            "Argument default excludes other arguments [cmd=--test, arg=--mode]");
-        assertCompatible(scalarGroup(float.class, "NaN", true), scalarGroup(double.class, "NaN", true));
-        assertCompatible(scalarGroup(Float.class, null, true), scalarGroup(Double.class, null, true));
-    }
-
     /** Check an executable parent with one required positional argument. */
     private static void assertSubcommandShadowsValue(Class<?> type, String child) throws IOException {
         ManagementCommandFormat cmd = positional("value", type);
@@ -412,6 +272,11 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         cmd.args().put(option, ArgumentType.of(boolean.class));
 
         assertErrors(oldJson, commandJson(cmd), "Option shadows positional argument [cmd=--test, arg=" + name + ", option=" + option + ']');
+    }
+
+    /** Compare synthetic structural snapshots without invoking any commands. */
+    private static List<String> compare(String oldJson, String curJson, Set<String> allowedRemovals) throws IOException {
+        return ManagementCommandFormatCompatibility.compare(oldJson, curJson, allowedRemovals, new IgniteCommandRegistry(), Set.of());
     }
 
     /** Check that scripts using the old format remain valid. */
@@ -443,31 +308,6 @@ public class ManagementCommandFormatCompatibilitySelfTest {
     private static void addPositional(ManagementCommandFormat cmd, String name, Class<?> type) {
         cmd.args().put(String.valueOf(cmd.positional().size()), ArgumentType.of(type));
         cmd.positional().add(name);
-    }
-
-    /** @return A pair of flags, at least one of which must count. */
-    private static ManagementCommandFormat requiredFlags() {
-        return new ManagementCommandFormat(InitializedFlags.class, false);
-    }
-
-    /** @return The required pair with inverted defaults and an exclusive group. */
-    private static ManagementCommandFormat invertedFlags() {
-        ManagementCommandFormat cmd = new ManagementCommandFormat(NullableFlags.class, false);
-
-        cmd.defaults().put("--clients", "false");
-        cmd.defaults().put("--servers", "true");
-
-        return cmd;
-    }
-
-    /** @return Two scalar options in a required or mutually exclusive group. */
-    private static String scalarGroup(Class<?> type, String dflt, boolean onlyOneOf) throws IOException {
-        Map<String, ArgumentType> args = Map.of("--mode", ArgumentType.of(type), "--name", ArgumentType.of(String.class));
-        List<Set<String>> grp = List.of(args.keySet());
-        Map<String, String> dflts = dflt == null ? Map.of() : Map.of("--mode", dflt);
-
-        return commandJson(new ManagementCommandFormat(args, List.of(), onlyOneOf ? List.of() : grp,
-            onlyOneOf ? grp : List.of(), dflts, false));
     }
 
     /** Freeze the test command before changing its arguments for the next version. */

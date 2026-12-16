@@ -24,11 +24,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 import com.google.common.collect.Sets;
+import org.apache.ignite.internal.commandline.ManagementCommandParser;
+import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
+import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
 
 /** Checks whether a command still accepts invocations from an older version. */
 public final class ManagementCommandFormatCompatibility {
@@ -52,32 +54,70 @@ public final class ManagementCommandFormatCompatibility {
         this.errs = errs;
     }
 
+    /** Run in the old JVM so that both the parser and the argument classes come from the baseline release. */
+    public static String baseline(IgniteCommandRegistry registry, String curJson) throws IOException {
+        Map<String, ManagementCommandFormat> oldCmds = ManagementCommandFormat.commands(registry);
+        Map<String, ManagementCommandFormat> curCmds = readSnapshot(curJson);
+        Set<String> added = addedCommands(oldCmds, curCmds).getOrDefault("", Set.of());
+
+        oldCmds.forEach((name, old) -> {
+            ManagementCommandFormat cur = curCmds.get(name);
+
+            if (cur != null)
+                new ManagementCommandParser(registry, name).collect(old, cur, added);
+        });
+
+        return snapshot(oldCmds);
+    }
+
     /**
      * @param oldJson Baseline registry snapshot.
      * @param curJson Snapshot to check.
      * @param allowedRemovals Command paths deliberately removed with their descendants since this baseline.
+     * @param registry Registry corresponding to the current snapshot.
+     * @param knownCollisions Historical positional values that now name top-level registries.
      * @return Incompatible changes for scripts using the old registry.
      */
-    public static List<String> compare(String oldJson, String curJson, Set<String> allowedRemovals) throws IOException {
+    public static List<String> compare(
+        String oldJson,
+        String curJson,
+        Set<String> allowedRemovals,
+        IgniteCommandRegistry registry,
+        Set<String> knownCollisions
+    ) throws IOException {
         Map<String, ManagementCommandFormat> oldCmds = readSnapshot(oldJson);
         Map<String, ManagementCommandFormat> curCmds = readSnapshot(curJson);
-        Map<String, Set<String>> oldNames = commandNames(oldCmds.keySet());
-        Map<String, Set<String>> added = commandNames(curCmds.keySet());
-
-        added.forEach((parent, names) -> names.removeAll(oldNames.getOrDefault(parent, Set.of())));
+        Map<String, Set<String>> added = addedCommands(oldCmds, curCmds);
 
         List<String> errs = new ArrayList<>();
 
         oldCmds.forEach((name, oldCmd) -> {
             ManagementCommandFormat curCmd = curCmds.get(name);
 
-            if (curCmd != null)
-                new ManagementCommandFormatCompatibility(name, oldCmd, curCmd, errs).compareCommand(added);
+            if (curCmd != null) {
+                ManagementCommandFormatCompatibility check = new ManagementCommandFormatCompatibility(name, oldCmd, curCmd, errs);
+
+                check.compareCommand(added);
+                check.replay(registry, knownCollisions);
+            }
             else if (allowedRemovals.stream().noneMatch(path -> name.equals(path) || name.startsWith(path + ' ')))
                 errs.add("Command removed [cmd=" + name + ']');
         });
 
         return errs;
+    }
+
+    /** @return Command names introduced under each parent, including the root. */
+    private static Map<String, Set<String>> addedCommands(
+        Map<String, ManagementCommandFormat> oldCmds,
+        Map<String, ManagementCommandFormat> curCmds
+    ) {
+        Map<String, Set<String>> oldNames = commandNames(oldCmds.keySet());
+        Map<String, Set<String>> added = commandNames(curCmds.keySet());
+
+        added.forEach((parent, names) -> names.removeAll(oldNames.getOrDefault(parent, Set.of())));
+
+        return added;
     }
 
     /** Index immediate children by parent path, including non-executable registries and the root. */
@@ -104,9 +144,32 @@ public final class ManagementCommandFormatCompatibility {
 
         compareArguments();
         comparePositionalArguments();
-        compareRequiredGroups();
-        compareExclusiveGroups();
         compareCommandNames(added);
+
+        for (String name : cur.args().keySet()) {
+            // If the old argument belonged to a group, replay determines whether it could be omitted.
+            if (cur.mandatory(name) && !old.mandatory(name) && !old.defaults().containsKey(name))
+                errs.add("Mandatory argument added [cmd=" + cmd + ", args=[" + name + "]]");
+        }
+    }
+
+    /** Recheck accepted inputs with this version's parser, including the selected command. */
+    private void replay(IgniteCommandRegistry registry, Set<String> knownCollisions) {
+        if (old.invocations().isEmpty())
+            return;
+
+        ManagementCommandParser parser = new ManagementCommandParser(registry, cmd);
+        Set<String> rejected = new TreeSet<>();
+
+        for (List<String> input : old.invocations()) {
+            String err = parser.error(input, knownCollisions);
+
+            if (err != null)
+                rejected.add(err);
+        }
+
+        for (String reason : rejected)
+            errs.add("Invocation rejected [cmd=" + cmd + ", reason=" + reason + ']');
     }
 
     /** New commands can consume tokens before the argument parser sees them. */
@@ -161,99 +224,5 @@ public final class ManagementCommandFormatCompatibility {
                     errs.add("Option shadows positional argument [cmd=" + cmd + ", arg=" + name + ", option=" + option + ']');
             }
         }
-    }
-
-    /** A new default can make an old value stop satisfying a required group. */
-    private void compareRequiredGroups() {
-        for (Set<String> grp : cur.required()) {
-            if (grp.stream().anyMatch(this::newFlagCounts))
-                continue;
-
-            // Find values that counted in the old version but may be ignored now.
-            Set<String> changed = grp.stream().filter(arg -> startsCounting(arg, cur, old)).collect(Collectors.toSet());
-
-            // Missing this group would count two flags that could not both count in an old script.
-            Set<String> changedFlags = changed.stream().filter(old::isFlag).collect(Collectors.toSet());
-
-            if (old.onlyOneOf().stream().anyMatch(oldGrp -> Sets.intersection(oldGrp, changedFlags).size() > 1))
-                continue;
-
-            Set<String> unchanged = Sets.difference(grp, changed);
-
-            if (old.required().stream().noneMatch(unchanged::containsAll)) {
-                String reason = old.required().stream().anyMatch(grp::containsAll)
-                    ? "Default changed in required group"
-                    : "Mandatory argument added";
-
-                errs.add(reason + " [cmd=" + cmd + ", args=" + new TreeSet<>(grp) + ']');
-            }
-        }
-    }
-
-    /** Check whether old arguments and omitted new flags can now conflict. */
-    private void compareExclusiveGroups() {
-        for (Set<String> grp : cur.onlyOneOf()) {
-            long newFlagsCnt = grp.stream().filter(this::newFlagCounts).count();
-
-            if (newFlagsCnt > 1) {
-                errs.add("Conflicting flag defaults [cmd=" + cmd + ", args=" + new TreeSet<>(grp) + ']');
-
-                continue;
-            }
-
-            Set<String> oldArgs = new TreeSet<>(Sets.intersection(grp, old.args().keySet()));
-
-            if (newFlagsCnt == 0 && invertedFlagDefaults(oldArgs))
-                continue;
-
-            for (String arg : grp) {
-                if (startsCounting(arg, old, cur) && oldArgs.stream().anyMatch(other -> !other.equals(arg)))
-                    errs.add("Argument default excludes other arguments [cmd=" + cmd + ", arg=" + arg + ']');
-            }
-
-            if (oldArgs.size() > 1 && old.onlyOneOf().stream().noneMatch(oldGrp -> oldGrp.containsAll(oldArgs)))
-                errs.add("Arguments became mutually exclusive [cmd=" + cmd + ", args=" + oldArgs + ']');
-        }
-    }
-
-    /** If both flags of a required pair invert their defaults, counting both now means neither counted before. */
-    private boolean invertedFlagDefaults(Set<String> oldArgs) {
-        return oldArgs.size() == 2 && old.required().contains(oldArgs)
-            && oldArgs.stream().allMatch(arg -> cur.isFlag(arg) && cur.defaults().get(arg) != null && startsCounting(arg, old, cur));
-    }
-
-    /** Old scripts omit new flags. The parser supplies false, which counts if the getter returns true or null. */
-    private boolean newFlagCounts(String name) {
-        return !old.args().containsKey(name) && startsCounting(name, old, cur);
-    }
-
-    /** @return Whether a value ignored in {@code from} counts in {@code to}. Missing flags default to false. */
-    private static boolean startsCounting(String name, ManagementCommandFormat from, ManagementCommandFormat to) {
-        if (to.isFlag(name)) {
-            String dflt = from.defaults().getOrDefault(name, "false");
-
-            return dflt != null && !dflt.equals(to.defaults().getOrDefault(name, "false"));
-        }
-
-        String val = from.defaults().get(name);
-        ArgumentType target = to.args().get(name);
-
-        if (val == null || target == null)
-            return false;
-
-        String type = from.args().get(name).name();
-
-        // A new long default outside the int range could never have been supplied by an old script.
-        if ("long".equals(type) && "int".equals(target.name()) && !target.acceptsToken(val))
-            return false;
-
-        // Multiple spellings can match the old default and produce distinct values after widening.
-        if ("enum".equals(type) && String.class.getName().equals(target.name()))
-            return true;
-
-        if ("float".equals(type) && "double".equals(target.name()) && !"NaN".equals(val))
-            return true;
-
-        return !val.equals(to.defaults().get(name));
     }
 }

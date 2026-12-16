@@ -25,9 +25,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import org.apache.ignite.compatibility.IgniteReleasedVersion;
+import org.apache.ignite.compatibility.testframework.junits.Dependency;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
+import org.jetbrains.annotations.NotNull;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -36,12 +38,14 @@ import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
+import static org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibility.baseline;
 import static org.apache.ignite.internal.management.api.ManagementCommandFormatCompatibility.compare;
 
 /**
  * Compares executable command paths, experimental status, argument types, positions and group constraints
  * from the two versions' command registries. Defaults matter only when they affect group membership.
- * Common control.sh options, exit codes, confirmation prompts and command-specific validation are outside this check.
+ * Replays representative CLI inputs for argument groups and new root command names without executing commands.
+ * Common options, exit codes, confirmation prompts and exhaustive command-specific validation are outside this check.
  */
 @RunWith(Parameterized.class)
 public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilityAbstractTest {
@@ -65,14 +69,25 @@ public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilit
         super.afterTest();
     }
 
+    /** Use the parser from the same release as the node and its command classes. */
+    @Override protected @NotNull Collection<Dependency> getDependencies(String ver) {
+        Collection<Dependency> deps = super.getDependencies(ver);
+
+        deps.add(new Dependency("control-utility", "ignite-control-utility", false));
+
+        return deps;
+    }
+
     /** Checks whether the current registry still accepts scripts written for the old version. */
     @Test
     public void testOldCommandFormatAcceptedByCurrentVersion() throws Exception {
+        IgniteCommandRegistry registry = new IgniteCommandRegistry();
+        String curJson = snapshot(registry);
         File oldFile = tmp.newFile("commands.json");
 
         startGrid(1, oldVer, cfg -> {}, ign -> {
             try {
-                Files.writeString(oldFile.toPath(), snapshot(((IgniteEx)ign).commandsRegistry()));
+                Files.writeString(oldFile.toPath(), baseline(((IgniteEx)ign).commandsRegistry(), curJson));
             }
             catch (IOException e) {
                 throw new UncheckedIOException(e);
@@ -81,11 +96,14 @@ public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilit
 
         String oldJson = Files.readString(oldFile.toPath());
 
-        String curJson = snapshot(new IgniteCommandRegistry());
-
-        List<String> errs = compare(oldJson, curJson, allowedRemovals());
+        List<String> errs = compare(oldJson, curJson, allowedRemovals(), registry, knownCollisions());
 
         assertTrue("Incompatible changes since " + oldVer + ":\n" + String.join("\n", errs), errs.isEmpty());
+    }
+
+    /** 2.18 accepted these literals as positional values before the command, e.g. --event --change-tag. */
+    private Set<String> knownCollisions() {
+        return VER_2_18_0.toString().equals(oldVer) ? Set.of("--event", "--io-test", "--ssl") : Set.of();
     }
 
     /** @return Command families excluded from removal checks for the tested version. */

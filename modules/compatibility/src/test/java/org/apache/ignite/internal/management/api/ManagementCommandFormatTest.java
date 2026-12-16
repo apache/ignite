@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.apache.ignite.internal.commandline.ArgumentParser;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.StateCommand;
@@ -33,6 +34,7 @@ import org.apache.ignite.internal.management.SystemViewCommandArg;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.meta.MetaDetailsCommandArg;
 import org.apache.ignite.lang.IgniteExperimental;
+import org.apache.ignite.logger.NullLogger;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
@@ -48,7 +50,7 @@ public class ManagementCommandFormatTest {
     /** Check extraction independently because both versions use the same snapshot builder. */
     @Test
     public void testRegistry() throws IOException {
-        String json = registryJson(new TestLimitCommand());
+        String json = snapshot(registry(TestArgs.class, new TestLimitCommand()));
         Map<String, ManagementCommandFormat> cmds = readSnapshot(json);
         ManagementCommandFormat cmd = cmds.get("--test");
         Set<String> limits = Set.of("--limit", "timeout");
@@ -64,9 +66,9 @@ public class ManagementCommandFormatTest {
         assertEquals(List.of("modes"), cmd.positional());
         assertTrue(cmd.args().get("0").array());
         assertTrue(cmd.args().get("0").values().contains("UP"));
-        assertEquals(List.of(Set.of("0"), Set.of("--name"), limits), cmd.required());
+        assertEquals(List.of(Set.of("0"), Set.of("--name"), Set.of("--clients", "--servers"), limits), cmd.required());
         assertEquals(List.of(Set.of("--clients", "--servers"), limits), cmd.onlyOneOf());
-        assertEquals(Set.of("--clients", "--servers", "--limit"), cmd.defaults().keySet());
+        assertEquals(Set.of("--clients", "--servers", "--limit", "timeout"), cmd.defaults().keySet());
         assertNull(cmd.defaults().get("--clients"));
         assertEquals("false", cmd.defaults().get("--servers"));
         assertEquals("0", cmd.defaults().get("--limit"));
@@ -93,7 +95,9 @@ public class ManagementCommandFormatTest {
         assertFalse(cmd.isFlag("0"));
 
         // ChronoUnit.SECONDS prints "Seconds", but the parser uses the constant name.
-        assertEquals(Map.of("--unit", "SECONDS"), cmd.defaults());
+        assertNull(cmd.defaults().get("0"));
+        assertNull(cmd.defaults().get("--intervals"));
+        assertEquals("SECONDS", cmd.defaults().get("--unit"));
         assertTrue(cmd.args().get("--unit").values().contains("SECONDS"));
     }
 
@@ -126,7 +130,8 @@ public class ManagementCommandFormatTest {
     /** The parser capitalizes the first letter of each registry key. */
     @Test
     public void testUnresolvableKey() {
-        IllegalStateException err = assertThrows(IllegalStateException.class, () -> registryJson(new TestingCommand()));
+        IllegalStateException err = assertThrows(IllegalStateException.class,
+            () -> snapshot(registry(TestArgs.class, new TestingCommand())));
 
         assertEquals("Cannot resolve command path --test --ing to registry key ing", err.getMessage());
     }
@@ -134,8 +139,7 @@ public class ManagementCommandFormatTest {
     /** The parser supplies false for omitted flags, including flags whose getters initially return null. */
     @Test
     public void testOmittedFlags() {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
-            () -> CommandUtils.argument(NullableFlags.class, (fld, pos) -> null, fld -> false));
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> parse(NullableFlags.class, "--test"));
 
         assertTrue(err.getMessage(), err.getMessage().startsWith("Only one of "));
 
@@ -146,7 +150,7 @@ public class ManagementCommandFormatTest {
         assertNull(nullable.defaults().get("--servers"));
         assertEquals(List.of(Set.of("--clients", "--servers")), nullable.onlyOneOf());
 
-        InitializedFlags parsed = CommandUtils.argument(InitializedFlags.class, (fld, pos) -> null, fld -> false);
+        InitializedFlags parsed = parse(InitializedFlags.class, "--test");
 
         assertEquals(Boolean.FALSE, parsed.clients());
 
@@ -159,20 +163,20 @@ public class ManagementCommandFormatTest {
     /** A zero type ID neither satisfies the required group nor conflicts with a supplied type name. */
     @Test
     public void testTypeIdDefault() {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> CommandUtils.argument(MetaDetailsCommandArg.class,
-            (fld, pos) -> null, fld -> fld.getName().equals("typeId") ? 0 : null));
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
+            () -> parse(MetaDetailsCommandArg.class, "--test", "--typeId", "0"));
 
         assertTrue(err.getMessage(), err.getMessage().startsWith("One of "));
 
-        MetaDetailsCommandArg parsed = CommandUtils.argument(MetaDetailsCommandArg.class,
-            (fld, pos) -> null, fld -> fld.getName().equals("typeId") ? 0 : "T");
+        MetaDetailsCommandArg parsed = parse(MetaDetailsCommandArg.class, "--test", "--typeId", "0", "--typeName", "T");
 
         assertEquals("T", parsed.typeName());
 
         ManagementCommandFormat cmd = new ManagementCommandFormat(MetaDetailsCommandArg.class, false);
 
         assertEquals(ArgumentType.of(int.class), cmd.args().get("--typeid"));
-        assertEquals(Map.of("--typeid", "0"), cmd.defaults());
+        assertEquals("0", cmd.defaults().get("--typeid"));
+        assertNull(cmd.defaults().get("--typename"));
     }
 
     /** Floating-point parsers reject hexadecimal integers accepted by the CLI. */
@@ -211,30 +215,41 @@ public class ManagementCommandFormatTest {
         assertTrue(old.accepts(cur));
     }
 
-    /** Add an executable parent and its child to the real registry. */
-    private static String registryJson(Command<?, ?> child) throws IOException {
+    /** Parse the test command with the real CLI, including its defaults for omitted arguments. */
+    private static <A extends IgniteDataTransferObject> A parse(Class<A> cls, String... args) {
+        return new ArgumentParser(new NullLogger(), registry(cls), null).<A>parseAndValidate(List.of(args)).commandArg();
+    }
+
+    /** Register a test command with the given arguments and children. */
+    static IgniteCommandRegistry registry(Class<? extends IgniteDataTransferObject> args, Command<?, ?>... children) {
         IgniteCommandRegistry reg = new IgniteCommandRegistry();
 
-        reg.register(new TestCommand(child));
+        reg.register(new TestCommand(args, children));
 
-        return snapshot(reg);
+        return reg;
     }
 
     /** An executable registry with prefixed children. */
     @CliSubcommandsWithPrefix
-    private static class TestCommand extends CommandRegistryImpl<TestArgs, Void> implements OfflineCommand<TestArgs, Void> {
+    private static class TestCommand extends CommandRegistryImpl<IgniteDataTransferObject, Void>
+        implements OfflineCommand<IgniteDataTransferObject, Void> {
+        /** Argument declaration for the version being tested. */
+        private final Class<? extends IgniteDataTransferObject> args;
+
         /** */
-        TestCommand(Command<?, ?> child) {
-            super(child);
+        TestCommand(Class<? extends IgniteDataTransferObject> args, Command<?, ?>... children) {
+            super(children);
+
+            this.args = args;
         }
 
         /** {@inheritDoc} */
-        @Override public Class<TestArgs> argClass() {
-            return TestArgs.class;
+        @Override public Class<? extends IgniteDataTransferObject> argClass() {
+            return args;
         }
 
         /** {@inheritDoc} */
-        @Override public Void execute(TestArgs arg, Consumer<String> printer) {
+        @Override public Void execute(IgniteDataTransferObject arg, Consumer<String> printer) {
             throw new UnsupportedOperationException();
         }
     }
@@ -244,7 +259,7 @@ public class ManagementCommandFormatTest {
     private static class TestLimitCommand extends TestCommand {
         /** */
         TestLimitCommand() {
-            super(new TestLimitHalfUpCommand());
+            super(TestArgs.class, new TestLimitHalfUpCommand());
         }
     }
 
