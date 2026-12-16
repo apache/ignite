@@ -21,14 +21,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ExcludingStrategy;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.GRP;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
@@ -160,7 +159,8 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * A partition whose only remaining copy is on one node makes that node unsafe to stop together with anyone:
-     * the node must be a singleton and the remaining nodes must still be packed together.
+     * the node must be a singleton and the remaining nodes must still be packed together. The single-owner case
+     * must not depend on the node order either.
      * <p>
      * The regression this test guards: a node collects its requirements only from the edges that contain it, so the
      * edge made of the single owner never appears in the requirements of any other node. Without an extra guard
@@ -171,7 +171,7 @@ public class SafeToStopSetsSupportSelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testGreedySingleOwnerEdgeIsSingleton() throws Exception {
+    public void testGreedyKeepsTheSingleOwnerNodeAlone() throws Exception {
         List<UUID> nodes = ids(4);
 
         // The only copy of the partition is on A.
@@ -196,35 +196,23 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertExactPartition(rep, nodes);
         assertEquals("improve must keep the node alone", 1, grpOf(rep, nodes.get(0)).size());
-    }
-
-    /**
-     * The single-owner case must not depend on the node order. With the forward order the nodes used to be
-     * merged into the group of the node that holds the only copy; with the reverse order they were not, so
-     * the answer depended on the order and one of the two answers was rejected by the verification.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testGreedySingleOwnerEdgeIsOrderIndependent() throws Exception {
-        List<UUID> nodes = ids(4);
 
         // {A} — the only copy is on A; {A,B} — two copies, so A also conflicts with B.
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}, {0, 1}}));
-        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        TestSafeToStopSetsContext ctx2 = ctx(nodes, ownersFor(nodes, new int[][] {{0}, {0, 1}}));
+        PartitionOwnersHypergraph hg2 = SafeToStopSetsSupport.hypergraph(ctx2);
 
-        List<ClusterNode> order = ctx.nodes();
+        List<ClusterNode> order = ctx2.nodes();
         List<ClusterNode> reversedOrder = new ArrayList<>(order);
 
         Collections.reverse(reversedOrder);
 
         for (List<ClusterNode> ord : Arrays.asList(order, reversedOrder)) {
-            List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, ord, 3);
+            List<List<UUID>> res2 = SafeToStopSetsSupport.greedy(hg2, ord, 3);
 
-            assertExactPartition(res, nodes);
-            assertEquals("A must stay alone in any order", 1, grpOf(res, nodes.get(0)).size());
+            assertExactPartition(res2, nodes);
+            assertEquals("A must stay alone in any order", 1, grpOf(res2, nodes.get(0)).size());
 
-            assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+            assertOutcome(res2, ctx2, SafeToStopSetsVerification.Outcome.OWNERSHIP);
         }
     }
 
@@ -555,12 +543,14 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * A rejection without a reason and a reason on a successful outcome are both refused: the result must not be
-     * able to carry {@code violations()} that contradict {@code failed()}.
+     * able to carry {@code violations()} that contradict {@code failed()}. The reasons are what distinguishes
+     * {@code CONFIG_ONLY} from {@code OWNERSHIP}: they must be present there and must be absent for every other
+     * outcome.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerificationRejectsContradictoryViolations() throws Exception {
+    public void testVerificationRejectsInconsistentOutcomeAndReasons() throws Exception {
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList(), Collections.emptyList());
@@ -572,16 +562,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Collections.singletonList("A violation of a successful answer"),
                 Collections.emptyList());
         }, "violations must be empty if and only if the outcome is not a failure");
-    }
 
-    /**
-     * The reasons are what distinguishes {@code CONFIG_ONLY} from {@code OWNERSHIP}: they must be present there and
-     * must be absent for every other outcome.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerificationRejectsMisplacedConfigOnlyReasons() throws Exception {
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.CONFIG_ONLY, Collections.emptyList(), Collections.emptyList());
@@ -606,13 +587,28 @@ public class SafeToStopSetsSupportSelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyConfigOnly() throws Exception {
+    public void testVerifyConfigOnlyWithinTheCopyBound() throws Exception {
         List<UUID> nodes = ids(4);
 
         // backups = 3: copies = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 3);
 
         assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
+
+        // For a REPLICATED group the copy set is the affinity node set; backups is Integer.MAX_VALUE there and
+        // the bound must be computed without overflow. A group within the bound is a valid configuration-only answer.
+        List<UUID> replNodes = ids(6);
+
+        TestSafeToStopSetsContext replCtx = new TestSafeToStopSetsContext(replNodes,
+            Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), copies(GRP, 4), Collections.emptyList());
+
+        // copies = |affinityNodes| = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(replNodes.get(0), replNodes.get(1)),
+                Arrays.asList(replNodes.get(2), replNodes.get(3)),
+                Arrays.asList(replNodes.get(4), replNodes.get(5))), replCtx,
+            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -659,29 +655,6 @@ public class SafeToStopSetsSupportSelfTest {
             SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
 
         assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
-    }
-
-    /**
-     * For a {@code REPLICATED} group the copy set is the affinity node set; {@code backups} is
-     * {@link Integer#MAX_VALUE} there and the bound must be computed without overflow. A group within the
-     * bound is a valid configuration-only answer.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerifyConfigOnlyReplicatedWithinBound() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes,
-            Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), copies(GRP, 4), Collections.emptyList());
-
-        // copies = |affinityNodes| = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(2), nodes.get(3)),
-                Arrays.asList(nodes.get(4), nodes.get(5))), ctx,
-            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
     }
 
     /**
@@ -789,40 +762,26 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * Two commas in a row give an empty token, and the command refuses it. The message shows the whole value of
-     * the option, {@code '--strategy-options a,,b'}, so the user can find the extra comma.
+     * the option, {@code '--strategy-options a,,b'}, so the user can find the extra comma. A name outside
+     * {@code [A-Za-z0-9._-]} cannot be declared by a strategy, so it is rejected with the name alone: the value
+     * is not what has to be fixed. A duplicate name among the options is not allowed either.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testParseStrategyOptionsRejectsEmptyToken() throws Exception {
-        IllegalArgumentException err = assertThrowsMsg(IllegalArgumentException.class,
+    public void testParseStrategyOptionsRejectsBadTokens() throws Exception {
+        IllegalArgumentException emptyToken = assertThrowsMsg(IllegalArgumentException.class,
             () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a", "", "b"}), "Empty strategy option");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("'--strategy-options a,,b'"));
-    }
+        assertTrue(emptyToken.getMessage(), emptyToken.getMessage().contains("'--strategy-options a,,b'"));
 
-    /**
-     * A name outside {@code [A-Za-z0-9._-]} cannot be declared by a strategy, so it is rejected with the name
-     * alone: the value is not what has to be fixed.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testParseStrategyOptionsRejectsMalformedName() throws Exception {
-        IllegalArgumentException err = assertThrowsMsg(IllegalArgumentException.class,
+        IllegalArgumentException malformedName = assertThrowsMsg(IllegalArgumentException.class,
             () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"bad name=1"}),
             "Invalid strategy option name [name='bad name']");
 
-        assertTrue(err.getMessage(), err.getMessage().contains("only letters, digits, '.', '_' and '-' are allowed"));
-    }
+        assertTrue(malformedName.getMessage(),
+            malformedName.getMessage().contains("only letters, digits, '.', '_' and '-' are allowed"));
 
-    /**
-     * A duplicate name among the options is not allowed.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testParseStrategyOptionsRejectsDuplicate() throws Exception {
         assertThrowsMsg(IllegalArgumentException.class,
             () -> SafeToStopSetsSupport.parseStrategyOptions(new String[] {"a=1", "a=2"}),
             "Duplicate strategy option [name='a']");
@@ -837,8 +796,8 @@ public class SafeToStopSetsSupportSelfTest {
     @Test
     public void testCheckOptionsRejectsUnsupported() throws Exception {
         IllegalArgumentException err = assertThrowsMsg(IllegalArgumentException.class,
-            () -> SafeToStopSetsSupport.checkOptions(new OptionsStrategy("baz", "bar"), options("foo", "", "bar", "1")),
-            "Option(s) [foo] are not supported by strategy \"with-options\"");
+            () -> SafeToStopSetsSupport.checkOptions(new TestOptionsStrategy(), options("foo", "", "bar", "1")),
+            "Option(s) [foo] are not supported by strategy \"" + TestOptionsStrategy.NAME + "\"");
 
         assertTrue(err.getMessage(), err.getMessage().contains("supported: [bar, baz]"));
     }
@@ -895,74 +854,6 @@ public class SafeToStopSetsSupportSelfTest {
         }, "without a reason");
     }
 
-    /** Strategy that declares a fixed set of options and never splits: the options are checked before it. */
-    private static class OptionsStrategy implements SafeToStopSetsStrategy {
-        /** Declared option names. */
-        private final Set<String> supported;
-
-        /**
-         * @param supported Declared option names.
-         */
-        OptionsStrategy(String... supported) {
-            this.supported = new LinkedHashSet<>(Arrays.asList(supported));
-        }
-
-        /** {@inheritDoc} */
-        @Override public String name() {
-            return "with-options";
-        }
-
-        /** {@inheritDoc} */
-        @Override public Set<String> supportedOptions() {
-            return supported;
-        }
-
-        /** {@inheritDoc} */
-        @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
-            throw new AssertionError("The options must be checked before the split");
-        }
-    }
-
-    /** Strategy that declares the given exclusions and records the arguments of the filter. */
-    private static class ExcludingStrategy implements SafeToStopSetsStrategy {
-        /** Exclusion to declare, {@code null} to simulate a broken implementation. */
-        private final Map<String, String> declared;
-
-        /** Options seen by the filter. */
-        private Map<String, String> seenOptions;
-
-        /** Groups seen by the filter. */
-        private Map<String, CacheGroupInfo> seenGroups;
-
-        /**
-         * @param declared Exclusion to declare.
-         */
-        ExcludingStrategy(Map<String, String> declared) {
-            this.declared = declared;
-        }
-
-        /** {@inheritDoc} */
-        @Override public String name() {
-            return "excluding";
-        }
-
-        /** {@inheritDoc} */
-        @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
-            throw new AssertionError("The exclusions must be applied before the split");
-        }
-
-        /** {@inheritDoc} */
-        @Override public Map<String, String> excludeCacheGroups(
-            Map<String, String> options,
-            Map<String, CacheGroupInfo> cacheGroupInfos
-        ) {
-            seenOptions = options;
-            seenGroups = cacheGroupInfos;
-
-            return declared;
-        }
-    }
-
     // ---------------------------------------------------------------------
     // Rendering of the blocking reasons
     // ---------------------------------------------------------------------
@@ -988,10 +879,11 @@ public class SafeToStopSetsSupportSelfTest {
     /**
      * A cluster with many blocking cache groups gets one line per distinct reason: the number of lines depends on
      * the number of reasons, not on the number of groups, and the names of one reason are cut with the count of
-     * the rest printed after them.
+     * the rest printed after them. The cut never leaves a reason without names: the limit itself still shows every
+     * name of the reason.
      */
     @Test
-    public void testConfigOnlyReasonsAreGroupedForManyGroups() {
+    public void testConfigOnlyReasonsCutLongNameLists() {
         Map<String, String> blockers = new LinkedHashMap<>();
 
         String aff = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
@@ -1006,27 +898,19 @@ public class SafeToStopSetsSupportSelfTest {
                 aff + " (7 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5 and 2 more",
                 "copy filters are set without excludeNeighbors (1 cache group): Orders"),
             SafeToStopSetsSupport.configOnlyReasons(blockers));
-    }
 
-    /**
-     * The cut never leaves a reason without names: the limit itself still shows every name of the reason.
-     */
-    @Test
-    public void testConfigOnlyReasonsShowAllNamesUpToTheLimit() {
-        Map<String, String> blockers = new LinkedHashMap<>();
-
-        String aff = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
+        Map<String, String> limitBlockers = new LinkedHashMap<>();
 
         for (int i = 1; i <= 5; i++)
-            blockers.put("Aff" + i, aff);
+            limitBlockers.put("Aff" + i, aff);
 
-        blockers.put("Orders", "copy filters are set without excludeNeighbors");
+        limitBlockers.put("Orders", "copy filters are set without excludeNeighbors");
 
         assertEquals(
             Arrays.asList(
                 aff + " (5 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5",
                 "copy filters are set without excludeNeighbors (1 cache group): Orders"),
-            SafeToStopSetsSupport.configOnlyReasons(blockers));
+            SafeToStopSetsSupport.configOnlyReasons(limitBlockers));
     }
 
     // ---------------------------------------------------------------------
