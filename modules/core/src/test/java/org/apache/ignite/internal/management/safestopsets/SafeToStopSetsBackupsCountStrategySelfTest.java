@@ -26,9 +26,11 @@ import java.util.UUID;
 import org.apache.ignite.IgniteException;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.GRP;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copies;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
@@ -46,9 +48,6 @@ import static org.junit.Assert.fail;
  * partition distribution is not final or when a cache group blocks the configuration path.
  */
 public class SafeToStopSetsBackupsCountStrategySelfTest {
-    /** Name of the group used in the configuration. */
-    private static final String GRP = "grp";
-
     /** Name of the second group used in the configuration. */
     private static final String GRP2 = "grp2";
 
@@ -62,32 +61,43 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
     /**
      * With one backup a partition has two copies, so no two nodes may be stopped together: the answer is all
-     * singletons and the partition owners are not read.
+     * singletons and the partition owners are not read. Without backups a partition has a single copy, so the
+     * answer is all singletons as well and the partition owners are still not read.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testOneBackupIsSingletons() throws Exception {
+    public void testOneOrZeroBackupsAreSingletons() throws Exception {
         List<UUID> nodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 1), aff(GRP, 6), copies(GRP, 2),
+        TestSafeToStopSetsContext oneBackup = ctx(nodes, grp(GRP, 1), aff(GRP, 6), copies(GRP, 2),
             Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
-
         // copies = 2, maxSetSize = 1.
-        assertEquals(nodes, singletons(res));
-        assertFalse("The partition owners must not be read on the configuration path", ctx.ownersRead());
+        List<List<UUID>> oneBackupRes = new BackupsCountStrategy().split(oneBackup);
+
+        assertEquals(nodes, singletons(oneBackupRes));
+        assertFalse("The partition owners must not be read on the configuration path", oneBackup.ownersRead());
+
+        TestSafeToStopSetsContext zeroBackups = ctx(nodes, grp(GRP, 0), aff(GRP, 6), copies(GRP, 1),
+            Collections.emptyList());
+
+        List<List<UUID>> zeroBackupsRes = new BackupsCountStrategy().split(zeroBackups);
+
+        assertEquals(nodes, singletons(zeroBackupsRes));
+        assertFalse("The partition owners must not be read on the configuration path", zeroBackups.ownersRead());
     }
 
     /**
-     * With several groups the bound is the smallest one, and the round-robin deal is deterministic: the
-     * group sizes differ by at most one and every node appears exactly once.
+     * The bound is the smallest copy count over the groups, and the round-robin deal is deterministic: the group
+     * sizes differ by at most one and every node appears exactly once. For a replicated group the copy set is the
+     * affinity node set, not the server nodes: a persistent cluster with the baseline smaller than the node set is
+     * bounded by the baseline.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testMinBoundOverGroups() throws Exception {
+    public void testBoundIsTheSmallestCopyCount() throws Exception {
         List<UUID> nodes = ids(7);
 
         Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
@@ -96,7 +106,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         // The partitioned group bounds the answer: backups = 2, |affinityNodes| = 7, copies = 3.
         // The replicated group has 4 affinity nodes, copies = 4, and does not change the bound.
-        TestSafeToStopSetsContext ctx = ctx(nodes, grps, aff(GRP, 7, GRP2, 4),
+        TestSafeToStopSetsContext ctx = new TestSafeToStopSetsContext(nodes, grps, aff(GRP, 7, GRP2, 4),
             copies(GRP, 3, GRP2, 4), Collections.emptyList());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
@@ -110,77 +120,29 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
         assertExactPartition(res, nodes);
         assertFalse("The partition owners must not be read on the configuration path", ctx.ownersRead());
-    }
 
-    /**
-     * Without backups a partition has a single copy, so no two nodes may be stopped together: the answer is
-     * all singletons and the partition owners are still not read.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testZeroBackupsAreSingletons() throws Exception {
-        List<UUID> nodes = ids(6);
+        List<UUID> replNodes = ids(6);
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 0), aff(GRP, 6), copies(GRP, 1),
+        TestSafeToStopSetsContext replCtx = ctx(replNodes, repl(GRP), aff(GRP, 3), copies(GRP, 3),
             Collections.emptyList());
 
-        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
-
-        assertEquals(nodes, singletons(res));
-        assertFalse(ctx.ownersRead());
-    }
-
-    /**
-     * For a replicated group the copy set is the affinity node set, not the server nodes: a persistent
-     * cluster with the baseline smaller than the node set is bounded by the baseline.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testReplicatedGroupIsBoundedByAffinityNodes() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, repl(GRP), aff(GRP, 3), copies(GRP, 3),
-            Collections.emptyList());
-
-        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+        List<List<UUID>> replRes = new BackupsCountStrategy().split(replCtx);
 
         // copies = |affinityNodes| = 3, maxSetSize = 2: three sets of two nodes.
-        assertEquals(3, res.size());
-        assertEquals(Arrays.asList(nodes.get(0), nodes.get(3)), res.get(0));
-        assertEquals(Arrays.asList(nodes.get(1), nodes.get(4)), res.get(1));
-        assertEquals(Arrays.asList(nodes.get(2), nodes.get(5)), res.get(2));
+        assertEquals(3, replRes.size());
+        assertEquals(Arrays.asList(replNodes.get(0), replNodes.get(3)), replRes.get(0));
+        assertEquals(Arrays.asList(replNodes.get(1), replNodes.get(4)), replRes.get(1));
+        assertEquals(Arrays.asList(replNodes.get(2), replNodes.get(5)), replRes.get(2));
 
-        assertExactPartition(res, nodes);
-        assertFalse(ctx.ownersRead());
+        assertExactPartition(replRes, replNodes);
+        assertFalse(replCtx.ownersRead());
     }
 
     /**
      * The bound comes from the copy count, not from the affinity node count: the configuration asks for three
      * copies and the affinity node set has six nodes, but one copy of every partition is already stopping, so
      * only two copies are left and no two nodes may be stopped together. The answer stays configuration-only.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testMinCopiesBoundWithKillSet() throws Exception {
-        List<UUID> nodes = ids(6);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 2),
-            Collections.emptyList());
-
-        assertEquals("The copy count bounds the set", 1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
-
-        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
-
-        assertEquals(nodes, singletons(res));
-        assertFalse("The configuration path must answer without the owners", ctx.ownersRead());
-
-        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, SafeToStopSetsSupport.verify(res, ctx).outcome());
-    }
-
-    /**
+     * <p>
      * The ceiling of the greedy pass does not follow the copy count: a set of two nodes is still a candidate for
      * the ownership path, where the owner hypergraph decides whether the pair is safe. A narrowed copy count must
      * not turn the node set into all singletons there.
@@ -188,7 +150,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testMaxSetSizeCeilingIsIndependentOfMinCopies() throws Exception {
+    public void testCopyCountBoundsTheSetNotTheCeiling() throws Exception {
         List<UUID> nodes = ids(6);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 2),
@@ -198,20 +160,29 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         assertEquals("The affinity node count is not the copy count", 2,
             SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
 
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+
+        assertEquals(nodes, singletons(res));
+        assertFalse("The configuration path must answer without the owners", ctx.ownersRead());
+
+        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, SafeToStopSetsSupport.verify(res, ctx).outcome());
+
         // The partition distribution is not final: the strategy reads the owners and packs by the hypergraph.
         ctx.ownershipStable(false);
 
-        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+        List<List<UUID>> ownersRes = new BackupsCountStrategy().split(ctx);
 
         assertTrue("The state guard must read the partition owners", ctx.ownersRead());
-        assertExactPartition(res, nodes);
+        assertExactPartition(ownersRes, nodes);
 
-        assertTrue("The ceiling must still allow sets of two nodes, got " + res, res.size() < nodes.size());
+        assertTrue("The ceiling must still allow sets of two nodes, got " + ownersRes,
+            ownersRes.size() < nodes.size());
 
-        for (List<UUID> grp : res)
+        for (List<UUID> grp : ownersRes)
             assertTrue("A set exceeds the ceiling: " + grp, grp.size() <= 2);
 
-        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, SafeToStopSetsSupport.verify(res, ctx).outcome());
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP,
+            SafeToStopSetsSupport.verify(ownersRes, ctx).outcome());
     }
 
     /**
@@ -348,42 +319,5 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         catch (IgniteException expected) {
             // Expected: the read itself fails closed.
         }
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param groups Group configurations.
-     * @param affinityNodes Affinity node set sizes.
-     * @param minCopies Copy counts of the groups.
-     * @param owners Partition owners.
-     * @return Fake snapshot.
-     */
-    private static TestSafeToStopSetsContext ctx(
-        List<UUID> nodes,
-        Map<String, CacheGroupInfo> groups,
-        Map<String, Integer> affinityNodes,
-        Map<String, Integer> minCopies,
-        List<PartitionOwners> owners) {
-        return new TestSafeToStopSetsContext(nodes, new LinkedHashMap<>(groups), affinityNodes, minCopies, owners);
-    }
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param grp Single group configuration.
-     * @param affinityNodes Affinity node set sizes.
-     * @param minCopies Copy counts of the groups.
-     * @param owners Partition owners.
-     * @return Fake snapshot with the one group.
-     */
-    private static TestSafeToStopSetsContext ctx(
-        List<UUID> nodes,
-        CacheGroupInfo grp,
-        Map<String, Integer> affinityNodes,
-        Map<String, Integer> minCopies,
-        List<PartitionOwners> owners) {
-        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
-        grps.put(grp.name(), grp);
-
-        return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, minCopies, owners);
     }
 }

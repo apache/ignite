@@ -56,6 +56,8 @@ import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.CustomAffinityFunction;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ExcludingStrategy;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNode;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNodeFilter;
@@ -405,7 +407,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         String reason = "the strategy does not cover this group";
 
-        SafeToStopSetsStrategy strategy = new ExcludingContextStrategy(
+        SafeToStopSetsStrategy strategy = new ExcludingStrategy(
             Collections.singletonMap(NO_BACKUP_BLOCKED_CACHE_NAME, reason));
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(
@@ -1222,45 +1224,5 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         }
 
         return res;
-    }
-
-    /** A subclass of the default affinity to check the exact class comparison of the configuration-only proof. */
-    private static class CustomAffinityFunction extends RendezvousAffinityFunction {
-        /**
-         * @param exclNeighbors Exclude neighbors.
-         * @param parts Partitions.
-         */
-        CustomAffinityFunction(boolean exclNeighbors, int parts) {
-            super(exclNeighbors, parts);
-        }
-    }
-
-    /** A strategy that declares the given groups as not covered; it must never be split. */
-    private static class ExcludingContextStrategy implements SafeToStopSetsStrategy {
-        /** Declaration of the strategy. */
-        private final Map<String, String> excluded;
-
-        /**
-         * @param excluded Group name to the reason why the group is not covered.
-         */
-        ExcludingContextStrategy(Map<String, String> excluded) {
-            this.excluded = excluded;
-        }
-
-        /** {@inheritDoc} */
-        @Override public String name() {
-            return "excluding-context";
-        }
-
-        /** {@inheritDoc} */
-        @Override public Map<String, String> excludeCacheGroups(Map<String, String> options,
-            Map<String, CacheGroupInfo> cacheGroupInfos) {
-            return excluded;
-        }
-
-        /** {@inheritDoc} */
-        @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
-            throw new AssertionError("The exclusions must be applied before the split");
-        }
     }
 }

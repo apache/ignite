@@ -28,6 +28,7 @@ import java.util.UUID;
 import java.util.function.UnaryOperator;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
+import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.lang.IgnitePredicate;
@@ -216,6 +217,26 @@ final class SafeToStopSetsTestUtils {
     }
 
     /**
+     * @param nodes Node IDs, in snapshot order.
+     * @param grp Single group configuration.
+     * @param affinityNodes Affinity node set sizes.
+     * @param minCopies Copy counts of the groups.
+     * @param owners Partition owners.
+     * @return Fake snapshot with the one group.
+     */
+    static TestSafeToStopSetsContext ctx(
+        List<UUID> nodes,
+        CacheGroupInfo grp,
+        Map<String, Integer> affinityNodes,
+        Map<String, Integer> minCopies,
+        List<PartitionOwners> owners) {
+        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
+        grps.put(grp.name(), grp);
+
+        return new TestSafeToStopSetsContext(nodes, grps, affinityNodes, minCopies, owners);
+    }
+
+    /**
      * @param res Sets of node IDs.
      * @param id Node ID.
      * @return The set that contains the node.
@@ -332,5 +353,59 @@ final class SafeToStopSetsTestUtils {
                 return node.attribute(CACHE_NODE_ATTR) != null;
             }
         };
+    }
+
+    /** A subclass of the default affinity to check the exact class comparison of the configuration-only proof. */
+    static class CustomAffinityFunction extends RendezvousAffinityFunction {
+        /**
+         * @param exclNeighbors Exclude neighbors.
+         * @param parts Partitions.
+         */
+        CustomAffinityFunction(boolean exclNeighbors, int parts) {
+            super(exclNeighbors, parts);
+        }
+    }
+
+    /**
+     * Strategy that declares the given exclusions and records the arguments of the filter; it must never be split.
+     * The fields are read by the tests that check what the filter passes to the strategy.
+     */
+    static class ExcludingStrategy implements SafeToStopSetsStrategy {
+        /** Exclusion to declare, {@code null} to simulate a broken implementation. */
+        final Map<String, String> declared;
+
+        /** Options seen by the filter. */
+        Map<String, String> seenOptions;
+
+        /** Groups seen by the filter. */
+        Map<String, CacheGroupInfo> seenGroups;
+
+        /**
+         * @param declared Exclusion to declare.
+         */
+        ExcludingStrategy(Map<String, String> declared) {
+            this.declared = declared;
+        }
+
+        /** {@inheritDoc} */
+        @Override public String name() {
+            return "excluding";
+        }
+
+        /** {@inheritDoc} */
+        @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
+            throw new AssertionError("The exclusions must be applied before the split");
+        }
+
+        /** {@inheritDoc} */
+        @Override public Map<String, String> excludeCacheGroups(
+            Map<String, String> options,
+            Map<String, CacheGroupInfo> cacheGroupInfos
+        ) {
+            seenOptions = options;
+            seenGroups = cacheGroupInfos;
+
+            return declared;
+        }
     }
 }

@@ -28,6 +28,7 @@ import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
 
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.GRP;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
@@ -44,9 +45,6 @@ import static org.junit.Assert.fail;
  * verification of an override relies on. No cluster is needed: the engine is driven by the test snapshot.
  */
 public class PartitionOwnersHypergraphExtensionSelfTest {
-    /** Name of the group used in the configuration. */
-    private static final String GRP = "grp";
-
     // ---------------------------------------------------------------------
     // Hypergraph factory
     // ---------------------------------------------------------------------
@@ -54,11 +52,16 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
     /**
      * The public factory over an explicit edge list builds the same hypergraph as the snapshot factory fed with
      * the same edges as owner sets: same edges, same edge count, same size bounds, same violations on samples.
+     * <p>
+     * The public factory normalizes the edge list: an edge that strictly contains another edge is dropped as
+     * dominated, the rest is sorted by size and then by bits, and an edge over a node outside the node list or an
+     * empty edge is rejected fail-fast. The deduplication and the order independence of the normalization are
+     * covered on the shared path by {@link SafeToStopSetsSupportSelfTest}.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testFactoriesAreEquivalent() throws Exception {
+    public void testFactoriesAreEquivalentAndNormalizeEdges() throws Exception {
         List<UUID> nodes = ids(5);
         int[][] sets = {{0, 1}, {0, 1}, {1, 2, 3}, {3, 4}, {0, 2}};
 
@@ -84,25 +87,13 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         assertEquals("The duplicate is collapsed", 4, fromEdges.edgeCount());
         assertEquals(2, fromEdges.minEdgeSize());
         assertEquals(3, fromEdges.maxEdgeSize());
-    }
 
-    /**
-     * The public factory normalizes the edge list: an edge that strictly contains another edge is dropped as
-     * dominated, the rest is sorted by size and then by bits, and an edge over a node outside the node list or an
-     * empty edge is rejected fail-fast. The deduplication and the order independence of the normalization are
-     * covered on the shared path by {@link SafeToStopSetsSupportSelfTest}, and the two factories are proven
-     * equivalent by {@link #testFactoriesAreEquivalent()}.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testNewFactoryNormalization() throws Exception {
-        List<UUID> nodes = ids(3);
-        List<ClusterNode> clusterNodes = ctx(nodes, Collections.emptyList()).nodes();
+        List<UUID> normNodes = ids(3);
+        List<ClusterNode> clusterNodes = ctx(normNodes, Collections.emptyList()).nodes();
 
-        UUID a = nodes.get(0);
-        UUID b = nodes.get(1);
-        UUID c = nodes.get(2);
+        UUID a = normNodes.get(0);
+        UUID b = normNodes.get(1);
+        UUID c = normNodes.get(2);
 
         // {A} dominates {A,B,C}; {B,C} is neither a duplicate nor dominated and stays.
         PartitionOwnersHypergraph hg = PartitionOwnersHypergraph.of(clusterNodes, Arrays.asList(

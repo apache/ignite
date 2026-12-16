@@ -37,6 +37,7 @@ import org.junit.Test;
 
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
 import static org.apache.ignite.cache.PartitionLossPolicy.READ_WRITE_SAFE;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.CustomAffinityFunction;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNode;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.cacheNodeFilter;
 
@@ -498,16 +499,5 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         Collection<ClusterNode> nodes = Collections.singleton(coordinator);
 
         return CommandUtils.execute(null, grid(0), SafeToStopSetsTask.class, arg, nodes);
-    }
-
-    /** A subclass of the default affinity: a subclass may change the assignment, so the proof is blocked. */
-    private static class CustomAffinityFunction extends RendezvousAffinityFunction {
-        /**
-         * @param exclNeighbors Exclude neighbors.
-         * @param parts Partitions.
-         */
-        CustomAffinityFunction(boolean exclNeighbors, int parts) {
-            super(exclNeighbors, parts);
-        }
     }
 }
