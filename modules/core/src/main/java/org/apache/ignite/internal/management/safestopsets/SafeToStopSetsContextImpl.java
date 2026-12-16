@@ -211,14 +211,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
     /** {@inheritDoc} */
     @Override public String topologyVersion() {
-        return startTopVer.toString();
+        return versionText(startTopVer);
     }
 
     /** {@inheritDoc} */
     @Override public String currentTopologyVersion() {
         AffinityTopologyVersion cur = ignite.context().discovery().topologyVersionEx();
 
-        return cur == null ? null : cur.toString();
+        return cur == null ? null : versionText(cur);
     }
 
     /** {@inheritDoc} */
@@ -929,6 +929,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         }
 
         return min == Integer.MAX_VALUE ? 1 : min;
+    }
+
+    /**
+     * @param ver Topology version.
+     * @return Text of the topology version with the major and the minor parts, as the log prints them.
+     */
+    private static String versionText(AffinityTopologyVersion ver) {
+        return "topVer=" + ver.topologyVersion() + ", minorTopVer=" + ver.minorTopologyVersion();
     }
 
     /**

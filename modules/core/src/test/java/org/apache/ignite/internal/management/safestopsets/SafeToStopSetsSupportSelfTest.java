@@ -319,7 +319,8 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A topology change between the snapshot and the verification voids the answer: the result is {@code UNSTABLE}.
+     * A topology change between the snapshot and the verification makes the answer no longer valid: the result is
+     * {@code UNSTABLE}, and the reason names both versions.
      *
      * @throws Exception If failed.
      */
@@ -329,10 +330,17 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.topologyStable(false);
+        ctx.currentTopologyVersion("topVer=1, minorTopVer=1");
 
-        assertOutcome(
+        SafeToStopSetsVerification ver = assertOutcome(
             Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
             SafeToStopSetsVerification.Outcome.UNSTABLE);
+
+        assertEquals(
+            Collections.singletonList(
+                "The topology changed between the snapshot (topVer=1, minorTopVer=0) and the verification "
+                    + "(topVer=1, minorTopVer=1), run the command again when the topology is stable"),
+            ver.violations());
     }
 
     // ---------------------------------------------------------------------

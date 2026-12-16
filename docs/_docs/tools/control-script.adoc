@@ -582,7 +582,28 @@ the cluster state does not allow the computation or the answer violates the data
 | `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
 | `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner or no copy that holds the whole data (the copies are still loading or are already being cleared), the cluster is not active, or a cache group is not started on the node that runs the command (its node filter excludes that node). The message carries the reasons, the affected cache groups, the lost partitions, and the state of every copy of such a partition.
 | `4`| `No safe-to-stop set of more than one node exists`| No cache group allows two nodes to be stopped together: every node is listed as a singleton, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
-| `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, or the configuration does not guarantee a safe answer, or the topology changed between the snapshot and the verification: the answer is void and the reasons are printed instead of the sets.
+| `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, the configuration does not
+guarantee a safe answer, or the split does not cover the snapshot nodes exactly: the reasons are printed instead of the
+sets. The message names the strategy, prints `Reasons:` and puts every reason on its own line after two spaces and `- `.
+A reason is `Set #<i> is empty`, `Node [<consistent ID>] belongs to more than one set`, `Set #<i> contains a node outside
+the snapshot: node id [<node id>]`, `Node [<consistent ID>] is not in any set`, `Set #<i> [<consistent ID>, ...] of size
+<N> is not allowed without reading the owners: the limit of an answer from the configuration only is <N> node per set`
+(or `nodes per set`), `Set #<i> [<consistent ID>, ...] fully contains all owners of partitions of the following cache
+group: <name> (<N> partition)` (or `cache groups: <name> (<N> partitions), <name> (<N>), ... and <K> more`: the largest
+count first, the partition count for the first group only, up to five names), `Cache group [<name>]: <reason>` (up to
+five groups) or `<reason> (<N> cache groups): <name>, ... and <K> more` when there are more groups, or `The partition
+distribution is not final: ...`. The message ends with `The error is in the logic of the strategy, not in the command
+options.`
+| `4`| `The answer of strategy ... is no longer valid`| The topology changed between the snapshot and the verification: the
+reasons are printed instead of the sets. The message names the strategy, prints `Reasons:` and puts every reason on its
+own line after two spaces and `- `. The reason is `The topology changed between the snapshot (topVer=<N>,
+minorTopVer=<M>) and the verification (topVer=<N>, minorTopVer=<M>), run the command again when the topology is
+stable`. The message does not end with the advice for a rejected split.
+| `4`| `The answer of strategy ... cannot be verified`| The partition owners are not available: the answer cannot be
+checked against the partition distribution. The message names the strategy, prints `Reasons:` and puts every reason on
+its own line after two spaces and `- `. The reason is `The partition owners are not available: the cluster topology or the
+affinity is not ready, or a partition has no copy that holds the whole data, no answer can be formed`. The message does
+not end with the advice for a rejected split.
 | `4`| `The command requires at least one server node in the topology`| The topology has no server nodes: a client node sees no partition owner, so the computation is not started.
 |===
 
