@@ -104,6 +104,61 @@ public class SafeToStopSetsTask
         return F.isEmpty(hosts) ? null : hosts.stream().sorted().findFirst().orElse(null);
     }
 
+    /**
+     * Internal error for a verification that does not accept the answer of the strategy: the message names the
+     * strategy, then prints the reasons one per line, and then the advice that follows from the outcome. The advice
+     * is added here and not to {@link SafeToStopSetsVerification#violations()}, because that list is the data of
+     * the verification: a caller that prints the reasons itself must not receive a sentence addressed to the
+     * operator.
+     *
+     * @param strategy Strategy that produced the answer.
+     * @param verification Failed verification.
+     * @return The internal error, exit code 4.
+     */
+    static IgniteException verificationFailed(
+        SafeToStopSetsStrategy strategy,
+        SafeToStopSetsVerification verification
+    ) {
+        StringBuilder msg = new StringBuilder(verificationHeadline(strategy, verification.outcome()))
+            .append(U.nl())
+            .append("Reasons:");
+
+        for (String reason : verification.violations())
+            msg.append(U.nl()).append(CommandUtils.INDENT).append("- ").append(reason);
+
+        // The reasons of a failed cluster check tell the operator to retry and do not blame the strategy,
+        // so the advice of a rejected split must not follow them.
+        if (verification.outcome() == SafeToStopSetsVerification.Outcome.SPLIT_REJECTED) {
+            msg.append(U.nl())
+                .append(U.nl())
+                .append("The error is in the logic of the strategy, not in the command options.");
+        }
+
+        return new IgniteException(msg.toString());
+    }
+
+    /**
+     * @param strategy Strategy that produced the answer.
+     * @param outcome Outcome of the failed verification.
+     * @return First line of the error: what happened to the answer of the strategy.
+     */
+    private static String verificationHeadline(SafeToStopSetsStrategy strategy, SafeToStopSetsVerification.Outcome outcome) {
+        switch (outcome) {
+            case SPLIT_REJECTED:
+                return "The split computed by strategy \"" + strategy.name() + "\" was rejected.";
+
+            case UNSTABLE:
+                return "The answer of strategy \"" + strategy.name() + "\" is no longer valid.";
+
+            case NOT_READY:
+                return "The answer of strategy \"" + strategy.name() + "\" cannot be verified: the partition owners "
+                    + "are not available.";
+
+            default:
+                throw new IllegalStateException("Unexpected outcome of a failed verification: " + outcome);
+        }
+    }
+
     /** */
     private static class SafeToStopSetsJob extends VisorJob<SafeToStopSetsCommandArg, SafeToStopSetsTaskResult> {
         /** */
@@ -154,7 +209,7 @@ public class SafeToStopSetsTask
             // A failed verification is never a usage error of the user: the command must not claim the arguments
             // are wrong and must report an unexpected error instead.
             if (verification.failed())
-                throw splitRejected(strategy, verification);
+                throw SafeToStopSetsTask.verificationFailed(strategy, verification);
 
             if (grps.stream().noneMatch(grp -> grp.size() > 1))
                 throw noSafeSet(ctx);
@@ -193,41 +248,6 @@ public class SafeToStopSetsTask
             return new IllegalArgumentException("Nothing to compute: every cache group was excluded from the "
                 + "computation [" + excluded + "]; re-run the command without --no-backup or with other "
                 + "--strategy-options to leave at least one cache group in scope");
-        }
-
-        /**
-         * Internal error for a split that the verification does not accept: the message names the strategy, then
-         * prints the reasons one per line, and then the advice that follows from the outcome. The advice is added
-         * here and not to {@link SafeToStopSetsVerification#violations()}, because that list is the data of the
-         * verification: a caller that prints the reasons itself must not receive a sentence addressed to the
-         * operator.
-         *
-         * @param strategy Strategy that produced the split.
-         * @param verification Rejected verification.
-         * @return The internal error, exit code 4.
-         */
-        private static IgniteException splitRejected(
-            SafeToStopSetsStrategy strategy,
-            SafeToStopSetsVerification verification
-        ) {
-            StringBuilder msg = new StringBuilder("The split computed by strategy \"")
-                .append(strategy.name())
-                .append("\" was rejected.")
-                .append(U.nl())
-                .append("Reasons:");
-
-            for (String reason : verification.violations())
-                msg.append(U.nl()).append(CommandUtils.INDENT).append("- ").append(reason);
-
-            // The reasons of an UNSTABLE verification tell the operator to retry and do not blame the strategy,
-            // so the advice of a rejected split must not follow them.
-            if (verification.outcome() == SafeToStopSetsVerification.Outcome.SPLIT_REJECTED) {
-                msg.append(U.nl())
-                    .append(U.nl())
-                    .append("The error is in the logic of the strategy, not in the command options.");
-            }
-
-            return new IgniteException(msg.toString());
         }
 
         /**

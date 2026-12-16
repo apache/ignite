@@ -31,6 +31,7 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.util.typedef.X;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
@@ -259,6 +260,30 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
                 + CustomAffinityFunction.class.getName() + ", not RendezvousAffinityFunction"));
             assertTrue(msg, msg.contains("The error is in the logic of the strategy, not in the command options."));
         }
+    }
+
+    /**
+     * A topology change between the snapshot and the verification makes the answer of the strategy no longer valid:
+     * the message names the strategy and the reason, and carries no advice about the strategy logic.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testUnstableVerificationMessage() throws Exception {
+        String reason = "The topology changed between the snapshot (topVer=1, minorTopVer=0) and the verification "
+            + "(topVer=1, minorTopVer=1), run the command again when the topology is stable";
+
+        IgniteException e = SafeToStopSetsTask.verificationFailed(
+            new TestOwnersStrategy(),
+            new SafeToStopSetsVerification(
+                SafeToStopSetsVerification.Outcome.UNSTABLE,
+                Collections.singletonList(reason),
+                Collections.emptyList()));
+
+        assertEquals(
+            "The answer of strategy \"" + TestOwnersStrategy.NAME + "\" is no longer valid." + U.nl()
+                + "Reasons:" + U.nl() + "  - " + reason,
+            e.getMessage());
     }
 
     /**

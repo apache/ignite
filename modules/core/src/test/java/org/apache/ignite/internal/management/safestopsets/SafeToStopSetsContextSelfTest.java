@@ -156,6 +156,11 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         assertTrue(ctx.ownershipStable());
         assertTrue(ctx.warnings().toString(), ctx.warnings().isEmpty());
 
+        AffinityTopologyVersion topVer = ctx.affinityTopologyVersion();
+
+        assertEquals("topVer=" + topVer.topologyVersion() + ", minorTopVer=" + topVer.minorTopologyVersion(),
+            ctx.topologyVersion());
+
         List<ClusterNode> nodes = ctx.nodes();
 
         assertEquals(3, nodes.size());

@@ -58,7 +58,7 @@ public final class SafeToStopSetsVerification {
         NOT_READY,
         /**
          * The topology changed during the verification, or a cache group is not ready at the snapshot version; the
-         * answer is void.
+         * answer is no longer valid.
          */
         UNSTABLE,
         /**

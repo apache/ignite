@@ -371,7 +371,7 @@ public final class SafeToStopSetsSupport {
                 Collections.singletonList(
                     "The topology changed between the snapshot (" + ctx.topologyVersion()
                         + ") and the verification (" + ctx.currentTopologyVersion()
-                        + "), the answer is void, retry after the topology stabilizes"),
+                        + "), run the command again when the topology is stable"),
                 Collections.emptyList());
         }
 

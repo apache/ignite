@@ -37,7 +37,7 @@ import org.apache.ignite.testframework.GridTestNode;
  */
 final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     /** Topology version of the snapshot. */
-    private static final String TOP_VER = "1";
+    private static final String TOP_VER = "topVer=1, minorTopVer=0";
 
     /** Nodes of the snapshot, in the given order. */
     private final List<ClusterNode> nodes;
