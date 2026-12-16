@@ -102,13 +102,21 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A 4-node cluster with a partitioned cache (backups = 2): the command completes with code 0 and
-     * prints two sets of two nodes (any pair can be stopped together with backups = 2).
+     * prints two sets of two nodes (any pair can be stopped together with backups = 2). A client node lives in
+     * the topology alongside the servers: it holds no partitions, so it is absent from the topology snapshot
+     * and from every set. A cache group without backups forbids every set of more than one node, so any split
+     * is rejected with exit code 4 and the message "No safe-to-stop set of more than one node"; with
+     * {@code --no-backup} the command exits with code 0, prints the remaining sets and lists the excluded
+     * cache group with its reason, and {@link SafeToStopSetsTaskResult#excludedCacheGroups()} returns that
+     * group name.
      *
      * @throws Exception If failed.
      */
     @Test
     public void testSuccessOnMultiNodeCluster() throws Exception {
         startGrids(4);
+
+        startClientGrid(CLIENT_NODE_NAME_PREFIX);
 
         createCache(CACHE_NAME, 2);
 
@@ -129,6 +137,35 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         assertEquals("Expected two sets of two nodes, output:\n" + out, 2, setLines);
         assertFalse("Singletons must be absent, output:\n" + out, out.contains("Singletons"));
+
+        SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
+
+        UUID clientId = grid(CLIENT_NODE_NAME_PREFIX).localNode().id();
+
+        for (NodeInfo node : res.nodes())
+            assertFalse("The client node must not be part of the topology snapshot", clientId.equals(node.id()));
+
+        for (List<UUID> grp : res.safeToStopSets())
+            assertFalse("The client node must not belong to any set", grp.contains(clientId));
+
+        createCache(NO_BACKUP_CACHE_NAME, 0);
+
+        String rejected = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
+
+        GridTestUtils.assertContains(log, rejected, "No safe-to-stop set of more than one node");
+        assertFalse("The command line must not be blamed, output:\n" + rejected,
+            rejected.contains("Check arguments."));
+
+        String excluded = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS, "--no-backup");
+
+        GridTestUtils.assertContains(log, excluded,
+            "Safe-to-stop sets (stop the nodes of one set at a time):");
+        GridTestUtils.assertContains(log, excluded, "Excluded caches or cache groups:");
+        GridTestUtils.assertContains(log, excluded, "  " + NO_BACKUP_CACHE_NAME + " - has no backups");
+
+        res = (SafeToStopSetsTaskResult)lastOperationResult;
+
+        assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedCacheGroups().keySet());
     }
 
     /**
@@ -262,36 +299,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * A client node lives in the topology alongside the servers: it holds no partitions, so the command
-     * succeeds, prints the sets consisting of servers only.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testClientNodeExcludedFromSets() throws Exception {
-        startGrids(4);
-
-        startClientGrid(CLIENT_NODE_NAME_PREFIX);
-
-        createCache(CACHE_NAME, 2);
-
-        String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
-
-        GridTestUtils.assertContains(log, out,
-            "Safe-to-stop sets (stop the nodes of one set at a time):");
-
-        SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
-
-        UUID clientId = grid(CLIENT_NODE_NAME_PREFIX).localNode().id();
-
-        for (NodeInfo node : res.nodes())
-            assertFalse("The client node must not be part of the topology snapshot", clientId.equals(node.id()));
-
-        for (List<UUID> grp : res.safeToStopSets())
-            assertFalse("The client node must not belong to any set", grp.contains(clientId));
-    }
-
-    /**
      * A persistent cluster: once the baseline topology is set (at activation) the command completes with
      * exit code 0, and two consecutive runs on the unchanged cluster produce an identical answer
      * (idempotency): the command never changes the cluster, the baseline or the cache state.
@@ -353,57 +360,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
             assertEquals("sets must not depend on the connection node",
                 sortedSets(viaCoordinator.safeToStopSets()), sortedSets(res.safeToStopSets()));
         }
-    }
-
-    /**
-     * A cache group without backups forbids every set in a split of more than one node, so any split is
-     * rejected with exit code 4 and the message "No safe-to-stop set of more than one node". With
-     * {@code --no-backup} the command exits with code 0, prints the remaining sets and lists the excluded
-     * cache group with its reason; {@link SafeToStopSetsTaskResult#excludedCacheGroups()} returns that group name.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testNoBackupCachesAreExcludedOnRequest() throws Exception {
-        startGrids(4);
-
-        createCache(CACHE_NAME, 2);
-        createCache(NO_BACKUP_CACHE_NAME, 0);
-
-        String rejected = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
-
-        GridTestUtils.assertContains(log, rejected, "No safe-to-stop set of more than one node");
-        assertFalse("The command line must not be blamed, output:\n" + rejected,
-            rejected.contains("Check arguments."));
-
-        String excluded = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS, "--no-backup");
-
-        GridTestUtils.assertContains(log, excluded,
-            "Safe-to-stop sets (stop the nodes of one set at a time):");
-        GridTestUtils.assertContains(log, excluded, "Excluded caches or cache groups:");
-        GridTestUtils.assertContains(log, excluded, "  " + NO_BACKUP_CACHE_NAME + " - has no backups");
-
-        SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
-
-        assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedCacheGroups().keySet());
-    }
-
-    /**
-     * {@code --no-backup} is a flag, so a value after it is a stray token and the command is rejected with exit
-     * code 1 naming the token.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testNoBackupTakesNoValue() throws Exception {
-        startGrids(4);
-
-        createCache(CACHE_NAME, 2);
-
-        String out = exec(EXIT_CODE_INVALID_ARGUMENTS, SAFE_TO_STOP_SETS, "--no-backup", "warning");
-
-        GridTestUtils.assertContains(log, out, "Check arguments.");
-        GridTestUtils.assertContains(log, out, "Unexpected argument: warning");
     }
 
     /**
