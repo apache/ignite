@@ -38,6 +38,7 @@ import org.junit.Test;
 import static org.apache.ignite.internal.management.api.CommandFormat.readSnapshot;
 import static org.apache.ignite.internal.management.api.CommandFormat.snapshot;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -49,6 +50,16 @@ public class CommandDiscoveryTest {
     public void testAllCommandsAndArguments() throws Exception {
         IgniteCommandRegistry root = new IgniteCommandRegistry();
         Map<String, CommandFormat> formats = readSnapshot(snapshot(root));
+
+        // Both traversals use visitCommandParams, so check the positional order independently.
+        assertFalse(formats.containsKey("--cache"));
+        assertTrue(formats.containsKey("--cache idle_verify"));
+
+        CommandFormat dump = formats.get("--cache idle_verify --dump");
+
+        assertEquals(List.of("caches"), dump.positional());
+        assertEquals(ArgumentType.of(String[].class), dump.args().get("--exclude-caches"));
+        assertEquals(List.of("originNodeId", "cacheName", "queryId"), formats.get("--kill scan").positional());
 
         checkCommands(root, root, List.of(), formats);
 
