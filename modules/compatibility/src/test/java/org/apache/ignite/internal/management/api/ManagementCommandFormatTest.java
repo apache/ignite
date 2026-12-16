@@ -137,6 +137,19 @@ public class ManagementCommandFormatTest {
         assertEquals(List.of(Set.of("--clients", "--servers")), initialized.required());
     }
 
+    /** A supplied flag equal to its initial value must not conflict with an omitted nullable flag. */
+    @Test
+    public void testOmittedFlagParsedAsFalse() {
+        MixedFlags parsed = parse(MixedFlags.class, "--test", "--servers");
+
+        assertEquals(Boolean.FALSE, parsed.clients());
+        assertEquals(Boolean.TRUE, parsed.servers());
+
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> parse(MixedFlags.class, "--test"));
+
+        assertTrue(err.getMessage(), err.getMessage().startsWith("Only one of "));
+    }
+
     /** A zero type ID neither satisfies the required group nor conflicts with a supplied type name. */
     @Test
     public void testTypeIdDefault() {
@@ -312,6 +325,18 @@ public class ManagementCommandFormatTest {
         public InitializedFlags() {
             clients = true;
             servers = false;
+        }
+    }
+
+    /** Only the servers flag is initially true. The clients flag is initially null. */
+    @ArgumentGroup(value = {"clients", "servers"}, optional = true, onlyOneOf = true)
+    public static class MixedFlags extends NullableFlags {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** */
+        public MixedFlags() {
+            servers = true;
         }
     }
 

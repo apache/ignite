@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
+import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.api.ManagementCommandFormatTest.InitializedFlags;
 import org.apache.ignite.internal.management.api.ManagementCommandFormatTest.NullableFlags;
 import org.apache.ignite.internal.management.cache.CacheDistributionCommandArg;
@@ -115,6 +116,42 @@ public class ManagementCommandArgumentGroupTest {
         check(IntMode.class, MinInt.class, REQUIRED);
     }
 
+    /** An old float default can round a second argument away even when the new double default has the same spelling. */
+    @Test
+    public void testWidenedFloatDefaultInExclusiveGroup() throws IOException {
+        String val = Double.toString(Math.nextUp(1.0));
+
+        assertEquals(Float.valueOf(1), CommandUtils.parseVal(val, Float.class));
+        assertEquals(Double.valueOf(Math.nextUp(1.0)), CommandUtils.parseVal(val, Double.class));
+
+        ManagementCommandFormat cmd = new ManagementCommandFormat(NullableMode.class, false);
+
+        cmd.args().put("--mode", ArgumentType.of(float.class));
+        cmd.defaults().put("--mode", "1.0");
+
+        String old = snapshot(Map.of("--test", cmd));
+
+        cmd.args().put("--mode", ArgumentType.of(double.class));
+
+        List<String> errs = compare(old, snapshot(Map.of("--test", cmd)), Set.of());
+
+        assertEquals(1, errs.size());
+        assertTrue(errs.toString(), errs.get(0).startsWith(CONFLICT));
+    }
+
+    /** A new rejection in a setter can break old scripts without changing the argument annotation. */
+    @Test
+    public void testNewSetterValidation() throws IOException {
+        check(RequiredName.class, RestrictedName.class, "Review changed argument validation");
+        check(RestrictedName.class, RequiredName.class);
+    }
+
+    /** A stricter limit can leave the number of validation checks unchanged. */
+    @Test
+    public void testStricterSetterValidation() throws IOException {
+        check(NonEmptyName.class, RestrictedName.class, "Review changed argument validation");
+    }
+
     /** An interval such as 200 can satisfy the old group without specifying the number of samples. */
     @Test
     public void testNarrowRequiredGroup() throws IOException {
@@ -166,6 +203,36 @@ public class ManagementCommandArgumentGroupTest {
     public static class RequiredName extends PropertyGetCommandArg {
         /** */
         private static final long serialVersionUID = 0L;
+    }
+
+    /** */
+    @ArgumentGroup(value = {"name"}, optional = false)
+    public static class NonEmptyName extends RequiredName {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** {@inheritDoc} */
+        @Override public void name(String name) {
+            if (name.length() < 1)
+                throw new IllegalArgumentException("Invalid length");
+
+            super.name(name);
+        }
+    }
+
+    /** */
+    @ArgumentGroup(value = {"name"}, optional = false)
+    public static class RestrictedName extends RequiredName {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** {@inheritDoc} */
+        @Override public void name(String name) {
+            if (name.length() < 2)
+                throw new IllegalArgumentException("Invalid length");
+
+            super.name(name);
+        }
     }
 
     /** */

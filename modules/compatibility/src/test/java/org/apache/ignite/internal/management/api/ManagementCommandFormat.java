@@ -28,11 +28,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.primitives.Primitives;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
+import org.apache.ignite.internal.sql.command.SqlKillQueryCommand;
+import org.apache.ignite.lang.IgniteUuid;
+import org.springframework.util.ClassUtils;
 
 /**
  * CLI format of one executable command.
@@ -42,6 +47,7 @@ import org.apache.ignite.internal.dto.IgniteDataTransferObject;
  * @param required Mandatory standalone arguments and required groups as declared on the argument class.
  * @param onlyOneOf Groups in which at most one argument may count as present.
  * @param defaults Initial scalar values by group member. Arrays have no matching literal default.
+ * @param validation Additional checks found in argument setters.
  * @param experimental Whether the invocation requires experimental commands to be enabled.
  */
 public record ManagementCommandFormat(
@@ -50,6 +56,7 @@ public record ManagementCommandFormat(
     List<Set<String>> required,
     List<Set<String>> onlyOneOf,
     Map<String, String> defaults,
+    Map<String, Set<String>> validation,
     boolean experimental
 ) {
     /** JSON mapper shared by both registry snapshots. */
@@ -57,19 +64,22 @@ public record ManagementCommandFormat(
 
     /** Use one argument instance for the initial values of all groups, as in CommandUtils.argument. */
     ManagementCommandFormat(Class<? extends IgniteDataTransferObject> argCls, boolean experimental) {
-        this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(), experimental);
+        this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(),
+            new LinkedHashMap<>(), experimental);
 
         try {
             IgniteDataTransferObject dflts = argCls.getDeclaredConstructor().newInstance();
+            ArgumentValidation validator = new ArgumentValidation(argCls);
+            Consumer<Field> standalone = fld -> addStandaloneArgument(validator, fld);
 
             CommandUtils.visitCommandParams(
                 argCls,
-                this::addStandaloneArgument,
-                this::addStandaloneArgument,
-                (grp, flds) -> addArgumentGroup(grp, flds, dflts)
+                standalone,
+                standalone,
+                (grp, flds) -> addArgumentGroup(grp, flds, dflts, validator)
             );
         }
-        catch (ReflectiveOperationException e) {
+        catch (ReflectiveOperationException | IOException e) {
             throw new IllegalStateException("Cannot create command arguments for " + argCls.getName(), e);
         }
     }
@@ -123,19 +133,19 @@ public record ManagementCommandFormat(
     }
 
     /** A mandatory standalone argument is required even if its Java field has an initializer. */
-    private void addStandaloneArgument(Field fld) {
-        String name = addArgument(fld);
+    private void addStandaloneArgument(ArgumentValidation validator, Field fld) {
+        String name = addArgument(validator, fld);
 
         if (!fld.getAnnotation(Argument.class).optional())
             required.add(Set.of(name));
     }
 
     /** A group member counts only when the parsed value differs from its initial value. */
-    private void addArgumentGroup(ArgumentGroup grp, List<Field> flds, IgniteDataTransferObject dflts) {
+    private void addArgumentGroup(ArgumentGroup grp, List<Field> flds, IgniteDataTransferObject dflts, ArgumentValidation validator) {
         Set<String> names = new LinkedHashSet<>();
 
         for (Field fld : flds) {
-            String name = addArgument(fld);
+            String name = addArgument(validator, fld);
 
             names.add(name);
 
@@ -162,7 +172,7 @@ public record ManagementCommandFormat(
     }
 
     /** Address positional arguments by index and keep their field names to detect reordering. */
-    private String addArgument(Field fld) {
+    private String addArgument(ArgumentValidation validator, Field fld) {
         String name;
 
         if (fld.isAnnotationPresent(Positional.class)) {
@@ -176,7 +186,45 @@ public record ManagementCommandFormat(
         if (args.putIfAbsent(name, ArgumentType.of(fld.getType())) != null)
             throw new IllegalStateException("Duplicate argument [class=" + fld.getDeclaringClass().getName() + ", arg=" + name + ']');
 
+        Set<String> checks = validator.checks(fld);
+
+        if (!checks.isEmpty())
+            validation.put(name, checks);
+
         return name;
+    }
+
+    /** Check one potential CLI token using value parsers only. Never assign the value to a command argument. */
+    boolean acceptsPositional(int idx, String token) {
+        String key = String.valueOf(idx);
+        ArgumentType type = args.get(key);
+
+        if (type == null)
+            return false;
+
+        if ("enum".equals(type.name()))
+            return type.values().contains(token.toUpperCase(Locale.ROOT));
+
+        Set<String> checks = validation.getOrDefault(key, Set.of());
+
+        if (checks.contains(ArgumentValidation.QUERY_ID))
+            return SqlKillQueryCommand.parseGlobalQueryId(token) != null;
+
+        Class<?> cls = ClassUtils.resolveClassName(type.name(), getClass().getClassLoader());
+
+        if (checks.contains(ArgumentValidation.NODE_ID_OR_NULL) && !"null".equals(token))
+            cls = UUID.class;
+        else if (checks.contains(ArgumentValidation.IGNITE_ID))
+            cls = IgniteUuid.class;
+
+        try {
+            CommandUtils.parseVal(token, cls);
+
+            return true;
+        }
+        catch (IllegalArgumentException | IndexOutOfBoundsException ignored) {
+            return false;
+        }
     }
 
     /** Read the same initial value as CommandUtils.argument when deciding whether a group member counts. */

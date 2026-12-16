@@ -43,7 +43,8 @@ import static org.apache.ignite.internal.management.api.ManagementCommandFormatC
 /**
  * Compares executable command paths, experimental status, argument types, positions and group constraints
  * from the two versions' command registries. Defaults matter only when they affect group membership.
- * Common options, command-specific validation and execution are outside this check.
+ * The comparison checks positional collisions and newly detected validation without running command setters.
+ * Common options, arbitrary setter behavior and execution are outside this check.
  */
 @RunWith(Parameterized.class)
 public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilityAbstractTest {
@@ -92,9 +93,14 @@ public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilit
 
         String oldJson = Files.readString(oldFile.toPath());
         String curJson = snapshot(new IgniteCommandRegistry());
-        List<String> errs = compare(oldJson, curJson, allowedRemovals());
+        List<String> errs = compare(oldJson, curJson, allowedRemovals(), knownCollisions());
 
         assertTrue("Incompatible changes since " + oldVer + ":\n" + String.join("\n", errs), errs.isEmpty());
+    }
+
+    /** 2.18 accepted these literals as positional values before the command, e.g. --event --change-tag. */
+    private Set<String> knownCollisions() {
+        return VER_2_18_0.toString().equals(oldVer) ? Set.of("--event", "--io-test", "--ssl") : Set.of();
     }
 
     /** @return Command families excluded from removal checks for the tested version. */

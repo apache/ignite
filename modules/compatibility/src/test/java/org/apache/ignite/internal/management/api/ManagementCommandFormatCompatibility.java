@@ -23,7 +23,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -62,6 +61,16 @@ public final class ManagementCommandFormatCompatibility {
      * @return Incompatible changes for scripts using the old registry.
      */
     public static List<String> compare(String oldJson, String curJson, Set<String> allowedRemovals) throws IOException {
+        return compare(oldJson, curJson, allowedRemovals, Set.of());
+    }
+
+    /** Known positional collisions apply only to new root commands, never to named options or subcommands. */
+    public static List<String> compare(
+        String oldJson,
+        String curJson,
+        Set<String> allowedRemovals,
+        Set<String> knownCollisions
+    ) throws IOException {
         Map<String, ManagementCommandFormat> oldCmds = readSnapshot(oldJson);
         Map<String, ManagementCommandFormat> curCmds = readSnapshot(curJson);
         Map<String, Set<String>> oldNames = commandNames(oldCmds.keySet());
@@ -75,7 +84,7 @@ public final class ManagementCommandFormatCompatibility {
             ManagementCommandFormat curCmd = curCmds.get(name);
 
             if (curCmd != null)
-                new ManagementCommandFormatCompatibility(name, oldCmd, curCmd, errs).compareCommand(added);
+                new ManagementCommandFormatCompatibility(name, oldCmd, curCmd, errs).compareCommand(added, knownCollisions);
             else if (allowedRemovals.stream().noneMatch(path -> name.equals(path) || name.startsWith(path + ' ')))
                 errs.add("Command removed [cmd=" + name + ']');
         });
@@ -101,11 +110,11 @@ public final class ManagementCommandFormatCompatibility {
     }
 
     /** */
-    private void compareCommand(Map<String, Set<String>> added) {
+    private void compareCommand(Map<String, Set<String>> added, Set<String> knownCollisions) {
         if (!old.experimental() && cur.experimental())
             errs.add("Command became experimental [cmd=" + cmd + ']');
 
-        compareNames(added);
+        compareNames(added, knownCollisions);
 
         for (int i = 0; i < old.positional().size(); i++) {
             String name = old.positional().get(i);
@@ -123,41 +132,59 @@ public final class ManagementCommandFormatCompatibility {
                 errs.add("Argument removed [cmd=" + cmd + ", arg=" + arg + ']');
             else if (!curType.accepts(type))
                 errs.add("Argument type changed [cmd=" + cmd + ", arg=" + arg + ", old=" + type + ", cur=" + curType + ']');
+            else if (!old.validation().getOrDefault(name, Set.of()).containsAll(cur.validation().getOrDefault(name, Set.of())))
+                errs.add("Review changed argument validation [cmd=" + cmd + ", arg=" + arg + ']');
         });
 
         compareGroups();
     }
 
-    /** Check declared names and enum literals that new options or commands can consume. */
-    private void compareNames(Map<String, Set<String>> added) {
+    /** Command lookup scans tokens even before the intended command. Options take precedence over positional values. */
+    private void compareNames(Map<String, Set<String>> added, Set<String> knownCollisions) {
         for (String root : added.getOrDefault("", Set.of())) {
             if (old.args().containsKey(root))
                 errs.add("Command shadows argument [cmd=" + cmd + ", arg=" + root + ']');
+            else if (!knownCollisions.contains(root))
+                checkPositional(root, true);
         }
 
         for (String child : added.getOrDefault(cmd, Set.of())) {
-            if ((!Character.isDigit(child.charAt(0)) && old.args().containsKey(child)) || enumValue(0, child))
+            boolean option = !Character.isDigit(child.charAt(0)) && old.args().containsKey(child);
+
+            if (option || old.acceptsPositional(0, positionalToken(child)))
                 errs.add("Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
         }
 
         for (String option : cur.args().keySet()) {
-            if (old.args().containsKey(option) || Character.isDigit(option.charAt(0)))
-                continue;
-
-            for (int i = 0; i < old.positional().size(); i++) {
-                if (enumValue(i, option)) {
-                    errs.add("Option shadows positional argument [cmd=" + cmd + ", arg=" + old.positional().get(i)
-                        + ", option=" + option + ']');
-                }
-            }
+            if (!old.args().containsKey(option) && !Character.isDigit(option.charAt(0)))
+                checkPositional(option, false);
         }
     }
 
-    /** */
-    private boolean enumValue(int idx, String name) {
-        ArgumentType type = old.args().get(String.valueOf(idx));
+    /** An old script may put several positional values before the command. */
+    private void checkPositional(String name, boolean root) {
+        String token = positionalToken(name);
 
-        return type != null && type.values().contains(name.toUpperCase(Locale.ROOT));
+        for (int i = 0; i < old.positional().size(); i++) {
+            if (!old.acceptsPositional(i, token))
+                continue;
+
+            String arg = " [cmd=" + cmd + ", arg=" + old.positional().get(i);
+
+            errs.add(root ? "Command shadows positional argument" + arg + ", command=" + name + ']'
+                : "Option shadows positional argument" + arg + ", option=" + name + ']');
+        }
+    }
+
+    /** Command lookup accepts 42 for the printed key 4_2 and ignores the case of NaN and Infinity. */
+    private static String positionalToken(String name) {
+        if (Character.isDigit(name.charAt(0)))
+            return CommandUtils.fromFormattedCommandName(name, CommandUtils.PARAM_WORDS_DELIM);
+
+        if ("nan".equals(name))
+            return "NaN";
+
+        return "infinity".equals(name) ? "Infinity" : name;
     }
 
     /** A required group fails if all its members can be absent. An exclusive group fails if any pair can coexist. */
@@ -250,6 +277,16 @@ public final class ManagementCommandFormatCompatibility {
                 if (ArgumentType.of(String.class).equals(cur.args().get(name)))
                     res.add(new Presence(!val.equals(prev), true));
             }
+        }
+        else if ("float".equals(type.name()) && ArgumentType.of(double.class).equals(cur.args().get(name))) {
+            res.add(new Presence(true, true));
+
+            // Many double values round to a float default. Only NaN has no distinct double spelling by value.
+            if (prev != null && (!prev.equals(next) || !Float.isNaN(Float.parseFloat(prev))))
+                res.add(new Presence(false, true));
+
+            if (next != null && (prev == null || !Float.valueOf(next).equals(Float.valueOf(prev))))
+                res.add(new Presence(true, false));
         }
         else {
             res.add(new Presence(true, true));

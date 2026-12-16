@@ -23,7 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import com.google.common.collect.Iterators;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
+import org.apache.ignite.internal.management.StateCommand;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.tx.TxCommandArg;
 import org.junit.Test;
@@ -49,11 +51,12 @@ public class ManagementCommandFormatCompatibilitySelfTest {
     /** A newly registered command is covered as soon as it appears in the baseline. */
     @Test
     public void testCommandRemoval() throws IOException {
-        String original = snapshot(new IgniteCommandRegistry());
-        String extended = snapshot(registry(NoArg.class));
+        String original = snapshot(registry(NoArg.class));
+        String extended = snapshot(registry(NoArg.class, new TestStateCommand()));
 
         assertCompatible(original, extended);
-        assertErrors(extended, original, "Command removed [cmd=--test]");
+        assertErrors(extended, original, "Command removed [cmd=--test --state]");
+        assertErrors(original, snapshot(new IgniteCommandRegistry()), "Command removed [cmd=--test]");
     }
 
     /** A removal exception covers a command and its descendants without hiding similarly named siblings. */
@@ -86,10 +89,30 @@ public class ManagementCommandFormatCompatibilitySelfTest {
             String curJson = snapshot(Map.of("--test", cmd, path, command()));
 
             assertErrors(oldJson, curJson, "Command shadows argument [cmd=--test, arg=--limit]");
+            assertEquals(List.of("Command shadows argument [cmd=--test, arg=--limit]"),
+                compare(oldJson, curJson, Set.of(), Set.of("--limit")));
             assertCompatible(curJson, curJson);
         }
 
         assertCompatible(oldJson, snapshot(Map.of("--test", cmd, "--limits", cmd)));
+    }
+
+    /** A root can consume a positional value before the intended command, even after an earlier positional value. */
+    @Test
+    public void testCommandShadowsPositionalValue() throws IOException {
+        IgniteCommandRegistry old = new IgniteCommandRegistry();
+
+        assertTrue(Iterators.removeIf(old.commands(), e -> e.getKey().equals("Event")));
+
+        String oldJson = snapshot(old);
+        String curJson = snapshot(new IgniteCommandRegistry());
+        List<String> errs = compare(oldJson, curJson, Set.of());
+
+        assertTrue(errs.toString(), errs.contains(
+            "Command shadows positional argument [cmd=--change-tag, arg=newTagValue, command=--event]"));
+        assertTrue(errs.toString(), errs.contains(
+            "Command shadows positional argument [cmd=--cache distribution, arg=caches, command=--event]"));
+        assertEquals(List.of(), compare(oldJson, curJson, Set.of(), Set.of("--event")));
     }
 
     /** New subcommands can consume an option or the first positional value of an executable parent. */
@@ -103,11 +126,37 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         assertChanges(cmds -> cmds.put("--cache metrics list_items", command()));
     }
 
-    /** An unprefixed option can consume a declared positional enum value. */
+    /** Both the formatted key and the spelling accepted by command lookup matter. */
     @Test
-    public void testOptionShadowsEnumValue() throws IOException {
-        assertChanges(cmds -> cmds.get("--cache metrics").args().put("enable", ArgumentType.of(boolean.class)),
-            "Option shadows positional argument [cmd=--cache metrics, arg=operation, option=enable]");
+    public void testNumericSubcommandShadowsPositionalValue() throws IOException {
+        assertSubcommandShadowsValue("--cache contention", "4_2");
+        assertSubcommandShadowsValue("--cache contention", "0x_1_0");
+        assertSubcommandShadowsValue("--encryption reencryption_rate_limit", "nan");
+        assertSubcommandShadowsValue("--encryption reencryption_rate_limit", "infinity");
+        assertChanges(cmds -> cmds.put("--cache metrics 0", command()));
+    }
+
+    /** The CLI validates query, transaction and node identifiers more strictly than free text. */
+    @Test
+    public void testOptionShadowsValidatedString() throws IOException {
+        assertChanges(cmds -> cmds.get("--kill sql").args().put("--dry-run", ArgumentType.of(boolean.class)));
+        assertOptionShadowsValue("--kill sql", "queryId", "a-b-c-d-e_1");
+        assertChanges(cmds -> cmds.get("--tx --info").args().put("--dry-run", ArgumentType.of(boolean.class)));
+        assertOptionShadowsValue("--tx --info", "value", "a-b-c-d-e-f");
+        assertOptionShadowsValue("--cache list", "regex", "--dry-run");
+        assertOptionShadowsValue("--cache distribution", "caches", "--dry-run");
+    }
+
+    /** Named options take precedence over positional values at any index. */
+    @Test
+    public void testOptionShadowsPositionalValue() throws IOException {
+        assertOptionShadowsValue("--kill scan", "cacheName", "--dry-run");
+        assertOptionShadowsValue("--kill scan", "cacheName", "dry-run");
+        assertOptionShadowsValue("--cache metrics", "operation", "enable");
+        assertOptionShadowsValue("--encryption reencryption_rate_limit", "newLimit", "nan");
+        assertOptionShadowsValue("--cache contention", "nodeId", "a-b-c-d-e");
+        assertOptionShadowsValue("--kill compute", "sessionId", "a-b-c-d-e-f");
+        assertChanges(cmds -> cmds.get("--kill compute").args().put("timeout", ArgumentType.of(boolean.class)));
     }
 
     /** Optional arguments can be added but cannot be removed or made mandatory. */
@@ -188,6 +237,18 @@ public class ManagementCommandFormatCompatibilitySelfTest {
         assertCompatible(oldJson, commandJson(cmd));
     }
 
+    /** Check a new child against the first positional value of the old command. */
+    private static void assertSubcommandShadowsValue(String cmd, String child) throws IOException {
+        assertChanges(cmds -> cmds.put(cmd + " " + child, command()),
+            "Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
+    }
+
+    /** Check a new option against the named positional field. */
+    private static void assertOptionShadowsValue(String cmd, String arg, String option) throws IOException {
+        assertChanges(cmds -> cmds.get(cmd).args().put(option, ArgumentType.of(boolean.class)),
+            "Option shadows positional argument [cmd=" + cmd + ", arg=" + arg + ", option=" + option + ']');
+    }
+
     /** Change the current snapshot without modifying the baseline. */
     private static void assertChanges(Consumer<Map<String, ManagementCommandFormat>> change, String... expected) throws IOException {
         String oldJson = snapshot(new IgniteCommandRegistry());
@@ -222,5 +283,10 @@ public class ManagementCommandFormatCompatibilitySelfTest {
     /** Freeze the test command before changing its arguments for the next version. */
     private static String commandJson(ManagementCommandFormat cmd) throws IOException {
         return snapshot(Map.of("--test", cmd));
+    }
+
+    /** A new subcommand of the no-argument test command. */
+    private static class TestStateCommand extends StateCommand {
+        // No-op.
     }
 }
