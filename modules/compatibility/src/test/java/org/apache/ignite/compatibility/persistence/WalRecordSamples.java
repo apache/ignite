@@ -400,7 +400,7 @@ class WalRecordSamples {
             int basePart = (Integer)value(int.class);
 
             for (int i = 0; i < ELEM_CNT; i++)
-                state.addPartitionState(basePart + i, (Long)value(long.class), (Long)value(long.class), (Byte)value(byte.class));
+                state.addPartitionState(basePart + i, (Long)value(long.class), partitionCounter(), (Byte)value(byte.class));
 
             return state;
         }
@@ -418,7 +418,7 @@ class WalRecordSamples {
 
             // Exceed 32 bits so a reader that truncates 64-bit DataEntry fields to int fails the comparison.
             long expireTime = System.currentTimeMillis() + (Long)value(long.class);
-            long partCnt = (1L << Integer.SIZE) + (Long)value(long.class);
+            long partCnt = partitionCounter();
 
             res.add(new DataEntry(
                 ctx.cacheId(),
@@ -434,6 +434,11 @@ class WalRecordSamples {
         }
 
         return res;
+    }
+
+    /** @return A partition counter that cannot fit in 32 bits. */
+    private long partitionCounter() throws Exception {
+        return (1L << Integer.SIZE) + (Long)value(long.class);
     }
 
     /** @return Random byte array of length {@code len}. */
