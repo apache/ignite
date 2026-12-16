@@ -207,6 +207,31 @@ public class RexSimplificationPlannerTest extends AbstractPlannerTest {
         );
     }
 
+    /**
+     * Checks that conditions on a single table are extracted from a disjunction and pushed down to the table scan.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPushDownDisjunctionUnderJoins() throws Exception {
+        IgniteSchema schema = createSchema(
+            createTable("SUPPLIER", 100, single(), "ID", INTEGER, "NATION_ID", INTEGER),
+            createTable("CUSTOMER", 1_500, single(), "ID", INTEGER, "NATION_ID", INTEGER),
+            createTable("ORDERS", 15_000, single(), "SUPPLIER_ID", INTEGER, "CUSTOMER_ID", INTEGER),
+            createTable("NATION", 25, single(), "ID", INTEGER, "CODE", INTEGER)
+        );
+
+        String sql = "SELECT n1.code, n2.code FROM supplier s, orders o, customer c, nation n1, nation n2 " +
+            "WHERE s.id = o.supplier_id AND c.id = o.customer_id AND s.nation_id = n1.id AND c.nation_id = n2.id " +
+            "AND ((n1.code = 1 AND n2.code = 3) OR (n1.code = 2 AND n2.code = 4))";
+
+        assertPlan(sql, schema,
+            hasChildThat(isTableScan("NATION")
+                .and(s -> "SEARCH($t1, Sarg[1, 2])".equals(String.valueOf(s.condition()))))
+                .and(hasChildThat(isTableScan("NATION")
+                    .and(s -> "SEARCH($t1, Sarg[3, 4])".equals(String.valueOf(s.condition()))))));
+    }
+
     /** */
     @Test
     public void testFunctionFilterReduction() throws Exception {
