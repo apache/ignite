@@ -28,39 +28,39 @@ import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.Argument;
 import org.apache.ignite.internal.management.api.Command;
+import org.apache.ignite.internal.management.api.CommandFormat;
+import org.apache.ignite.internal.management.api.CommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
-import org.apache.ignite.internal.management.api.ManagementCommandFormat;
-import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.api.Positional;
 import org.junit.Test;
 
-import static org.apache.ignite.internal.management.api.ManagementCommandFormat.readSnapshot;
-import static org.apache.ignite.internal.management.api.ManagementCommandFormat.snapshot;
+import static org.apache.ignite.internal.management.api.CommandFormat.readSnapshot;
+import static org.apache.ignite.internal.management.api.CommandFormat.snapshot;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-/** A shared omission in both snapshot builders would be invisible in the version comparison. */
-public class ManagementCommandDiscoveryTest {
-    /** Use the help printer for paths and inspect annotated fields independently of the snapshot visitor. */
+/** Checks that the snapshot includes every executable command and argument. */
+public class CommandDiscoveryTest {
+    /** Checks the snapshot against CLI help paths and annotated fields. */
     @Test
     public void testAllCommandsAndArguments() throws Exception {
         IgniteCommandRegistry root = new IgniteCommandRegistry();
-        Map<String, ManagementCommandFormat> formats = readSnapshot(snapshot(root));
+        Map<String, CommandFormat> formats = readSnapshot(snapshot(root));
 
         checkCommands(root, root, List.of(), formats);
 
         assertTrue("Unexpected commands: " + formats.keySet(), formats.isEmpty());
     }
 
-    /** Include executable parents as well as their descendants. */
+    /** Checks executable parents and their descendants. */
     private static void checkCommands(
         IgniteCommandRegistry root,
         CommandsRegistry<?, ?> reg,
         List<Command<?, ?>> parents,
-        Map<String, ManagementCommandFormat> formats
+        Map<String, CommandFormat> formats
     ) {
         reg.commands().forEachRemaining(entry -> {
             Command<?, ?> cmd = entry.getValue();
@@ -82,7 +82,7 @@ public class ManagementCommandDiscoveryTest {
                 assertTrue(name, tokens.isEmpty());
                 assertSame(name, cmd, parser.cmdPath.peek());
 
-                ManagementCommandFormat fmt = formats.remove(name);
+                CommandFormat fmt = formats.remove(name);
 
                 assertNotNull(name, fmt);
                 checkArguments(name, cmd.argClass(), fmt);
@@ -93,8 +93,19 @@ public class ManagementCommandDiscoveryTest {
         });
     }
 
-    /** Check every declared argument, including inherited fields and named arrays. */
-    private static void checkArguments(String cmd, Class<?> cls, ManagementCommandFormat fmt) {
+    /** Checks declared and inherited arguments. */
+    private static void checkArguments(String cmd, Class<? extends IgniteDataTransferObject> cls, CommandFormat fmt) {
+        List<Field> fields = new ArrayList<>();
+
+        CommandUtils.visitCommandParams(cls, fields::add, fields::add, (grp, flds) -> fields.addAll(flds));
+
+        List<String> positional = fields.stream()
+            .filter(fld -> fld.isAnnotationPresent(Positional.class))
+            .map(Field::getName)
+            .toList();
+
+        assertEquals(cmd, positional, fmt.positional());
+
         Map<String, ArgumentType> args = new LinkedHashMap<>();
         List<Set<String>> grps = CommandUtils.argumentGroupsValues(cls);
 
@@ -106,7 +117,7 @@ public class ManagementCommandDiscoveryTest {
                     continue;
 
                 String name = fld.isAnnotationPresent(Positional.class)
-                    ? String.valueOf(fmt.positional().indexOf(fld.getName()))
+                    ? String.valueOf(positional.indexOf(fld.getName()))
                     : CommandUtils.toFormattedFieldName(fld).toLowerCase(Locale.ROOT);
 
                 args.put(name, ArgumentType.of(fld.getType()));

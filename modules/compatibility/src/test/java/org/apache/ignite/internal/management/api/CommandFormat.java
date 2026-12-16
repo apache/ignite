@@ -38,13 +38,13 @@ import org.apache.ignite.internal.dto.IgniteDataTransferObject;
  * CLI format of one executable command.
  *
  * @param args Types by option name or positional index.
- * @param positional Field names in the order the parser consumes positional arguments.
- * @param required Mandatory standalone arguments and required groups as declared on the argument class.
- * @param onlyOneOf Groups in which at most one argument may count as present.
- * @param defaults Initial scalar values by group member. Arrays have no matching literal default.
- * @param experimental Whether the invocation requires experimental commands to be enabled.
+ * @param positional Positional field names in CLI order.
+ * @param required Required groups and standalone mandatory arguments.
+ * @param onlyOneOf Groups of mutually exclusive arguments.
+ * @param defaults Initial values of group members, null for arrays.
+ * @param experimental Whether the command requires experimental mode.
  */
-public record ManagementCommandFormat(
+public record CommandFormat(
     Map<String, ArgumentType> args,
     List<String> positional,
     List<Set<String>> required,
@@ -52,11 +52,11 @@ public record ManagementCommandFormat(
     Map<String, String> defaults,
     boolean experimental
 ) {
-    /** JSON mapper shared by both registry snapshots. */
+    /** Shared JSON mapper. */
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** Use one argument instance for the initial values of all groups, as in CommandUtils.argument. */
-    ManagementCommandFormat(Class<? extends IgniteDataTransferObject> argCls, boolean experimental) {
+    /** Reads all group defaults from one argument instance. */
+    CommandFormat(Class<? extends IgniteDataTransferObject> argCls, boolean experimental) {
         this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(), experimental);
 
         try {
@@ -76,28 +76,28 @@ public record ManagementCommandFormat(
 
     /**
      * @param reg Node's command registry.
-     * @return JSON describing all executable commands, including executable parents.
+     * @return JSON snapshot of all executable commands.
      */
     public static String snapshot(CommandsRegistry<?, ?> reg) throws IOException {
-        Map<String, ManagementCommandFormat> cmds = new LinkedHashMap<>();
+        Map<String, CommandFormat> cmds = new LinkedHashMap<>();
 
         collectCommands(reg, "", cmds);
 
         return snapshot(cmds);
     }
 
-    /** Serialize registry entries and individual test cases using the same format. */
-    static String snapshot(Map<String, ManagementCommandFormat> cmds) throws IOException {
+    /** @return Command formats as JSON. */
+    static String snapshot(Map<String, CommandFormat> cmds) throws IOException {
         return MAPPER.writeValueAsString(cmds);
     }
 
     /** @return Commands indexed by their CLI invocation. */
-    public static Map<String, ManagementCommandFormat> readSnapshot(String json) throws IOException {
+    public static Map<String, CommandFormat> readSnapshot(String json) throws IOException {
         return MAPPER.readValue(json, new TypeReference<>() {});
     }
 
-    /** Format registry keys using the prefix and delimiter expected by the CLI parser. */
-    private static void collectCommands(CommandsRegistry<?, ?> reg, String parent, Map<String, ManagementCommandFormat> cmds) {
+    /** Collects executable commands by CLI path. */
+    private static void collectCommands(CommandsRegistry<?, ?> reg, String parent, Map<String, CommandFormat> cmds) {
         boolean prefixed = parent.isEmpty() || reg.getClass().isAnnotationPresent(CliSubcommandsWithPrefix.class);
         char delim = prefixed ? CommandUtils.CMD_WORDS_DELIM : CommandUtils.PARAM_WORDS_DELIM;
 
@@ -114,7 +114,7 @@ public record ManagementCommandFormat(
                 if (cmds.containsKey(path))
                     throw new IllegalStateException("Duplicate command: " + path);
 
-                cmds.put(path, new ManagementCommandFormat(cmd.argClass(), CommandUtils.experimental(cmd)));
+                cmds.put(path, new CommandFormat(cmd.argClass(), CommandUtils.experimental(cmd)));
             }
 
             if (cmd instanceof CommandsRegistry<?, ?> children)
@@ -122,7 +122,7 @@ public record ManagementCommandFormat(
         });
     }
 
-    /** A mandatory standalone argument is required even if its Java field has an initializer. */
+    /** Field initializers do not make standalone arguments optional. */
     private void addStandaloneArgument(Field fld) {
         String name = addArgument(fld);
 
@@ -130,7 +130,7 @@ public record ManagementCommandFormat(
             required.add(Set.of(name));
     }
 
-    /** A group member counts only when the parsed value differs from its initial value. */
+    /** A group member counts only if its value differs from the default. */
     private void addArgumentGroup(ArgumentGroup grp, List<Field> flds, IgniteDataTransferObject dflts) {
         Set<String> names = new LinkedHashSet<>();
 
@@ -151,7 +151,7 @@ public record ManagementCommandFormat(
             onlyOneOf.add(names);
     }
 
-    /** Address positional arguments by index and keep their field names to detect reordering. */
+    /** Keeps positional field names to detect reordering. */
     private String addArgument(Field fld) {
         String name;
 
@@ -169,24 +169,24 @@ public record ManagementCommandFormat(
         return name;
     }
 
-    /** @return The first positional field that could consume this token, or null if none matches. */
+    /** @return Option name or positional field name. */
+    String argumentName(String key) {
+        return Character.isDigit(key.charAt(0)) ? positional.get(Integer.parseInt(key)) : key;
+    }
+
+    /** @return First positional field that could accept the token, or null. */
     String positionalArgument(String token) {
         for (int i = 0; i < positional.size(); i++) {
-            if (acceptsPositional(i, token))
+            ArgumentType type = args.get(String.valueOf(i));
+
+            if (type.name().equals(String.class.getName()) || type.values().contains(token.toUpperCase(Locale.ROOT)))
                 return positional.get(i);
         }
 
         return null;
     }
 
-    /** A new command or option can consume a string or enum literal previously used as a positional value. */
-    boolean acceptsPositional(int idx, String token) {
-        ArgumentType type = args.get(String.valueOf(idx));
-
-        return type != null && (type.name().equals(String.class.getName()) || type.values().contains(token.toUpperCase(Locale.ROOT)));
-    }
-
-    /** Read the same initial value as CommandUtils.argument when deciding whether a group member counts. */
+    /** @return Initial value used by CommandUtils.argument. */
     private static Object groupDefault(IgniteDataTransferObject dflts, Field fld) {
         try {
             return dflts.getClass().getMethod(fld.getName()).invoke(dflts);
@@ -196,7 +196,7 @@ public record ManagementCommandFormat(
         }
     }
 
-    /** The parser accepts comma-separated lists of scalar values and matches enum constants by name. */
+    /** CLI argument type, array flag and accepted enum names. */
     public record ArgumentType(String name, boolean array, Set<String> values) {
         /** CLI widenings preserve all input formats, including hexadecimal integers. */
         private static final Map<String, String> WIDER_TYPES = Map.of(

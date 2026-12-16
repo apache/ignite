@@ -1165,14 +1165,6 @@ public class CommandHandlerParsingTest {
         assertNotNull(parseArgs(asList("--warm-up", "--stop")));
     }
 
-    /** An option can precede the command, so adding a command with the same name can break existing scripts. */
-    @Test
-    public void testOptionBeforeCommand() {
-        ConnectionAndSslParameters<TxCommandArg> args = parseArgs(asList("--limit", "5", "--tx"));
-
-        assertEquals(Integer.valueOf(5), args.commandArg().limit());
-    }
-
     /** Tests that enum {@link Argument} has enum constants description: {@link EnumDescription}. */
     @Test
     public void testEnumParameterDescription() {
