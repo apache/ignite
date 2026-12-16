@@ -17,10 +17,13 @@
 
 package org.apache.ignite.internal.processors.query.calcite.integration;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.apache.ignite.Ignite;
+import org.apache.ignite.cache.query.FieldsQueryCursor;
+import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.TransactionConfiguration;
 import org.apache.ignite.internal.IgniteEx;
@@ -453,6 +456,25 @@ public class SelectForUpdateIntegrationTest extends AbstractBasicIntegrationTest
                 .resultSize(20)
                 .check();
         }
+    }
+
+    /** Hidden lock columns of a SQL-created table must not require Java classes for deserialization. */
+    @Test
+    public void testSelectForUpdateWithKeepBinaryFalse() {
+        SqlFieldsQuery qry = new SqlFieldsQuery("SELECT id, name FROM Person WHERE id = 2 FOR UPDATE")
+            .setSchema("PUBLIC");
+
+        try (Transaction tx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
+            try (FieldsQueryCursor<List<?>> cur = client.context().query().querySqlFields(qry, /*keepBinary*/false)) {
+                assertEquals(List.of(List.of(2, "Bob")), cur.getAll());
+            }
+
+            assertRowLocked(ignite0, 2);
+
+            tx.commit();
+        }
+
+        assertTableRowUnlocked(ignite0, "Person", 2);
     }
 
     /** Basic SELECT FOR UPDATE returns the correct rows and commits successfully. */

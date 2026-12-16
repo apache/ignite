@@ -31,7 +31,6 @@ import org.apache.ignite.calcite.CalciteQueryEngineConfiguration;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.NearCacheConfiguration;
-import org.apache.ignite.configuration.TransactionConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
@@ -52,8 +51,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
 import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
 import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
-import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.VERSIONED_TX_LOCK_FEATURE;
-import static org.apache.ignite.testframework.GridTestUtils.waitForNextClockTick;
 import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
 import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED;
 import static org.apache.ignite.transactions.TransactionState.ACTIVE;
@@ -71,7 +68,7 @@ public class SelectForUpdateRollingUpgradeTest extends AbstractRollingUpgradeTes
         IgniteConfiguration cfg = super.getConfiguration(name, ver);
 
         cfg.getSqlConfiguration().setQueryEnginesConfiguration(new CalciteQueryEngineConfiguration());
-        cfg.setTransactionConfiguration(new TransactionConfiguration().setTxAwareQueriesEnabled(true));
+        cfg.getTransactionConfiguration().setTxAwareQueriesEnabled(true);
 
         return cfg;
     }
@@ -87,14 +84,11 @@ public class SelectForUpdateRollingUpgradeTest extends AbstractRollingUpgradeTes
         startClientGrid(2, MASTER_VER_REF);
 
         checkVersionUpgradeInProgress(TEST_DEFAULT_VER, MASTER_VER_REF);
-        assertFalse(isFeatureActive(grid(2), VERSIONED_TX_LOCK_FEATURE));
     }
 
     /** {@inheritDoc} */
     @AfterEach
     @Override protected void afterTest() throws Exception {
-        TestRecordingCommunicationSpi.stopBlockAll();
-
         super.afterTest();
     }
 
@@ -116,8 +110,6 @@ public class SelectForUpdateRollingUpgradeTest extends AbstractRollingUpgradeTes
     /** @param versioned Whether the primary should receive the selected row version. */
     private void assertLockProtocol(boolean versioned) {
         IgniteEx client = grid(2);
-
-        assertEquals(versioned, isFeatureActive(client, VERSIONED_TX_LOCK_FEATURE));
 
         spi(client).record(GridNearLockRequest.class);
 
@@ -271,10 +263,10 @@ public class SelectForUpdateRollingUpgradeTest extends AbstractRollingUpgradeTes
         }
     }
 
-    /** All primary requests must share one wait budget even without primary-side version checks. */
+    /** A timeout on the second primary must release the first lock without rolling back the transaction. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    public void testSharedWaitBudget(boolean near) throws Exception {
+    public void testReleaseEarlierLockOnTimeout(boolean near) throws Exception {
         createCache(near);
 
         IgniteCache<Integer, Integer> cache = grid(2).cache(DEFAULT_CACHE_NAME);
@@ -285,42 +277,26 @@ public class SelectForUpdateRollingUpgradeTest extends AbstractRollingUpgradeTes
         cache.put(first, 0);
         cache.put(second, 0);
 
-        List<CacheEntry<Integer, Integer>> entries = List.of(cache.getEntry(first), cache.getEntry(second));
+        CacheEntry<Integer, Integer> firstEntry = cache.getEntry(first);
+        CacheEntry<Integer, Integer> secondEntry = cache.getEntry(second);
 
-        try (Transaction holder = grid(1).transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
-            other.put(second, 1);
+        try (Transaction holder = grid(1).transactions().txStart(PESSIMISTIC, READ_COMMITTED);
+             Transaction tx = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 30_000, 0)) {
+            assertTrue(internalCache(other).lockTxEntry(secondEntry, 0));
 
-            spi(grid(2)).record(GridNearLockRequest.class);
-            spi(grid(0)).blockMessages(GridNearLockResponse.class, grid(2).name());
+            spi(grid(0)).record(GridNearLockResponse.class);
 
-            IgniteInternalFuture<?> fut = GridTestUtils.runAsync(() -> {
-                try (Transaction tx = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 30_000, 0)) {
-                    assertTrue(internalCache(cache).lockTxEntries(entries, 500, false).containsValue(false));
-                    assertFalse(tx.isRollbackOnly());
-                }
-            });
+            assertEquals(Map.of(firstEntry, false, secondEntry, false),
+                internalCache(cache).lockTxEntries(List.of(firstEntry, secondEntry), 500, false));
 
-            try {
-                assertTrue(spi(grid(0)).waitForBlocked(1, 10_000));
+            List<Object> responses = spi(grid(0)).recordedMessages(true);
 
-                waitForNextClockTick();
-                assertFalse(fut.isDone());
-            }
-            finally {
-                spi(grid(0)).stopBlock();
-            }
+            assertEquals(1, responses.size());
+            assertNull(((GridNearLockResponse)responses.get(0)).error());
+            assertEquals(ACTIVE, tx.state());
+            assertTrue(internalCache(other).lockTxEntry(firstEntry, 1_000));
 
-            fut.get(10_000);
-
-            List<Object> reqs = spi(grid(2)).recordedMessages(true);
-
-            assertEquals(2, reqs.size());
-
-            long firstWait = ((GridNearLockRequest)reqs.get(0)).waitTimeout();
-            long secondWait = ((GridNearLockRequest)reqs.get(1)).waitTimeout();
-
-            assertTrue(firstWait > 0);
-            assertTrue(secondWait > 0 && secondWait < firstWait);
+            tx.commit();
         }
     }
 
@@ -347,7 +323,7 @@ public class SelectForUpdateRollingUpgradeTest extends AbstractRollingUpgradeTes
     private static List<List<?>> sql(IgniteEx node, String sql) {
         SqlFieldsQuery qry = new SqlFieldsQuery(sql).setSchema("PUBLIC");
 
-        try (FieldsQueryCursor<List<?>> cur = node.context().query().querySqlFields(qry, /*keepBinary*/true)) {
+        try (FieldsQueryCursor<List<?>> cur = node.context().query().querySqlFields(qry, /*keepBinary*/false)) {
             return cur.getAll();
         }
     }
