@@ -34,7 +34,10 @@ import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.internal.visor.VisorJob;
 import org.apache.ignite.internal.visor.VisorMultiNodeTask;
+import org.apache.ignite.plugin.security.SecurityPermissionSet;
 import org.jetbrains.annotations.Nullable;
+
+import static org.apache.ignite.plugin.security.SecurityPermissionSetBuilder.NO_PERMISSIONS;
 
 /**
  * Task that computes the safe-to-stop sets on the coordinator node.
@@ -261,6 +264,16 @@ public class SafeToStopSetsTask
 
             return new IgniteException("No safe-to-stop set of more than one node exists; every node can be "
                 + "stopped only on its own: " + singletons + " (" + reason + ')');
+        }
+
+        /**
+         * The job only reads the cluster state and changes nothing, so it asks for no permission: any
+         * authenticated user may run the command. The {@code --state} command works the same way.
+         *
+         * @return No permissions.
+         */
+        @Override public SecurityPermissionSet requiredPermissions() {
+            return NO_PERMISSIONS;
         }
 
         /** {@inheritDoc} */

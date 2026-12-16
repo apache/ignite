@@ -163,9 +163,12 @@ public class SecurityCommandHandlerPermissionsTest extends GridCommandHandlerAbs
         assertEquals(EXIT_CODE_OK, executeOnBehalf(cmdArgs, TEST_LOGIN));
     }
 
-    /** */
+    /**
+     * The command only reads the cluster state, so it requires no permission: a user with no permissions gets
+     * the answer, not an authorization error.
+     */
     @Test
-    public void testSafeToStopSetsRequiresAdminOps() throws Exception {
+    public void testSafeToStopSetsRequiresNoPermissions() throws Exception {
         Ignite ignite = startGrid(
             0,
             userData(TEST_NO_PERMISSIONS_LOGIN, NO_PERMISSIONS),
@@ -185,10 +188,12 @@ public class SecurityCommandHandlerPermissionsTest extends GridCommandHandlerAbs
 
         List<String> cmdArgs = asList("--safe-to-stop-sets");
 
-        assertEquals(EXIT_CODE_UNEXPECTED_ERROR, executeOnBehalf(cmdArgs, TEST_NO_PERMISSIONS_LOGIN));
-        assertTrue(testOut.toString().contains("Authorization failed"));
+        assertEquals(EXIT_CODE_OK, executeOnBehalf(cmdArgs, TEST_NO_PERMISSIONS_LOGIN));
 
-        assertEquals(EXIT_CODE_OK, executeOnBehalf(cmdArgs, TEST_LOGIN));
+        String out = testOut.toString();
+
+        assertFalse(out.contains("Authorization failed"));
+        assertTrue(out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
     }
 
     /** */
