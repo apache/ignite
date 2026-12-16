@@ -22,6 +22,7 @@ import pytest
 
 from ducktape.cluster.remoteaccount import RemoteCommandError
 from ducktape.errors import TimeoutError
+from ducktape.utils import util
 
 from ignitetest.services.ignite_app import IgniteApplicationService
 from ignitetest.services.ignite_execution_exception import IgniteExecutionException
@@ -65,27 +66,35 @@ def check_short_duration_stops_before_later_budget(monkeypatch):
     app.APP_FINISH_EVT_MSG, app.APP_BROKEN_EVT_MSG = "finished", "broken"
     elapsed = 0
 
-    def poll(_events, timeout, *, backoff_sec, **kwargs):
+    def advance(delay):
         nonlocal elapsed
-        while elapsed < timeout:
-            elapsed += backoff_sec
-            if elapsed >= .5:
-                return
-        raise TimeoutError("load window ended")
+        elapsed += delay
+
+    clock = SimpleNamespace(time=lambda: elapsed, sleep=advance)
+    monkeypatch.setattr(util, "time", clock)
+    monkeypatch.setattr(baseline, "sleep", advance)
+    app.params = {"historyPath": "history.edn"}
+    app.nodes = [Mock()]
+    app.nodes[0].account.ssh.return_value = 0
+    app.startup_timeout_sec = 10
+
+    def poll(_events, timeout, *, backoff_sec, **kwargs):
+        util.wait_until(lambda: elapsed >= .18, timeout_sec=timeout, backoff_sec=backoff_sec)
 
     app.await_event.side_effect = poll
     monkeypatch.setattr(baseline, "IgniteService", Mock())
     monkeypatch.setattr(baseline, "verify_replicas", Mock())
     monkeypatch.setattr(baseline, "ElleChecker", Mock())
     scenario = SimpleNamespace(test_context=Mock(), _load_settings=lambda: (.125, 100, 50),
-                               _start_load=Mock(return_value=app), _await_first_invocation=Mock(),
+                               _start_load=Mock(return_value=app),
+                               _await_first_invocation=baseline.TransactionConsistencyTest._await_first_invocation,
                                _stop_load=Mock(), _check_run=Mock())
     baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
     scenario._stop_load.assert_called_once_with(app)
     assert .125 <= elapsed < .15
 
 
-@pytest.mark.parametrize("gap", ["file", "key", "report", "timing"])
+@pytest.mark.parametrize("gap", ["file", "key", "report", "timing", "start"])
 @pytest.mark.parametrize("malformed", [True, False])
 def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed):
     node, app, checker = Mock(), Mock(), Mock()
@@ -100,14 +109,18 @@ def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed
             if gap == "file":
                 raise OSError("no placement file")
             return ["42"] if gap == "key" else ["42", "1 0 primary"]
+        if gap == "start":
+            plan = "[:append 1 1]" if malformed else "[:r 1 nil]"
+            return ["{:type :invoke, :process 0, :f :txn, :value [%s], :time 4}" % plan,
+                    "{:type :ok, :process 0, :f :txn, :value [%s], :time 5}" % plan.replace("nil", "[]")]
         key = 2 if malformed else 1
         return ["{:type :invoke, :process 0, :f :txn, :value [[:r 1 nil]], :time 1}",
                 "{:type :ok, :process 0, :f :txn, :value [[:r %d []]], :time 2}" % key]
 
     def result(name):
-        if (gap, name) in (("report", "ok"), ("timing", "loadEndNanos")):
+        if (gap, name) in (("report", "ok"), ("timing", "loadEndNanos"), ("start", "loadStartNanos")):
             raise AssertionError("missing field")
-        return {"historyWriteError": "false", "unreadKeys": "[]", "loadEndNanos": "3"}.get(name, "0")
+        return {"errors": "{}", "historyWriteError": "false", "unreadKeys": "[]", "loadEndNanos": "3"}.get(name, "0")
 
     node.account.ssh_capture.side_effect = capture
     app.extract_result.side_effect = result
@@ -120,7 +133,7 @@ def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed
 
 
 @pytest.mark.parametrize("problem", [None, "shutdown", "report", "coverage", "coverage-and-finding",
-                                     "malformed", "placement", "truncated"])
+                                     "malformed", "placement", "truncated", "chain", "partial-chain"])
 def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app, servers = Mock(), Mock()
     app.params = {"historyPath": "/tmp/logs/history.edn"}
@@ -132,6 +145,10 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app.nodes[0].log_file = "/tmp/logs/ignite.log"
 
     def missing_log(command, allow_fail=False, combine_stderr=True):
+        if problem in ("chain", "partial-chain"):
+            marker = "errors->{CacheException <- ClusterTopologyException @op=1}<-"
+            yield marker if problem == "chain" else marker[:-2]
+            return
         if problem == "truncated":
             yield "ok->12"
             return
@@ -145,6 +162,8 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app.extract_results = MethodType(IgniteApplicationService.extract_results, app)
 
     def extract_result(name):
+        if problem in ("chain", "partial-chain") and name == "errors":
+            return IgniteApplicationService.extract_result(app, name)
         if problem in ("report", "truncated") and name == "ok":
             return IgniteApplicationService.extract_result(app, name)
         return results.get(name, "0")
@@ -185,6 +204,7 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
         "placement": "FAIL: .*Missing key placement.*lost-update",
         "shutdown": "FAIL: conflicting replicas",
         "report": "FAIL: conflicting replicas",
+        "partial-chain": "INCOMPLETE: could not read workload result errors",
         "truncated": "FAIL: conflicting replicas.*could not read workload result ok",
         "coverage": "INCOMPLETE: no successful final read",
         "coverage-and-finding": "FAIL: no successful final read.*lost-update",
@@ -196,6 +216,8 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
         result = baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
         assert result["verdict"] == PASS
         assert result["stopReason"] == "budget"
+        if problem == "chain":
+            assert result["errors"] == "{CacheException <- ClusterTopologyException @op=1}"
     servers.stop.assert_called_once_with()
     if problem == "malformed":
         checker.check.assert_not_called()
@@ -256,11 +278,8 @@ def check_wait_for_history(monkeypatch, state, ssh_results):
     ssh = Mock(side_effect=ssh_results)
     app.nodes = [SimpleNamespace(account=SimpleNamespace(ssh=ssh), log_file="/tmp/logs/ignite*.log")]
 
-    def wait_for_history(ready, **kwargs):
-        assert not ready()
-        assert ready()
-
-    monkeypatch.setattr(baseline, "wait_until", wait_for_history)
+    pause = Mock()
+    monkeypatch.setattr(baseline, "sleep", pause)
     if state == "broken":
         with pytest.raises(IgniteExecutionException, match="Could not open history"):
             baseline.TransactionConsistencyTest._await_first_invocation(app)
@@ -268,6 +287,7 @@ def check_wait_for_history(monkeypatch, state, ssh_results):
         baseline.TransactionConsistencyTest._await_first_invocation(app)
 
     assert ssh.call_count == len(ssh_results)
+    pause.assert_called_once_with(.1)
 
 
 @pytest.mark.parametrize("name,value", [

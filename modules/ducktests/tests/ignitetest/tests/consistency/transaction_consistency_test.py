@@ -19,10 +19,10 @@ import json
 import math
 import os
 from shlex import quote
+from time import monotonic, sleep
 
 from ducktape.cluster.remoteaccount import RemoteAccountError, RemoteCommandError
 from ducktape.errors import TimeoutError
-from ducktape.utils.util import wait_until
 from paramiko import SSHException
 
 from ignitetest.services.ignite import IgniteService
@@ -166,21 +166,28 @@ class TransactionConsistencyTest(IgniteTest):
         cmd = f"grep -q '^{{:type :invoke,' {quote(history)} 2>/dev/null"
 
         with monitor_log(node, node.log_file, from_the_beginning=True) as log:
-            def history_ready():
+            deadline = monotonic() + app.startup_timeout_sec
+            while monotonic() < deadline:
                 if node.account.ssh(cmd, allow_fail=True) == 0:
-                    return True
+                    return
                 if log.found(app.APP_BROKEN_EVT_MSG):
                     raise IgniteExecutionException(app.extract_result("ERROR"))
-                return log.found("historyWriteError->true<-")
+                if log.found("historyWriteError->true<-"):
+                    return
+                # Start the load timer immediately after the first successful probe.
+                sleep(.1)
 
-            wait_until(history_ready, timeout_sec=app.startup_timeout_sec, backoff_sec=.1,
-                       err_msg=f"No transaction invocation was recorded in {history}")
+        raise TimeoutError(f"No transaction invocation was recorded in {history}")
 
     def _check_run(self, app, servers, replicas, checker):
         results, report_errors = {}, []
         for name in RESULTS:
             try:
-                results[name] = app.extract_result(name)
+                value = app.extract_result(name)
+                # Exception chains contain the same arrow as the closing result marker.
+                if name == "errors" and not (value.startswith("{") and value.endswith("}")):
+                    raise AssertionError("Incomplete exception counts")
+                results[name] = value
             except (OSError, RemoteAccountError, SSHException, TimeoutError, AssertionError) as error:
                 report_errors.append(f"could not read workload result {name}: {error}")
 
@@ -262,14 +269,20 @@ class TransactionConsistencyTest(IgniteTest):
             except (OSError, RemoteAccountError, SSHException, TimeoutError, StopIteration, ValueError) as error:
                 placement_error = f"could not read key placement: {error}"
 
-        # Even without timing data, check every invocation against its outcome.
-        try:
-            start, end = int(results["loadStartNanos"]), int(results["loadEndNanos"])
-        except (KeyError, ValueError):
-            valid_interval = False
-        else:
-            valid_interval = start <= end
-        if not valid_interval:
+        # A known end still identifies final reads if the start marker was lost.
+        def bound(name):
+            try:
+                return int(results[name])
+            except (KeyError, ValueError):
+                return None
+
+        start, end = bound("loadStartNanos"), bound("loadEndNanos")
+        valid_interval = start is not None and end is not None and start <= end
+        if start is None:
+            start = -(2 ** 63)
+        if end is None:
+            end = 2 ** 63 - 1
+        if start > end:
             start, end = -(2 ** 63), 2 ** 63 - 1
 
         lines = node.account.ssh_capture(f"cat -- {quote(path)}")
