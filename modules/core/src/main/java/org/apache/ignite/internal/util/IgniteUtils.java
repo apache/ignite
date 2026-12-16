@@ -1741,18 +1741,9 @@ public abstract class IgniteUtils extends CommonUtils {
      * ClassLoader used to start Ignite.
      */
     public static ClassLoader resolveClassLoader(IgniteConfiguration cfg) {
-        return resolveClassLoader(null, cfg);
-    }
-
-    /**
-     * @return ClassLoader passed as param in case it is not null or
-     * ClassLoader at IgniteConfiguration in case it is not null or
-     * ClassLoader used to start Ignite.
-     */
-    public static ClassLoader resolveClassLoader(@Nullable ClassLoader ldr, IgniteConfiguration cfg) {
         assert cfg != null;
 
-        return resolveClassLoader(ldr, cfg.getClassLoader());
+        return resolveClassLoader(null, cfg.getClassLoader());
     }
 
     /**

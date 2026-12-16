@@ -368,7 +368,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
         if (depInfo == null)
             return ctx.configClassLoader();
 
-        return U.resolveClassLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader(), ctx.config());
+        return U.resolveClassLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader(), ctx.configClassLoader());
     }
 
     /**

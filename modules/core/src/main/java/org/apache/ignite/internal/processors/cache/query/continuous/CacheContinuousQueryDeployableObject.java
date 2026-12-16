@@ -87,7 +87,7 @@ public final class CacheContinuousQueryDeployableObject extends AbstractMessage 
 
         GridDeployment dep = ctx.deploy().globalDeployment(depInfo, clsName, nodeId);
 
-        return U.unmarshal(ctx, bytes, U.resolveClassLoader(dep.classLoader(), ctx.config()));
+        return U.unmarshal(ctx, bytes, U.resolveClassLoader(dep.classLoader(), ctx.configClassLoader()));
     }
 
     /** {@inheritDoc} */

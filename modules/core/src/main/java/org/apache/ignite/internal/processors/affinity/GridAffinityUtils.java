@@ -109,7 +109,7 @@ class GridAffinityUtils {
                 msg);
 
         Object src = U.unmarshal(ctx, msg.source(),
-            U.resolveClassLoader(dep.classLoader(), ctx.config()));
+            U.resolveClassLoader(dep.classLoader(), ctx.configClassLoader()));
 
         // Resource injection.
         ctx.resource().inject(dep, dep.deployedClass(msg.sourceClassName()).get1(), src);
