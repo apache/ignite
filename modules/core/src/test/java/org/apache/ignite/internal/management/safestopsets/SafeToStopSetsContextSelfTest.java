@@ -83,6 +83,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     /** Cache without backups whose configuration would block the configuration-only proof. */
     private static final String NO_BACKUP_BLOCKED_CACHE_NAME = "safe-to-stop-sets-no-backup-blocked-cache";
 
+    /** Cache whose configuration does not block the configuration-only proof. */
+    private static final String CLEAN_CACHE_NAME = "safe-to-stop-sets-clean-cache";
+
     /** Number of partitions of the test caches. */
     private static final int PARTS = 32;
 
@@ -209,50 +212,14 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
     /**
      * A replicated group reports {@code Integer.MAX_VALUE} backups, and its copy set is the affinity node set,
-     * that is all server nodes of the snapshot.
+     * that is all server nodes of the snapshot. The size of the affinity node set is a configuration-level value:
+     * the snapshot answers it for every group of the snapshot without reading the partition owners, an unknown
+     * group is a caller bug, and a clean rendezvous configuration has no configuration-only blockers.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testReplicatedGroup() throws Exception {
-        startGridsMultiThreaded(3);
-
-        createCache(new CacheConfiguration<>(REPL_CACHE_NAME)
-            .setCacheMode(CacheMode.REPLICATED)
-            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
-            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
-
-        fillCache(REPL_CACHE_NAME);
-
-        awaitPartitionMapExchange();
-
-        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
-
-        CacheGroupInfo info = ctx.cacheGroups().get(REPL_CACHE_NAME);
-
-        assertNotNull(info);
-        assertEquals(CacheMode.REPLICATED, info.mode());
-        assertTrue("Unexpected number of backups: " + info.backups(), info.backups() == Integer.MAX_VALUE);
-        assertEquals(PartitionLossPolicy.READ_WRITE_SAFE, info.lossPolicy());
-        assertNull("No affinity backup filter configured, expected null", info.affinityBackupFilter());
-
-        List<PartitionOwners> owners = groupOwners(ctx, REPL_CACHE_NAME);
-
-        assertEquals(PARTS, owners.size());
-
-        for (PartitionOwners partOwners : owners)
-            assertEquals(3, partOwners.nodeIds().size());
-    }
-
-    /**
-     * The size of the affinity node set is a configuration-level value: the snapshot answers it for every
-     * group of the snapshot without reading the partition owners, an unknown group is a caller bug, and a
-     * clean rendezvous configuration has no configuration-only blockers.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testAffinityNodesCountAndCleanBlockers() throws Exception {
+    public void testReplicatedGroupAndAffinityNodeCount() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(partitionedCache(CACHE_NAME, 1));
@@ -261,6 +228,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             .setCacheMode(CacheMode.REPLICATED)
             .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
             .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
+        fillCache(REPL_CACHE_NAME);
 
         awaitPartitionMapExchange();
 
@@ -283,11 +252,28 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         }
 
         assertTrue(ctx.configOnlyBlockers().toString(), ctx.configOnlyBlockers().isEmpty());
+
+        CacheGroupInfo info = ctx.cacheGroups().get(REPL_CACHE_NAME);
+
+        assertNotNull(info);
+        assertEquals(CacheMode.REPLICATED, info.mode());
+        assertTrue("Unexpected number of backups: " + info.backups(), info.backups() == Integer.MAX_VALUE);
+        assertEquals(PartitionLossPolicy.READ_WRITE_SAFE, info.lossPolicy());
+        assertNull("No affinity backup filter configured, expected null", info.affinityBackupFilter());
+
+        List<PartitionOwners> owners = groupOwners(ctx, REPL_CACHE_NAME);
+
+        assertEquals(PARTS, owners.size());
+
+        for (PartitionOwners partOwners : owners)
+            assertEquals(3, partOwners.nodeIds().size());
     }
 
     /**
      * The configuration-level conditions of the configuration-only proof are reported by the snapshot: a custom
-     * affinity class blocks, and copy filters without {@code excludeNeighbors} block.
+     * affinity class blocks, and copy filters without {@code excludeNeighbors} block. A copy filter together with
+     * {@code excludeNeighbors} does not block, because the fill-up pass of the affinity function reaches the full
+     * number of copies.
      *
      * @throws Exception If failed.
      */
@@ -307,34 +293,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             .setAffinity(new RendezvousAffinityFunction(false, PARTS)
                 .setAffinityBackupFilter((node, res) -> true)));
 
-        awaitPartitionMapExchange();
-
-        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
-
-        Map<String, String> blockers = ctx.configOnlyBlockers();
-
-        assertEquals(blockers.toString(), 2, blockers.size());
-        assertTrue(blockers.get(CACHE_NAME), blockers.get(CACHE_NAME).contains("not RendezvousAffinityFunction"));
-        assertTrue(blockers.get(REPL_CACHE_NAME),
-            blockers.get(REPL_CACHE_NAME).contains("copy filters are set without excludeNeighbors"));
-
-        assertNull("Custom affinity, not Rendezvous, expected null filter",
-            ctx.cacheGroups().get(CACHE_NAME).affinityBackupFilter());
-        assertNotNull("Rendezvous with filter, expected non-null filter",
-            ctx.cacheGroups().get(REPL_CACHE_NAME).affinityBackupFilter());
-    }
-
-    /**
-     * A copy filter together with {@code excludeNeighbors} does not block the configuration-only proof: the
-     * fill-up pass of the affinity function reaches the full number of copies.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testConfigOnlyBlockersWithExcludeNeighbors() throws Exception {
-        startGridsMultiThreaded(3);
-
-        createCache(new CacheConfiguration<>(CACHE_NAME)
+        createCache(new CacheConfiguration<>(CLEAN_CACHE_NAME)
             .setCacheMode(CacheMode.PARTITIONED)
             .setBackups(1)
             .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
@@ -345,14 +304,27 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertTrue(ctx.configOnlyBlockers().toString(), ctx.configOnlyBlockers().isEmpty());
+        Map<String, String> blockers = ctx.configOnlyBlockers();
+
+        assertEquals(blockers.toString(), 2, blockers.size());
+        assertTrue(blockers.get(CACHE_NAME), blockers.get(CACHE_NAME).contains("not RendezvousAffinityFunction"));
+        assertTrue(blockers.get(REPL_CACHE_NAME),
+            blockers.get(REPL_CACHE_NAME).contains("copy filters are set without excludeNeighbors"));
+        assertFalse("A filter with excludeNeighbors must not block: " + blockers.toString(),
+            blockers.containsKey(CLEAN_CACHE_NAME));
+
+        assertNull("Custom affinity, not Rendezvous, expected null filter",
+            ctx.cacheGroups().get(CACHE_NAME).affinityBackupFilter());
+        assertNotNull("Rendezvous with filter, expected non-null filter",
+            ctx.cacheGroups().get(REPL_CACHE_NAME).affinityBackupFilter());
     }
 
     /**
      * A cache group without backups leaves the snapshot entirely when the exclusion is requested: it is absent
      * from the group configuration, from the affinity view, from the configuration-level blockers and from the
      * partition owners; its name is reported so the user can be told what the answer does not cover. The
-     * exclusion is opt-in: {@code false} keeps every group.
+     * exclusion is opt-in: {@code false} keeps every group. A replicated group has {@link Integer#MAX_VALUE} as
+     * its configured number of backups, so it is never treated as a group without backups.
      *
      * @throws Exception If failed.
      */
@@ -370,18 +342,23 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
             .setAffinity(new CustomAffinityFunction(false, PARTS)));
 
+        createCache(new CacheConfiguration<>(REPL_CACHE_NAME)
+            .setCacheMode(CacheMode.REPLICATED)
+            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
         awaitPartitionMapExchange();
 
         SafeToStopSetsContextImpl kept = new SafeToStopSetsContextImpl(grid(0));
 
-        assertEquals(new HashSet<>(Arrays.asList(CACHE_NAME, NO_BACKUP_CACHE_NAME, NO_BACKUP_BLOCKED_CACHE_NAME)),
-            kept.cacheGroups().keySet());
+        assertEquals(new HashSet<>(Arrays.asList(CACHE_NAME, REPL_CACHE_NAME, NO_BACKUP_CACHE_NAME,
+            NO_BACKUP_BLOCKED_CACHE_NAME)), kept.cacheGroups().keySet());
         assertTrue("The exclusion must be opt-in: " + kept.excludedCacheGroups(),
             kept.excludedCacheGroups().isEmpty());
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0), true);
 
-        assertEquals(Collections.singleton(CACHE_NAME), ctx.cacheGroups().keySet());
+        assertEquals(new HashSet<>(Arrays.asList(CACHE_NAME, REPL_CACHE_NAME)), ctx.cacheGroups().keySet());
         assertEquals("The excluded groups are reported in the group name order",
             Arrays.asList(NO_BACKUP_BLOCKED_CACHE_NAME, NO_BACKUP_CACHE_NAME),
             new ArrayList<>(ctx.excludedCacheGroups().keySet()));
@@ -399,57 +376,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         for (PartitionOwners owners : ctx.partitionOwners())
             ownerGrps.add(owners.cacheGroupName());
 
-        assertEquals("The partitions of an excluded group must not be read", Collections.singleton(CACHE_NAME),
-            ownerGrps);
-    }
-
-    /**
-     * A replicated group has {@link Integer#MAX_VALUE} as its configured number of backups, so it is never
-     * treated as a group without backups.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testReplicatedGroupIsNotExcluded() throws Exception {
-        startGridsMultiThreaded(3);
-
-        createCache(new CacheConfiguration<>(REPL_CACHE_NAME)
-            .setCacheMode(CacheMode.REPLICATED)
-            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE));
-
-        awaitPartitionMapExchange();
-
-        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0), true);
-
-        assertEquals(Collections.singleton(REPL_CACHE_NAME), ctx.cacheGroups().keySet());
-        assertTrue("A replicated group must not be excluded: " + ctx.excludedCacheGroups(),
-            ctx.excludedCacheGroups().isEmpty());
-    }
-
-    /**
-     * The options of the run are carried to the snapshot untouched, in the name order: the core does not
-     * interpret them, it only passes them to the strategies through the context. A snapshot taken without
-     * options has an empty map, not {@code null}.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testStrategyOptionsAreCarriedToTheContext() throws Exception {
-        startGridsMultiThreaded(2);
-
-        awaitPartitionMapExchange();
-
-        Map<String, String> opts = new LinkedHashMap<>();
-
-        opts.put("baz", "");
-        opts.put("bar", "1");
-
-        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0), false, opts, null);
-
-        assertEquals("The options of the run are carried as they are", opts, ctx.strategyOptions());
-
-        assertTrue("A snapshot taken without options has an empty map",
-            new SafeToStopSetsContextImpl(grid(0)).strategyOptions().isEmpty());
+        assertEquals("The partitions of an excluded group must not be read",
+            new HashSet<>(Arrays.asList(CACHE_NAME, REPL_CACHE_NAME)), ownerGrps);
     }
 
     /**
@@ -551,7 +479,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     /**
      * The copies of a graceful shutdown node are not counted: the node is still alive and stays in the affinity
      * assignment, so only the copy count shows that its copies leave the cluster. The affinity node count does
-     * not change, and the bound falls to a singleton.
+     * not change, and the bound falls to a singleton. For a replicated group every node holds a copy of every
+     * partition, so the copy count is the affinity node count, and a graceful shutdown node lowers both by one:
+     * the group obeys the same rule as a partitioned one.
      *
      * @throws Exception If failed.
      */
@@ -562,7 +492,13 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         // Three nodes with two backups: every partition has all three nodes as its affinity nodes.
         createCache(partitionedCache(CACHE_NAME, 2));
 
+        createCache(new CacheConfiguration<>(REPL_CACHE_NAME)
+            .setCacheMode(CacheMode.REPLICATED)
+            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
         fillCache(CACHE_NAME);
+        fillCache(REPL_CACHE_NAME);
 
         awaitPartitionMapExchange();
 
@@ -570,6 +506,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertEquals(3, before.affinityNodesCount(CACHE_NAME));
         assertEquals(3, before.minCopiesCount(CACHE_NAME));
+        assertEquals(3, before.affinityNodesCount(REPL_CACHE_NAME));
+        assertEquals(3, before.minCopiesCount(REPL_CACHE_NAME));
         assertEquals(2, SafeToStopSetsSupport.maxSafeSetSize(before));
 
         Set<UUID> killSet = Collections.singleton(grid(1).localNode().id());
@@ -585,50 +523,12 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertEquals("The stopping node is still an affinity node", 3, ctx.affinityNodesCount(CACHE_NAME));
         assertEquals("The copies of the stopping node are not counted", 2, ctx.minCopiesCount(CACHE_NAME));
-
-        assertEquals(1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
-        assertEquals("The ceiling keeps the set capacity of the ownership path", 2,
-            SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
-    }
-
-    /**
-     * For a replicated group every node holds a copy of every partition, so the copy count is the affinity node
-     * count, and a graceful shutdown node lowers both by one: the group obeys the same rule as a partitioned one,
-     * and the special case of the replicated mode is not needed.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testReplicatedCopiesExcludeGracefulShutdownNodes() throws Exception {
-        startGridsMultiThreaded(3);
-
-        createCache(new CacheConfiguration<>(REPL_CACHE_NAME)
-            .setCacheMode(CacheMode.REPLICATED)
-            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
-            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
-
-        fillCache(REPL_CACHE_NAME);
-
-        awaitPartitionMapExchange();
-
-        SafeToStopSetsContextImpl before = new SafeToStopSetsContextImpl(grid(0));
-
-        assertEquals(3, before.affinityNodesCount(REPL_CACHE_NAME));
-        assertEquals(3, before.minCopiesCount(REPL_CACHE_NAME));
-        assertEquals(2, SafeToStopSetsSupport.maxSafeSetSize(before));
-
-        Set<UUID> killSet = Collections.singleton(grid(1).localNode().id());
-
-        grid(0).context().distributedMetastorage().write(
-            SafeToStopSetsContextImpl.GRACEFUL_SHUTDOWN_NODES_KEY,
-            new HashSet<>(killSet));
-
-        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
-
         assertEquals("The stopping node is still an affinity node", 3, ctx.affinityNodesCount(REPL_CACHE_NAME));
         assertEquals("The copy of the stopping node is not counted", 2, ctx.minCopiesCount(REPL_CACHE_NAME));
 
         assertEquals(1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
+        assertEquals("The ceiling keeps the set capacity of the ownership path", 2,
+            SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
     }
 
     /**
@@ -809,36 +709,18 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A group with the disabled rebalance cannot have a final partition distribution: the copies are not moved to
-     * the affinity nodes, so the affinity assignment does not describe them.
+     * A group cannot have a final partition distribution in two cases: the rebalance is disabled, so the copies
+     * are not moved to the affinity nodes, or the {@code IGNORE} partition loss policy is set, so the topology
+     * does not track the loss. The snapshot reports a warning for each such group.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testRebalanceDisabledMakesDistributionNotFinal() throws Exception {
+    public void testDistributionNotFinalWarnings() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(partitionedCache(NO_REBALANCE_CACHE_NAME, 1)
             .setRebalanceMode(CacheRebalanceMode.NONE));
-
-        awaitPartitionMapExchange();
-
-        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
-
-        assertTrue(ctx.partitionOwnersAvailable());
-        assertFalse(ctx.ownershipStable());
-        assertEquals(Collections.singleton(NO_REBALANCE_CACHE_NAME), ctx.warnings().keySet());
-    }
-
-    /**
-     * A group with the {@code IGNORE} partition loss policy cannot have a final partition distribution: the topology
-     * does not track the loss of such a group.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testIgnoreLossPolicyMakesDistributionNotFinal() throws Exception {
-        startGridsMultiThreaded(3);
 
         createCache(partitionedCache(IGNORE_LOSS_CACHE_NAME, 1)
             .setPartitionLossPolicy(PartitionLossPolicy.IGNORE));
@@ -849,7 +731,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertTrue(ctx.partitionOwnersAvailable());
         assertFalse(ctx.ownershipStable());
-        assertEquals(Collections.singleton(IGNORE_LOSS_CACHE_NAME), ctx.warnings().keySet());
+        assertEquals(new HashSet<>(Arrays.asList(NO_REBALANCE_CACHE_NAME, IGNORE_LOSS_CACHE_NAME)),
+            ctx.warnings().keySet());
     }
 
     /**

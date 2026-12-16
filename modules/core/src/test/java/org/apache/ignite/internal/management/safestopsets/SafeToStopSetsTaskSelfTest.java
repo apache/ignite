@@ -187,11 +187,18 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
      * {@link SafeToStopSetsContext#configOnlyBlockers()} non-empty. The default strategy then reads the actual
      * partition owners and answers from them: the command succeeds with the {@code OWNERSHIP} outcome, and the
      * user does not have to change the configuration or to pick another strategy.
+     * <p>
+     * A split rejected by the verification is not a usage error: the task fails with an {@link IgniteException}
+     * (exit code 4), and the cause chain contains no {@link IllegalArgumentException} (exit code 1).
+     * {@code TestOwnersStrategy} splits the nodes into pairs without reading the partition owners, and the test
+     * affinity {@code CustomAffinityFunction} blocks a configuration-only answer, so the verification, not the
+     * strategy itself, rejects the split with {@code SPLIT_REJECTED}. The fault is in the strategy implementation,
+     * so no command line argument can fix it.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testBlockedConfigurationReadsOwners() throws Exception {
+    public void testBlockedConfigurationReadsOwnersAndRejectsBadSplit() throws Exception {
         startGridsMultiThreaded(3);
 
         grid(0).createCache(new CacheConfiguration<>(CACHE_NAME)
@@ -211,30 +218,6 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         for (List<UUID> grp : res.safeToStopSets())
             assertTrue("Sets are bounded by the configuration ceiling: " + grp, grp.size() <= 2);
-    }
-
-    /**
-     * A split rejected by the verification is not a usage error: the task fails with an {@link IgniteException}
-     * (exit code 4), and the cause chain contains no {@link IllegalArgumentException} (exit code 1).
-     * <p>
-     * {@code TestOwnersStrategy} splits the nodes into pairs without reading the partition owners, and the test
-     * affinity {@code CustomAffinityFunction} blocks a configuration-only answer, so the verification, not the
-     * strategy itself, rejects the split with {@code SPLIT_REJECTED}. The fault is in the strategy implementation,
-     * so no command line argument can fix it.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testRejectedSplitIsNotUsageError() throws Exception {
-        startGridsMultiThreaded(3);
-
-        grid(0).createCache(new CacheConfiguration<>(CACHE_NAME)
-            .setCacheMode(PARTITIONED)
-            .setBackups(2)
-            .setPartitionLossPolicy(READ_WRITE_SAFE)
-            .setAffinity(new CustomAffinityFunction(false, 32)));
-
-        awaitPartitionMapExchange();
 
         SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
 
@@ -374,20 +357,21 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     /**
      * A broken option of the command line is an user error found before the snapshot is taken: the job
      * fails with the usage-level marker instead of reading the cluster, so the answer does not depend on the
-     * state of the cluster.
+     * state of the cluster. An option the strategy does not declare is rejected in the same way, and the message
+     * lists the name of the strategy and the options it does declare.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testStrategyOptionsSyntaxIsCheckedFirst() throws Exception {
+    public void testStrategyOptionsAreCheckedBeforeTheSnapshot() throws Exception {
         startGridsMultiThreaded(2);
 
-        SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
+        SafeToStopSetsCommandArg malformed = new SafeToStopSetsCommandArg();
 
-        arg.strategyOptions(new String[] {"=1"});
+        malformed.strategyOptions(new String[] {"=1"});
 
         try {
-            executeTask(arg);
+            executeTask(malformed);
 
             fail("A malformed option must be an user error");
         }
@@ -399,24 +383,13 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             assertTrue(msg, msg.contains("has no name"));
             assertTrue(msg, msg.contains("'name' or 'name=value'"));
         }
-    }
 
-    /**
-     * An option the strategy does not declare is rejected before the snapshot is taken either, and the message
-     * lists the name of the strategy and the options it does declare.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testUnknownStrategyOptionIsRejected() throws Exception {
-        startGridsMultiThreaded(2);
+        SafeToStopSetsCommandArg undeclared = new SafeToStopSetsCommandArg();
 
-        SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
-
-        arg.strategyOptions(new String[] {"foo"});
+        undeclared.strategyOptions(new String[] {"foo"});
 
         try {
-            executeTask(arg);
+            executeTask(undeclared);
 
             fail("An undeclared option must be an user error");
         }
@@ -433,7 +406,9 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * The declared options of this run reach the strategy unchanged: the core checks the syntax and the names,
-     * and carries the values to {@link SafeToStopSetsContext#strategyOptions()} without interpreting them.
+     * and carries the values to {@link SafeToStopSetsContext#strategyOptions()} without interpreting them. The
+     * snapshot carries the options untouched, and a snapshot taken without options has an empty map, not
+     * {@code null}.
      *
      * @throws Exception If failed.
      */
@@ -463,6 +438,17 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         assertEquals("The strategy must receive the options of the run, ordered by name",
             expected, TestOptionsStrategy.seenOptions());
+
+        Map<String, String> opts = new LinkedHashMap<>();
+
+        opts.put("baz", "");
+        opts.put("bar", "1");
+
+        assertEquals("The options of the run are carried to the snapshot as they are", opts,
+            new SafeToStopSetsContextImpl(grid(0), false, opts, null).strategyOptions());
+
+        assertTrue("A snapshot taken without options has an empty map",
+            new SafeToStopSetsContextImpl(grid(0)).strategyOptions().isEmpty());
     }
 
     /**
