@@ -1032,14 +1032,12 @@ public class GridDhtColocatedCache<K, V> extends GridDhtTransactionalCacheAdapte
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
         boolean skipLocked) {
-        int cnt = keys.size();
-
         if (tx == null) {
             GridDhtLockFuture fut = new GridDhtLockFuture(ctx,
                 ctx.localNodeId(),
                 ver,
                 topVer,
-                cnt,
+                keys,
                 txRead,
                 retval,
                 timeout,

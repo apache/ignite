@@ -787,7 +787,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
             tx.nearNodeId(),
             tx.nearXidVersion(),
             tx.topologyVersion(),
-            keys.size(),
+            keys,
             isRead,
             retval,
             timeout,
@@ -865,8 +865,6 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
         GridDhtTxLocal tx = null;
 
         try {
-            int cnt = keys.size();
-
             if (req.inTx()) {
                 GridCacheVersion dhtVer = ctx.tm().mappedVersion(req.version());
 
@@ -874,7 +872,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                     tx = ctx.tm().tx(dhtVer);
             }
 
-            final List<GridCacheEntryEx> entries = new ArrayList<>(cnt);
+            final List<GridCacheEntryEx> entries = new ArrayList<>(keys.size());
 
             GridDhtLockFuture fut = null;
 
@@ -973,7 +971,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                         nearNode.id(),
                         req.version(),
                         req.topologyVersion(),
-                        cnt,
+                        keys,
                         req.txRead(),
                         req.needReturnValue(),
                         req.timeout(),
