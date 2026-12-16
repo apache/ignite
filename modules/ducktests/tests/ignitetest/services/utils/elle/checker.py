@@ -57,6 +57,12 @@ class ElleChecker:
         self.home = settings.get("checker_home", "/opt/consistency-checker")
         self.heap = settings.get("checker_heap", "8g")
         self.timeout_sec = settings.get("checker_timeout_sec", 600)
+        if not isinstance(self.home, str) or not self.home.strip() or "\0" in self.home:
+            raise ValueError("checker_home must be a nonempty directory path")
+        if not isinstance(self.heap, str) or not re.fullmatch(r"[1-9][0-9]*[kKmMgGtT]?", self.heap):
+            raise ValueError("checker_heap must be a positive Java heap size, for example 8g")
+        if type(self.timeout_sec) is not int or self.timeout_sec <= 0:
+            raise ValueError("checker_timeout_sec must be a positive integer")
         self.completed = completed
         self.mode_results = {}
 
@@ -86,8 +92,8 @@ class ElleChecker:
         state = "completed" if self.completed else "interrupted"
 
         # Elle loads a graph renderer that needs a display unless AWT is headless.
-        cmd = (f"cd {WORK_DIR} && timeout -k 30 {self.timeout_sec} {quote(self.home + '/jdk/bin/java')} "
-               f"-Xmx{self.heap} -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true "
+        cmd = (f"cd {WORK_DIR} && timeout -k 30 {quote(str(self.timeout_sec))} {quote(self.home + '/jdk/bin/java')} "
+               f"{quote('-Xmx' + self.heap)} -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true "
                f"-cp {quote(self.home + '/lib/*')} clojure.main checker.clj {mode} {quote(history)} "
                f"{artifacts} {state} > {out} 2>&1; echo RC=$?; grep '^CHECKER ' {out}")
 

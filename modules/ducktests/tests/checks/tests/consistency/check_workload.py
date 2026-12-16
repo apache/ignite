@@ -39,6 +39,8 @@ def check_load_finishes_before_replica_and_history_checks(monkeypatch, completio
     monkeypatch.setattr(baseline, "IgniteService", Mock(return_value=servers))
     monkeypatch.setattr(baseline, "verify_replicas", calls.verify_replicas)
     calls.verify_replicas.return_value = replicas
+    checker = Mock()
+    monkeypatch.setattr(baseline, "ElleChecker", Mock(return_value=checker))
     scenario = SimpleNamespace(test_context=Mock(), _load_settings=lambda: (5, 4000, 0),
                                _start_load=calls.start_load, _await_first_invocation=calls.await_history,
                                _stop_load=baseline.TransactionConsistencyTest._stop_load, _check_run=calls.check_run)
@@ -54,7 +56,7 @@ def check_load_finishes_before_replica_and_history_checks(monkeypatch, completio
         call.app.await_event(r"finished\|broken", 5, from_the_beginning=True, backoff_sec=1),
         expected_stop,
         call.verify_replicas(servers),
-        call.check_run(app, servers, replicas),
+        call.check_run(app, servers, replicas, checker),
     ]
 
 
@@ -128,6 +130,20 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     checker.check.assert_called_once_with(app.nodes[0], app.params["historyPath"], app.log_dir)
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def check_client_warning_includes_count_and_first_stack(tmp_path, strict):
+    failures, _, warnings = baseline.collect_events((), "{CacheException @op=2}", strict)
+    assert failures == (warnings if strict else [])
+    node = Mock()
+    node.account.ssh_output.return_value = (
+        b'{"CacheException @op":"first stack","TransactionTimeoutException @op":"expected timeout"}')
+    ctx = Mock()
+    ctx.results_dir.return_value = str(tmp_path)
+    baseline.save_warnings(ctx, warnings, node, "/tmp/errors.json")
+    assert (tmp_path / "warnings.txt").read_text().splitlines() == [
+        "client: CacheException @op (2)", "CacheException @op", "first stack"]
+
+
 @pytest.mark.parametrize("finished", [True, False])
 def check_stop_racing_natural_completion(finished):
     app = Mock(APP_FINISH_EVT_MSG="finished")
@@ -180,10 +196,13 @@ def check_wait_for_history(monkeypatch, state, ssh_results):
 
 
 @pytest.mark.parametrize("name,value", [
+    ("duration_sec", True), ("duration_sec", float("inf")), ("duration_sec", float("nan")),
     ("tx_per_sec", 0.5), ("tx_per_sec", True), ("tx_budget", 0.5), ("tx_budget", 2 ** 63),
-    ("profile", "cold"), ("seed", True), ("seed", -2 ** 63 - 1), ("max_appends_per_key", 0), ("retain_history", 1)])
-def check_invalid_integer_setting_prevents_cluster_start(monkeypatch, name, value):
-    """The cluster never sees a rate or budget that Jackson could silently coerce."""
+    ("profile", "cold"), ("seed", True), ("seed", -2 ** 63 - 1), ("max_appends_per_key", 0), ("retain_history", 1),
+    ("checker_home", None), ("checker_heap", "0g"), ("checker_heap", "8g -version"),
+    ("checker_timeout_sec", 0), ("checker_timeout_sec", True), ("strict_events", "false")])
+def check_invalid_setting_prevents_cluster_start(monkeypatch, name, value):
+    """Reject invalid workload and checker settings before allocating nodes."""
     scenario = SimpleNamespace(test_context=Mock(globals={"consistency": {name: value}}))
     scenario._load_settings = lambda: baseline.TransactionConsistencyTest._load_settings(scenario)
     start = Mock(side_effect=AssertionError("cluster started with invalid load settings"))

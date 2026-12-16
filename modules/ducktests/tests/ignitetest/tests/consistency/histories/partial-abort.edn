@@ -1,3 +1,5 @@
+{:type :invoke, :process 5, :f :txn, :value [[:r :x nil]]}
+{:type :fail, :process 5, :f :txn, :value []}
 {:type :invoke, :process 0, :f :txn, :value [[:r :x nil] [:append :y 1]]}
 {:type :invoke, :process 1, :f :txn, :value [[:r :y nil] [:append :x 1]]}
 {:type :fail, :process 1, :f :txn, :value [[:r :y []]]}

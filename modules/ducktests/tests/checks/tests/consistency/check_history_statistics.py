@@ -62,6 +62,26 @@ def check_observed_overlap_placement_and_final_reads():
     assert res["touchedKeys"] == 4 and res["finalReadKeys"] == 3 and res["missingFinalReads"] == 1
 
 
+def check_failed_prefix_releases_every_planned_key_and_allows_final_read_retry():
+    plan = "[:r 1 nil] [:append 1 7] [:r 2 nil]"
+    lines = [event("invoke", 0, 1, plan), event("fail", 0, 2, "[:r 1 []]"),
+             event("invoke", 1, 3, "[:r 2 nil]"), event("fail", 1, 4, ""),
+             event("invoke", 2, 6), event("fail", 2, 7, ""),
+             event("invoke", 3, 8), event("ok", 3, 9, "[:r 1 []]")]
+    stats = history_statistics(lines, load_start=0, load_end=5_000_000)
+    assert stats["starts"] == 2 and stats["sameKeyOverlapPairs"] == 0
+    assert stats["writeTransactions"] == 1 and stats["touchedKeys"] == 2
+    assert stats["finalReadOutcomes"] == {"fail": 1, "ok": 1}
+    assert stats["missingFinalReads"] == 1
+
+
+def check_only_failed_outcomes_may_omit_a_suffix():
+    invocation = event("invoke", 0, 1, "[:r 1 nil] [:append 1 7] [:r 2 nil]")
+    for kind, ops in (("ok", "[:r 1 []] [:r 2 []]"), ("info", ""), ("fail", "[:r 2 []]"),
+                      ("fail", "[:r 1 []] [:append 1 8]")):
+        assert history_statistics([invocation, event(kind, 0, 2, ops)], load_start=0, load_end=5_000_000) is None
+
+
 def check_truncated_history_has_no_statistics():
     assert history_statistics([event("invoke", 1, 1), "{:type :ok"],
                               load_start=0, load_end=20_000_000) is None

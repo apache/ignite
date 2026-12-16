@@ -49,6 +49,7 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.ducktest.tests.consistency.ConsistencyScenarios.Attempt;
 import org.apache.ignite.internal.ducktest.utils.IgniteAwareApplication;
+import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.transactions.Transaction;
 import org.apache.ignite.transactions.TransactionConcurrency;
 import org.apache.ignite.transactions.TransactionHeuristicException;
@@ -132,6 +133,9 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
     /** Exceptions by class, cause and stage. */
     private final Map<String, AtomicLong> errors = new ConcurrentHashMap<>();
+
+    /** One stack per exception chain and phase, for the test's warnings file. */
+    private final Map<String, String> firstErrors = new ConcurrentHashMap<>();
 
     /** {@inheritDoc} */
     @Override protected void run(JsonNode jNode) throws Exception {
@@ -230,6 +234,15 @@ public class ListAppendApplication extends IgniteAwareApplication {
             }
             catch (IOException e) {
                 log.warn("Could not write transaction scenario observations: {}", e.getMessage());
+            }
+        }
+
+        if (!firstErrors.isEmpty() && jNode.hasNonNull("errorPath")) {
+            try {
+                new ObjectMapper().writeValue(Paths.get(jNode.get("errorPath").asText()).toFile(), firstErrors);
+            }
+            catch (IOException e) {
+                log.warn("Could not save client exception stacks: {}", e.getMessage());
             }
         }
 
@@ -501,15 +514,13 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
             String err = causes.toString();
 
-            errors.computeIfAbsent(err, x -> new AtomicLong()).incrementAndGet();
+            if (errors.computeIfAbsent(err, x -> new AtomicLong()).incrementAndGet() == 1)
+                firstErrors.put(err, X.getFullStackTrace(e));
 
             if (!committed && !rolledBack) {
                 boolean unknown = atCommit && (!(e instanceof IgniteException) || e instanceof TransactionHeuristicException);
 
-                // At commit every read has returned. A directed abort also records the prefix it reached.
-                List<Operation> recorded = atCommit || attempt != null ? done : ops;
-
-                return finish(proc, unknown ? "info" : "fail", recorded, err);
+                return finish(proc, unknown ? "info" : "fail", done, err);
             }
         }
 

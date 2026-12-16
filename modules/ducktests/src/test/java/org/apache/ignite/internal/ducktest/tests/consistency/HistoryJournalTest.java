@@ -24,12 +24,10 @@ import java.io.Writer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** Tests history publication and shutdown without an Ignite cluster. */
@@ -142,18 +140,17 @@ public class HistoryJournalTest {
                 assertTrue(journal.publish("second event"));
                 assertEquals(0, journal.waitCount());
 
-                CountDownLatch publishing = new CountDownLatch(1);
-
-                FutureTask<Boolean> blocked = new FutureTask<>(() -> {
-                    publishing.countDown();
-
-                    return journal.publish("third event");
-                });
+                FutureTask<Boolean> blocked = new FutureTask<>(() -> journal.publish("third event"));
 
                 new Thread(blocked).start();
 
-                assertTrue(publishing.await(5, TimeUnit.SECONDS));
-                assertThrows(TimeoutException.class, () -> blocked.get(100, TimeUnit.MILLISECONDS));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+
+                while (journal.waitCount() == 0 && System.nanoTime() < deadline)
+                    Thread.sleep(1);
+
+                assertEquals(1, journal.waitCount());
+                assertFalse(blocked.isDone());
 
                 release.countDown();
 

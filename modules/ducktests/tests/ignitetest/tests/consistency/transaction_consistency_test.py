@@ -16,6 +16,7 @@
 """Checks transaction consistency on a stable cluster."""
 
 import json
+import math
 import os
 from shlex import quote
 
@@ -46,6 +47,20 @@ RESULTS = ("historyWriteError", "ok", "fail", "info", "errors", "transactionsSta
            "loadStartNanos", "loadEndNanos", "unreadKeys")
 
 
+def save_warnings(ctx, warnings, node, error_path):
+    """Keep the warning list even if the client stacks cannot be retrieved."""
+    path = os.path.join(ctx.results_dir(ctx, ctx.test_index), "warnings.txt")
+    with open(path, "w", encoding="utf-8") as out:
+        for warning in warnings:
+            print(warning, file=out)
+
+        if any(warning.startswith("client: ") for warning in warnings):
+            stacks = json.loads(node.account.ssh_output(f"cat -- {quote(error_path)}"))
+            for label, stack in stacks.items():
+                if any(warning.startswith(f"client: {label} (") for warning in warnings):
+                    print(label, stack, sep="\n", file=out)
+
+
 class TransactionConsistencyTest(IgniteTest):
     """Checks the history of concurrent transactions on an in-memory cache."""
 
@@ -53,6 +68,7 @@ class TransactionConsistencyTest(IgniteTest):
     @ignite_versions(str(DEV_BRANCH))
     def test_serializable_transactions(self, ignite_version):
         duration, rate, budget = self._load_settings()
+        checker = ElleChecker(self.test_context.globals, completed=True)
         cfg = IgniteConfiguration(version=IgniteVersion(ignite_version))
         servers = IgniteService(self.test_context, cfg, num_nodes=3)
         servers.start()
@@ -68,7 +84,7 @@ class TransactionConsistencyTest(IgniteTest):
         else:
             app.await_stopped()
 
-        return self._check_run(app, servers, verify_replicas(servers))
+        return self._check_run(app, servers, verify_replicas(servers), checker)
 
     @staticmethod
     def _stop_load(app):
@@ -89,8 +105,10 @@ class TransactionConsistencyTest(IgniteTest):
         rate = settings.get("tx_per_sec", 4000) if mode == "FixedRps" else 0
         budget = settings.get("tx_budget", 0)
 
-        if duration <= 0 or mode not in ("FullSpeedRps", "FixedRps"):
-            raise ValueError("Set a positive duration_sec and load_mode to FullSpeedRps or FixedRps")
+        if type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0:
+            raise ValueError("duration_sec must be a positive finite number")
+        if mode not in ("FullSpeedRps", "FixedRps"):
+            raise ValueError("load_mode must be FullSpeedRps or FixedRps")
         if mode == "FixedRps" and (type(rate) is not int or not 1 <= rate <= 1_000_000_000):
             raise ValueError("tx_per_sec must be an integer from 1 to 1000000000 in FixedRps")
         if type(budget) is not int or not 0 <= budget < 2 ** 63:
@@ -105,6 +123,8 @@ class TransactionConsistencyTest(IgniteTest):
             raise ValueError("max_appends_per_key must be a positive 32-bit integer")
         if type(settings.get("retain_history", False)) is not bool:
             raise ValueError("retain_history must be true or false")
+        if type(settings.get("strict_events", False)) is not bool:
+            raise ValueError("strict_events must be true or false")
 
         return duration, rate, budget
 
@@ -117,6 +137,7 @@ class TransactionConsistencyTest(IgniteTest):
         app.params = dict(threads=50, keys=100, historyPath=os.path.join(app.log_dir, "history.edn"),
                           placementPath=os.path.join(app.log_dir, "placement.txt"),
                           scenarioPath=os.path.join(app.log_dir, "scenarios.json"),
+                          errorPath=os.path.join(app.log_dir, "client-errors.json"),
                           profile=settings.get("profile", "uniform").upper(), seed=settings.get("seed", 0),
                           maxAppendsPerKey=settings.get("max_appends_per_key", 32), maxTxLength=4,
                           txPerSec=rate, txBudget=budget, writeSync="FULL_SYNC", backups=1,
@@ -141,7 +162,7 @@ class TransactionConsistencyTest(IgniteTest):
             wait_until(history_ready, timeout_sec=app.startup_timeout_sec, backoff_sec=.1,
                        err_msg=f"No transaction invocation was recorded in {history}")
 
-    def _check_run(self, app, servers, replicas):
+    def _check_run(self, app, servers, replicas, checker):
         results, report_error = {}, None
         try:
             for name in RESULTS:
@@ -163,7 +184,6 @@ class TransactionConsistencyTest(IgniteTest):
         except Exception as error:
             incomplete.append(f"could not confirm server shutdown: {error}")
 
-        checker = ElleChecker(self.test_context.globals, completed=True)
         checked = (checker.check(node, history, app.log_dir) if "historyWriteError" in results
                    else Verdict(INCOMPLETE, "recorder status missing", frozenset()))
         if replicas.status == INCOMPLETE:
@@ -193,11 +213,14 @@ class TransactionConsistencyTest(IgniteTest):
             workload={name: val for name, val in app.params.items() if not name.endswith("Path")},
             durationSec=settings.get("duration_sec", 240),
             checkerModes=MODES, checkerVerdicts={mode: result.status for mode, result in checker.mode_results.items()},
-            checkerHeap=settings.get("checker_heap", "8g"),
-            checkerTimeoutSec=settings.get("checker_timeout_sec", 600),
+            checkerHeap=checker.heap, checkerTimeoutSec=checker.timeout_sec,
             verdict=verdict.status, reason=verdict.reason)
         if unstudied:
             self.logger.warning("Unstudied Ignite events: %s", unstudied)
+            try:
+                save_warnings(self.test_context, unstudied, node, app.params["errorPath"])
+            except (OSError, RemoteAccountError, SSHException, TimeoutError, ValueError, TypeError, KeyError) as error:
+                self.logger.warning("Could not save all warning details: %s", error)
         self.logger.info("Consistency results: %s", results)
 
         assert_pass(verdict)

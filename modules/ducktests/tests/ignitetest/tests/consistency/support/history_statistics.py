@@ -33,9 +33,19 @@ _FINAL_READ_START = (2 ** 31 - 1) // 2
 class _Invocation:
     index: int
     keys: set
+    plan: list
     load: bool
     overlaps: set = field(default_factory=set)
     finished_ok_peers: int = 0
+
+    def matches(self, outcome, ops):
+        """A failure can end after any prefix, including before the first read returns."""
+        if len(ops) > len(self.plan) or (outcome != "fail" and len(ops) != len(self.plan)):
+            return False
+        for expected, observed in zip(self.plan, ops):
+            if expected[:2] != observed[:2] or (expected[0] == "append" and expected[2] != observed[2]):
+                return False
+        return True
 
 
 def history_statistics(lines, *, load_start, load_end, placements=None, scenarios=None):
@@ -67,7 +77,7 @@ def history_statistics(lines, *, load_start, load_end, placements=None, scenario
             scenario_events[proc][stage] = Event(index, timestamp, outcome, ops)
             scenario_keys.update(key for _, key, _ in ops)
             continue
-        if not ops:
+        if not ops and (outcome != "fail" or value.strip()):
             return None
 
         keys = {key for _, key, _ in ops}
@@ -76,7 +86,7 @@ def history_statistics(lines, *, load_start, load_end, placements=None, scenario
             if proc in active:
                 return None
             load = load_start <= timestamp <= load_end
-            invocation = active[proc] = _Invocation(index, keys, load)
+            invocation = active[proc] = _Invocation(index, keys, ops, load)
             if not load:
                 continue
 
@@ -97,7 +107,7 @@ def history_statistics(lines, *, load_start, load_end, placements=None, scenario
             continue
 
         invocation = active.pop(proc, None)
-        if invocation is None or invocation.keys != keys:
+        if invocation is None or not invocation.matches(outcome, ops):
             return None
         if not invocation.load:
             final_outcomes[outcome] += 1
@@ -107,7 +117,7 @@ def history_statistics(lines, *, load_start, load_end, placements=None, scenario
 
         outcomes[outcome] += 1
         success = outcome == "ok"
-        for key in keys:
+        for key in invocation.keys:
             active_by_key[key].remove(proc)
             if not active_by_key[key]:
                 del active_by_key[key]

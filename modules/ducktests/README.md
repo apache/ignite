@@ -509,7 +509,7 @@ transaction limit. The directed cases and final reads run afterward.
 | `retain_history` | `false` | Keep `history.edn` after a passing run for replay. |
 | `checker_home` | `/opt/consistency-checker` | `CHECKER_HOME` on the client's host. |
 | `checker_heap` | `8g` | Maximum Java heap for one checker process. |
-| `checker_timeout_sec` | `600` | Time limit in seconds for each checker mode. |
+| `checker_timeout_sec` | `600` | Time limit in whole seconds for each checker mode. Must be positive. |
 | `strict_events` | `false` | Fail on unclassified Ignite log entries or client exceptions. |
 
 This JSON sets every consistency parameter. It keeps the history so you can
@@ -585,7 +585,11 @@ budget. The final reads covered all 5,917 touched keys.
 - The top-level `ok`, `fail`, and `info` counts cover the timed load, directed
   cases, and final reads. If A commits and B rolls back, each outcome adds one to its count. `info` means the outcome is unknown. Use
   `errors` for the client exception counts and `unstudiedEvents` for the
-  unclassified log events and client exceptions.
+  unclassified log events and client exceptions. If there are any, see
+  `warnings.txt` in the test results. For each unclassified client exception
+  chain and phase, the file includes the count and the first stack trace.
+  A failed transaction records only the reads that returned and the appends
+  the client tried to write. Its invocation still shows the full plan.
 - `historyQueueWaits` counts events that waited for space in the recorder's
   queue across all phases. `historyQueueWaitNanos` adds up that time across workers. If A takes
   the last queue slot and B waits 3 ms to publish its event, B contributes

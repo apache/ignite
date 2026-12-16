@@ -123,6 +123,83 @@ public class ListAppendApplicationTest {
         assertTrue(lines.get(7).contains(":type :info") && lines.get(7).contains("TransactionHeuristicException"));
     }
 
+    /** A failure preserves returned reads and issued puts, even if the remaining keys were never reached. */
+    @Test
+    public void testFailedOperationPrefix() throws Exception {
+        ListAppendApplication app = new ListAppendApplication();
+        Transaction tx = stub(Transaction.class, (proxy, method, args) -> null);
+        IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
+        IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> {
+            if ("get".equals(method.getName()) && args[0].equals(1))
+                return List.of(7);
+
+            throw new CacheException("failed " + method.getName());
+        });
+
+        setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class, (proxy, method, args) -> txs));
+        setField(ListAppendApplication.class, app, "cache", cache);
+
+        Method exec = ListAppendApplication.class.getDeclaredMethod("execute", int.class, List.class);
+        exec.setAccessible(true);
+
+        Operation first = new Operation("r", 1, null);
+        Operation second = new Operation("r", 2, null);
+        StringWriter dst = new StringWriter();
+
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
+            setField(ListAppendApplication.class, app, "hist", journal);
+
+            assertEquals("fail", exec.invoke(app, 0, List.of(first, new Operation("append", 1, 8),
+                first, new Operation("append", 1, 9))));
+            assertEquals("fail", exec.invoke(app, Integer.MAX_VALUE / 2, List.of(first, second)));
+            assertEquals("fail", exec.invoke(app, Integer.MAX_VALUE / 2 + 1, List.of(second)));
+        }
+
+        List<String> evts = dst.toString().lines().toList();
+
+        assertTrue(evts.get(0).contains("[:append 1 9]"));
+        assertTrue(evts.get(1), evts.get(1).contains(":value [[:r 1 [7 ]][:append 1 8]]"));
+        assertTrue(evts.get(3), evts.get(3).contains(":value [[:r 1 [7 ]]]"));
+        assertTrue(evts.get(5), evts.get(5).contains(":value []"));
+    }
+
+    /** Two client errors with the same cause and phase leave the first stack in the diagnostics. */
+    @Test
+    public void testFirstClientError() throws Exception {
+        TestApplication app = new TestApplication();
+        AtomicInteger calls = new AtomicInteger();
+        Transaction tx = stub(Transaction.class, (proxy, method, args) -> null);
+        IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
+        IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> {
+            int call = calls.incrementAndGet();
+
+            if (call <= 2)
+                throw new CacheException("read " + call + " failed");
+
+            return List.of();
+        });
+
+        setField(IgniteAwareApplication.class, app, "ignite",
+            stub(Ignite.class, (proxy, method, args) -> "transactions".equals(method.getName()) ? txs : cache));
+
+        Path history = Files.createTempFile("consistency-errors-", ".edn");
+        Path errors = Files.createTempFile("consistency-errors-", ".json");
+
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+
+            app.run(mapper.createObjectNode().put("threads", 1).put("keys", 1).put("txBudget", 2)
+                .put("historyPath", history.toString()).put("errorPath", errors.toString()));
+
+            assertEquals("{CacheException @op=2}", app.errors);
+            assertTrue(mapper.readTree(errors.toFile()).path("CacheException @op").asText().contains("read 1 failed"));
+        }
+        finally {
+            Files.deleteIfExists(errors);
+            Files.deleteIfExists(history);
+        }
+    }
+
     /** @throws Exception If the workload could not finish. */
     @Test
     public void testInFlightOutcomePrecedesFinalReads() throws Exception {
@@ -694,6 +771,9 @@ public class ListAppendApplicationTest {
         /** Recorder status reported by the workload. */
         private String historyWriteError;
 
+        /** Reported counts by client exception and phase. */
+        private String errors;
+
         /** {@inheritDoc} */
         @Override protected void markInitialized() {
             // No-op.
@@ -713,6 +793,8 @@ public class ListAppendApplicationTest {
         @Override protected void recordResult(String name, String val) {
             if ("historyWriteError".equals(name))
                 historyWriteError = val;
+            else if ("errors".equals(name))
+                errors = val;
         }
     }
 }
