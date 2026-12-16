@@ -76,6 +76,13 @@ def check_failed_prefix_releases_every_planned_key_and_allows_final_read_retry()
     assert stats["missingFinalReads"] == 1
 
 
+def check_final_transactions_cannot_append():
+    for plan in ("[:append 1 2]", "[:r 1 nil] [:append 1 2]"):
+        lines = [event("invoke", 0, 1), event("ok", 0, 2, "[:r 1 []]"),
+                 event("invoke", 1, 4, plan), event("ok", 1, 5, plan.replace("nil", "[]"))]
+        assert history_statistics(lines, load_start=0, load_end=3_000_000) is None
+
+
 def check_only_failed_outcomes_may_omit_a_suffix():
     invocation = event("invoke", 0, 1, "[:r 1 nil] [:append 1 7] [:r 2 nil]")
     for kind, ops in (("ok", "[:r 1 []] [:r 2 []]"), ("info", ""), ("fail", "[:r 2 []]"),

@@ -106,6 +106,8 @@ class IgniteApplicationService(IgniteAwareService):
             output = node.account.ssh_capture(
                 "grep '%s' %s" % (name + "->", node.log_file), allow_fail=False, combine_stderr=False)
             for line in output:
-                res.append(re.search("%s(.*)%s" % (name + "->", "<-"), line).group(1))
+                match = re.search("%s(.*)%s" % (name + "->", "<-"), line)
+                assert match, f"Incomplete result marker for {name}"
+                res.append(match.group(1))
 
         return res

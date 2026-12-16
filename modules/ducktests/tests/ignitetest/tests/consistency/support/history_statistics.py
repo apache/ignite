@@ -58,6 +58,7 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
     multiple_partitions = multiple_primaries = multiple_write_primaries = 0
     observed_reads = nonempty_reads = max_list_size = 0
     coverage = WorkloadCoverage(placements)
+    missing_placement = False
 
     for index, line in enumerate(lines):
         event = _EVENT.match(line)
@@ -86,11 +87,15 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
             load = load_start <= timestamp <= load_end
             invocation = active[proc] = _Invocation(index, keys, ops, load)
             if not load:
+                if appends:
+                    return None
                 continue
 
             starts.append(timestamp)
             if placements is not None and any(key not in placements for key in keys):
-                raise ValueError("Missing key placement")
+                # Validate the remaining outcomes before reporting missing metadata.
+                missing_placement = True
+                placements = coverage.placements = None
             touched.update(keys)
             writes += bool(appends)
             attempted.update(key for key, _ in appends)
@@ -161,6 +166,9 @@ def history_statistics(lines, *, load_start, load_end, placements=None):
 
     if active:
         return None
+
+    if missing_placement:
+        raise ValueError("Missing key placement")
 
     commits.sort()
     starts.sort()

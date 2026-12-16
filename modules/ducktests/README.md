@@ -450,6 +450,11 @@ on the client's host. Elle runs after Ducktests checks the replicas and stops th
 ./docker/run_tests.sh -t ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions -n 5
 ```
 
+Allow time for cluster startup, final reads, replica verification and both Elle
+checks in addition to the load itself. On one local Docker host, a full-speed
+`uniform` run with a budget of 150,000 transactions took about 82 seconds
+overall, including 30 seconds of load. The default load alone lasts four minutes.
+
 Run the checker self-test to see how Elle handles known histories. The fixtures include
 valid transactions and planted anomalies such as lost updates, reads of aborted writes,
 and stale reads after a completed write. The self-test checks the reported anomaly and

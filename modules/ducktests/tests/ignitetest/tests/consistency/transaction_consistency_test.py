@@ -78,7 +78,7 @@ class TransactionConsistencyTest(IgniteTest):
 
         end_events = rf"{app.APP_FINISH_EVT_MSG}\|{app.APP_BROKEN_EVT_MSG}"
         try:
-            app.await_event(end_events, duration, from_the_beginning=True, backoff_sec=1)
+            app.await_event(end_events, duration, from_the_beginning=True, backoff_sec=min(1, duration / 10))
         except TimeoutError:
             self._stop_load(app)
         else:
@@ -177,12 +177,12 @@ class TransactionConsistencyTest(IgniteTest):
                        err_msg=f"No transaction invocation was recorded in {history}")
 
     def _check_run(self, app, servers, replicas, checker):
-        results, report_error = {}, None
-        try:
-            for name in RESULTS:
+        results, report_errors = {}, []
+        for name in RESULTS:
+            try:
                 results[name] = app.extract_result(name)
-        except (OSError, RemoteAccountError, SSHException, TimeoutError, AssertionError) as error:
-            report_error = f"could not read workload result {name}: {error}"
+            except (OSError, RemoteAccountError, SSHException, TimeoutError, AssertionError) as error:
+                report_errors.append(f"could not read workload result {name}: {error}")
 
         node, history = app.nodes[0], app.params["historyPath"]
         write_error = results.get("historyWriteError") == "true"
@@ -190,8 +190,7 @@ class TransactionConsistencyTest(IgniteTest):
 
         failures, incomplete, unstudied = collect_events((servers, app), results.get("errors", "{}"),
                                                          settings.get("strict_events", False))
-        if report_error:
-            incomplete.append(report_error)
+        incomplete.extend(report_errors)
 
         try:
             servers.stop()
@@ -207,7 +206,7 @@ class TransactionConsistencyTest(IgniteTest):
 
         statistics = None
         malformed = False
-        if not (write_error or report_error):
+        if not write_error:
             try:
                 statistics = self._history_statistics(node, history, results, app.params.get("placementPath"))
             except (OSError, RemoteAccountError, SSHException, TimeoutError,
@@ -254,15 +253,32 @@ class TransactionConsistencyTest(IgniteTest):
 
     @staticmethod
     def _history_statistics(node, path, results, placement_path):
-        placements, topology = None, None
+        placements, topology, placement_error = None, None, None
         if placement_path is not None:
-            lines = iter(node.account.ssh_capture(f"cat -- {quote(placement_path)}"))
-            topology = int(next(lines))
-            placements = {int(key): (int(part), primary) for key, part, primary in (line.split() for line in lines)}
+            try:
+                lines = iter(node.account.ssh_capture(f"cat -- {quote(placement_path)}"))
+                topology = int(next(lines))
+                placements = {int(key): (int(part), primary) for key, part, primary in (line.split() for line in lines)}
+            except (OSError, RemoteAccountError, SSHException, TimeoutError, StopIteration, ValueError) as error:
+                placement_error = f"could not read key placement: {error}"
+
+        # Even without timing data, check every invocation against its outcome.
+        try:
+            start, end = int(results["loadStartNanos"]), int(results["loadEndNanos"])
+        except (KeyError, ValueError):
+            valid_interval = False
+        else:
+            valid_interval = start <= end
+        if not valid_interval:
+            start, end = -(2 ** 63), 2 ** 63 - 1
 
         lines = node.account.ssh_capture(f"cat -- {quote(path)}")
-        summary = history_statistics(lines, load_start=int(results["loadStartNanos"]),
-                                     load_end=int(results["loadEndNanos"]), placements=placements)
-        if summary is not None:
-            summary["placementTopology"] = topology
+        summary = history_statistics(lines, load_start=start, load_end=end, placements=placements)
+        if summary is None:
+            return None
+        if not valid_interval:
+            raise ValueError("Missing or invalid load interval")
+        if placement_error:
+            raise ValueError(placement_error)
+        summary["placementTopology"] = topology
         return summary

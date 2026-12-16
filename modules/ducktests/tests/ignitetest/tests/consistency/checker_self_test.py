@@ -138,7 +138,7 @@ class CheckerSelfTest(IgniteTest):
             out = os.path.join(work, case)
             checker = ElleChecker(self.test_context.globals, **overrides)
             checked = checker.check(node, os.path.join(work, name), out)
-            missing = ("a mandatory scenario was unexercised",) if name == "disjoint-real-time.edn" else ()
+            missing = ("missing final read",) if name == "disjoint-real-time.edn" else ()
             res = run_verdict(checked, incomplete=missing)
 
             self.logger.info("checker-self-test/%s %s: %s", case, overrides, res)
