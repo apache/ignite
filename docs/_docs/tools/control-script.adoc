@@ -446,8 +446,8 @@ Command execution MUST be checked on the test environment using the data/configu
 
 The `--safe-to-stop-sets` command reports the safe-to-stop sets so that no data is lost: the nodes of one set can be
 stopped simultaneously, and the sets are processed one at a time. The command is advisory
-and read-only: it does not modify the state of the cluster. The command requires `ADMIN_OPS` permission when security
-is enabled.
+and read-only: it does not modify the state of the cluster. The command requires no permission when security is
+enabled: it only reads the cluster state, so any user that is allowed to connect to the cluster can run it.
 
 The command is experimental, so it requires the `--enable-experimental` option:
 
