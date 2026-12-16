@@ -4506,8 +4506,8 @@ public class GridQueryProcessor extends GridProcessorAdapter {
         )
             return;
 
-        // Index removal takes the checkpoint read lock under the index DDL lock, while cache stop takes them in reverse order.
-        // Acquiring the checkpoint read lock first keeps cache stop's order and avoids a deadlock with a pending checkpoint.
+        // The checkpoint read lock is taken before the index DDL lock to follow the lock order of cache destroy.
+        // Otherwise, concurrent rollback, cache destroy and checkpoint can deadlock.
         ctx.cache().context().database().checkpointReadLock();
 
         try {
