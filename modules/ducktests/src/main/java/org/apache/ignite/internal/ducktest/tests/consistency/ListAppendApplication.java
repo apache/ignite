@@ -61,7 +61,7 @@ public class ListAppendApplication extends IgniteAwareApplication {
     /** Cache name. */
     private static final String CACHE_NAME = "list-append";
 
-    /** First process id of the final reads, apart from the workers' ones. */
+    /** First process ID reserved for final reads. */
     private static final int FINAL_READS_PROC = Integer.MAX_VALUE / 2;
 
     /** Keys per final read. */
@@ -192,7 +192,12 @@ public class ListAppendApplication extends IgniteAwareApplication {
         List<Integer> unread = List.of();
         IOException openError = null;
         String placementPath = jNode.path("placementPath").asText(null);
-        long topVer = placementPath == null ? 0 : ignite.cluster().topologyVersion();
+        long topVer = 0;
+
+        if (placementPath != null) {
+            topVer = ignite.cluster().topologyVersion();
+            recordResult("loadServers", ignite.cluster().forServers().nodes().size());
+        }
 
         try (HistoryJournal journal = openHistory(jNode.path("historyPath").asText())) {
             hist = journal;
@@ -246,7 +251,8 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
     /** Opens the transaction history for this run. */
     HistoryJournal openHistory(String path) throws IOException {
-        return new HistoryJournal(Files.newBufferedWriter(Paths.get(path), StandardCharsets.UTF_8), HISTORY_QUEUE_CAPACITY);
+        return new HistoryJournal(Files.newBufferedWriter(Paths.get(path), StandardCharsets.UTF_8),
+            HISTORY_QUEUE_CAPACITY);
     }
 
     /** Writes the placement of touched keys for a run with a stable topology. */
@@ -432,12 +438,15 @@ public class ListAppendApplication extends IgniteAwareApplication {
         List<Operation> done = new ArrayList<>(ops.size());
 
         try (Transaction tx = ignite.transactions().txStart(concurrency, isolation, txTimeout, 0)) {
-            for (Operation op : ops) {
-                List<Integer> cur = cache.get(op.key());
+            List<Integer> cur = null;
 
-                if ("r".equals(op.kind()))
+            for (Operation op : ops) {
+                if ("r".equals(op.kind())) {
+                    cur = cache.get(op.key());
                     done.add(new Operation("r", op.key(), cur == null ? Collections.emptyList() : cur));
+                }
                 else {
+                    // The stable key sort keeps each append next to its preceding read.
                     List<Integer> next = cur == null ? new ArrayList<>() : new ArrayList<>(cur);
 
                     next.add((Integer)op.value());
@@ -470,7 +479,8 @@ public class ListAppendApplication extends IgniteAwareApplication {
                 firstErrors.put(err, X.getFullStackTrace(e));
 
             if (!committed && !rolledBack) {
-                boolean unknown = atCommit && (!(e instanceof IgniteException) || e instanceof TransactionHeuristicException);
+                boolean unknown = atCommit &&
+                    (!(e instanceof IgniteException) || e instanceof TransactionHeuristicException);
 
                 return finish(proc, unknown ? "info" : "fail", done, err);
             }

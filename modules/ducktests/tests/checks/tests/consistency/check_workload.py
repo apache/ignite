@@ -120,7 +120,8 @@ def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed
     def result(name):
         if (gap, name) in (("report", "ok"), ("timing", "loadEndNanos"), ("start", "loadStartNanos")):
             raise AssertionError("missing field")
-        return {"errors": "{}", "historyWriteError": "false", "unreadKeys": "[]", "loadEndNanos": "3"}.get(name, "0")
+        return {"errors": "{}", "historyWriteError": "false", "unreadKeys": "[]",
+                "loadServers": "3", "loadEndNanos": "3"}.get(name, "0")
 
     node.account.ssh_capture.side_effect = capture
     app.extract_result.side_effect = result
@@ -133,7 +134,8 @@ def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed
 
 
 @pytest.mark.parametrize("problem", [None, "shutdown", "report", "coverage", "coverage-and-finding",
-                                     "malformed", "placement", "truncated", "chain", "partial-chain"])
+                                     "malformed", "placement", "truncated", "chain", "partial-chain", "eof",
+                                     "missing-server", "missing-server-and-conflict"])
 def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app, servers = Mock(), Mock()
     app.params = {"historyPath": "/tmp/logs/history.edn"}
@@ -142,6 +144,7 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app.APP_FINISH_EVT_MSG = "finished"
     app.APP_BROKEN_EVT_MSG = "broken"
     results = {"errors": "{}", "historyWriteError": "false", "unreadKeys": "[]", "budgetHit": "true"}
+    results["loadServers"] = "2" if problem in ("missing-server", "missing-server-and-conflict") else "3"
     app.nodes[0].log_file = "/tmp/logs/ignite.log"
 
     def missing_log(command, allow_fail=False, combine_stderr=True):
@@ -162,6 +165,8 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app.extract_results = MethodType(IgniteApplicationService.extract_results, app)
 
     def extract_result(name):
+        if problem == "eof" and name == "ok":
+            raise EOFError()
         if problem in ("chain", "partial-chain") and name == "errors":
             return IgniteApplicationService.extract_result(app, name)
         if problem in ("report", "truncated") and name == "ok":
@@ -174,7 +179,8 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
         return [], ["server: Detected lost partitions"] if servers.stop.called else [], []
 
     replicas = (Verdict(FAIL, "conflicting replicas", frozenset())
-                if problem in ("shutdown", "report", "truncated") else Verdict(PASS, "", frozenset()))
+                if problem in ("shutdown", "report", "truncated", "eof", "missing-server-and-conflict")
+                else Verdict(PASS, "", frozenset()))
     if problem == "shutdown":
         servers.stop.side_effect = Exception(["remote worker lost its SSH connection"])
 
@@ -203,6 +209,9 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
         "malformed": "INCOMPLETE: malformed workload history",
         "placement": "FAIL: .*Missing key placement.*lost-update",
         "shutdown": "FAIL: conflicting replicas",
+        "eof": "FAIL: conflicting replicas.*could not read workload result ok",
+        "missing-server": "INCOMPLETE: .*2 of 3",
+        "missing-server-and-conflict": "FAIL: conflicting replicas.*2 of 3",
         "report": "FAIL: conflicting replicas",
         "partial-chain": "INCOMPLETE: could not read workload result errors",
         "truncated": "FAIL: conflicting replicas.*could not read workload result ok",

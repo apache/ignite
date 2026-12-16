@@ -438,7 +438,9 @@ Ducktests measures which transactions overlapped and what the reads returned.
 Elle checks the history, including the final reads, twice. **Serializability** requires a serial order that
 explains the results. **Strict serializability** also requires that when one transaction
 finishes before another starts, the serial order puts the finished transaction first.
-The report gives a verdict for each model.
+The report gives a verdict for each model. The strict check tests a hypothesis.
+Whether Ignite guarantees this real-time order across transactions on different
+keys remains an open question.
 
 ### Running in Docker
 
@@ -586,7 +588,13 @@ goes at the top level.
 
 ### Reading the Result
 
-Start with `verdict` and `reason`. `idleVerify` reports replica agreement, and
+Start with `verdict` and `reason`. On a failed run, search `test_log.info` for
+`Consistency results:`. Ducktests logs the report before the assertion, so you
+can read it even when the test returns no result data.
+
+`loadServers` shows how many servers the client saw before the first transaction.
+The test needs all three at that point and checks that all three server processes
+are alive before and after `idle_verify`. `idleVerify` reports replica agreement, and
 `checkerVerdicts` gives the result of each Elle model. The same run also reports
 how much load it ran and [which operations overlapped](#workload-coverage).
 When `strictOnlyFailure` is true, the ordinary check passed and the strict

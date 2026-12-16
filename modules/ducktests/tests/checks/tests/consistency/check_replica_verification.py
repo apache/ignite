@@ -15,8 +15,9 @@
 
 """Checks replica verification results, including partial responses."""
 
-from unittest.mock import Mock
+from unittest.mock import Mock, PropertyMock
 
+import pytest
 from paramiko import SSHException
 
 from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS
@@ -54,12 +55,63 @@ def check_replica_check_without_result():
     assert result.status == INCOMPLETE
 
 
-def check_replica_connection_error_is_incomplete(monkeypatch):
+@pytest.mark.parametrize("error", [SSHException("channel closed"), EOFError()])
+def check_replica_connection_error_is_incomplete(monkeypatch, error):
     control = Mock()
-    control.idle_verify.side_effect = SSHException("channel closed")
+    control.run.side_effect = error
     monkeypatch.setattr(replica_check, "ControlUtility", Mock(return_value=control))
 
-    result = replica_check.verify_replicas(Mock(alive_nodes=[object()]))
+    nodes = [Mock(), Mock(), Mock()]
+    result = replica_check.verify_replicas(Mock(nodes=nodes, alive_nodes=nodes))
 
     assert result.status == INCOMPLETE
-    assert result.reason == "idle_verify: SSHException"
+    assert result.reason == f"idle_verify: {type(error).__name__}"
+
+
+def check_no_live_server(monkeypatch):
+    control = Mock()
+    monkeypatch.setattr(replica_check, "ControlUtility", control)
+
+    result = replica_check.verify_replicas(Mock(nodes=[Mock()] * 3, alive_nodes=[]))
+
+    assert result.status == INCOMPLETE
+    assert "no live servers" in result.reason
+    control.assert_not_called()
+
+
+@pytest.mark.parametrize("before,after", [(2, 3), (2, 2), (3, 2), (3, 3)])
+@pytest.mark.parametrize("conflict", [True, False])
+def check_replica_verification_requires_all_servers(monkeypatch, before, after, conflict):
+    nodes = [Mock(), Mock(), Mock()]
+    servers = Mock(nodes=nodes)
+    type(servers).alive_nodes = PropertyMock(side_effect=[nodes[:before], nodes[:after]])
+    control = Mock()
+    control.run.return_value = ("The check procedure has failed, conflict partitions has been found: [hashConflicts=1]"
+                                if conflict else "The check procedure has finished, no conflicts have been found.")
+    monkeypatch.setattr(replica_check, "ControlUtility", Mock(return_value=control))
+
+    result = replica_check.verify_replicas(servers)
+
+    control.run.assert_called_once_with("--cache idle_verify", node=nodes[0])
+    if conflict:
+        assert result.status == FAIL
+        assert "hashConflicts=1" in result.reason
+    else:
+        assert result.status == (PASS if before == after == 3 else INCOMPLETE)
+    if before < 3 or after < 3:
+        assert "2 of 3" in result.reason
+
+
+def check_replica_conflict_survives_disconnect_after_verification(monkeypatch):
+    nodes = [Mock(), Mock(), Mock()]
+    servers = Mock(nodes=nodes)
+    type(servers).alive_nodes = PropertyMock(side_effect=[nodes, EOFError()])
+    control = Mock()
+    output = "The check procedure has failed, conflict partitions has been found: [hashConflicts=1]"
+    control.run.side_effect = replica_check.ControlUtilityError(nodes[0].account, "idle_verify", 1, output)
+    monkeypatch.setattr(replica_check, "ControlUtility", Mock(return_value=control))
+
+    result = replica_check.verify_replicas(servers)
+
+    assert result.status == FAIL
+    assert "hashConflicts=1" in result.reason and "EOFError" in result.reason

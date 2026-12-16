@@ -33,7 +33,7 @@ MODES = ("serializable", "strict")
 PASS, FAIL, INCOMPLETE, NO_VERDICT = "PASS", "FAIL", "INCOMPLETE", "NO_VERDICT"
 
 _FIELD = re.compile(r'(\w+)=(\[[^\]]*\]|"(?:[^"\\]|\\.)*"|\S+)')
-_IO_ERRORS = (OSError, RemoteAccountError, SSHException, TimeoutError)
+REMOTE_ERRORS = (EOFError, OSError, RemoteAccountError, SSHException, TimeoutError)
 _EXIT_CAUSES = {
     "3": "out of memory (exit 3)",
     "124": "timed out (exit 124)",
@@ -73,14 +73,15 @@ class ElleChecker:
             # Elle's dependency dom-top writes generated classes into ./classes.
             node.account.mkdirs(f"{WORK_DIR}/classes {quote(out_dir)}")
             node.account.copy_to(SCRIPT, WORK_DIR)
-        except _IO_ERRORS as error:
-            return Verdict(NO_VERDICT, f"checker setup failed: {error}", frozenset())
+        except REMOTE_ERRORS as error:
+            return Verdict(NO_VERDICT, f"checker setup failed: {str(error) or type(error).__name__}", frozenset())
 
         for mode in MODES:
             try:
                 lines = self._run(node, mode, history, out_dir)
-            except _IO_ERRORS as error:
-                self.mode_results[mode] = Verdict(NO_VERDICT, f"{mode}: {error}", frozenset())
+            except REMOTE_ERRORS as error:
+                reason = str(error) or type(error).__name__
+                self.mode_results[mode] = Verdict(NO_VERDICT, f"{mode}: {reason}", frozenset())
             else:
                 self.mode_results[mode] = mode_verdict(mode, lines)
 

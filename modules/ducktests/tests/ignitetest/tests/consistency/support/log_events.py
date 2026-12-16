@@ -18,9 +18,7 @@
 import re
 from shlex import quote
 
-from ducktape.cluster.remoteaccount import RemoteAccountError
-from ducktape.errors import TimeoutError
-from paramiko import SSHException
+from ignitetest.services.utils.elle.checker import REMOTE_ERRORS
 
 
 _DENIED = re.compile(
@@ -134,7 +132,7 @@ def collect_events(services, client_errors, strict):
                         yield node.name, line
                     if node.account.ssh(f"test -r {log_dir}/ignite.log", allow_fail=True) != 0:
                         missing_logs.append(f"{node.name}: could not read active Ignite log")
-                except (OSError, RemoteAccountError, SSHException, TimeoutError):
+                except REMOTE_ERRORS:
                     missing_logs.append(f"{node.name}: could not scan all logs")
 
     failures, incomplete, unstudied = summarize_events(node_lines(), client_errors, strict)

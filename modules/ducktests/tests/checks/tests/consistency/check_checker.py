@@ -165,17 +165,18 @@ def check_checker_setup_failure_preserves_replica_conflict(stage, error):
     assert "Permission denied" in combined.reason
 
 
-def check_checker_connection_failure_preserves_completed_mode():
+@pytest.mark.parametrize("error,reason", [(SSHException("channel closed"), "channel closed"), (EOFError(), "EOFError")])
+def check_checker_connection_failure_preserves_completed_mode(error, reason):
     """Losing the connection for the second mode preserves a finding from the first."""
     account = Mock()
     account.ssh_capture.side_effect = [
-        ["CHECKER serializable valid=false anomalies=[:G1a]"], SSHException("channel closed")]
+        ["CHECKER serializable valid=false anomalies=[:G1a]"], error]
 
     checked = ElleChecker({}).check(SimpleNamespace(account=account), "/tmp/history.edn", "/tmp/logs")
 
     assert checked.status == FAIL
     assert checked.anomalies == {"G1a"}
-    assert "strict: channel closed" in checked.reason
+    assert f"strict: {reason}" in checked.reason
 
 
 def check_self_test_collects_diagnostics_before_freeing_node(tmp_path):

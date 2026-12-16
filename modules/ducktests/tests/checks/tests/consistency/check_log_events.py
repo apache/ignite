@@ -115,3 +115,15 @@ def check_archive_does_not_hide_missing_active_log():
     assert incomplete == ["server-1: could not read active Ignite log"]
     assert not unstudied
     account.ssh.assert_called_once_with("test -r '/tmp/ignite logs'/ignite.log", allow_fail=True)
+
+
+def check_log_disconnect_preserves_forbidden_event():
+    def lines(command):
+        yield "[ERROR] java.lang.AssertionError: invariant failed"
+        raise EOFError()
+
+    node = SimpleNamespace(name="server", account=Mock())
+    node.account.ssh_capture.side_effect = lines
+    failures, incomplete, _ = collect_events((SimpleNamespace(log_dir="/logs", nodes=[node]),), "{}", strict=False)
+    assert failures == ["server: AssertionError"]
+    assert incomplete == ["server: could not scan all logs"]

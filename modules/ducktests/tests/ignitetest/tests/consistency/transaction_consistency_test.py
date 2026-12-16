@@ -21,14 +21,14 @@ import os
 from shlex import quote
 from time import monotonic, sleep
 
-from ducktape.cluster.remoteaccount import RemoteAccountError, RemoteCommandError
+from ducktape.cluster.remoteaccount import RemoteCommandError
 from ducktape.errors import TimeoutError
-from paramiko import SSHException
 
 from ignitetest.services.ignite import IgniteService
 from ignitetest.services.ignite_app import IgniteApplicationService
 from ignitetest.services.ignite_execution_exception import IgniteExecutionException
-from ignitetest.services.utils.elle.checker import ElleChecker, FAIL, GLOBALS_KEY, INCOMPLETE, MODES, PASS, Verdict
+from ignitetest.services.utils.elle.checker import (ElleChecker, FAIL, GLOBALS_KEY, INCOMPLETE, MODES, PASS,
+                                                    REMOTE_ERRORS, Verdict)
 from ignitetest.services.utils.ignite_configuration import IgniteConfiguration
 from ignitetest.services.utils.ignite_configuration.discovery import from_ignite_cluster
 from ignitetest.services.utils.log_utils import monitor_log
@@ -42,8 +42,9 @@ from ignitetest.utils.version import DEV_BRANCH, IgniteVersion
 
 
 APP = "org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication"
+SERVER_COUNT = 3
 RESULTS = ("historyWriteError", "ok", "fail", "info", "errors", "transactionsStarted", "budgetHit", "loadDurationMs",
-           "historyQueueWaits", "historyQueueWaitNanos",
+           "historyQueueWaits", "historyQueueWaitNanos", "loadServers",
            "loadStartNanos", "loadEndNanos", "unreadKeys")
 
 
@@ -64,13 +65,13 @@ def save_warnings(ctx, warnings, node, error_path):
 class TransactionConsistencyTest(IgniteTest):
     """Checks the history of concurrent transactions on an in-memory cache."""
 
-    @cluster(num_nodes=4)
+    @cluster(num_nodes=SERVER_COUNT + 1)
     @ignite_versions(str(DEV_BRANCH))
     def test_serializable_transactions(self, ignite_version):
         duration, rate, budget = self._load_settings()
         checker = ElleChecker(self.test_context.globals, completed=True)
         cfg = IgniteConfiguration(version=IgniteVersion(ignite_version))
-        servers = IgniteService(self.test_context, cfg, num_nodes=3)
+        servers = IgniteService(self.test_context, cfg, num_nodes=SERVER_COUNT)
         servers.start()
 
         app = self._start_load(servers, rate, budget)
@@ -188,8 +189,8 @@ class TransactionConsistencyTest(IgniteTest):
                 if name == "errors" and not (value.startswith("{") and value.endswith("}")):
                     raise AssertionError("Incomplete exception counts")
                 results[name] = value
-            except (OSError, RemoteAccountError, SSHException, TimeoutError, AssertionError) as error:
-                report_errors.append(f"could not read workload result {name}: {error}")
+            except REMOTE_ERRORS + (AssertionError,) as error:
+                report_errors.append(f"could not read workload result {name}: {str(error) or type(error).__name__}")
 
         node, history = app.nodes[0], app.params["historyPath"]
         write_error = results.get("historyWriteError") == "true"
@@ -198,6 +199,8 @@ class TransactionConsistencyTest(IgniteTest):
         failures, incomplete, unstudied = collect_events((servers, app), results.get("errors", "{}"),
                                                          settings.get("strict_events", False))
         incomplete.extend(report_errors)
+        if "loadServers" in results and results["loadServers"] != str(SERVER_COUNT):
+            incomplete.append(f"client saw {results['loadServers']} of {SERVER_COUNT} servers at load start")
 
         try:
             servers.stop()
@@ -216,9 +219,8 @@ class TransactionConsistencyTest(IgniteTest):
         if not write_error:
             try:
                 statistics = self._history_statistics(node, history, results, app.params.get("placementPath"))
-            except (OSError, RemoteAccountError, SSHException, TimeoutError,
-                    StopIteration, KeyError, ValueError) as error:
-                incomplete.append(f"could not read workload history or placement: {error}")
+            except REMOTE_ERRORS + (StopIteration, KeyError, ValueError) as error:
+                incomplete.append(f"could not read workload history or placement: {str(error) or type(error).__name__}")
             else:
                 if statistics is None:
                     malformed = True
@@ -249,7 +251,7 @@ class TransactionConsistencyTest(IgniteTest):
             self.logger.warning("Unstudied Ignite events: %s", unstudied)
             try:
                 save_warnings(self.test_context, unstudied, node, app.params["errorPath"])
-            except (OSError, RemoteAccountError, SSHException, TimeoutError, ValueError, TypeError, KeyError) as error:
+            except REMOTE_ERRORS + (ValueError, TypeError, KeyError) as error:
                 self.logger.warning("Could not save all warning details: %s", error)
         self.logger.info("Consistency results: %s", results)
 
@@ -266,8 +268,8 @@ class TransactionConsistencyTest(IgniteTest):
                 lines = iter(node.account.ssh_capture(f"cat -- {quote(placement_path)}"))
                 topology = int(next(lines))
                 placements = {int(key): (int(part), primary) for key, part, primary in (line.split() for line in lines)}
-            except (OSError, RemoteAccountError, SSHException, TimeoutError, StopIteration, ValueError) as error:
-                placement_error = f"could not read key placement: {error}"
+            except REMOTE_ERRORS + (StopIteration, ValueError) as error:
+                placement_error = f"could not read key placement: {str(error) or type(error).__name__}"
 
         # A known end still identifies final reads if the start marker was lost.
         def bound(name):

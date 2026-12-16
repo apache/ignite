@@ -57,6 +57,15 @@ SELF_TEST = {
     "truncated.edn": (NO_VERDICT, set()),
 }
 
+# A broken checker can also return NO_VERDICT. Check why each JVM stopped.
+NO_VERDICT_REASONS = {
+    "garbage-read.edn": "No transaction wrote :x = 7",
+    "empty-graph.edn": "empty-transaction-graph",
+    "truncated.edn": "EOF while reading",
+    "serial.edn": "out of memory (exit 3)",
+    "correct.edn": "timed out (exit 124)",
+}
+
 
 def write_real_time_controls(directory):
     """Writes valid and near-miss histories with complete invocations and outcomes."""
@@ -115,7 +124,6 @@ class CheckerSelfTest(IgniteTest):
         for name in SELF_TEST:
             node.account.copy_to(os.path.join(HISTORIES, name), work)
 
-        # Too large for 16 MB of heap: the checker runs out of memory.
         with tempfile.TemporaryDirectory() as tmp:
             serial = os.path.join(tmp, "serial.edn")
             write_serial_history(serial, 2000)
@@ -128,7 +136,7 @@ class CheckerSelfTest(IgniteTest):
         cases = [(name, {}, *expected) for name, expected in {**SELF_TEST, **controls}.items()] + [
             ("interrupted-append.edn", {"completed": True}, INCOMPLETE, set()),
             ("serial.edn", {}, PASS, set()),
-            ("serial.edn", {"checker_heap": "16m"}, NO_VERDICT, set()),
+            ("serial.edn", {"checker_heap": "8m"}, NO_VERDICT, set()),
             ("correct.edn", {"checker_timeout_sec": 2}, NO_VERDICT, set())]
 
         wrong = []
@@ -156,6 +164,12 @@ class CheckerSelfTest(IgniteTest):
                 wrong.append(f"{name} {overrides or ''}: expected {expected} {sorted(found)}, "
                              f"assertion gave {assertion!r}, checker gave {res}")
 
+            if expected == NO_VERDICT:
+                cause = NO_VERDICT_REASONS[name]
+                for mode in MODES:
+                    result = checker.mode_results.get(mode)
+                    if not result or result.status != NO_VERDICT or cause not in result.reason:
+                        wrong.append(f"{case} {mode}: expected {cause!r}, got {result}")
             if expected == FAIL:
                 for anomaly in sorted(found):
                     witness = rf"^ANOMALY (serializable|strict) {anomaly} .*:index [0-9]+"

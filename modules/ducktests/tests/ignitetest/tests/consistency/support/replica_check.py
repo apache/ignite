@@ -15,12 +15,9 @@
 
 """Runs and interprets the independent replica verification."""
 
-from ducktape.cluster.remoteaccount import RemoteAccountError
-from ducktape.errors import TimeoutError
-from paramiko import SSHException
-
 from ignitetest.services.utils.control_utility import ControlUtility, ControlUtilityError
-from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS, Verdict
+from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS, REMOTE_ERRORS, Verdict
+from ignitetest.tests.consistency.support.verdict import run_verdict
 
 
 def replica_verdict(output):
@@ -42,17 +39,28 @@ def replica_verdict(output):
 
 def verify_replicas(servers):
     """Compares replicas on the idle cluster before stopping the servers."""
+    expected = len(servers.nodes)
+    gaps = []
     try:
-        if not servers.alive_nodes:
-            return replica_verdict("")
+        alive = servers.alive_nodes
+        if not alive:
+            return Verdict(INCOMPLETE, "idle_verify: no live servers", frozenset())
+        if len(alive) != expected:
+            gaps.append(f"before idle_verify: {len(alive)} of {expected} servers alive")
 
-        output = ControlUtility(servers).idle_verify()
-    except AssertionError as error:
-        # The existing helper asserts its success line and includes the command output.
-        output = str(error)
+        # A partial cluster can still report a conflict. Use a node from the same snapshot.
+        output = ControlUtility(servers).run("--cache idle_verify", node=alive[0])
     except ControlUtilityError as error:
         output = error.msg
-    except (OSError, RemoteAccountError, SSHException, TimeoutError) as error:
-        return Verdict(INCOMPLETE, f"idle_verify: {type(error).__name__}", frozenset())
+    except REMOTE_ERRORS as error:
+        gaps.append(f"idle_verify: {type(error).__name__}")
+        return Verdict(INCOMPLETE, "; ".join(gaps), frozenset())
 
-    return replica_verdict(output)
+    try:
+        remaining = len(servers.alive_nodes)
+        if remaining != expected:
+            gaps.append(f"after idle_verify: {remaining} of {expected} servers alive")
+    except REMOTE_ERRORS as error:
+        gaps.append(f"after idle_verify: {type(error).__name__}")
+
+    return run_verdict(replica_verdict(output), incomplete=gaps)

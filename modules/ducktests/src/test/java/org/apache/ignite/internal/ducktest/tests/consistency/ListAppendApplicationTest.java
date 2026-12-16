@@ -49,6 +49,7 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCluster;
 import org.apache.ignite.IgniteTransactions;
+import org.apache.ignite.cluster.ClusterGroup;
 import org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication.Operation;
 import org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication.WorkloadProfile;
 import org.apache.ignite.internal.ducktest.utils.IgniteAwareApplication;
@@ -291,19 +292,20 @@ public class ListAppendApplicationTest {
     /** The second key drawn with seed 18 precedes the first in sorted order. */
     @Test
     public void testGeneratedKeyOrder() throws Exception {
-        checkRandomLoad(true, 100, 0, List.of("put 1", "put 0", "commit", "commit"));
-        checkRandomLoad(false, 100, 0, List.of("put 0", "put 1", "commit", "commit"));
-        checkRandomLoad(false, 0, 0, List.of("commit", "commit"));
+        checkRandomLoad(true, 100, 0, List.of("get 1", "put 1 [8, 1]", "get 0", "put 0 [7, 1]", "commit"));
+        checkRandomLoad(false, 100, 0, List.of("get 0", "put 0 [7, 1]", "get 1", "put 1 [8, 1]", "commit"));
+        checkRandomLoad(false, 0, 0, List.of("get 0", "get 1", "commit"));
     }
 
     /** The worker rolls back after both puts. The final read still commits. */
     @Test
     public void testRandomRollback() throws Exception {
-        checkRandomLoad(false, 100, 100, List.of("put 0", "put 1", "rollback", "commit"));
+        checkRandomLoad(false, 100, 100, List.of("get 0", "put 0 [7, 1]", "get 1", "put 1 [8, 1]", "rollback"));
     }
 
     /** Records calls from one timed transaction and the final read on a scripted client. */
-    private void checkRandomLoad(boolean randomOrder, int writes, int rollbacks, List<String> expected) throws Exception {
+    private void checkRandomLoad(boolean randomOrder, int writes, int rollbacks, List<String> expected)
+        throws Exception {
         TestApplication app = new TestApplication();
         List<String> calls = new ArrayList<>();
 
@@ -315,10 +317,15 @@ public class ListAppendApplicationTest {
         });
         IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
         IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> {
-            if ("put".equals(method.getName()))
-                calls.add("put " + args[0]);
+            if ("get".equals(method.getName())) {
+                calls.add("get " + args[0]);
 
-            return List.of();
+                return List.of(7 + (Integer)args[0]);
+            }
+
+            calls.add("put " + args[0] + " " + args[1]);
+
+            return null;
         });
 
         setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class,
@@ -332,7 +339,10 @@ public class ListAppendApplicationTest {
                 .put("historyPath", history.toString()).put("txBudget", 1)
                 .put("randomOrder", randomOrder).put("writePercent", writes).put("rollbackPercent", rollbacks));
 
-            assertEquals(expected, calls);
+            assertEquals(expected.size() + 3, calls.size());
+            assertEquals(expected, calls.subList(0, expected.size()));
+            assertEquals(Set.of("get 0", "get 1"), new HashSet<>(calls.subList(expected.size(), calls.size() - 1)));
+            assertEquals("commit", calls.get(calls.size() - 1));
             assertEquals("{}", app.errors);
 
             List<String> evts = Files.readAllLines(history);
@@ -354,7 +364,9 @@ public class ListAppendApplicationTest {
         Transaction tx = stub(Transaction.class, (proxy, method, args) -> null);
         IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
         IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> List.of());
-        IgniteCluster cluster = stub(IgniteCluster.class, (proxy, method, args) -> 4L);
+        ClusterGroup servers = stub(ClusterGroup.class, (proxy, method, args) -> List.of("node0", "node1"));
+        IgniteCluster cluster = stub(IgniteCluster.class, (proxy, method, args) ->
+            "forServers".equals(method.getName()) ? servers : 4L);
         Ignite ignite = stub(Ignite.class, (proxy, method, args) -> switch (method.getName()) {
             case "transactions" -> txs;
             case "cluster" -> cluster;
@@ -372,6 +384,7 @@ public class ListAppendApplicationTest {
                 .put("historyPath", history.toString()).put("placementPath", placement.toString()));
 
             assertEquals("false", app.historyWriteError);
+            assertEquals("2", app.loadServers);
             assertTrue(Files.size(history) > 0);
             assertTrue(Files.notExists(placement));
         }
@@ -406,7 +419,8 @@ public class ListAppendApplicationTest {
         IgniteTransactions txs = stub(IgniteTransactions.class,
             (proxy, method, args) -> txStarts.getAndIncrement() == 0 ? active : finished);
         IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> List.of());
-        Ignite ignite = stub(Ignite.class, (proxy, method, args) -> "transactions".equals(method.getName()) ? txs : cache);
+        Ignite ignite = stub(Ignite.class, (proxy, method, args) ->
+            "transactions".equals(method.getName()) ? txs : cache);
 
         setField(IgniteAwareApplication.class, app, "ignite", ignite);
 
@@ -609,7 +623,6 @@ public class ListAppendApplicationTest {
                 wake.countDown();
                 nextSlot.countDown();
             }
-
         }
     }
 
@@ -625,15 +638,19 @@ public class ListAppendApplicationTest {
             setField(ListAppendApplication.class, app, "hist", journal);
             setField(ListAppendApplication.class, app, "nanosPerTx", 100L);
 
-            FutureTask<List<Operation>> first = new FutureTask<>(() -> app.publishPaced(clock::get, clock::addAndGet, () -> {
-                publishing.countDown();
-                await(resumePublication);
-                return List.of();
-            }));
-            FutureTask<List<Operation>> second = new FutureTask<>(() -> app.publishPaced(clock::get, clock::addAndGet, () -> {
-                assertEquals(1600, clock.get());
-                return List.of();
-            }));
+            FutureTask<List<Operation>> first = new FutureTask<>(() ->
+                app.publishPaced(clock::get, clock::addAndGet, () -> {
+                    publishing.countDown();
+                    await(resumePublication);
+
+                    return List.of();
+                }));
+            FutureTask<List<Operation>> second = new FutureTask<>(() ->
+                app.publishPaced(clock::get, clock::addAndGet, () -> {
+                    assertEquals(1600, clock.get());
+
+                    return List.of();
+                }));
             Thread writer = new Thread(first, "first-publisher");
             Thread waitingWriter = new Thread(second, "second-publisher");
 
@@ -794,6 +811,9 @@ public class ListAppendApplicationTest {
         /** Recorder status reported by the workload. */
         private String historyWriteError;
 
+        /** Server count observed before the first transaction. */
+        private String loadServers;
+
         /** Reported counts by client exception and phase. */
         private String errors;
 
@@ -816,6 +836,8 @@ public class ListAppendApplicationTest {
         @Override protected void recordResult(String name, String val) {
             if ("historyWriteError".equals(name))
                 historyWriteError = val;
+            else if ("loadServers".equals(name))
+                loadServers = val;
             else if ("errors".equals(name))
                 errors = val;
         }
