@@ -32,7 +32,11 @@ A node checks partitions and collects statistics for each of them, which can be 
 
 By default, statistics functionality is enabled.
 
-Statistics are stored locally, while statistics configuration parameters are stored cluster-wide.
+The statistics configuration applies to the whole cluster. Each node collects statistics for its own
+partitions and can finish at a different time. As a result, two nodes can have different statistics
+available when planning the same query. When comparing plans, check
+link:monitoring-metrics/system-views#statistics_local_data[SYS.STATISTICS_LOCAL_DATA] on the nodes that
+produced the plans. Each node reports only its own statistics.
 
 To enable or disable statistics in cluster use, execute the following command, specifying  `ON`, `OFF`,  or `NO_UPDATE` values:
 
@@ -110,7 +114,7 @@ control.bat --property set --name 'statistics.usage.state' --val 'NO_UPDATE'
 
 == Obtaining a Better Execution Plan Using Statistics
 
-This example uses the link:SQL/sql-calcite#legacy-h2-engine[H2-based engine]. It shows how collecting
+This example uses the link:SQL/sql-calcite#legacy-h2-engine[H2-based engine] on a single server node. It shows how collecting
 statistics changes the index chosen for a query with two range conditions.
 
 . Open a JDBC connection with `queryEngine=h2`, for example

@@ -69,8 +69,8 @@ When diagnosing a parameterized query, run `EXPLAIN PLAN FOR` with the same SQL 
 and values as the application. Replacing a `?` with a literal can change the optimizer's estimate of
 link:SQL/sql-introduction#how-ignite-chooses-a-query-plan[how many rows match a condition].
 
-For example, consider an events table with one row per status per day. Run this setup once using the
-Calcite-based engine. It creates 3,650 events with ten statuses and dates spread over one year.
+For this example, run the setup once on a single server node using the Calcite-based engine.
+It creates 3,650 events, one for each of ten statuses on every day of 2025.
 
 [source,sql]
 ----
@@ -85,8 +85,11 @@ CREATE INDEX events_date ON events(created_at);
 ANALYZE events;
 ----
 
-Wait for the column statistics to appear in
+Wait for the `EVENTS` column statistics to appear in
 link:monitoring-metrics/system-views#statistics_local_data[SYS.STATISTICS_LOCAL_DATA].
+In a cluster, nodes collect link:SQL/sql-statistics#configuring-statistics[local statistics] independently
+and may finish at different times.
+
 Then compare the following two queries on each engine. Set the JDBC `queryEngine` parameter to
 `calcite` or `h2` (see link:SQL/sql-calcite#routing-queries-to-query-engine[Routing Queries to Query Engine]).
 The status condition matches 365 rows, and the date condition matches the ten rows on the last day of the year.
@@ -102,17 +105,7 @@ On the same JDBC connection (`conn`), bind the same date to a prepared statement
 
 [source,java]
 ----
-String sql = "EXPLAIN PLAN FOR SELECT * FROM events "
-    + "WHERE status = 1 AND created_at >= CAST(? AS DATE)";
-
-try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-    stmt.setDate(1, java.sql.Date.valueOf("2025-12-31"));
-
-    try (ResultSet rs = stmt.executeQuery()) {
-        while (rs.next())
-            System.out.println(rs.getString(1));
-    }
-}
+include::{javaCodeDir}/JDBCThinDriver.java[tags=explain-plan-with-parameter, indent=0]
 ----
 
 Look for the index comment in the H2 map plan and the `index` field of `IgniteIndexScan` in the Calcite plan.
@@ -131,9 +124,15 @@ Look for the index comment in the H2 map plan and the `index` field of `IgniteIn
 |===
 
 In the Calcite plan, `EVENTS_DATE_proxy` refers to the `EVENTS_DATE` index.
-With the literal, both engines can use the column statistics to estimate that the date range is narrow,
-so they choose the date index. With the parameter, both engines use a more general estimate for the range
-and choose the status index. Both forms of the `SELECT` return the same row.
+
+With the literal, both optimizers can see that the lower bound is the latest date in the table.
+They expect to read fewer rows through the date index than through the status index.
+
+With the parameter, both optimizers use a fallback estimate for the date range that is independent
+of the bound date. The statistics still show ten
+distinct statuses, so the optimizers expect `status = 1` to match about 365 of the 3,650 rows.
+That is fewer rows than they now expect to read through the date index. Both engines therefore use
+the status index and check the date on the rows they find. Both forms of the `SELECT` return the same row.
 
 == OR Operator and Selectivity
 

@@ -44,13 +44,17 @@ link:perf-and-troubleshooting/sql-tuning#comparing-plans-with-dynamic-parameters
 
 == Distributed Queries
 
-For a distributed query against link:data-modeling/data-partitioning#partitioned[partitioned] tables,
-the parts of the plan that read the data run on the nodes that hold the required partitions.
-The plan also determines what intermediate data moves between nodes and where the final result is assembled.
+For a distributed query against a link:data-modeling/data-partitioning#partitioned[partitioned] table,
+Ignite reads the data on the nodes that hold the required partitions. The plan determines how to combine
+the results from those nodes. For a `COUNT(*)` query, for example, each node can count the matching
+rows in its partitions. A single node then adds up the local counts.
 
-* In the H2 plan, the map queries read and process data on those nodes. The reduce query combines their results.
-* A Calcite plan can show an `IgniteExchange` operator where the plan calls for moving data between nodes.
-  See link:SQL/distributed-joins[Distributed Joins] for more examples.
+* The H2-based engine splits a distributed query into one or more _map_ queries and a _reduce_ query.
+  In the counting example, the map queries compute the local counts and the reduce query sums them.
+* The Calcite-based engine divides the plan into fragments. An `IgniteExchange` operator shows where
+  data passes between fragments. For example, if matching rows for a join reside on different nodes,
+  the engine can redistribute rows by the join key to bring each matching pair to the same node.
+  See link:SQL/distributed-joins[Distributed Joins] for details.
 
 You can force a query to be processed locally, i.e. on the subset of data that is stored on the node where the query is executed.
 
