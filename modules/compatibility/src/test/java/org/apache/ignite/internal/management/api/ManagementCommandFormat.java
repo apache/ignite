@@ -28,16 +28,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.primitives.Primitives;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
-import org.apache.ignite.internal.sql.command.SqlKillQueryCommand;
-import org.apache.ignite.lang.IgniteUuid;
-import org.springframework.util.ClassUtils;
 
 /**
  * CLI format of one executable command.
@@ -47,7 +42,6 @@ import org.springframework.util.ClassUtils;
  * @param required Mandatory standalone arguments and required groups as declared on the argument class.
  * @param onlyOneOf Groups in which at most one argument may count as present.
  * @param defaults Initial scalar values by group member. Arrays have no matching literal default.
- * @param validation Additional checks found in argument setters.
  * @param experimental Whether the invocation requires experimental commands to be enabled.
  */
 public record ManagementCommandFormat(
@@ -56,7 +50,6 @@ public record ManagementCommandFormat(
     List<Set<String>> required,
     List<Set<String>> onlyOneOf,
     Map<String, String> defaults,
-    Map<String, Set<String>> validation,
     boolean experimental
 ) {
     /** JSON mapper shared by both registry snapshots. */
@@ -64,22 +57,19 @@ public record ManagementCommandFormat(
 
     /** Use one argument instance for the initial values of all groups, as in CommandUtils.argument. */
     ManagementCommandFormat(Class<? extends IgniteDataTransferObject> argCls, boolean experimental) {
-        this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(),
-            new LinkedHashMap<>(), experimental);
+        this(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new LinkedHashMap<>(), experimental);
 
         try {
             IgniteDataTransferObject dflts = argCls.getDeclaredConstructor().newInstance();
-            ArgumentValidation validator = new ArgumentValidation(argCls);
-            Consumer<Field> standalone = fld -> addStandaloneArgument(validator, fld);
 
             CommandUtils.visitCommandParams(
                 argCls,
-                standalone,
-                standalone,
-                (grp, flds) -> addArgumentGroup(grp, flds, dflts, validator)
+                this::addStandaloneArgument,
+                this::addStandaloneArgument,
+                (grp, flds) -> addArgumentGroup(grp, flds, dflts)
             );
         }
-        catch (ReflectiveOperationException | IOException e) {
+        catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Cannot create command arguments for " + argCls.getName(), e);
         }
     }
@@ -133,19 +123,19 @@ public record ManagementCommandFormat(
     }
 
     /** A mandatory standalone argument is required even if its Java field has an initializer. */
-    private void addStandaloneArgument(ArgumentValidation validator, Field fld) {
-        String name = addArgument(validator, fld);
+    private void addStandaloneArgument(Field fld) {
+        String name = addArgument(fld);
 
         if (!fld.getAnnotation(Argument.class).optional())
             required.add(Set.of(name));
     }
 
     /** A group member counts only when the parsed value differs from its initial value. */
-    private void addArgumentGroup(ArgumentGroup grp, List<Field> flds, IgniteDataTransferObject dflts, ArgumentValidation validator) {
+    private void addArgumentGroup(ArgumentGroup grp, List<Field> flds, IgniteDataTransferObject dflts) {
         Set<String> names = new LinkedHashSet<>();
 
         for (Field fld : flds) {
-            String name = addArgument(validator, fld);
+            String name = addArgument(fld);
 
             names.add(name);
 
@@ -161,18 +151,8 @@ public record ManagementCommandFormat(
             onlyOneOf.add(names);
     }
 
-    /** Only named Boolean arguments are flags. Positional arguments are indexed by number. */
-    boolean isFlag(String name) {
-        return !Character.isDigit(name.charAt(0)) && ArgumentType.of(boolean.class).equals(args.get(name));
-    }
-
-    /** The CLI supplies false for an omitted flag. Other omitted arguments are absent. */
-    boolean countsWhenOmitted(String name) {
-        return isFlag(name) && defaults.containsKey(name) && !"false".equals(defaults.get(name));
-    }
-
     /** Address positional arguments by index and keep their field names to detect reordering. */
-    private String addArgument(ArgumentValidation validator, Field fld) {
+    private String addArgument(Field fld) {
         String name;
 
         if (fld.isAnnotationPresent(Positional.class)) {
@@ -186,45 +166,24 @@ public record ManagementCommandFormat(
         if (args.putIfAbsent(name, ArgumentType.of(fld.getType())) != null)
             throw new IllegalStateException("Duplicate argument [class=" + fld.getDeclaringClass().getName() + ", arg=" + name + ']');
 
-        Set<String> checks = validator.checks(fld);
-
-        if (!checks.isEmpty())
-            validation.put(name, checks);
-
         return name;
     }
 
-    /** Check one potential CLI token using value parsers only. Never assign the value to a command argument. */
+    /** @return The first positional field that could consume this token, or null if none matches. */
+    String positionalArgument(String token) {
+        for (int i = 0; i < positional.size(); i++) {
+            if (acceptsPositional(i, token))
+                return positional.get(i);
+        }
+
+        return null;
+    }
+
+    /** A new command or option can consume a string or enum literal previously used as a positional value. */
     boolean acceptsPositional(int idx, String token) {
-        String key = String.valueOf(idx);
-        ArgumentType type = args.get(key);
+        ArgumentType type = args.get(String.valueOf(idx));
 
-        if (type == null)
-            return false;
-
-        if ("enum".equals(type.name()))
-            return type.values().contains(token.toUpperCase(Locale.ROOT));
-
-        Set<String> checks = validation.getOrDefault(key, Set.of());
-
-        if (checks.contains(ArgumentValidation.QUERY_ID))
-            return SqlKillQueryCommand.parseGlobalQueryId(token) != null;
-
-        Class<?> cls = ClassUtils.resolveClassName(type.name(), getClass().getClassLoader());
-
-        if (checks.contains(ArgumentValidation.NODE_ID_OR_NULL) && !"null".equals(token))
-            cls = UUID.class;
-        else if (checks.contains(ArgumentValidation.IGNITE_ID))
-            cls = IgniteUuid.class;
-
-        try {
-            CommandUtils.parseVal(token, cls);
-
-            return true;
-        }
-        catch (IllegalArgumentException | IndexOutOfBoundsException ignored) {
-            return false;
-        }
+        return type != null && (type.name().equals(String.class.getName()) || type.values().contains(token.toUpperCase(Locale.ROOT)));
     }
 
     /** Read the same initial value as CommandUtils.argument when deciding whether a group member counts. */

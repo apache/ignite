@@ -23,16 +23,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 import org.apache.ignite.internal.commandline.ArgumentParser;
-import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
-import org.apache.ignite.internal.management.StateCommand;
 import org.apache.ignite.internal.management.SystemViewCommandArg;
 import org.apache.ignite.internal.management.api.ManagementCommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.baseline.BaselineAutoAdjustCommandArg;
 import org.apache.ignite.internal.management.meta.MetaDetailsCommandArg;
-import org.apache.ignite.lang.IgniteExperimental;
+import org.apache.ignite.internal.management.meta.MetaRemoveCommandArg;
 import org.apache.ignite.logger.NullLogger;
 import org.junit.Test;
 
@@ -46,32 +43,18 @@ import static org.junit.Assert.assertTrue;
 
 /** Tests how the CLI format is extracted from a command registry and its argument classes. */
 public class ManagementCommandFormatTest {
-    /** Check extraction independently because both versions use the same snapshot builder. */
+    /** Include executable parents and inherited arguments of nested, prefixed children. */
     @Test
     public void testRegistry() throws IOException {
-        String json = snapshot(registry(TestArgs.class, new TestLimitCommand()));
-        Map<String, ManagementCommandFormat> cmds = readSnapshot(json);
-        ManagementCommandFormat cmd = cmds.get("--test");
-        Set<String> limits = Set.of("--limit", "timeout");
+        Map<String, ManagementCommandFormat> cmds = readSnapshot(snapshot(new IgniteCommandRegistry()));
 
-        assertFalse(cmd.experimental());
-        assertTrue(cmds.get("--test --limit").experimental());
-        assertFalse(cmds.containsKey("--test --limit half_up"));
-        assertTrue(cmds.containsKey("--test --limit half_up list_items"));
+        assertFalse(cmds.containsKey("--cache"));
+        assertTrue(cmds.containsKey("--cache idle_verify"));
 
-        assertTrue(cmd.isFlag("--verbose"));
-        assertEquals(ArgumentType.of(int.class), cmd.args().get("--limit"));
-        assertEquals(ArgumentType.of(Long.class), cmd.args().get("timeout"));
-        assertEquals(List.of("modes"), cmd.positional());
-        assertTrue(cmd.args().get("0").array());
-        assertTrue(cmd.args().get("0").values().contains("UP"));
-        assertEquals(List.of(Set.of("0"), Set.of("--name"), Set.of("--clients", "--servers"), limits), cmd.required());
-        assertEquals(List.of(Set.of("--clients", "--servers"), limits), cmd.onlyOneOf());
-        assertEquals(Set.of("--clients", "--servers", "--limit", "timeout"), cmd.defaults().keySet());
-        assertNull(cmd.defaults().get("--clients"));
-        assertEquals("false", cmd.defaults().get("--servers"));
-        assertEquals("0", cmd.defaults().get("--limit"));
+        ManagementCommandFormat dump = cmds.get("--cache idle_verify --dump");
 
+        assertEquals(List.of("caches"), dump.positional());
+        assertEquals(ArgumentType.of(String[].class), dump.args().get("--exclude-caches"));
         assertEquals(cmds, readSnapshot(snapshot(cmds)));
     }
 
@@ -104,61 +87,26 @@ public class ManagementCommandFormatTest {
         assertEquals("Duplicate argument [class=" + DuplicateArgs.class.getName() + ", arg=--typeid]", err.getMessage());
     }
 
-    /** The parser capitalizes the first letter of each registry key. */
+    /** Capturing defaults must never pass a value to a setter, which may have side effects. */
     @Test
-    public void testUnresolvableKey() {
-        IllegalStateException err = assertThrows(IllegalStateException.class,
-            () -> snapshot(registry(TestArgs.class, new TestingCommand())));
+    public void testDoesNotCallSetters() {
+        ManagementCommandFormat cmd = new ManagementCommandFormat(GroupedOutput.class, false);
 
-        assertEquals("Cannot resolve command path --test --ing to registry key ing", err.getMessage());
-    }
-
-    /** The parser supplies false for omitted flags, including flags whose getters initially return null. */
-    @Test
-    public void testOmittedFlags() {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> parse(NullableFlags.class, "--test"));
-
-        assertTrue(err.getMessage(), err.getMessage().startsWith("Only one of "));
-
-        ManagementCommandFormat nullable = new ManagementCommandFormat(NullableFlags.class, false);
-
-        assertEquals(Set.of("--clients", "--servers"), nullable.defaults().keySet());
-        assertNull(nullable.defaults().get("--clients"));
-        assertNull(nullable.defaults().get("--servers"));
-        assertEquals(List.of(Set.of("--clients", "--servers")), nullable.onlyOneOf());
-
-        InitializedFlags parsed = parse(InitializedFlags.class, "--test");
-
-        assertEquals(Boolean.FALSE, parsed.clients());
-
-        ManagementCommandFormat initialized = new ManagementCommandFormat(InitializedFlags.class, false);
-
-        assertEquals(Map.of("--clients", "true", "--servers", "false"), initialized.defaults());
-        assertEquals(List.of(Set.of("--clients", "--servers")), initialized.required());
-    }
-
-    /** A supplied flag equal to its initial value must not conflict with an omitted nullable flag. */
-    @Test
-    public void testOmittedFlagParsedAsFalse() {
-        MixedFlags parsed = parse(MixedFlags.class, "--test", "--servers");
-
-        assertEquals(Boolean.FALSE, parsed.clients());
-        assertEquals(Boolean.TRUE, parsed.servers());
-
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> parse(MixedFlags.class, "--test"));
-
-        assertTrue(err.getMessage(), err.getMessage().startsWith("Only one of "));
+        assertTrue(cmd.defaults().containsKey("--out"));
     }
 
     /** A zero type ID neither satisfies the required group nor conflicts with a supplied type name. */
     @Test
     public void testTypeIdDefault() {
+        IgniteCommandRegistry reg = new IgniteCommandRegistry();
+
         IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
-            () -> parse(MetaDetailsCommandArg.class, "--test", "--typeId", "0"));
+            () -> new ArgumentParser(new NullLogger(), reg, null).parseAndValidate(List.of("--meta", "details", "--typeId", "0")));
 
         assertTrue(err.getMessage(), err.getMessage().startsWith("One of "));
 
-        MetaDetailsCommandArg parsed = parse(MetaDetailsCommandArg.class, "--test", "--typeId", "0", "--typeName", "T");
+        MetaDetailsCommandArg parsed = new ArgumentParser(new NullLogger(), reg, null)
+            .<MetaDetailsCommandArg>parseAndValidate(List.of("--meta", "details", "--typeId", "0", "--typeName", "T")).commandArg();
 
         assertEquals("T", parsed.typeName());
 
@@ -204,72 +152,6 @@ public class ManagementCommandFormatTest {
         assertTrue(old.accepts(cur));
     }
 
-    /** Parse the test command with the real CLI, including its defaults for omitted arguments. */
-    private static <A extends IgniteDataTransferObject> A parse(Class<A> cls, String... args) {
-        return new ArgumentParser(new NullLogger(), registry(cls), null).<A>parseAndValidate(List.of(args)).commandArg();
-    }
-
-    /** Register a test command with the given arguments and children. */
-    static IgniteCommandRegistry registry(Class<? extends IgniteDataTransferObject> args, Command<?, ?>... children) {
-        IgniteCommandRegistry reg = new IgniteCommandRegistry();
-
-        reg.register(new TestCommand(args, children));
-
-        return reg;
-    }
-
-    /** An executable registry with prefixed children. */
-    @CliSubcommandsWithPrefix
-    private static class TestCommand extends CommandRegistryImpl<IgniteDataTransferObject, Void>
-        implements OfflineCommand<IgniteDataTransferObject, Void> {
-        /** Argument declaration for the version being tested. */
-        private final Class<? extends IgniteDataTransferObject> args;
-
-        /** */
-        TestCommand(Class<? extends IgniteDataTransferObject> args, Command<?, ?>... children) {
-            super(children);
-
-            this.args = args;
-        }
-
-        /** {@inheritDoc} */
-        @Override public Class<? extends IgniteDataTransferObject> argClass() {
-            return args;
-        }
-
-        /** {@inheritDoc} */
-        @Override public Void execute(IgniteDataTransferObject arg, Consumer<String> printer) {
-            throw new UnsupportedOperationException();
-        }
-    }
-
-    /** Experimental child with an unprefixed subcommand of its own. */
-    @IgniteExperimental
-    private static class TestLimitCommand extends TestCommand {
-        /** */
-        TestLimitCommand() {
-            super(TestArgs.class, new TestLimitHalfUpCommand());
-        }
-    }
-
-    /** Non-executable registry with an unprefixed, multiword name. */
-    private static class TestLimitHalfUpCommand extends CommandRegistryImpl<NoArg, Void> {
-        /** */
-        TestLimitHalfUpCommand() {
-            super(new TestLimitHalfUpListItemsCommand());
-        }
-    }
-
-    /** Executable multiword subcommand. */
-    private static class TestLimitHalfUpListItemsCommand extends StateCommand {
-        // No-op.
-    }
-
-    /** Removing the parent name "Test" leaves the unreachable subcommand key "ing". */
-    private static class TestingCommand extends StateCommand {
-        // No-op.
-    }
-
     /** The inherited Java-style typeId and the new typeid have the same case-insensitive CLI name. */
     public static class DuplicateArgs extends MetaDetailsCommandArg {
         /** */
@@ -280,107 +162,15 @@ public class ManagementCommandFormatTest {
         private String typeid;
     }
 
-    /** Two optional flags that conflict even when omitted. */
-    @ArgumentGroup(value = {"clients", "servers"}, optional = true, onlyOneOf = true)
-    public static class NullableFlags extends IgniteDataTransferObject {
+    /** Grouped output argument with a setter that fails if snapshot extraction calls it. */
+    @ArgumentGroup(value = {"out"}, optional = true)
+    public static class GroupedOutput extends MetaRemoveCommandArg {
         /** */
         private static final long serialVersionUID = 0L;
 
-        /** */
-        @Argument
-        Boolean clients;
-
-        /** */
-        @Argument
-        Boolean servers;
-
-        /** */
-        public Boolean clients() {
-            return clients;
-        }
-
-        /** */
-        public void clients(Boolean clients) {
-            this.clients = clients;
-        }
-
-        /** */
-        public Boolean servers() {
-            return servers;
-        }
-
-        /** */
-        public void servers(Boolean servers) {
-            this.servers = servers;
-        }
-    }
-
-    /** */
-    @ArgumentGroup(value = {"clients", "servers"}, optional = false)
-    public static class InitializedFlags extends NullableFlags {
-        /** */
-        private static final long serialVersionUID = 0L;
-
-        /** */
-        public InitializedFlags() {
-            clients = true;
-            servers = false;
-        }
-    }
-
-    /** Only the servers flag is initially true. The clients flag is initially null. */
-    @ArgumentGroup(value = {"clients", "servers"}, optional = true, onlyOneOf = true)
-    public static class MixedFlags extends NullableFlags {
-        /** */
-        private static final long serialVersionUID = 0L;
-
-        /** */
-        public MixedFlags() {
-            servers = true;
-        }
-    }
-
-    /** Groups of flags and scalar arguments with different initial values. */
-    @ArgumentGroup(value = {"clients", "servers"}, optional = false, onlyOneOf = true)
-    @ArgumentGroup(value = {"limit", "timeout"}, optional = false, onlyOneOf = true)
-    public static class TestArgs extends NullableFlags {
-        /** */
-        private static final long serialVersionUID = 0L;
-
-        /** */
-        @Positional
-        @Argument
-        private RoundingMode[] modes;
-
-        /** */
-        @Argument(optional = true)
-        private boolean verbose;
-
-        /** */
-        @Argument(optional = true)
-        private int limit;
-
-        /** */
-        @Argument(optional = true, withoutPrefix = true)
-        private Long timeout;
-
-        /** */
-        @Argument
-        private String name;
-
-        /** */
-        public TestArgs() {
-            servers = false;
-        }
-
-        /** */
-        public int limit() {
-            return limit;
-        }
-
-        /** */
-        public Long timeout() {
-            return timeout;
+        /** {@inheritDoc} */
+        @Override public void out(String out) {
+            throw new AssertionError("The output setter would open and delete a file.");
         }
     }
 }

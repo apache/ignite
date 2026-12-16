@@ -96,7 +96,7 @@ public class ManagementCommandDiscoveryTest {
     /** Check every declared argument, including inherited fields and named arrays. */
     private static void checkArguments(String cmd, Class<?> cls, ManagementCommandFormat fmt) {
         Map<String, ArgumentType> args = new LinkedHashMap<>();
-        List<Set<String>> groups = CommandUtils.argumentGroupsValues(cls);
+        List<Set<String>> grps = CommandUtils.argumentGroupsValues(cls);
 
         for (Class<?> type = cls; type != IgniteDataTransferObject.class; type = type.getSuperclass()) {
             for (Field fld : type.getDeclaredFields()) {
@@ -111,7 +111,7 @@ public class ManagementCommandDiscoveryTest {
 
                 args.put(name, ArgumentType.of(fld.getType()));
 
-                boolean grouped = CommandUtils.argumentGroupIdx(groups, fld.getName()) >= 0;
+                boolean grouped = CommandUtils.argumentGroupIdx(grps, fld.getName()) >= 0;
                 String msg = cmd + ' ' + fld.getName();
 
                 assertEquals(msg, grouped, fmt.defaults().containsKey(name));
