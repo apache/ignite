@@ -205,10 +205,18 @@ public final class PartitionOwnersHypergraph {
         List<BitSet> res = new ArrayList<>(sorted.size());
 
         for (BitSet edge : sorted) {
+            int edgeSize = edge.cardinality();
+
             boolean dominated = false;
 
+            // The kept edges are added in the order of the sorted list, so their sizes never decrease, and
+            // strict dominance needs a strictly smaller edge: the scan stops at the first kept edge whose size
+            // reaches the size of the current edge.
             for (BitSet kept : res) {
-                if (kept.cardinality() < edge.cardinality() && contains(kept, edge)) {
+                if (kept.cardinality() >= edgeSize)
+                    break;
+
+                if (contains(kept, edge)) {
                     dominated = true;
 
                     break;
