@@ -28,7 +28,7 @@ from paramiko import SSHException
 from ignitetest.services.ignite import IgniteService
 from ignitetest.services.ignite_app import IgniteApplicationService
 from ignitetest.services.ignite_execution_exception import IgniteExecutionException
-from ignitetest.services.utils.elle.checker import ElleChecker, FAIL, GLOBALS_KEY, INCOMPLETE, MODES, Verdict
+from ignitetest.services.utils.elle.checker import ElleChecker, FAIL, GLOBALS_KEY, INCOMPLETE, MODES, PASS, Verdict
 from ignitetest.services.utils.ignite_configuration import IgniteConfiguration
 from ignitetest.services.utils.ignite_configuration.discovery import from_ignite_cluster
 from ignitetest.services.utils.log_utils import monitor_log
@@ -115,6 +115,16 @@ class TransactionConsistencyTest(IgniteTest):
             raise ValueError("tx_budget must be a nonnegative 64-bit signed integer")
         if settings.get("profile", "uniform") not in ("uniform", "hot_keys"):
             raise ValueError("profile must be uniform or hot_keys")
+        for name in ("threads", "keys", "max_tx_length"):
+            value = settings.get(name, 1)
+            if type(value) is not int or not 1 <= value < 2 ** 30:
+                raise ValueError(f"{name} must be a positive integer below 2^30")
+        for name in ("write_percent", "rollback_percent"):
+            value = settings.get(name, 0)
+            if type(value) is not int or not 0 <= value <= 100:
+                raise ValueError(f"{name} must be an integer from 0 to 100")
+        if type(settings.get("random_order", False)) is not bool:
+            raise ValueError("random_order must be a boolean")
         seed = settings.get("seed", 0)
         if type(seed) is not int or not -(2 ** 63) <= seed < 2 ** 63:
             raise ValueError("seed must be a signed 64-bit integer")
@@ -134,12 +144,16 @@ class TransactionConsistencyTest(IgniteTest):
             self.test_context,
             servers.config._replace(client_mode=True, discovery_spi=from_ignite_cluster(servers)),
             java_class_name=APP, shutdown_timeout_sec=600)
-        app.params = dict(threads=50, keys=100, historyPath=os.path.join(app.log_dir, "history.edn"),
+        app.params = dict(threads=settings.get("threads", 50), keys=settings.get("keys", 100),
+                          maxTxLength=settings.get("max_tx_length", 4),
+                          writePercent=settings.get("write_percent", 50),
+                          rollbackPercent=settings.get("rollback_percent", 0),
+                          randomOrder=settings.get("random_order", False),
+                          historyPath=os.path.join(app.log_dir, "history.edn"),
                           placementPath=os.path.join(app.log_dir, "placement.txt"),
-                          scenarioPath=os.path.join(app.log_dir, "scenarios.json"),
                           errorPath=os.path.join(app.log_dir, "client-errors.json"),
                           profile=settings.get("profile", "uniform").upper(), seed=settings.get("seed", 0),
-                          maxAppendsPerKey=settings.get("max_appends_per_key", 32), maxTxLength=4,
+                          maxAppendsPerKey=settings.get("max_appends_per_key", 32),
                           txPerSec=rate, txBudget=budget, writeSync="FULL_SYNC", backups=1,
                           concurrency="PESSIMISTIC", isolation="SERIALIZABLE")
         app.start()
@@ -184,8 +198,6 @@ class TransactionConsistencyTest(IgniteTest):
         except Exception as error:
             incomplete.append(f"could not confirm server shutdown: {error}")
 
-        checked = (checker.check(node, history, app.log_dir) if "historyWriteError" in results
-                   else Verdict(INCOMPLETE, "recorder status missing", frozenset()))
         if replicas.status == INCOMPLETE:
             incomplete.append(replicas.reason)
         elif replicas.status == FAIL:
@@ -194,25 +206,37 @@ class TransactionConsistencyTest(IgniteTest):
             incomplete.append(f"final reads missed keys: {results['unreadKeys']}")
 
         statistics = None
+        malformed = False
         if not (write_error or report_error):
-            statistics = self._history_statistics(node, history, results, app.params.get("placementPath"),
-                                                  app.params.get("scenarioPath"))
-            if statistics is None:
-                incomplete.append("could not read workload history, key placement or scenario observations")
+            try:
+                statistics = self._history_statistics(node, history, results, app.params.get("placementPath"))
+            except (OSError, RemoteAccountError, SSHException, TimeoutError,
+                    StopIteration, KeyError, ValueError) as error:
+                incomplete.append(f"could not read workload history or placement: {error}")
             else:
-                if statistics["missingFinalReads"]:
+                if statistics is None:
+                    malformed = True
+                elif statistics["missingFinalReads"]:
                     incomplete.append(f"no successful final read for {statistics['missingFinalReads']} touched key(s)")
-                incomplete.extend(statistics.get("missingScenarios", ()))
+
+        if "historyWriteError" not in results:
+            checked = Verdict(INCOMPLETE, "recorder status missing", frozenset())
+        elif malformed:
+            checked = Verdict(INCOMPLETE, "malformed workload history", frozenset())
+        else:
+            checked = checker.check(node, history, app.log_dir)
 
         verdict = run_verdict(checked, incomplete=incomplete, failures=failures, history_write_error=write_error)
         stop_reason = {"true": "budget", "false": "duration"}.get(results.get("budgetHit"))
+        modes = {mode: result.status for mode, result in checker.mode_results.items()}
         results.update(
+            strictOnlyFailure=(modes.get("serializable") == PASS and modes.get("strict") == FAIL),
             stopReason="history_write_error" if write_error else stop_reason,
             idleVerify=replicas.status, unstudiedEvents=unstudied,
             historyStatistics=statistics, igniteVersion=str(servers.config.version),
             workload={name: val for name, val in app.params.items() if not name.endswith("Path")},
             durationSec=settings.get("duration_sec", 240),
-            checkerModes=MODES, checkerVerdicts={mode: result.status for mode, result in checker.mode_results.items()},
+            checkerModes=MODES, checkerVerdicts=modes,
             checkerHeap=checker.heap, checkerTimeoutSec=checker.timeout_sec,
             verdict=verdict.status, reason=verdict.reason)
         if unstudied:
@@ -229,25 +253,16 @@ class TransactionConsistencyTest(IgniteTest):
         return results
 
     @staticmethod
-    def _history_statistics(node, path, results, placement_path, scenario_path):
-        try:
-            placements, topology, scenarios = None, None, None
-            if placement_path is not None:
-                placement_lines = iter(node.account.ssh_capture(f"cat -- {quote(placement_path)}"))
-                topology = int(next(placement_lines))
-                placements = {int(key): (int(part), primary)
-                              for key, part, primary in (line.split() for line in placement_lines)}
-            if scenario_path is not None:
-                scenarios = json.loads("".join(node.account.ssh_capture(f"cat -- {quote(scenario_path)}")))
-                if not isinstance(scenarios, dict):
-                    return None
-            lines = node.account.ssh_capture(f"cat -- {quote(path)}")
-            summary = history_statistics(lines, load_start=int(results["loadStartNanos"]),
-                                         load_end=int(results["loadEndNanos"]), placements=placements,
-                                         scenarios=scenarios)
-            if summary is not None:
-                summary["placementTopology"] = topology
-            return summary
-        except (OSError, RemoteAccountError, SSHException, TimeoutError, StopIteration, AttributeError,
-                ValueError, KeyError, TypeError):
-            return None
+    def _history_statistics(node, path, results, placement_path):
+        placements, topology = None, None
+        if placement_path is not None:
+            lines = iter(node.account.ssh_capture(f"cat -- {quote(placement_path)}"))
+            topology = int(next(lines))
+            placements = {int(key): (int(part), primary) for key, part, primary in (line.split() for line in lines)}
+
+        lines = node.account.ssh_capture(f"cat -- {quote(path)}")
+        summary = history_statistics(lines, load_start=int(results["loadStartNanos"]),
+                                     load_end=int(results["loadEndNanos"]), placements=placements)
+        if summary is not None:
+            summary["placementTopology"] = topology
+        return summary

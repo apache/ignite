@@ -26,10 +26,11 @@ def event(kind, proc, ms, ops="[:r 1 nil]"):
 def check_counts_writes_and_measures_successful_commit_gaps():
     """Only writes count toward the write total and only successful commits end a gap."""
     append = "[:r 1 nil] [:append 1 1]"
+    done = append.replace("nil", "[]")
     lines = [event("invoke", 1, 1, append), event("invoke", 2, 4, append),
-             event("fail", 2, 6, append), event("invoke", 3, 10, append), event("info", 3, 11, append),
-             event("ok", 1, 12, append), event("invoke", 4, 17, append), event("ok", 4, 18, append),
-             event("invoke", 5, 19), event("ok", 5, 20)]
+             event("fail", 2, 6, done), event("invoke", 3, 10, append), event("info", 3, 11, done),
+             event("ok", 1, 12, done), event("invoke", 4, 17, append), event("ok", 4, 18, done),
+             event("invoke", 5, 19), event("ok", 5, 20, "[:r 1 []]")]
     res = history_statistics(lines, load_start=1_000_000, load_end=22_000_000)
     assert res["writeTransactions"] == 4
     assert res["longestWithoutCommitMs"] == 11
@@ -44,7 +45,7 @@ def check_observed_overlap_placement_and_final_reads():
              event("invoke", 1, 3, same_primary), event("invoke", 2, 4, across_primaries),
              event("ok", 1, 5, "[:r 1 [1]] [:r 2 []] [:append 2 1]"),
              event("ok", 2, 6, "[:r 1 [1]] [:append 1 2] [:r 1 [1 2]] [:r 3 []] [:append 3 1]"),
-             event("invoke", 3, 7, failed_first), event("fail", 3, 8, failed_first),
+             event("invoke", 3, 7, failed_first), event("fail", 3, 8, failed_first.replace("nil", "[]")),
              event("invoke", 8, 11, "[:r 1 nil] [:r 2 nil] [:r 3 nil]"),
              event("ok", 8, 12, "[:r 1 [1 2]] [:r 2 [1]] [:r 3 [1]]")]
     placements = {1: (1, "A"), 2: (2, "A"), 3: (3, "B"), 4: (1, "A")}
@@ -87,32 +88,64 @@ def check_truncated_history_has_no_statistics():
                               load_start=0, load_end=20_000_000) is None
 
 
-def check_directed_observations_and_profile_witnesses_use_the_same_journal():
-    planned = "[:r 1 nil] [:append 1 1] [:r 1 nil]"
-    observed = "[:r 1 []] [:append 1 1] [:r 1 [1]]"
-    directed = 1_000_000_000
-    lines = [event("invoke", 1, 1, planned), event("ok", 1, 2, observed),
-             event("invoke", directed, 11, planned.replace(" 1 ", " 2 ")),
-             event("ok", directed, 12, observed.replace(" 1 ", " 2 ")),
-             event("invoke", 3, 21, "[:r 1 nil] [:r 2 nil]"), event("ok", 3, 22, "[:r 1 [1]] [:r 2 [1]]")]
-    summary = history_statistics(lines, load_start=0, load_end=10_000_000,
-                                 scenarios={"read_own_write": {"writer": {"process": directed}}})
-
-    assert summary["starts"] == 1
-    assert summary["finalReadOutcomes"] == {"ok": 1}
-    assert summary["touchedKeys"] == summary["finalReadKeys"] == 2
-    coverage = summary["scenarioCoverage"]["read_own_write"]
-    assert coverage["count"] == 2
-    scenario, profile = coverage["witnesses"]
-    assert scenario["writer"]["outcomeIndex"] == 3
-    assert profile["profile"]["outcomeIndex"] == 1
+def check_delayed_reader_observes_two_writers():
+    reader = "[:r 1 nil] [:r 2 nil]"
+    first = "[:append 1 1] [:append 2 1]"
+    second = "[:append 1 2] [:append 2 2]"
+    lines = [event("invoke", 1, 0, reader), event("invoke", 2, 1, first), event("ok", 2, 2, first),
+             event("invoke", 2, 3, second), event("ok", 2, 4, second), event("ok", 1, 5, "[:r 1 [1]] [:r 2 [1]]")]
+    placements = {1: (1, "A"), 2: (2, "B")}
+    coverage = history_statistics(lines, load_start=0, load_end=6_000_000, placements=placements)["workloadCoverage"]
+    counts = coverage["counts"]
+    assert counts["pairReads"] == counts["multiPrimaryPairReads"] == 2
+    assert counts["allVisible"] == counts["noneVisible"] == 1
+    assert counts["someVisible"] == counts["writerPairs"] == 0
+    assert coverage["examples"]["allVisible"]["keys"] == [1, 2]
+    assert coverage["examples"]["noneVisible"]["transactions"] == [
+        {"invoke": 3, "outcome": 4, "type": "ok"}, {"invoke": 0, "outcome": 5, "type": "ok"}]
+    lines[-1] = event("fail", 1, 5, "")
+    assert history_statistics(lines, load_start=0, load_end=6_000_000)["workloadCoverage"]["counts"]["pairReads"] == 0
 
 
-def check_missing_scenario_metadata_cannot_turn_reads_into_final_reads():
-    proc = 1_000_000_000
-    lines = [event("invoke", proc, 11), event("ok", proc, 12, "[:r 1 []]")]
-    summary = history_statistics(lines, load_start=0, load_end=10_000_000, scenarios={})
+def check_reader_finishes_first_and_uses_first_list_and_last_append():
+    writer = "[:append 1 1] [:r 2 nil] [:append 1 2] [:append 2 1] [:r 1 nil]"
+    reader = "[:r 1 nil] [:r 2 nil] [:r 1 nil]"
+    lines = [event("invoke", 1, 0, writer), event("invoke", 2, 1, reader),
+             event("ok", 2, 2, "[:r 1 [1]] [:r 2 [1]] [:r 1 [1 2]]"),
+             event("ok", 1, 3, writer.replace("nil", "[]"))]
+    stats = history_statistics(lines, load_start=0, load_end=4_000_000, placements={1: (1, "A"), 2: (2, "A")})
+    counts = stats["workloadCoverage"]["counts"]
+    assert counts["pairReads"] == counts["someVisible"] == counts["repeatReadPairs"] == 1
+    assert counts["multiPrimaryPairReads"] == 0
+    assert counts["intermediateReadPairs"] == counts["readOwnWrites"] == 1
 
-    assert summary["touchedKeys"] == summary["missingFinalReads"] == 1
-    assert not summary["finalReadOutcomes"]
-    assert summary["scenarioCoverage"]["read_own_write"]["count"] == 0
+
+def check_cross_reads_and_shared_writes_count_each_pair_once():
+    plans = ["[:r 1 nil] [:append 2 1]", "[:r 2 nil] [:append 1 1]",
+             "[:append 1 2] [:append 2 2]", "[:append 1 3] [:append 2 3]"]
+    lines = [event("invoke", i, i, plan) for i, plan in enumerate(plans)]
+    lines.extend(event("ok", i, i + 4, plan.replace("nil", "[]")) for i, plan in enumerate(plans))
+    lines.extend([event("invoke", 0, 9), event("ok", 0, 10, "[:r 1 []]")])
+    stats = history_statistics(lines, load_start=0, load_end=11_000_000)
+    counts = stats["workloadCoverage"]["counts"]
+    assert counts["crossReadPairs"] == counts["multiKeyWriterPairs"] == 1
+    assert counts["writerPairs"] == 5
+    assert counts["readsAfterCommit"] == 1
+    assert stats["readsWithEarlierCommittedAppend"] == 0
+
+
+def check_abort_counts_exclude_unissued_writes_and_unknown_outcomes():
+    plan = "[:append 1 1] [:append 2 1]"
+    error = event("fail", 2, 2, "[:append 1 1]").replace(", :time", ', :error "CacheException @op", :time')
+    lines = [event("invoke", 1, 0, "[:r 2 nil]"), event("invoke", 2, 1, plan), error,
+             event("invoke", 2, 3, plan), event("info", 2, 4, plan), event("invoke", 3, 5, plan),
+             event("fail", 3, 6, plan), event("ok", 1, 7, "[:r 2 []]")]
+    counts = history_statistics(lines, load_start=0, load_end=8_000_000)["workloadCoverage"]["counts"]
+    assert counts["failedWriters"] == 2
+    assert counts["rollbacks"] == counts["abortedWriteReadPairs"] == 1
+
+
+def check_malformed_evidence_is_not_empty_coverage():
+    for value in ("[:r 1 []] [:bogus 2 1]", "[:r 1 nil]"):
+        lines = [event("invoke", 1, 0), event("ok", 1, 1, value)]
+        assert history_statistics(lines, load_start=0, load_end=2_000_000) is None

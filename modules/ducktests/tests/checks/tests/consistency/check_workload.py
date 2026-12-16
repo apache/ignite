@@ -60,7 +60,8 @@ def check_load_finishes_before_replica_and_history_checks(monkeypatch, completio
     ]
 
 
-@pytest.mark.parametrize("problem", [None, "shutdown", "report", "coverage", "coverage-and-finding"])
+@pytest.mark.parametrize("problem", [None, "shutdown", "report", "coverage", "coverage-and-finding",
+                                     "malformed", "placement"])
 def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app, servers = Mock(), Mock()
     app.params = {"historyPath": "/tmp/logs/history.edn"}
@@ -100,24 +101,30 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     monkeypatch.setattr(baseline, "verify_replicas", Mock(return_value=replicas))
     monkeypatch.setattr(baseline, "collect_events", collect_events)
     checker = Mock()
-    checker.check.return_value = (Verdict(FAIL, "serializable: lost-update", frozenset({"lost-update"}))
-                                  if problem == "coverage-and-finding" else Verdict(PASS, "", frozenset()))
+    checker.check.return_value = Verdict(PASS, "", frozenset())
+    if problem in ("coverage-and-finding", "placement"):
+        checker.check.return_value = Verdict(FAIL, "serializable: lost-update", frozenset({"lost-update"}))
     checker.mode_results = {}
     monkeypatch.setattr(baseline, "ElleChecker", Mock(return_value=checker))
     scenario = SimpleNamespace(test_context=Mock(globals={}), logger=Mock(),
                                _load_settings=lambda: (5, 4000, 1), _start_load=Mock(return_value=app),
                                _await_first_invocation=Mock(), _history_statistics=Mock(return_value={
-                                   "missingFinalReads": 0,
-                                   "missingScenarios": ["competing_appends unexercised"] if problem and
-                                   problem.startswith("coverage") else []}))
+                                   "missingFinalReads": int(problem in ("coverage", "coverage-and-finding")),
+                                   "workloadCoverage": {"counts": {"writerPairs": 0}}}))
+    if problem == "malformed":
+        scenario._history_statistics.return_value = None
+    if problem == "placement":
+        scenario._history_statistics.side_effect = ValueError("Missing key placement")
     scenario.test_context.after.side_effect = lambda result: result
     scenario._check_run = MethodType(baseline.TransactionConsistencyTest._check_run, scenario)
 
     expected_error = {
+        "malformed": "INCOMPLETE: malformed workload history",
+        "placement": "FAIL: .*Missing key placement.*lost-update",
         "shutdown": "FAIL: conflicting replicas",
         "report": "FAIL: conflicting replicas",
-        "coverage": "INCOMPLETE: competing_appends unexercised",
-        "coverage-and-finding": "FAIL: competing_appends unexercised.*lost-update",
+        "coverage": "INCOMPLETE: no successful final read",
+        "coverage-and-finding": "FAIL: no successful final read.*lost-update",
     }.get(problem)
     if expected_error:
         with pytest.raises(AssertionError, match=expected_error):
@@ -127,7 +134,10 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
         assert result["verdict"] == PASS
         assert result["stopReason"] == "budget"
     servers.stop.assert_called_once_with()
-    checker.check.assert_called_once_with(app.nodes[0], app.params["historyPath"], app.log_dir)
+    if problem == "malformed":
+        checker.check.assert_not_called()
+    else:
+        checker.check.assert_called_once_with(app.nodes[0], app.params["historyPath"], app.log_dir)
 
 
 @pytest.mark.parametrize("strict", [False, True])
@@ -161,14 +171,16 @@ def check_stop_racing_natural_completion(finished):
         app.await_stopped.assert_not_called()
 
 
-def check_null_scenario_trace_cannot_disable_coverage_checks():
-    node = Mock()
-    node.account.ssh_capture.return_value = iter(["null"])
-    statistics = baseline.TransactionConsistencyTest._history_statistics(
-        node, "/logs/history.edn", {}, None, "/logs/scenarios.json")
+def check_random_settings_reach_client(monkeypatch):
+    settings = dict(threads=3, keys=6, max_tx_length=7, write_percent=65, rollback_percent=12, random_order=True)
+    scenario = SimpleNamespace(test_context=Mock(globals={"consistency": settings}))
+    monkeypatch.setattr(baseline, "IgniteApplicationService", Mock(return_value=Mock(log_dir="/logs")))
+    monkeypatch.setattr(baseline, "from_ignite_cluster", Mock())
+    app = baseline.TransactionConsistencyTest._start_load(scenario, Mock(), 200, 3)
 
-    assert statistics is None
-    node.account.ssh_capture.assert_called_once_with("cat -- /logs/scenarios.json")
+    assert "scenarioPath" not in app.params
+    assert app.params.items() >= dict(threads=3, keys=6, maxTxLength=7, writePercent=65, rollbackPercent=12,
+                                      randomOrder=True).items()
 
 
 @pytest.mark.parametrize("state,ssh_results", [
@@ -196,6 +208,8 @@ def check_wait_for_history(monkeypatch, state, ssh_results):
 
 
 @pytest.mark.parametrize("name,value", [
+    ("threads", 0), ("keys", True), ("max_tx_length", -1), ("random_order", 1),
+    ("write_percent", 101), ("rollback_percent", -1), ("write_percent", 0.5), ("rollback_percent", True),
     ("duration_sec", True), ("duration_sec", float("inf")), ("duration_sec", float("nan")),
     ("tx_per_sec", 0.5), ("tx_per_sec", True), ("tx_budget", 0.5), ("tx_budget", 2 ** 63),
     ("profile", "cold"), ("seed", True), ("seed", -2 ** 63 - 1), ("max_appends_per_key", 0), ("retain_history", 1),

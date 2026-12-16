@@ -28,6 +28,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
@@ -48,11 +49,9 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCluster;
 import org.apache.ignite.IgniteTransactions;
-import org.apache.ignite.internal.ducktest.tests.consistency.ConsistencyScenarios.Attempt;
 import org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication.Operation;
 import org.apache.ignite.internal.ducktest.tests.consistency.ListAppendApplication.WorkloadProfile;
 import org.apache.ignite.internal.ducktest.utils.IgniteAwareApplication;
-import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.transactions.Transaction;
 import org.apache.ignite.transactions.TransactionHeuristicException;
 import org.apache.ignite.transactions.TransactionRollbackException;
@@ -289,38 +288,62 @@ public class ListAppendApplicationTest {
         assertEquals("A failed history write must be reported", "true", app.historyWriteError);
     }
 
-    /** A failed put stays in the outcome while later planned puts do not. */
+    /** The second key drawn with seed 18 precedes the first in sorted order. */
     @Test
-    public void testDirectedAbortKeepsIssuedPut() throws Exception {
-        ListAppendApplication app = new ListAppendApplication();
-        Transaction tx = stub(Transaction.class, (proxy, method, args) -> null);
+    public void testGeneratedKeyOrder() throws Exception {
+        checkRandomLoad(true, 100, 0, List.of("put 1", "put 0", "commit", "commit"));
+        checkRandomLoad(false, 100, 0, List.of("put 0", "put 1", "commit", "commit"));
+        checkRandomLoad(false, 0, 0, List.of("commit", "commit"));
+    }
+
+    /** The worker rolls back after both puts. The final read still commits. */
+    @Test
+    public void testRandomRollback() throws Exception {
+        checkRandomLoad(false, 100, 100, List.of("put 0", "put 1", "rollback", "commit"));
+    }
+
+    /** Records calls from one timed transaction and the final read on a scripted client. */
+    private void checkRandomLoad(boolean randomOrder, int writes, int rollbacks, List<String> expected) throws Exception {
+        TestApplication app = new TestApplication();
+        List<String> calls = new ArrayList<>();
+
+        Transaction tx = stub(Transaction.class, (proxy, method, args) -> {
+            if ("commit".equals(method.getName()) || "rollback".equals(method.getName()))
+                calls.add(method.getName());
+
+            return null;
+        });
         IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
-        IgniteFuture<?> get = stub(IgniteFuture.class, (proxy, method, args) -> null);
-        IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> switch (method.getName()) {
-            case "getAsync" -> get;
-            case "put" -> throw new CacheException("put failed after issue");
-            default -> throw new AssertionError(method.getName());
+        IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> {
+            if ("put".equals(method.getName()))
+                calls.add("put " + args[0]);
+
+            return List.of();
         });
 
-        setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class, (proxy, method, args) -> txs));
-        setField(ListAppendApplication.class, app, "cache", cache);
+        setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class,
+            (proxy, method, args) -> "transactions".equals(method.getName()) ? txs : cache));
 
-        Method exec = ListAppendApplication.class.getDeclaredMethod("executeScenario", Attempt.class);
-        exec.setAccessible(true);
+        Path history = Files.createTempFile("consistency-random-", ".edn");
 
-        StringWriter dst = new StringWriter();
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
-            setField(ListAppendApplication.class, app, "hist", journal);
-            exec.invoke(app, new Attempt(1_000_000_000,
-                List.of(new Operation("append", 1, 1), new Operation("append", 2, 1))));
+        try {
+            app.run(new ObjectMapper().createObjectNode()
+                .put("threads", 1).put("keys", 2).put("maxTxLength", 2).put("seed", 18)
+                .put("historyPath", history.toString()).put("txBudget", 1)
+                .put("randomOrder", randomOrder).put("writePercent", writes).put("rollbackPercent", rollbacks));
+
+            assertEquals(expected, calls);
+            assertEquals("{}", app.errors);
+
+            List<String> evts = Files.readAllLines(history);
+
+            assertEquals(4, evts.size());
+            assertTrue(evts.get(1).contains(rollbacks == 0 ? ":type :ok" : ":type :fail"));
+            assertTrue(evts.get(3).contains(":type :ok"));
         }
-
-        String[] evts = dst.toString().split("\\R");
-
-        assertEquals(2, evts.length);
-        assertTrue(evts[0].contains(":type :invoke") && evts[0].contains(":value [[:append 1 1][:append 2 1]]"));
-        assertTrue(evts[1].contains(":type :fail") && evts[1].contains(":value [[:append 1 1]]"));
-        assertTrue(evts[1].contains(":error \"CacheException @op\""));
+        finally {
+            Files.deleteIfExists(history);
+        }
     }
 
     /** A placement failure leaves the closed history available. */

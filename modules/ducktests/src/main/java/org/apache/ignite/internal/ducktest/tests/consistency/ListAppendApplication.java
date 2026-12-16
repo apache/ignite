@@ -47,7 +47,6 @@ import org.apache.ignite.cache.PartitionLossPolicy;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
-import org.apache.ignite.internal.ducktest.tests.consistency.ConsistencyScenarios.Attempt;
 import org.apache.ignite.internal.ducktest.utils.IgniteAwareApplication;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.transactions.Transaction;
@@ -91,6 +90,15 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
     /** Distribution of active keys and append quotas. */
     private WorkloadProfile profile = WorkloadProfile.UNIFORM;
+
+    /** Percentage of choices that include an append. */
+    private int writePercent = 50;
+
+    /** Percentage of timed transactions selected for explicit rollback. */
+    private int rollbackPercent;
+
+    /** Whether to access keys in the order drawn by the worker. */
+    private boolean randomOrder;
 
     /** Per-slot quotas in the hot-key profile, guarded by {@link #appends}. */
     private int[] quotas;
@@ -149,6 +157,9 @@ public class ListAppendApplication extends IgniteAwareApplication {
         txTimeout = jNode.path("txTimeout").asLong(5_000);
         concurrency = TransactionConcurrency.valueOf(jNode.path("concurrency").asText("PESSIMISTIC"));
         isolation = TransactionIsolation.valueOf(jNode.path("isolation").asText("SERIALIZABLE"));
+        writePercent = jNode.path("writePercent").asInt(50);
+        rollbackPercent = jNode.path("rollbackPercent").asInt(0);
+        randomOrder = jNode.path("randomOrder").asBoolean(false);
         budget = jNode.path("txBudget").asLong(0);
 
         long rate = jNode.path("txPerSec").asLong(0);
@@ -181,8 +192,6 @@ public class ListAppendApplication extends IgniteAwareApplication {
         List<Integer> unread = List.of();
         IOException openError = null;
         String placementPath = jNode.path("placementPath").asText(null);
-        String scenarioPath = jNode.path("scenarioPath").asText(null);
-        Map<String, Map<String, Map<String, Long>>> scenarios = null;
         long topVer = placementPath == null ? 0 : ignite.cluster().topologyVersion();
 
         try (HistoryJournal journal = openHistory(jNode.path("historyPath").asText())) {
@@ -208,11 +217,6 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
             loadEnd = System.nanoTime();
 
-            if (scenarioPath != null && !hist.failed()) {
-                scenarios = new ConsistencyScenarios(() -> nextKey++, key -> appends.putIfAbsent(key, 0), ignite.affinity(CACHE_NAME),
-                    this::executeScenario).run();
-            }
-
             unread = finalReads();
         }
         catch (IOException e) {
@@ -225,15 +229,6 @@ public class ListAppendApplication extends IgniteAwareApplication {
             }
             catch (CacheException | IgniteException | IllegalStateException | IOException e) {
                 log.warn("Could not record workload key placement: {}", e.getMessage());
-            }
-        }
-
-        if (scenarios != null) {
-            try {
-                new ObjectMapper().writeValue(Paths.get(scenarioPath).toFile(), scenarios);
-            }
-            catch (IOException e) {
-                log.warn("Could not write transaction scenario observations: {}", e.getMessage());
             }
         }
 
@@ -322,7 +317,9 @@ public class ListAppendApplication extends IgniteAwareApplication {
             if (ops == null)
                 return;
 
-            if ("info".equals(executeStarted(proc, ops)))
+            boolean rollback = rollbackPercent > 0 && rnd.nextInt(100) < rollbackPercent;
+
+            if ("info".equals(executeStarted(proc, ops, rollback)))
                 proc += threads;
         }
     }
@@ -423,51 +420,23 @@ public class ListAppendApplication extends IgniteAwareApplication {
      * @return The recorded outcome, or {@code null} if recording had already failed.
      */
     private String execute(int proc, List<Operation> ops) {
-        return record(proc, "invoke", ops, null) ? executeStarted(proc, ops) : null;
+        return record(proc, "invoke", ops, null) ? executeStarted(proc, ops, false) : null;
     }
 
     /** Executes a transaction whose invocation is in the history. */
-    private String executeStarted(int proc, List<Operation> ops) {
-        return executeStarted(proc, ops, null);
-    }
-
-    /** Runs a directed attempt through the same transaction executor and journal as the timed load. */
-    private void executeScenario(Attempt attempt) {
-        if (record(attempt.process, "invoke", attempt.ops, null)
-            && executeStarted(attempt.process, attempt.ops, attempt) != null)
-            attempt.mark("end");
-    }
-
-    /** Executes the operations with optional call boundaries for a directed scenario. */
-    private String executeStarted(int proc, List<Operation> ops, Attempt attempt) {
+    private String executeStarted(int proc, List<Operation> ops, boolean rollback) {
         boolean atCommit = false;
         boolean committed = false;
         boolean rolledBack = false;
 
         List<Operation> done = new ArrayList<>(ops.size());
-        List<Integer> lastRead = null;
-        int lastReadKey = -1;
 
         try (Transaction tx = ignite.transactions().txStart(concurrency, isolation, txTimeout, 0)) {
-            for (int step = 0; step < ops.size(); step++) {
-                Operation op = ops.get(step);
-                boolean read = "r".equals(op.kind());
-                boolean useRecordedRead = attempt != null && !read && lastReadKey == op.key();
-                List<Integer> cur;
+            for (Operation op : ops) {
+                List<Integer> cur = cache.get(op.key());
 
-                if (attempt != null) {
-                    attempt.require("step" + step);
-                    attempt.mark("started" + step);
-                    cur = useRecordedRead ? lastRead : attempt.issued(step, cache.getAsync(op.key()));
-                }
-                else
-                    cur = cache.get(op.key());
-
-                if (read) {
-                    lastRead = cur == null ? Collections.emptyList() : cur;
-                    lastReadKey = op.key();
-                    done.add(new Operation("r", op.key(), lastRead));
-                }
+                if ("r".equals(op.kind()))
+                    done.add(new Operation("r", op.key(), cur == null ? Collections.emptyList() : cur));
                 else {
                     List<Integer> next = cur == null ? new ArrayList<>() : new ArrayList<>(cur);
 
@@ -475,32 +444,15 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
                     // The client may observe an error after Ignite receives the put.
                     done.add(op);
-
-                    if (useRecordedRead)
-                        attempt.issued(step, cache.putAsync(op.key(), next));
-                    else
-                        cache.put(op.key(), next);
-
-                    lastReadKey = -1;
+                    cache.put(op.key(), next);
                 }
-
-                if (attempt != null)
-                    attempt.mark("returned" + step);
             }
 
-            if (attempt != null)
-                attempt.require("finish");
-
-            if (attempt != null && attempt.rollback) {
-                attempt.mark("rollback");
+            if (rollback) {
                 tx.rollback();
                 rolledBack = true;
-                attempt.mark("rolledBack");
             }
             else {
-                if (attempt != null)
-                    attempt.mark("commit");
-
                 atCommit = true;
                 tx.commit();
                 committed = true;
@@ -536,14 +488,17 @@ public class ListAppendApplication extends IgniteAwareApplication {
 
     /**
      * Generates a transaction of reads and appends; each append reads the key first and writes the longer list.
-     * Operations go in key order, so transactions lock keys in one order and don't deadlock.
+     * By default workers acquire locks in key order. Drawn order allows competing lock orders.
      */
     private List<Operation> nextTx(Random rnd, int[] slots, int[] txKeys, int[] values) {
         int len = 1 + rnd.nextInt(slots.length);
 
         for (int i = 0; i < len; i++) {
             slots[i] = profile.slot(rnd, keys.length);
-            values[i] = rnd.nextBoolean() ? 0 : -1;
+            // Keep the original seeded sequence for the default mix.
+            boolean append = writePercent == 50 ? rnd.nextBoolean() : rnd.nextInt(100) < writePercent;
+
+            values[i] = append ? 0 : -1;
         }
 
         synchronized (appends) {
@@ -580,7 +535,8 @@ public class ListAppendApplication extends IgniteAwareApplication {
                 ops.add(new Operation("append", txKeys[i], values[i]));
         }
 
-        ops.sort(Comparator.comparingInt(Operation::key));
+        if (!randomOrder)
+            ops.sort(Comparator.comparingInt(Operation::key));
 
         return ops;
     }
