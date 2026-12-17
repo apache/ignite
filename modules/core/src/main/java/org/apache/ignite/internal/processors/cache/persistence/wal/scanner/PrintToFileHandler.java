@@ -27,7 +27,6 @@ import org.apache.ignite.internal.processors.cache.persistence.file.FileIO;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.lang.IgniteBiTuple;
-import org.jetbrains.annotations.Nullable;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.ignite.internal.processors.cache.persistence.wal.scanner.ScannerHandler.toStringRecord;
@@ -73,13 +72,6 @@ class PrintToFileHandler implements ScannerHandler {
     }
 
     /**
-     * @return Optional header for the diagnostic file. {@code null} if there should be no header.
-     */
-    @Nullable protected byte[] getHeader() {
-        return null;
-    }
-
-    /**
      * Initialize fileToWrite if it required.
      */
     private void initIfRequired() {
@@ -91,11 +83,6 @@ class PrintToFileHandler implements ScannerHandler {
                 throw new IgniteException(e);
             }
         }
-
-        byte[] hdr = getHeader();
-
-        if (hdr != null)
-            writeFully(hdr);
     }
 
     /**

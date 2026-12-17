@@ -267,7 +267,7 @@ public class GridAffinityAssignmentCache {
      * @param assignment Assignment.
      */
     public void idealAssignment(AffinityTopologyVersion topVer, List<List<ClusterNode>> assignment) {
-        this.idealAssignment = IdealAffinityAssignment.create(topVer, assignment);
+        idealAssignment = new IdealAffinityAssignment(topVer, assignment);
     }
 
     /**
@@ -379,11 +379,7 @@ public class GridAffinityAssignmentCache {
             if (hasBaseline && changedBaseline) {
                 recalculateBaselineAssignment(topVer, events, prevAssignment, sorted, blt);
 
-                assignment = IdealAffinityAssignment.create(
-                    topVer,
-                    sorted,
-                    baselineAssignmentWithoutOfflineNodes(discoCache)
-                );
+                assignment = new IdealAffinityAssignment(topVer, baselineAssignmentWithoutOfflineNodes(discoCache));
             }
             else if (skipCalculation)
                 assignment = prevAssignment;
@@ -391,11 +387,7 @@ public class GridAffinityAssignmentCache {
                 if (baselineAssignment == null)
                     recalculateBaselineAssignment(topVer, events, prevAssignment, sorted, blt);
 
-                assignment = IdealAffinityAssignment.create(
-                    topVer,
-                    sorted,
-                    baselineAssignmentWithoutOfflineNodes(discoCache)
-                );
+                assignment = new IdealAffinityAssignment(topVer, baselineAssignmentWithoutOfflineNodes(discoCache));
             }
             else {
                 List<List<ClusterNode>> calculated = aff.assignPartitions(new GridAffinityFunctionContextImpl(
@@ -406,18 +398,14 @@ public class GridAffinityAssignmentCache {
                     backups
                 ));
 
-                assignment = IdealAffinityAssignment.create(topVer, sorted, calculated);
+                assignment = new IdealAffinityAssignment(topVer, calculated);
             }
         }
         else {
             if (hasBaseline) {
                 recalculateBaselineAssignment(topVer, events, prevAssignment, sorted, blt);
 
-                assignment = IdealAffinityAssignment.createWithPreservedPrimaries(
-                    topVer,
-                    baselineAssignmentWithoutOfflineNodes(discoCache),
-                    baselineAssignment
-                );
+                assignment = new IdealAffinityAssignment(topVer, baselineAssignmentWithoutOfflineNodes(discoCache));
             }
             else {
                 List<List<ClusterNode>> calculated = aff.assignPartitions(new GridAffinityFunctionContextImpl(sorted,
@@ -427,7 +415,7 @@ public class GridAffinityAssignmentCache {
                     backups
                 ));
 
-                assignment = IdealAffinityAssignment.create(topVer, sorted, calculated);
+                assignment = new IdealAffinityAssignment(topVer, calculated);
             }
         }
 
@@ -475,7 +463,7 @@ public class GridAffinityAssignmentCache {
             backups
         ));
 
-        baselineAssignment = IdealAffinityAssignment.create(topVer, baselineAffNodes, calculated);
+        baselineAssignment = new IdealAffinityAssignment(topVer, calculated);
     }
 
     /**
