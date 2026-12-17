@@ -29,11 +29,13 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.compatibility.persistence.WalRecordSamples.NamedRecord;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.managers.encryption.GroupKey;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
@@ -92,19 +94,14 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     /** Both readers must decode the same records from unencrypted WAL segments. */
     @Test
     public void testOldRecordsReadByCurrent() throws Exception {
-        List<Map<String, String>> readByOld = runOnOldNode(cfg -> persistent(cfg), oldNode -> {
+        List<NamedRecord> readByOld = runOnOldNode(cfg -> persistent(cfg), oldNode -> {
             oldNode.createCache(DEFAULT_CACHE_NAME);
 
-            Collection<WALRecord> samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME).values();
+            WalRecordSamples samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME);
 
-            writeToWal(oldNode, samples);
+            writeToWal(oldNode, samples.records());
 
-            List<Map<String, String>> read = readWal();
-
-            assertEquals("Old node read back a different number of records than it wrote",
-                samples.size(), read.size());
-
-            return read;
+            return samples.verifyRead(readWal(), false);
         });
 
         List<Map<String, String>> readByCur = readWal();
@@ -115,23 +112,14 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     /** Without keys the reader must preserve encrypted placeholders and continue to the next record. */
     @Test
     public void testOldEncryptedRecordsReadWithoutKeys() throws Exception {
-        List<Map<String, String>> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
+        List<NamedRecord> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
             oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
 
-            Collection<WALRecord> samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME).values();
+            WalRecordSamples samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME);
 
-            writeToWal(oldNode, samples);
+            writeToWal(oldNode, samples.records());
 
-            List<Map<String, String>> read = readWal();
-
-            assertEquals("Old node read back a different number of records than it wrote",
-                samples.size(), read.size());
-            assertTrue("Expected undecrypted ENCRYPTED_RECORD placeholders when reading without keys",
-                hasUndecryptedRecords(read));
-            assertTrue("Expected undecrypted data-entry placeholders when reading without keys",
-                hasUndecryptedDataEntries(read));
-
-            return read;
+            return samples.verifyRead(readWal(), true);
         });
 
         List<Map<String, String>> readByCur = readWal();
@@ -142,33 +130,26 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     /** With the old node's group key the offline reader must recover the same field values as the node. */
     @Test
     public void testOldEncryptedRecordsReadWithKeys() throws Exception {
-        EncryptedWalSample sample = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
+        EncryptedWalRead oldWal = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
             oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
 
-            Collection<WALRecord> samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME).values();
+            WalRecordSamples samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME);
 
-            writeToWal(oldNode, samples);
+            writeToWal(oldNode, samples.records());
 
-            List<Map<String, String>> read = readWalWithKeys(oldNode);
+            List<NamedRecord> read = samples.verifyRead(readWalWithKeys(oldNode), false);
 
-            assertEquals("Old node read back a different number of records than it wrote",
-                samples.size(), read.size());
-            assertFalse("Expected all ENCRYPTED_RECORD records to be decrypted when reading with keys",
-                hasUndecryptedRecords(read));
-            assertFalse("Expected all data entries to be decrypted when reading with keys",
-                hasUndecryptedDataEntries(read));
-
-            return new EncryptedWalSample(read, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
+            return new EncryptedWalRead(read, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });
 
-        List<Map<String, String>> readByCur = readWalWithKeys(sample.groupKey());
+        List<Map<String, String>> readByCur = readWalWithKeys(oldWal.groupKey());
 
-        assertSameRecords(sample.records(), readByCur);
+        assertSameRecords(oldWal.records(), readByCur);
     }
 
-    /** Compares records in WAL order and reports all field differences in one failure. */
+    /** Compares records in WAL order and reports all field differences with each sample's variant name. */
     private static void assertSameRecords(
-        List<Map<String, String>> readByOld,
+        List<NamedRecord> readByOld,
         List<Map<String, String>> readByCur
     ) {
         assertFalse("No WAL records were read on the old node", readByOld.isEmpty());
@@ -176,18 +157,18 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         if (readByOld.size() != readByCur.size()) {
             fail("Record count read by current version differs from old node [expected=" + readByOld.size() +
                 ", actual=" + readByCur.size() +
-                ", oldTypes=" + readByOld.stream().map(m -> m.get("filterType")).toList() +
+                ", oldSamples=" + readByOld.stream().map(NamedRecord::name).toList() +
                 ", curTypes=" + readByCur.stream().map(m -> m.get("filterType")).toList() + ']');
         }
 
         List<String> diffs = new ArrayList<>();
 
         for (int i = 0; i < readByOld.size(); i++) {
-            Map<String, String> oldFields = readByOld.get(i);
-            List<String> diff = fieldsDiff(oldFields, readByCur.get(i));
+            NamedRecord oldRec = readByOld.get(i);
+            List<String> diff = fieldsDiff(oldRec.fields(), readByCur.get(i));
 
             if (!diff.isEmpty())
-                diffs.add("#" + i + " (" + oldFields.get("filterType") + "): " + diff);
+                diffs.add("#" + i + " (" + oldRec.name() + "): " + diff);
         }
 
         if (!diffs.isEmpty())
@@ -204,16 +185,6 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         });
 
         return diff;
-    }
-
-    /** */
-    private static boolean hasUndecryptedRecords(List<Map<String, String>> records) {
-        return records.stream().anyMatch(fields -> "ENCRYPTED_RECORD".equals(fields.get("type()")));
-    }
-
-    /** */
-    private static boolean hasUndecryptedDataEntries(List<Map<String, String>> records) {
-        return records.stream().anyMatch(fields -> Boolean.parseBoolean(fields.get(WalRecordFields.HAS_ENCRYPTED_ENTRIES)));
     }
 
     /** Roll over before the first sample and after the last to keep startup and shutdown records out of the test. */
@@ -346,7 +317,10 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /** @return Parameters for reading the sample segments without a node. */
-    private static IteratorParametersBuilder offlineSegments() throws IgniteCheckedException {
+    private static IteratorParametersBuilder offlineSegments() throws Exception {
+        // StandaloneGridKernalContext does not initialize IndexProcessor, which registers SQL B+tree IOs in PageIO.
+        Class.forName(IndexProcessor.class.getName());
+
         NodeFileTree ft = new NodeFileTree(new File(U.defaultWorkDirectory()), CONSISTENT_ID);
 
         return segments(ft).fileTree(ft);
@@ -427,8 +401,8 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         cfg.setEncryptionSpi(encryptionSpi());
     }
 
-    /** Reference values and the key needed to decode the same WAL offline. */
-    private record EncryptedWalSample(List<Map<String, String>> records, ExportedGroupKey groupKey)
+    /** Reference records read on the old node and the key needed to decode the same WAL offline. */
+    private record EncryptedWalRead(List<NamedRecord> records, ExportedGroupKey groupKey)
         implements Serializable { }
 
     /** Group key encrypted with the old node's master key, identified by group and unsigned key ID. */
