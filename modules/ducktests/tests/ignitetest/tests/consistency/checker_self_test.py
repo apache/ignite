@@ -22,7 +22,7 @@ from shlex import quote
 
 from ducktape.cluster.cluster_spec import ClusterSpec
 
-from ignitetest.services.utils.elle.checker import ElleChecker, FAIL, INCOMPLETE, MODES, NO_VERDICT, PASS
+from ignitetest.services.utils.elle.checker import ElleChecker, FAIL, INCOMPLETE, MODES, NO_VERDICT, PASS, Issue
 from ignitetest.tests.consistency.support.verdict import assert_pass, run_verdict
 from ignitetest.utils import cluster, reproducer
 from ignitetest.utils.ignite_test import IgniteTest
@@ -71,10 +71,13 @@ def write_real_time_controls(directory):
     """Writes valid and near-miss histories with complete invocations and outcomes."""
     for name, completion, invocation in (("stale-read", 1, 2), ("disjoint-real-time", 2, 3)):
         lines = (Path(HISTORIES) / f"{name}.edn").read_text(encoding="utf-8").splitlines(keepends=True)
+
         yield _write_control(directory, f"{name}-valid", [line.replace("[:r :x []]", "[:r :x [1]]") for line in lines])
         without_edge = lines.copy()
         without_edge[completion], without_edge[invocation] = lines[invocation], lines[completion]
+
         yield _write_control(directory, f"{name}-overlap", without_edge)
+
         if name == "disjoint-real-time":
             yield _write_control(directory, f"{name}-no-bridge", [
                 line.replace("[:r :y [1]]", "[:r :y []]") for line in lines])
@@ -83,6 +86,7 @@ def write_real_time_controls(directory):
 def _write_control(directory, name, lines):
     path = Path(directory) / f"{name}.edn"
     path.write_text("".join(lines), encoding="utf-8")
+
     return path
 
 
@@ -112,6 +116,7 @@ class CheckerSelfTest(IgniteTest):
 
         try:
             work = node.account.ssh_output("mktemp -d /tmp/consistency-self-test.XXXXXXXX").decode().strip()
+
             try:
                 self._check_histories(node, work)
             finally:
@@ -128,7 +133,9 @@ class CheckerSelfTest(IgniteTest):
             serial = os.path.join(tmp, "serial.edn")
             write_serial_history(serial, 2000)
             node.account.copy_to(serial, work)
+
             controls = {}
+
             for path in write_real_time_controls(tmp):
                 node.account.copy_to(str(path), work)
                 controls[path.name] = (PASS, set())
@@ -146,8 +153,12 @@ class CheckerSelfTest(IgniteTest):
             out = os.path.join(work, case)
             checker = ElleChecker(self.test_context.globals, **overrides)
             checked = checker.check(node, os.path.join(work, name), out)
-            missing = ("missing final read",) if name == "disjoint-real-time.edn" else ()
-            res = run_verdict(checked, incomplete=missing)
+            missing = []
+
+            if name == "disjoint-real-time.edn":
+                missing.append(Issue(INCOMPLETE, "FINAL_READS", "missing final read"))
+
+            res = run_verdict(checked, missing)
 
             self.logger.info("checker-self-test/%s %s: %s", case, overrides, res)
 
@@ -166,29 +177,39 @@ class CheckerSelfTest(IgniteTest):
 
             if expected == NO_VERDICT:
                 cause = NO_VERDICT_REASONS[name]
+
                 for mode in MODES:
                     result = checker.mode_results.get(mode)
+
                     if not result or result.status != NO_VERDICT or cause not in result.reason:
                         wrong.append(f"{case} {mode}: expected {cause!r}, got {result}")
+
             if expected == FAIL:
                 for anomaly in sorted(found):
                     witness = rf"^ANOMALY (serializable|strict) {anomaly} .*:index [0-9]+"
                     node.account.ssh(f"grep -Eq {quote(witness)} {out}/checker-serializable.txt "
                                      f"{out}/checker-strict.txt")
+
             if "G-single-item-realtime" in found:
                 statuses = tuple(checker.mode_results[mode].status for mode in MODES)
+
                 assert statuses == (PASS, FAIL), checker.mode_results
+
             if name in controls:
                 assert all(checker.mode_results[mode].status == PASS for mode in MODES), checker.mode_results
+
             if name == "garbage-read.edn":
                 error = "^java[.]lang[.]AssertionError: Assert failed: No transaction wrote :x = 7"
                 node.account.ssh(f"test -s {work}/{name} && grep -q {quote(error)} {out}/checker-strict.txt")
+
             if name == "interrupted-append.edn" and expected == PASS:
                 for mode in MODES:
                     witness = f"NORMALIZED {mode} {{:info 1}}"
                     node.account.ssh(f"grep -Fxq {quote(witness)} {out}/checker-{mode}.txt")
+
             if name == "diverged-order.edn":
                 node.account.ssh(f"grep -q '^ANOMALY strict incompatible-order.*:key :x' {out}/checker-strict.txt")
+
             if name == "held-then-gone.edn":
                 witness = r"^ANOMALY strict G-single-item-realtime .*\[:r :x \[1\]\]"
                 node.account.ssh(f"grep -qE {quote(witness)} {out}/checker-strict.txt")

@@ -18,7 +18,7 @@
 import os
 import re
 from shlex import quote
-from typing import NamedTuple, FrozenSet
+from typing import FrozenSet, NamedTuple, Tuple
 
 from ducktape.cluster.remoteaccount import RemoteAccountError
 from ducktape.errors import TimeoutError
@@ -41,12 +41,28 @@ _EXIT_CAUSES = {
 }
 
 
-class Verdict(NamedTuple):
-    """The check status, its reason, and the names of any history findings."""
+class Issue(NamedTuple):
+    """One finding, gap in the evidence or checker problem."""
 
     status: str
+    category: str
     reason: str
-    anomalies: FrozenSet[str]
+
+
+class Verdict(NamedTuple):
+    """The overall status retains the individual reasons and anomaly names."""
+
+    status: str
+    issues: Tuple[Issue, ...] = ()
+    anomalies: FrozenSet[str] = frozenset()
+
+    @property
+    def reason(self):
+        return "; ".join(issue.reason for issue in self.issues)
+
+    @classmethod
+    def problem(cls, status, category, reason, anomalies=frozenset()):
+        return cls(status, (Issue(status, category, reason),), anomalies)
 
 
 class ElleChecker:
@@ -54,34 +70,43 @@ class ElleChecker:
 
     def __init__(self, test_globals, *, completed=False, **overrides):
         settings = dict(test_globals.get(GLOBALS_KEY, {}), **overrides)
+
         self.home = settings.get("checker_home", "/opt/consistency-checker")
         self.heap = settings.get("checker_heap", "8g")
         self.timeout_sec = settings.get("checker_timeout_sec", 600)
+
         if not isinstance(self.home, str) or not self.home.strip() or "\0" in self.home:
             raise ValueError("checker_home must be a nonempty directory path")
+
         if not isinstance(self.heap, str) or not re.fullmatch(r"[1-9][0-9]*[kKmMgGtT]?", self.heap):
             raise ValueError("checker_heap must be a positive Java heap size, for example 8g")
+
         if type(self.timeout_sec) is not int or self.timeout_sec <= 0:
             raise ValueError("checker_timeout_sec must be a positive integer")
+
         self.completed = completed
         self.mode_results = {}
 
     def check(self, node, history, out_dir):
         """Checks a history on the node and saves diagnostics in out_dir."""
         self.mode_results.clear()
+
         try:
             # Elle's dependency dom-top writes generated classes into ./classes.
             node.account.mkdirs(f"{WORK_DIR}/classes {quote(out_dir)}")
             node.account.copy_to(SCRIPT, WORK_DIR)
         except REMOTE_ERRORS as error:
-            return Verdict(NO_VERDICT, f"checker setup failed: {str(error) or type(error).__name__}", frozenset())
+            reason = str(error) or type(error).__name__
+
+            return Verdict.problem(NO_VERDICT, "CHECKER_SETUP", f"checker setup failed: {reason}")
 
         for mode in MODES:
             try:
                 lines = self._run(node, mode, history, out_dir)
             except REMOTE_ERRORS as error:
                 reason = str(error) or type(error).__name__
-                self.mode_results[mode] = Verdict(NO_VERDICT, f"{mode}: {reason}", frozenset())
+
+                self.mode_results[mode] = Verdict.problem(NO_VERDICT, "CHECKER_ERROR", f"{mode}: {reason}")
             else:
                 self.mode_results[mode] = mode_verdict(mode, lines)
 
@@ -105,6 +130,7 @@ def mode_verdict(mode, lines):
     """Reads one checker process's result and exit code."""
     prefix = f"CHECKER {mode} "
     fields, exit_code = {}, "?"
+
     for line in lines:
         if line.startswith(prefix):
             fields = dict(_FIELD.findall(line[len(prefix):]))
@@ -113,32 +139,44 @@ def mode_verdict(mode, lines):
 
     if "missing_outcomes" in fields:
         reason = f"{mode}: {fields['missing_outcomes']} invocation(s) missing an outcome"
-        return Verdict(INCOMPLETE, reason, frozenset())
+
+        return Verdict.problem(INCOMPLETE, "HISTORY_RECORDING", reason)
+
     if "error" in fields:
-        return Verdict(NO_VERDICT, f"{mode}: {fields['error']}", frozenset())
+        return Verdict.problem(NO_VERDICT, "CHECKER_ERROR", f"{mode}: {fields['error']}")
+
     if "valid" not in fields or "anomalies" not in fields:
         cause = _EXIT_CAUSES.get(exit_code, f"no result, exit code {exit_code}")
-        return Verdict(NO_VERDICT, f"{mode}: {cause}", frozenset())
+        category = {"3": "CHECKER_OOM", "124": "CHECKER_TIMEOUT"}.get(exit_code, "CHECKER_ERROR")
+
+        return Verdict.problem(NO_VERDICT, category, f"{mode}: {cause}")
 
     anomalies = fields["anomalies"]
     names = frozenset(re.findall(r":([\w-]+)", anomalies))
+
     if fields["valid"] == "true":
-        return Verdict(PASS, "", names)
+        return Verdict(PASS, anomalies=names)
+
     if fields["valid"] == "false":
-        return Verdict(FAIL, f"{mode}: {anomalies}", names)
-    return Verdict(NO_VERDICT, f"{mode}: no verdict {anomalies}", names)
+        category = "STRICT_SERIALIZABILITY" if mode == "strict" else "SERIALIZABILITY"
+
+        return Verdict.problem(FAIL, category, f"{mode}: {anomalies}", names)
+
+    return Verdict.problem(NO_VERDICT, "CHECKER_UNKNOWN", f"{mode}: no verdict {anomalies}", names)
 
 
 def history_verdict(results):
-    """Combines checks of the same history under the two models."""
+    """A missing outcome invalidates the history for both models."""
     serial, strict = (results[mode] for mode in MODES)
-    gaps = [result.reason for result in (serial, strict) if result.status == NO_VERDICT]
-    incomplete = [result.reason for result in (serial, strict) if result.status == INCOMPLETE]
-    if incomplete:
-        return Verdict(INCOMPLETE, "; ".join(incomplete + gaps), frozenset())
+    issues = serial.issues + strict.issues
+    statuses = {serial.status, strict.status}
+
+    if INCOMPLETE in statuses:
+        return Verdict(INCOMPLETE, issues)
 
     names = serial.anomalies | strict.anomalies
-    failures = [result.reason for result in (serial, strict) if result.status == FAIL]
-    if failures:
-        return Verdict(FAIL, "; ".join(failures + gaps), names)
-    return Verdict(NO_VERDICT if gaps else PASS, "; ".join(gaps), names)
+
+    if FAIL in statuses:
+        return Verdict(FAIL, issues, names)
+
+    return Verdict(NO_VERDICT if NO_VERDICT in statuses else PASS, issues, names)

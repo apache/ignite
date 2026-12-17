@@ -76,6 +76,9 @@ public class ListAppendApplication extends IgniteAwareApplication {
     /** History, written in publication order by a separate thread. */
     private HistoryJournal hist;
 
+    /** Producer waits when diagnostics are enabled. */
+    private HistoryJournal.QueueMetrics queueMetrics;
+
     /** Keys in use. */
     private int[] keys;
 
@@ -154,6 +157,7 @@ public class ListAppendApplication extends IgniteAwareApplication {
         maxAppends = jNode.path("maxAppendsPerKey").asInt(32);
         seed = jNode.path("seed").asLong(0);
         profile = WorkloadProfile.valueOf(jNode.path("profile").asText("UNIFORM"));
+        queueMetrics = jNode.path("diagnostics").asBoolean(false) ? new HistoryJournal.QueueMetrics() : null;
         txTimeout = jNode.path("txTimeout").asLong(5_000);
         concurrency = TransactionConcurrency.valueOf(jNode.path("concurrency").asText("PESSIMISTIC"));
         isolation = TransactionIsolation.valueOf(jNode.path("isolation").asText("SERIALIZABLE"));
@@ -202,23 +206,10 @@ public class ListAppendApplication extends IgniteAwareApplication {
         try (HistoryJournal journal = openHistory(jNode.path("historyPath").asText())) {
             hist = journal;
 
-            List<Thread> workers = new ArrayList<>();
-
             loadStart = System.nanoTime();
-
             nextSlot.set(loadStart);
 
-            for (int t = 0; t < threads; t++) {
-                int slot = t;
-
-                Thread w = new Thread(() -> work(slot, threads, maxTxLen), "list-append-" + t);
-
-                workers.add(w);
-                w.start();
-            }
-
-            for (Thread w : workers)
-                w.join();
+            runWorkers(threads, maxTxLen);
 
             loadEnd = System.nanoTime();
 
@@ -249,10 +240,27 @@ public class ListAppendApplication extends IgniteAwareApplication {
         reportRun(hist == null ? openError : hist.failure(), loadStart, loadEnd, unread);
     }
 
+    /** Waits for every in-flight transaction before final reads can start. */
+    private void runWorkers(int threads, int maxTxLen) throws InterruptedException {
+        List<Thread> workers = new ArrayList<>();
+
+        for (int t = 0; t < threads; t++) {
+            int slot = t;
+
+            Thread w = new Thread(() -> work(slot, threads, maxTxLen), "list-append-" + t);
+
+            workers.add(w);
+            w.start();
+        }
+
+        for (Thread w : workers)
+            w.join();
+    }
+
     /** Opens the transaction history for this run. */
     HistoryJournal openHistory(String path) throws IOException {
         return new HistoryJournal(Files.newBufferedWriter(Paths.get(path), StandardCharsets.UTF_8),
-            HISTORY_QUEUE_CAPACITY);
+            HISTORY_QUEUE_CAPACITY, queueMetrics);
     }
 
     /** Writes the placement of touched keys for a run with a stable topology. */
@@ -288,8 +296,11 @@ public class ListAppendApplication extends IgniteAwareApplication {
             log.error("Could not record the complete transaction history", historyError);
 
         recordResult("historyWriteError", String.valueOf(historyError != null));
-        recordResult("historyQueueWaits", hist == null ? 0 : hist.waitCount());
-        recordResult("historyQueueWaitNanos", hist == null ? 0 : hist.waitNanos());
+
+        if (queueMetrics != null) {
+            recordResult("historyQueueWaits", queueMetrics.waits.sum());
+            recordResult("historyQueueWaitNanos", queueMetrics.waitNanos.sum());
+        }
 
         for (String type : new String[] {"ok", "fail", "info"})
             recordResult(type, outcomes.getOrDefault(type, new AtomicLong()).get());
@@ -438,24 +449,7 @@ public class ListAppendApplication extends IgniteAwareApplication {
         List<Operation> done = new ArrayList<>(ops.size());
 
         try (Transaction tx = ignite.transactions().txStart(concurrency, isolation, txTimeout, 0)) {
-            List<Integer> cur = null;
-
-            for (Operation op : ops) {
-                if ("r".equals(op.kind())) {
-                    cur = cache.get(op.key());
-                    done.add(new Operation("r", op.key(), cur == null ? Collections.emptyList() : cur));
-                }
-                else {
-                    // The stable key sort keeps each append next to its preceding read.
-                    List<Integer> next = cur == null ? new ArrayList<>() : new ArrayList<>(cur);
-
-                    next.add((Integer)op.value());
-
-                    // The client may observe an error after Ignite receives the put.
-                    done.add(op);
-                    cache.put(op.key(), next);
-                }
-            }
+            executeOperations(ops, done);
 
             if (rollback) {
                 tx.rollback();
@@ -489,6 +483,28 @@ public class ListAppendApplication extends IgniteAwareApplication {
         return finish(proc, rolledBack ? "fail" : "ok", done, null);
     }
 
+    /** Keeps completed reads and attempted writes even if a later call fails. */
+    private void executeOperations(List<Operation> ops, List<Operation> done) {
+        List<Integer> cur = null;
+
+        for (Operation op : ops) {
+            if ("r".equals(op.kind())) {
+                cur = cache.get(op.key());
+                done.add(new Operation("r", op.key(), cur == null ? Collections.emptyList() : cur));
+            }
+            else {
+                // The stable key sort keeps each append next to its preceding read.
+                List<Integer> next = cur == null ? new ArrayList<>() : new ArrayList<>(cur);
+
+                next.add((Integer)op.value());
+
+                // The client may observe an error after Ignite receives the put.
+                done.add(op);
+                cache.put(op.key(), next);
+            }
+        }
+    }
+
     /** Records a transaction's terminal event. */
     private String finish(int proc, String type, List<Operation> ops, String err) {
         outcomes.computeIfAbsent(type, x -> new AtomicLong()).incrementAndGet();
@@ -517,20 +533,8 @@ public class ListAppendApplication extends IgniteAwareApplication {
                 int key = keys[idx];
                 txKeys[i] = key;
 
-                if (values[i] == 0) {
-                    int val = appends.merge(key, 1, Integer::sum);
-
-                    int quota = quotas == null ? maxAppends : quotas[idx];
-
-                    if (val >= quota) {
-                        keys[idx] = nextKey++;
-
-                        if (quotas != null)
-                            quotas[idx] = profile.quota(quotaRandom, maxAppends);
-                    }
-
-                    values[i] = val;
-                }
+                if (values[i] == 0)
+                    values[i] = reserveAppend(idx, key);
                 else
                     appends.putIfAbsent(key, 0);
             }
@@ -549,6 +553,21 @@ public class ListAppendApplication extends IgniteAwareApplication {
             ops.sort(Comparator.comparingInt(Operation::key));
 
         return ops;
+    }
+
+    /** Reserves a token and rotates an exhausted key while holding the appends lock. */
+    private int reserveAppend(int idx, int key) {
+        int val = appends.merge(key, 1, Integer::sum);
+        int quota = quotas == null ? maxAppends : quotas[idx];
+
+        if (val >= quota) {
+            keys[idx] = nextKey++;
+
+            if (quotas != null)
+                quotas[idx] = profile.quota(quotaRandom, maxAppends);
+        }
+
+        return val;
     }
 
     /**

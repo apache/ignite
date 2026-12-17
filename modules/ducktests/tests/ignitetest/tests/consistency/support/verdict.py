@@ -15,25 +15,28 @@
 
 """Combines the history verdict with the scenario checks."""
 
-from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS, Verdict
+from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS, Issue, Verdict
 
 
-def run_verdict(checked, *, incomplete=(), failures=(), history_write_error=False):
-    """Combines the history verdict with independent checks and the evidence available for the run."""
-    gaps = list(incomplete)
-    independent = list(failures)
+def run_verdict(checked, issues=(), *, history_write_error=False):
+    """Preserve independent failures even when the history is unusable."""
+    independent = tuple(issue for issue in issues if issue.status == FAIL)
+    gaps = tuple(issue for issue in issues if issue.status == INCOMPLETE)
+
+    findings = checked.issues
+
     if history_write_error:
-        gaps.append("history write error")
+        gaps += (Issue(INCOMPLETE, "HISTORY_RECORDING", "history write error"),)
+        findings = tuple(issue._replace(reason=f"unusable history: {issue.reason}") for issue in findings)
 
-    details = independent + gaps
-    if checked.reason:
-        details.append(f"unusable history: {checked.reason}" if history_write_error else checked.reason)
-
+    details = independent + gaps + findings
     anomalies = frozenset() if history_write_error else checked.anomalies
+
     if independent or (checked.status == FAIL and not history_write_error):
-        return Verdict(FAIL, "; ".join(details), anomalies)
+        return Verdict(FAIL, details, anomalies)
+
     if gaps:
-        return Verdict(INCOMPLETE, "; ".join(details), anomalies)
+        return Verdict(INCOMPLETE, details, anomalies)
 
     return checked
 

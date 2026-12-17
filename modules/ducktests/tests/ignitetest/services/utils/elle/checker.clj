@@ -26,7 +26,8 @@
 (defn load-ops
   "Reads the history, limits failed invocations to observed operations and finds unmatched invocations."
   [path]
-  (let [ops (with-open [r (io/reader path)] (mapv edn/read-string (line-seq r)))
+  (let [ops (with-open [r (io/reader path)]
+              (mapv edn/read-string (line-seq r)))
         shortened (volatile! {})
         open (reduce-kv
               (fn [m index {:keys [process type value]}]
@@ -37,49 +38,65 @@
                     (when (and (= :fail type) invocation
                                (< (count value) (count (:value (ops invocation)))))
                       (vswap! shortened assoc invocation (count value)))
+
                     (dissoc m process))))
               {} ops)]
+
     [(reduce-kv (fn [events index n] (update-in events [index :value] subvec 0 n)) ops @shortened)
      (map ops (vals open))]))
 
-(defn explain-order
-  "Finds a transaction that observed each conflicting value of the key."
-  [history {:keys [key values] :as anomaly}]
-  (assoc anomaly :reads
-         (mapv (fn [value]
-                 (let [read? #{[:r key value]}]
-                   (some (fn [op]
-                           (when (and (#{:ok :info} (:type op)) (some read? (:value op)))
-                             op))
-                         history)))
-               values)))
+(defn observed-read
+  "Finds a transaction that read this value of the key."
+  [history key value]
+  (let [read? #{[:r key value]}]
+    (some (fn [op]
+            (when (and (#{:ok :info} (:type op)) (some read? (:value op)))
+              op))
+          history)))
+
+(defn print-findings
+  "Shows a bounded sample of each anomaly and the reads behind conflicting lists."
+  [mode history anomalies]
+  (doseq [[kind findings] (sort-by key anomalies)
+          finding (if (sequential? findings) (take shown findings) [findings])]
+    (let [details (if (= :incompatible-order kind)
+                    (assoc finding :reads (mapv #(observed-read history (:key finding) %) (:values finding)))
+                    finding)]
+      (println "ANOMALY" mode (name kind) (pr-str details)))))
+
+(defn check-history
+  "Completes interrupted operations with unknown outcomes before checking one model."
+  [mode output start ops open]
+  (let [model (case mode "serializable" :serializable "strict" :strict-serializable)
+        completions (mapv #(assoc % :type :info) open)
+        indexed (mapv #(assoc %2 :index %1) (range) (into ops completions))
+        history (h/history indexed {:dense-indices? true})
+        loaded (System/nanoTime)
+        res (la/check {:consistency-models [model]
+                       :directory (or output (str "elle/" mode))
+                       :max-plot-bytes 0}
+                      history)
+        checked (System/nanoTime)]
+    (when (seq completions)
+      (println "NORMALIZED" mode (pr-str (frequencies (map :type completions)))))
+
+    (print-findings mode history (:anomalies res))
+
+    (println (str "CHECKER " mode " valid=" (:valid? res) " anomalies=" (pr-str (vec (:anomaly-types res)))
+                  " load_ms=" (quot (- loaded start) 1000000)
+                  " ms=" (quot (- checked loaded) 1000000)))))
 
 (let [[mode path output state] *command-line-args*]
   (try
-    (let [model (case mode "serializable" :serializable "strict" :strict-serializable)
-          start (System/nanoTime)
+    (let [start (System/nanoTime)
           [ops open] (load-ops path)]
       (if (and (= state "completed") (seq open))
         (println (str "CHECKER " mode " missing_outcomes=" (count open)))
-        (let [completions (mapv #(assoc % :type :info) open)
-              ops (into ops completions)
-              history (h/history (mapv #(assoc %2 :index %1) (range) ops) {:dense-indices? true})
-              loaded (System/nanoTime)
-              res (la/check {:consistency-models [model]
-                             :directory (or output (str "elle/" mode))
-                             :max-plot-bytes 0}
-                            history)
-              checked (System/nanoTime)]
-          (when (seq completions)
-            (println "NORMALIZED" mode (pr-str (frequencies (map :type completions)))))
-          (doseq [[t as] (sort-by key (:anomalies res)), a (if (sequential? as) (take shown as) [as])]
-            (println "ANOMALY" mode (name t) (pr-str (if (= :incompatible-order t) (explain-order history a) a))))
-          (println (str "CHECKER " mode " valid=" (:valid? res) " anomalies=" (pr-str (vec (:anomaly-types res)))
-                        " load_ms=" (quot (- loaded start) 1000000)
-                        " ms=" (quot (- checked loaded) 1000000))))))
+        (check-history mode output start ops open)))
     (catch Throwable e
       (.printStackTrace e)
       (println (str "CHECKER " mode " error=" (pr-str (str e))))))
+
   (flush)
   (shutdown-agents)
   (System/exit 0))

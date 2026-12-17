@@ -50,6 +50,7 @@ def check_load_finishes_before_replica_and_history_checks(monkeypatch, completio
     baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
 
     expected_stop = call.app.stop() if completion else call.app.await_stopped()
+
     assert calls.mock_calls == [
         call.servers.start(),
         call.start_load(servers, 4000, 0),
@@ -91,6 +92,7 @@ def check_short_duration_stops_before_later_budget(monkeypatch):
                                _stop_load=Mock(), _check_run=Mock())
     baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
     scenario._stop_load.assert_called_once_with(app)
+
     assert .125 <= elapsed < .15
 
 
@@ -101,25 +103,31 @@ def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed
     app.nodes = [node]
     app.params = {"historyPath": "history.edn", "placementPath": "placement.txt"}
     checker.mode_results = {}
-    checker.check.return_value = Verdict(FAIL, "serializable: lost-update", frozenset({"lost-update"}))
-    monkeypatch.setattr(baseline, "collect_events", lambda *_: ([], [], []))
+    checker.check.return_value = Verdict.problem(
+        FAIL, "SERIALIZABILITY", "serializable: lost-update", frozenset({"lost-update"}))
+    monkeypatch.setattr(baseline, "collect_events", lambda *_: ([], []))
 
     def capture(command):
         if command.endswith("placement.txt"):
             if gap == "file":
                 raise OSError("no placement file")
+
             return ["42"] if gap == "key" else ["42", "1 0 primary"]
+
         if gap == "start":
             plan = "[:append 1 1]" if malformed else "[:r 1 nil]"
+
             return ["{:type :invoke, :process 0, :f :txn, :value [%s], :time 4}" % plan,
                     "{:type :ok, :process 0, :f :txn, :value [%s], :time 5}" % plan.replace("nil", "[]")]
         key = 2 if malformed else 1
+
         return ["{:type :invoke, :process 0, :f :txn, :value [[:r 1 nil]], :time 1}",
                 "{:type :ok, :process 0, :f :txn, :value [[:r %d []]], :time 2}" % key]
 
     def result(name):
         if (gap, name) in (("report", "ok"), ("timing", "loadEndNanos"), ("start", "loadStartNanos")):
             raise AssertionError("missing field")
+
         return {"errors": "{}", "historyWriteError": "false", "unreadKeys": "[]",
                 "loadServers": "3", "loadEndNanos": "3"}.get(name, "0")
 
@@ -128,14 +136,16 @@ def check_report_gaps_do_not_change_journal_validity(monkeypatch, gap, malformed
     scenario = SimpleNamespace(test_context=Mock(globals={}), logger=Mock(),
                                _history_statistics=baseline.TransactionConsistencyTest._history_statistics)
     expected = "INCOMPLETE: .*malformed workload history" if malformed else "FAIL: .*lost-update"
+
     with pytest.raises(AssertionError, match=expected):
-        baseline.TransactionConsistencyTest._check_run(scenario, app, Mock(), Verdict(PASS, "", frozenset()), checker)
+        baseline.TransactionConsistencyTest._check_run(scenario, app, Mock(), Verdict(PASS), checker)
+
     assert checker.check.called != malformed
 
 
 @pytest.mark.parametrize("problem", [None, "shutdown", "report", "coverage", "coverage-and-finding",
                                      "malformed", "placement", "truncated", "chain", "partial-chain", "eof",
-                                     "missing-server", "missing-server-and-conflict"])
+                                     "missing-server", "missing-server-and-conflict", "diagnostics"])
 def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     app, servers = Mock(), Mock()
     app.params = {"historyPath": "/tmp/logs/history.edn"}
@@ -150,14 +160,21 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     def missing_log(command, allow_fail=False, combine_stderr=True):
         if problem in ("chain", "partial-chain"):
             marker = "errors->{CacheException <- ClusterTopologyException @op=1}<-"
+
             yield marker if problem == "chain" else marker[:-2]
+
             return
+
         if problem == "truncated":
             yield "ok->12"
+
             return
+
         message = "grep: /tmp/logs/ignite.log: No such file or directory"
+
         if combine_stderr:
             yield message
+
         if not allow_fail:
             raise RemoteCommandError("client", command, 2, message)
 
@@ -167,20 +184,26 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     def extract_result(name):
         if problem == "eof" and name == "ok":
             raise EOFError()
+
         if problem in ("chain", "partial-chain") and name == "errors":
             return IgniteApplicationService.extract_result(app, name)
+
         if problem in ("report", "truncated") and name == "ok":
             return IgniteApplicationService.extract_result(app, name)
+
         return results.get(name, "0")
 
     app.extract_result.side_effect = extract_result
 
     def collect_events(*args):
-        return [], ["server: Detected lost partitions"] if servers.stop.called else [], []
+        loss = baseline.Issue(baseline.INCOMPLETE, "CLUSTER_STATE", "lost partitions")
 
-    replicas = (Verdict(FAIL, "conflicting replicas", frozenset())
+        return [loss] if servers.stop.called else [], []
+
+    replicas = (Verdict.problem(FAIL, "REPLICA_CONFLICT", "conflicting replicas")
                 if problem in ("shutdown", "report", "truncated", "eof", "missing-server-and-conflict")
-                else Verdict(PASS, "", frozenset()))
+                else Verdict(PASS))
+
     if problem == "shutdown":
         servers.stop.side_effect = Exception(["remote worker lost its SSH connection"])
 
@@ -188,20 +211,32 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
     monkeypatch.setattr(baseline, "verify_replicas", Mock(return_value=replicas))
     monkeypatch.setattr(baseline, "collect_events", collect_events)
     checker = Mock()
-    checker.check.return_value = Verdict(PASS, "", frozenset())
+    checker.check.return_value = Verdict(PASS)
+
     if problem in ("coverage-and-finding", "placement"):
-        checker.check.return_value = Verdict(FAIL, "serializable: lost-update", frozenset({"lost-update"}))
+        checker.check.return_value = Verdict.problem(
+            FAIL, "SERIALIZABILITY", "serializable: lost-update", frozenset({"lost-update"}))
+
     checker.mode_results = {}
     monkeypatch.setattr(baseline, "ElleChecker", Mock(return_value=checker))
+    missing = int(problem in ("coverage", "coverage-and-finding"))
     scenario = SimpleNamespace(test_context=Mock(globals={}), logger=Mock(),
                                _load_settings=lambda: (5, 4000, 1), _start_load=Mock(return_value=app),
                                _await_first_invocation=Mock(), _history_statistics=Mock(return_value={
-                                   "missingFinalReads": int(problem in ("coverage", "coverage-and-finding")),
-                                   "workloadCoverage": {"counts": {"writerPairs": 0}}}))
+                                   "finalReads": {"missingFinalReads": missing},
+                                   "workloadCoverage": {"competingWrites": {"writerPairs": 0}}}))
+
+    if problem == "diagnostics":
+        scenario.test_context.globals = {"consistency": {"diagnostics": True}}
+        results.update(historyQueueWaits="2", historyQueueWaitNanos="300")
+        scenario._history_statistics.return_value["diagnostics"] = {"startGapNs": {}}
+
     if problem == "malformed":
         scenario._history_statistics.return_value = None
+
     if problem == "placement":
         scenario._history_statistics.side_effect = ValueError("Missing key placement")
+
     scenario.test_context.after.side_effect = lambda result: result
     scenario._check_run = MethodType(baseline.TransactionConsistencyTest._check_run, scenario)
 
@@ -218,16 +253,36 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
         "coverage": "INCOMPLETE: no successful final read",
         "coverage-and-finding": "FAIL: no successful final read.*lost-update",
     }.get(problem)
+
     if expected_error:
         with pytest.raises(AssertionError, match=expected_error):
             baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
     else:
         result = baseline.TransactionConsistencyTest.test_serializable_transactions(scenario, "dev")
+
         assert result["verdict"] == PASS
+        assert not result["issues"]
         assert result["stopReason"] == "budget"
+
+        if problem == "diagnostics":
+            assert result["diagnostics"] == {
+                "startGapNs": {},
+                "recorder": {"historyQueueWaits": 2, "historyQueueWaitNanos": 300, "meanWaitNs": 150}}
+            assert "diagnostics" not in result["historyStatistics"]
+        else:
+            assert "diagnostics" not in result
+            assert not any(call.args[0] in baseline.QUEUE_RESULTS for call in app.extract_result.call_args_list)
+
         if problem == "chain":
             assert result["errors"] == "{CacheException <- ClusterTopologyException @op=1}"
+
     servers.stop.assert_called_once_with()
+
+    if problem == "missing-server-and-conflict":
+        report = scenario.logger.info.call_args.args[1]
+
+        assert [issue["category"] for issue in report["issues"]] == ["REPLICA_CONFLICT", "CLUSTER_STATE"]
+
     if problem == "malformed":
         checker.check.assert_not_called()
     else:
@@ -236,14 +291,19 @@ def check_shutdown_events_do_not_change_load_verdict(monkeypatch, problem):
 
 @pytest.mark.parametrize("strict", [False, True])
 def check_client_warning_includes_count_and_first_stack(tmp_path, strict):
-    failures, _, warnings = baseline.collect_events((), "{CacheException @op=2}", strict)
-    assert failures == (warnings if strict else [])
+    issues, warnings = baseline.collect_events((), "{CacheException @op=2}", strict)
+
+    assert [issue.reason for issue in issues] == (warnings if strict else [])
+
+    if strict:
+        assert issues[0].category == "UNCLASSIFIED_EVENT"
     node = Mock()
     node.account.ssh_output.return_value = (
         b'{"CacheException @op":"first stack","TransactionTimeoutException @op":"expected timeout"}')
     ctx = Mock()
     ctx.results_dir.return_value = str(tmp_path)
     baseline.save_warnings(ctx, warnings, node, "/tmp/errors.json")
+
     assert (tmp_path / "warnings.txt").read_text().splitlines() == [
         "client: CacheException @op (2)", "CacheException @op", "first stack"]
 
@@ -259,14 +319,17 @@ def check_stop_racing_natural_completion(finished):
         app.await_stopped.assert_called_once_with()
     else:
         app.await_event.side_effect = TimeoutError("no finished marker")
+
         with pytest.raises(RemoteCommandError) as error:
             baseline.TransactionConsistencyTest._stop_load(app)
+
         assert error.value is stop_error
         app.await_stopped.assert_not_called()
 
 
 def check_random_settings_reach_client(monkeypatch):
-    settings = dict(threads=3, keys=6, max_tx_length=7, write_percent=65, rollback_percent=12, random_order=True)
+    settings = dict(threads=3, keys=6, max_tx_length=7, write_percent=65, rollback_percent=12, random_order=True,
+                    tx_timeout_ms=750, diagnostics=True)
     scenario = SimpleNamespace(test_context=Mock(globals={"consistency": settings}))
     monkeypatch.setattr(baseline, "IgniteApplicationService", Mock(return_value=Mock(log_dir="/logs")))
     monkeypatch.setattr(baseline, "from_ignite_cluster", Mock())
@@ -274,7 +337,13 @@ def check_random_settings_reach_client(monkeypatch):
 
     assert "scenarioPath" not in app.params
     assert app.params.items() >= dict(threads=3, keys=6, maxTxLength=7, writePercent=65, rollbackPercent=12,
-                                      randomOrder=True).items()
+                                      randomOrder=True, txTimeout=750, diagnostics=True).items()
+
+    scenario.test_context.globals = {}
+    app = baseline.TransactionConsistencyTest._start_load(scenario, Mock(), 200, 3)
+
+    assert app.params["txTimeout"] == 5000
+    assert app.params["diagnostics"] is False
 
 
 @pytest.mark.parametrize("state,ssh_results", [
@@ -289,6 +358,7 @@ def check_wait_for_history(monkeypatch, state, ssh_results):
 
     pause = Mock()
     monkeypatch.setattr(baseline, "sleep", pause)
+
     if state == "broken":
         with pytest.raises(IgniteExecutionException, match="Could not open history"):
             baseline.TransactionConsistencyTest._await_first_invocation(app)
@@ -300,6 +370,8 @@ def check_wait_for_history(monkeypatch, state, ssh_results):
 
 
 @pytest.mark.parametrize("name,value", [
+    ("tx_timeout_ms", 0), ("tx_timeout_ms", -1), ("tx_timeout_ms", 1.5), ("tx_timeout_ms", True),
+    ("tx_timeout_ms", 2 ** 63), ("diagnostics", 1),
     ("threads", 0), ("keys", True), ("max_tx_length", -1), ("random_order", 1),
     ("write_percent", 101), ("rollback_percent", -1), ("write_percent", 0.5), ("rollback_percent", True),
     ("duration_sec", True), ("duration_sec", float("inf")), ("duration_sec", float("nan")),

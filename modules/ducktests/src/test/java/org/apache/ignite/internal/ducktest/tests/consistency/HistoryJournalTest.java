@@ -42,7 +42,7 @@ public class HistoryJournalTest {
             }
         };
 
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4, null)) {
             assertTrue(journal.publish("first invocation"));
             assertTrue("The journal must flush its first event while still open", flushed.await(5, TimeUnit.SECONDS));
             assertEquals("first invocation\n", dst.toString());
@@ -57,7 +57,7 @@ public class HistoryJournalTest {
     @Test
     public void testCloseDrainsInPublicationOrder() throws Exception {
         StringWriter dst = new StringWriter();
-        HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 2);
+        HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 2, null);
 
         try (journal) {
             assertTrue(journal.publish("first outcome"));
@@ -131,14 +131,15 @@ public class HistoryJournalTest {
             }
         };
 
-        HistoryJournal journal = new HistoryJournal(new BufferedWriter(sink, 1), 1);
+        HistoryJournal.QueueMetrics metrics = new HistoryJournal.QueueMetrics();
+        HistoryJournal journal = new HistoryJournal(new BufferedWriter(sink, 1), 1, metrics);
 
         try (journal) {
             try {
                 assertTrue(journal.publish("first event"));
                 assertTrue(writing.await(5, TimeUnit.SECONDS));
                 assertTrue(journal.publish("second event"));
-                assertEquals(0, journal.waitCount());
+                assertEquals(0, metrics.waits.sum());
 
                 FutureTask<Boolean> blocked = new FutureTask<>(() -> journal.publish("third event"));
 
@@ -146,18 +147,18 @@ public class HistoryJournalTest {
 
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
 
-                while (journal.waitCount() == 0 && System.nanoTime() < deadline)
+                while (metrics.waits.sum() == 0 && System.nanoTime() < deadline)
                     Thread.sleep(1);
 
-                assertEquals(1, journal.waitCount());
+                assertEquals(1, metrics.waits.sum());
                 assertFalse(blocked.isDone());
 
                 release.countDown();
 
                 assertEquals(!fail, blocked.get(5, TimeUnit.SECONDS));
                 assertEquals(fail, journal.failed());
-                assertEquals(1, journal.waitCount());
-                assertTrue(journal.waitNanos() > 0);
+                assertEquals(1, metrics.waits.sum());
+                assertTrue(metrics.waitNanos.sum() > 0);
             }
             finally {
                 release.countDown();

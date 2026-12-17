@@ -18,6 +18,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, Issue
 from ignitetest.tests.consistency.support.log_events import collect_events, summarize_events
 
 
@@ -26,6 +27,7 @@ def check_denied_event_keeps_priority_over_missing_partition():
     lines = [("server-1", "[ERROR] java.lang.AssertionError: invariant failed"),
              ("server-2", "[WARN] Detected lost partitions")]
     failures, gaps, unstudied = summarize_events(lines, "{}", strict=False)
+
     assert failures == ["server-1: AssertionError"]
     assert gaps == ["server-2: Detected lost partitions"]
     assert not unstudied
@@ -36,6 +38,7 @@ def check_studied_transport_and_transaction_events():
     lines = [("server-1", "[ERROR][TcpCommunicationSpi] Failed to process selector key"),
              ("server-1", "java.net.SocketException: socket closed")]
     errors = "{CacheException <- ClusterTopologyException @op=14, TransactionRollbackException @commit=3}"
+
     assert summarize_events(lines, errors, strict=True) == ([], [], [])
 
 
@@ -43,6 +46,7 @@ def check_unstudied_event_is_warning_by_default():
     """Strict mode also fails on a new event."""
     lines = [("server-1", "[ERROR] java.io.InterruptedIOException: new exception")]
     failures, incomplete, unstudied = summarize_events(lines, "{}", strict=False)
+
     assert not failures
     assert not incomplete
     assert unstudied == ["server-1: InterruptedIOException"]
@@ -55,10 +59,12 @@ def check_lock_failure_needs_its_timeout_cause():
     timeout = ("class org.apache.ignite.internal.transactions.IgniteTxTimeoutCheckedException: "
                "Failed to acquire lock within provided timeout for transaction [timeout=5000]")
     late_reply = ("client", f"[WARN ][lock] Collocated lock fut, failed to find mini future [err={timeout}]")
+
     assert summarize_events([header, ("server", timeout), late_reply], "{}", strict=True) == ([], [], [])
 
     for other in ([], [("another", timeout)], [("server", "java.io.IOException: connection closed")]):
         failures, _, _ = summarize_events([header, *other], "{}", strict=True)
+
         assert any("Failed to acquire lock" in message for message in failures)
 
     assert summarize_events([("server", timeout)], "{}", strict=True)[0]
@@ -68,12 +74,14 @@ def check_undeployed_sample_class_is_not_a_thrown_exception():
     cls = "org.apache.ignite.internal.transactions.IgniteTxTimeoutCheckedException"
     line = ("[INFO ][main][GridDeploymentLocalStore] Removed undeployed class: GridDeployment "
             f"[sampleClsName={cls}, pendingUndeploy=false, undeployed=true, usage=0]")
+
     assert summarize_events([("client", line)], "{}", strict=True) == ([], [], [])
 
     for event, expected in ((line + " java.io.IOException: closed", "IOException"),
                             (line.replace("[INFO ]", "[ERROR]"), "IgniteTxTimeoutCheckedException"),
                             (f"Caused by: {cls}: timeout", "IgniteTxTimeoutCheckedException")):
         failures, _, _ = summarize_events([("client", event)], "{}", strict=True)
+
         assert failures == [f"client: {expected}"]
 
 
@@ -92,6 +100,7 @@ def check_recorder_diagnostic_is_not_a_cluster_failure():
     lines = [("client", "[ERROR] Could not record the complete transaction history"),
              ("client", "java.io.IOException: device full"),
              ("client", "[INFO] -XX:+HeapDumpOnOutOfMemoryError")]
+
     assert summarize_events(lines, "{}", strict=True) == ([], [], [])
 
 
@@ -99,6 +108,7 @@ def check_forbidden_error_in_recorder_trace_fails_in_both_modes():
     lines = [("client", "[ERROR] Could not record the complete transaction history"),
              ("client", "java.io.IOException: writer failed"),
              ("client", "Caused by: java.lang.AssertionError: invariant failed")]
+
     for strict in (False, True):
         assert summarize_events(lines, "{}", strict) == (["client: AssertionError"], [], [])
 
@@ -109,10 +119,11 @@ def check_archive_does_not_hide_missing_active_log():
     account.ssh.return_value = 1
     service = SimpleNamespace(log_dir="/tmp/ignite logs", nodes=[SimpleNamespace(name="server-1", account=account)])
 
-    failures, incomplete, unstudied = collect_events((service,), "{}", strict=False)
+    issues, unstudied = collect_events((service,), "{}", strict=False)
 
-    assert failures == ["server-1: AssertionError"]
-    assert incomplete == ["server-1: could not read active Ignite log"]
+    assert issues == [Issue(FAIL, "FORBIDDEN_EVENT", "server-1: AssertionError"),
+                      Issue(INCOMPLETE, "LOG_COLLECTION", "server-1: could not read active Ignite log")]
+
     assert not unstudied
     account.ssh.assert_called_once_with("test -r '/tmp/ignite logs'/ignite.log", allow_fail=True)
 
@@ -124,6 +135,7 @@ def check_log_disconnect_preserves_forbidden_event():
 
     node = SimpleNamespace(name="server", account=Mock())
     node.account.ssh_capture.side_effect = lines
-    failures, incomplete, _ = collect_events((SimpleNamespace(log_dir="/logs", nodes=[node]),), "{}", strict=False)
-    assert failures == ["server: AssertionError"]
-    assert incomplete == ["server: could not scan all logs"]
+    issues, _ = collect_events((SimpleNamespace(log_dir="/logs", nodes=[node]),), "{}", strict=False)
+
+    assert issues == [Issue(FAIL, "FORBIDDEN_EVENT", "server: AssertionError"),
+                      Issue(INCOMPLETE, "LOG_COLLECTION", "server: could not scan all logs")]

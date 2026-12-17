@@ -16,7 +16,7 @@
 """Runs and interprets the independent replica verification."""
 
 from ignitetest.services.utils.control_utility import ControlUtility, ControlUtilityError
-from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS, REMOTE_ERRORS, Verdict
+from ignitetest.services.utils.elle.checker import FAIL, INCOMPLETE, PASS, REMOTE_ERRORS, Issue, Verdict
 from ignitetest.tests.consistency.support.verdict import run_verdict
 
 
@@ -26,43 +26,57 @@ def replica_verdict(output):
     partial = [line for line in lines if line.startswith(("Verification was skipped", "Possible results are not full"))]
     conflicts = [line for line in lines if "conflict partitions has been found:" in line]
 
+    gaps = [Issue(INCOMPLETE, "REPLICA_VERIFICATION", f"idle_verify: {line}") for line in partial]
+
     if conflicts:
-        return Verdict(FAIL, "idle_verify: " + "; ".join(conflicts + partial), frozenset())
-    if partial:
-        return Verdict(INCOMPLETE, "idle_verify: " + "; ".join(partial), frozenset())
+        conflict = Issue(FAIL, "REPLICA_CONFLICT", "idle_verify: " + "; ".join(conflicts))
+
+        return Verdict(FAIL, (conflict, *gaps))
+
+    if gaps:
+        return Verdict(INCOMPLETE, tuple(gaps))
+
     if any("no conflicts have been found." in line for line in lines):
-        return Verdict(PASS, "", frozenset())
+        return Verdict(PASS)
 
     detail = next((line for line in lines if line.startswith("The check procedure failed")), "no result")
-    return Verdict(INCOMPLETE, f"idle_verify: {detail}", frozenset())
+
+    return Verdict.problem(INCOMPLETE, "REPLICA_VERIFICATION", f"idle_verify: {detail}")
 
 
 def verify_replicas(servers):
     """Compares replicas on the idle cluster before stopping the servers."""
     expected = len(servers.nodes)
     gaps = []
+
     try:
         alive = servers.alive_nodes
+
         if not alive:
-            return Verdict(INCOMPLETE, "idle_verify: no live servers", frozenset())
+            return Verdict.problem(INCOMPLETE, "CLUSTER_STATE", "idle_verify: no live servers")
+
         if len(alive) != expected:
-            gaps.append(f"before idle_verify: {len(alive)} of {expected} servers alive")
+            reason = f"before idle_verify: {len(alive)} of {expected} servers alive"
+            gaps.append(Issue(INCOMPLETE, "CLUSTER_STATE", reason))
 
         # A partial cluster can still report a conflict. Use a node from the same snapshot.
         output = ControlUtility(servers).run("--cache idle_verify", node=alive[0])
     except ControlUtilityError as error:
         # The success line can precede a list of skipped partitions.
-        gaps.append(f"idle_verify: exit code {error.exit_status}")
+        gaps.append(Issue(INCOMPLETE, "REPLICA_VERIFICATION", f"idle_verify: exit code {error.exit_status}"))
         output = error.msg
     except REMOTE_ERRORS as error:
-        gaps.append(f"idle_verify: {type(error).__name__}")
-        return Verdict(INCOMPLETE, "; ".join(gaps), frozenset())
+        gaps.append(Issue(INCOMPLETE, "REPLICA_VERIFICATION", f"idle_verify: {type(error).__name__}"))
+
+        return Verdict(INCOMPLETE, tuple(gaps))
 
     try:
         remaining = len(servers.alive_nodes)
-        if remaining != expected:
-            gaps.append(f"after idle_verify: {remaining} of {expected} servers alive")
-    except REMOTE_ERRORS as error:
-        gaps.append(f"after idle_verify: {type(error).__name__}")
 
-    return run_verdict(replica_verdict(output), incomplete=gaps)
+        if remaining != expected:
+            reason = f"after idle_verify: {remaining} of {expected} servers alive"
+            gaps.append(Issue(INCOMPLETE, "CLUSTER_STATE", reason))
+    except REMOTE_ERRORS as error:
+        gaps.append(Issue(INCOMPLETE, "REPLICA_VERIFICATION", f"after idle_verify: {type(error).__name__}"))
+
+    return run_verdict(replica_verdict(output), gaps)

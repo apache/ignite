@@ -25,7 +25,7 @@ import pytest
 from ducktape.cluster.remoteaccount import RemoteCommandError
 from paramiko import SSHException
 from ignitetest.services.utils.elle.checker import (
-    ElleChecker, FAIL, INCOMPLETE, NO_VERDICT, PASS, history_verdict, mode_verdict)
+    ElleChecker, FAIL, INCOMPLETE, NO_VERDICT, PASS, Issue, history_verdict, mode_verdict)
 from ignitetest.tests.consistency import checker_self_test
 from ignitetest.tests.consistency.support.verdict import run_verdict
 
@@ -63,6 +63,7 @@ def check_out_of_memory():
     res = verdict({"serializable": ["RC=3"], "strict": ["RC=3"]})
 
     assert res.status == NO_VERDICT
+    assert [issue.category for issue in res.issues] == ["CHECKER_OOM", "CHECKER_OOM"]
     assert res.reason == "serializable: out of memory (exit 3); strict: out of memory (exit 3)"
 
 
@@ -73,6 +74,9 @@ def check_strict_unfinished_leaves_fail():
         "strict": ["RC=124"]})
 
     assert res.status == FAIL
+    assert [(issue.status, issue.category) for issue in res.issues] == [
+        (FAIL, "SERIALIZABILITY"), (NO_VERDICT, "CHECKER_TIMEOUT")]
+
     assert res.reason == "serializable: [:G2-item]; strict: timed out (exit 124)"
 
 
@@ -82,6 +86,7 @@ def check_strict_failure_keeps_model_and_anomaly():
                    "strict": ["CHECKER strict valid=false anomalies=[:G-single-item-realtime]"]})
 
     assert res.status == FAIL
+    assert res.issues[0].category == "STRICT_SERIALIZABILITY"
     assert res.reason == "strict: [:G-single-item-realtime]"
 
 
@@ -100,7 +105,7 @@ def check_orderly_shutdown_with_missing_outcome():
     assert res.status == INCOMPLETE
     assert "1 invocation(s) missing an outcome" in res.reason
     assert "timed out" in res.reason
-    assert run_verdict(res, failures=["replica conflict"]).status == FAIL
+    assert run_verdict(res, [Issue(FAIL, "REPLICA_CONFLICT", "replica conflict")]).status == FAIL
 
 
 def check_unknown_verdict():
@@ -110,8 +115,10 @@ def check_unknown_verdict():
         "strict": ["RC=0", "CHECKER strict valid=:unknown anomalies=[:empty-transaction-graph] ms=10"]})
 
     assert res.status == NO_VERDICT
+    assert res.issues[0].category == "CHECKER_UNKNOWN"
     assert res.reason == ("serializable: no verdict [:empty-transaction-graph]; "
                           "strict: no verdict [:empty-transaction-graph]")
+
     assert res.anomalies == {"empty-transaction-graph"}
 
 
@@ -123,6 +130,7 @@ def check_error_line():
                    "strict": ["RC=0", f"CHECKER strict {error}"]})
 
     assert res.status == NO_VERDICT
+    assert res.issues[0].category == "CHECKER_ERROR"
     assert res.reason == ('serializable: "java.lang.RuntimeException: EOF while reading, starting at line 6"; '
                           'strict: "java.lang.RuntimeException: EOF while reading, starting at line 6"')
 
@@ -130,16 +138,22 @@ def check_error_line():
 def check_run_evidence_and_verdict_priority():
     """A finding only fails a run when the evidence it uses is available."""
     finding = verdict({"serializable": ["CHECKER serializable valid=false anomalies=[:G1a]"], "strict": ["RC=124"]})
-    assert run_verdict(finding, incomplete=["missing final read"]).status == FAIL
+
+    assert run_verdict(finding, [Issue(INCOMPLETE, "FINAL_READS", "missing final read")]).status == FAIL
 
     invalid_history = run_verdict(finding, history_write_error=True)
+
     assert invalid_history.status == INCOMPLETE
     assert "history write error" in invalid_history.reason
     assert not invalid_history.anomalies
-    assert run_verdict(finding, history_write_error=True, failures=["replica conflict"]).status == FAIL
+    assert invalid_history.issues[1].reason == "unusable history: serializable: [:G1a]"
+    assert [i.category for i in invalid_history.issues] == ["HISTORY_RECORDING", "SERIALIZABILITY", "CHECKER_TIMEOUT"]
+    assert run_verdict(finding, [Issue(FAIL, "REPLICA_CONFLICT", "replica conflict")],
+                       history_write_error=True).status == FAIL
 
     timeout = verdict({"serializable": [SERIALIZABLE_PASS], "strict": ["RC=124"]})
-    res = run_verdict(timeout, incomplete=["missing final read"])
+    res = run_verdict(timeout, [Issue(INCOMPLETE, "FINAL_READS", "missing final read")])
+
     assert res.status == INCOMPLETE
     assert "missing final read" in res.reason
     assert "timed out" in res.reason
@@ -159,8 +173,10 @@ def check_checker_setup_failure_preserves_replica_conflict(stage, error):
     assert checked.status == NO_VERDICT
     assert "Permission denied" in checked.reason
     account.ssh_capture.assert_not_called()
-    combined = run_verdict(checked, failures=["replica conflict"])
+    combined = run_verdict(checked, [Issue(FAIL, "REPLICA_CONFLICT", "replica conflict")])
+
     assert combined.status == FAIL
+    assert [issue.category for issue in combined.issues] == ["REPLICA_CONFLICT", "CHECKER_SETUP"]
     assert "replica conflict" in combined.reason
     assert "Permission denied" in combined.reason
 
@@ -198,6 +214,7 @@ def check_self_test_collects_diagnostics_before_freeing_node(tmp_path):
         checker_self_test.CheckerSelfTest.test_checker_self_test(scenario)
 
     scenario._check_histories.assert_called_once_with(node, work)
+
     assert calls.mock_calls == [
         call.copy(work, str(tmp_path / "checker-self-test")),
         call.remove(work),

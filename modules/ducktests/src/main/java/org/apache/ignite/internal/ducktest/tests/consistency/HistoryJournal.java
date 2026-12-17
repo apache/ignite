@@ -18,6 +18,7 @@
 package org.apache.ignite.internal.ducktest.tests.consistency;
 
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -45,17 +46,16 @@ final class HistoryJournal implements AutoCloseable {
     /** First error which prevented complete history recording. */
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
-    /** Number of times the queue had no space for an event. */
-    private final LongAdder waits = new LongAdder();
-
-    /** Total time spent waiting for space in the queue. */
-    private final LongAdder waitNanos = new LongAdder();
+    /** Optional producer wait measurements. */
+    private final QueueMetrics metrics;
 
     /**
      * @param out History sink, closed by the writer.
      * @param capacity Maximum pending lines.
+     * @param metrics Queue measurements, or {@code null} when diagnostics are disabled.
      */
-    HistoryJournal(BufferedWriter out, int capacity) {
+    HistoryJournal(BufferedWriter out, int capacity, QueueMetrics metrics) {
+        this.metrics = metrics;
         pending = new ArrayBlockingQueue<>(capacity);
         writer = new Thread(() -> write(out), "consistency-history-writer");
         writer.start();
@@ -72,9 +72,10 @@ final class HistoryJournal implements AutoCloseable {
         if (pending.offer(line))
             return !failed();
 
-        long start = System.nanoTime();
+        long start = metrics == null ? 0 : System.nanoTime();
 
-        waits.increment();
+        if (metrics != null)
+            metrics.waits.increment();
 
         try {
             return waitForSpace(line);
@@ -85,7 +86,8 @@ final class HistoryJournal implements AutoCloseable {
             return false;
         }
         finally {
-            waitNanos.add(System.nanoTime() - start);
+            if (metrics != null)
+                metrics.waitNanos.add(System.nanoTime() - start);
         }
     }
 
@@ -97,16 +99,6 @@ final class HistoryJournal implements AutoCloseable {
     /** @return Original failure, if any. */
     Throwable failure() {
         return failure.get();
-    }
-
-    /** @return Number of times producers had to wait for space. */
-    long waitCount() {
-        return waits.sum();
-    }
-
-    /** @return Total time spent waiting for space. */
-    long waitNanos() {
-        return waitNanos.sum();
     }
 
     /** Closes the history after all producers have stopped. */
@@ -137,33 +129,40 @@ final class HistoryJournal implements AutoCloseable {
     /** @param out History sink. */
     private void write(BufferedWriter out) {
         try (BufferedWriter sink = out) {
-            List<String> batch = new ArrayList<>(BATCH_SIZE);
-            boolean firstLine = true;
+            String first = pending.take();
 
-            while (true) {
-                batch.add(pending.take());
-                pending.drainTo(batch, BATCH_SIZE - 1);
+            if (first.isEmpty())
+                return;
 
-                for (String line : batch) {
-                    if (line.isEmpty())
-                        return;
+            // Ducktests starts the load timer when the first invocation becomes visible.
+            sink.write(first);
+            sink.write('\n');
+            sink.flush();
 
-                    sink.write(line);
-                    sink.write('\n');
-
-                    // The scenario starts timing the load when it sees the first invocation.
-                    if (firstLine) {
-                        sink.flush();
-
-                        firstLine = false;
-                    }
-                }
-
-                batch.clear();
-            }
+            drain(sink);
         }
         catch (Throwable e) {
             failure.compareAndSet(null, e);
+        }
+    }
+
+    /** Writes batches until all producers have finished. */
+    private void drain(BufferedWriter sink) throws InterruptedException, IOException {
+        List<String> batch = new ArrayList<>(BATCH_SIZE);
+
+        while (true) {
+            batch.add(pending.take());
+            pending.drainTo(batch, BATCH_SIZE - 1);
+
+            for (String line : batch) {
+                if (line.isEmpty())
+                    return;
+
+                sink.write(line);
+                sink.write('\n');
+            }
+
+            batch.clear();
         }
     }
 
@@ -172,5 +171,14 @@ final class HistoryJournal implements AutoCloseable {
         failure.compareAndSet(null, err);
         writer.interrupt();
         Thread.currentThread().interrupt();
+    }
+
+    /** Measures how often and how long producers wait for space. */
+    static final class QueueMetrics {
+        /** Events that encountered a full queue. */
+        final LongAdder waits = new LongAdder();
+
+        /** Combined wait time across producers. */
+        final LongAdder waitNanos = new LongAdder();
     }
 }

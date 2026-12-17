@@ -94,7 +94,7 @@ public class ListAppendApplicationTest {
 
         List<Operation> ops = List.of(new Operation("r", 42, null));
 
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4, null)) {
             setField(ListAppendApplication.class, app, "hist", journal);
 
             assertEquals("ok", exec.invoke(app, 0, ops));
@@ -146,7 +146,7 @@ public class ListAppendApplicationTest {
         Operation second = new Operation("r", 2, null);
         StringWriter dst = new StringWriter();
 
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4, null)) {
             setField(ListAppendApplication.class, app, "hist", journal);
 
             assertEquals("fail", exec.invoke(app, 0, List.of(first, new Operation("append", 1, 8),
@@ -219,10 +219,12 @@ public class ListAppendApplicationTest {
         setField(IgniteAwareApplication.class, app, "ignite", stub(Ignite.class, (proxy, method, args) -> null));
 
         Path dir = Files.createTempDirectory("history-open-failure");
+
         try {
             app.run(new ObjectMapper().createObjectNode().put("historyPath", dir.toString()));
 
             assertEquals("true", app.historyWriteError);
+            assertTrue(app.queueMetrics.isEmpty());
         }
         finally {
             Files.delete(dir);
@@ -234,7 +236,7 @@ public class ListAppendApplicationTest {
     public void testHistoryWriteFailureIsReported() throws Exception {
         CountDownLatch writing = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        AtomicReference<HistoryJournal> journal = new AtomicReference<>();
+        HistoryJournal.QueueMetrics metrics = new HistoryJournal.QueueMetrics();
 
         TestApplication app = new TestApplication() {
             @Override HistoryJournal openHistory(String path) {
@@ -246,10 +248,8 @@ public class ListAppendApplicationTest {
                         throw new IOException("test sink failure");
                     }
                 };
-                HistoryJournal opened = new HistoryJournal(sink, 1);
-                journal.set(opened);
 
-                return opened;
+                return new HistoryJournal(sink, 1, metrics);
             }
         };
 
@@ -275,10 +275,11 @@ public class ListAppendApplicationTest {
             await(writing);
 
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (journal.get().waitCount() == 0 && System.nanoTime() < deadline)
+
+            while (metrics.waits.sum() == 0 && System.nanoTime() < deadline)
                 Thread.sleep(1);
 
-            assertEquals("The worker must wait for space in the history queue", 1, journal.get().waitCount());
+            assertEquals("The worker must wait for space in the history queue", 1, metrics.waits.sum());
         }
         finally {
             release.countDown();
@@ -308,6 +309,7 @@ public class ListAppendApplicationTest {
         throws Exception {
         TestApplication app = new TestApplication();
         List<String> calls = new ArrayList<>();
+        List<Long> timeouts = new ArrayList<>();
 
         Transaction tx = stub(Transaction.class, (proxy, method, args) -> {
             if ("commit".equals(method.getName()) || "rollback".equals(method.getName()))
@@ -315,7 +317,12 @@ public class ListAppendApplicationTest {
 
             return null;
         });
-        IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> tx);
+        IgniteTransactions txs = stub(IgniteTransactions.class, (proxy, method, args) -> {
+            timeouts.add((Long)args[2]);
+
+            return tx;
+        });
+
         IgniteCache<?, ?> cache = stub(IgniteCache.class, (proxy, method, args) -> {
             if ("get".equals(method.getName())) {
                 calls.add("get " + args[0]);
@@ -337,8 +344,11 @@ public class ListAppendApplicationTest {
             app.run(new ObjectMapper().createObjectNode()
                 .put("threads", 1).put("keys", 2).put("maxTxLength", 2).put("seed", 18)
                 .put("historyPath", history.toString()).put("txBudget", 1)
+                .put("txTimeout", 750).put("diagnostics", true)
                 .put("randomOrder", randomOrder).put("writePercent", writes).put("rollbackPercent", rollbacks));
 
+            assertEquals(List.of(750L, 750L), timeouts);
+            assertEquals(Set.of("historyQueueWaits", "historyQueueWaitNanos"), app.queueMetrics);
             assertEquals(expected.size() + 3, calls.size());
             assertEquals(expected, calls.subList(0, expected.size()));
             assertEquals(Set.of("get 0", "get 1"), new HashSet<>(calls.subList(expected.size(), calls.size() - 1)));
@@ -508,7 +518,7 @@ public class ListAppendApplicationTest {
 
         StringWriter dst = new StringWriter();
 
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4)) {
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(dst), 4, null)) {
             setField(ListAppendApplication.class, app, "hist", journal);
 
             assertEquals(List.of(), finalReads.invoke(app));
@@ -593,7 +603,7 @@ public class ListAppendApplicationTest {
             }
         };
 
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(new StringWriter()), 4)) {
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(new StringWriter()), 4, null)) {
             setField(ListAppendApplication.class, app, "hist", journal);
             setField(ListAppendApplication.class, app, "nanosPerTx", 100L);
 
@@ -634,7 +644,7 @@ public class ListAppendApplicationTest {
         CountDownLatch publishing = new CountDownLatch(1);
         CountDownLatch resumePublication = new CountDownLatch(1);
 
-        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(new StringWriter()), 4)) {
+        try (HistoryJournal journal = new HistoryJournal(new BufferedWriter(new StringWriter()), 4, null)) {
             setField(ListAppendApplication.class, app, "hist", journal);
             setField(ListAppendApplication.class, app, "nanosPerTx", 100L);
 
@@ -811,6 +821,9 @@ public class ListAppendApplicationTest {
         /** Recorder status reported by the workload. */
         private String historyWriteError;
 
+        /** Queue metrics emitted by the workload. */
+        private final Set<String> queueMetrics = new HashSet<>();
+
         /** Server count observed before the first transaction. */
         private String loadServers;
 
@@ -834,7 +847,9 @@ public class ListAppendApplicationTest {
 
         /** {@inheritDoc} */
         @Override protected void recordResult(String name, String val) {
-            if ("historyWriteError".equals(name))
+            if (name.startsWith("historyQueue"))
+                queueMetrics.add(name);
+            else if ("historyWriteError".equals(name))
                 historyWriteError = val;
             else if ("loadServers".equals(name))
                 loadServers = val;

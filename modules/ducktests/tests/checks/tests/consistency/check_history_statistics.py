@@ -32,8 +32,9 @@ def check_counts_writes_and_measures_successful_commit_gaps():
              event("ok", 1, 12, done), event("invoke", 4, 17, append), event("ok", 4, 18, done),
              event("invoke", 5, 19), event("ok", 5, 20, "[:r 1 []]")]
     res = history_statistics(lines, load_start=1_000_000, load_end=22_000_000)
-    assert res["writeTransactions"] == 4
-    assert res["longestWithoutCommitMs"] == 11
+
+    assert res["transactionMix"]["writeTransactions"] == 4
+    assert res["progress"]["longestWithoutCommitMs"] == 11
 
 
 def check_observed_overlap_placement_and_final_reads():
@@ -52,15 +53,23 @@ def check_observed_overlap_placement_and_final_reads():
 
     res = history_statistics(lines, load_start=0, load_end=10_000_000, placements=placements)
 
-    assert res["starts"] == 4 and res["outcomes"] == {"ok": 3, "fail": 1}
-    assert res["transactionsWithRepeatedKeys"] == 1
-    assert res["sameKeyOverlapPairs"] == res["successfulSameKeyOverlapPairs"] == 1
-    assert res["readsWithEarlierCommittedAppend"] == 3
-    assert res["firstWriteAttempts"] == 4 and res["firstWriteCommits"] == 3
-    assert res["multiPartitionCommits"] == 2
-    assert res["multiPrimaryCommits"] == res["multiWritePrimaryCommits"] == 1
-    assert res["finalReadOutcomes"] == {"ok": 1}
-    assert res["touchedKeys"] == 4 and res["finalReadKeys"] == 3 and res["missingFinalReads"] == 1
+    assert res["earlierCommitVisibility"]["earlierCommitVisibilityRatio"] == 1
+    assert res["writeCoverage"]["writtenKeyRatio"] == .75
+    assert res["finalReads"]["finalReadRatio"] == .75
+    assert res["progress"]["commitRatio"] == .75
+    assert res["transactionMix"]["repeatedKeyRatio"] == .25
+    assert res["concurrency"]["successfulOverlapRatio"] == 1
+    assert res["progress"]["starts"] == 4 and res["progress"]["outcomes"] == {"ok": 3, "fail": 1}
+    assert res["transactionMix"]["transactionsWithRepeatedKeys"] == 1
+    assert res["concurrency"]["sameKeyOverlapPairs"] == res["concurrency"]["successfulSameKeyOverlapPairs"] == 1
+    assert res["earlierCommitVisibility"]["readsWithEarlierCommittedAppend"] == 3
+    assert res["writeCoverage"]["firstWriteAttempts"] == 4 and res["writeCoverage"]["firstWriteCommits"] == 3
+    assert res["placement"]["multiPartitionCommits"] == 2
+    assert res["placement"]["multiPrimaryCommits"] == res["placement"]["multiWritePrimaryCommits"] == 1
+    assert res["finalReads"]["finalReadOutcomes"] == {"ok": 1}
+    final = res["finalReads"]
+
+    assert final["touchedKeys"] == 4 and final["finalReadKeys"] == 3 and final["missingFinalReads"] == 1
 
 
 def check_failed_prefix_releases_every_planned_key_and_allows_final_read_retry():
@@ -70,21 +79,24 @@ def check_failed_prefix_releases_every_planned_key_and_allows_final_read_retry()
              event("invoke", 2, 6), event("fail", 2, 7, ""),
              event("invoke", 3, 8), event("ok", 3, 9, "[:r 1 []]")]
     stats = history_statistics(lines, load_start=0, load_end=5_000_000)
-    assert stats["starts"] == 2 and stats["sameKeyOverlapPairs"] == 0
-    assert stats["writeTransactions"] == 1 and stats["touchedKeys"] == 2
-    assert stats["finalReadOutcomes"] == {"fail": 1, "ok": 1}
-    assert stats["missingFinalReads"] == 1
+
+    assert stats["progress"]["starts"] == 2 and stats["concurrency"]["sameKeyOverlapPairs"] == 0
+    assert stats["transactionMix"]["writeTransactions"] == 1 and stats["finalReads"]["touchedKeys"] == 2
+    assert stats["finalReads"]["finalReadOutcomes"] == {"fail": 1, "ok": 1}
+    assert stats["finalReads"]["missingFinalReads"] == 1
 
 
 def check_final_transactions_cannot_append():
     for plan in ("[:append 1 2]", "[:r 1 nil] [:append 1 2]"):
         lines = [event("invoke", 0, 1), event("ok", 0, 2, "[:r 1 []]"),
                  event("invoke", 1, 4, plan), event("ok", 1, 5, plan.replace("nil", "[]"))]
+
         assert history_statistics(lines, load_start=0, load_end=3_000_000) is None
 
 
 def check_only_failed_outcomes_may_omit_a_suffix():
     invocation = event("invoke", 0, 1, "[:r 1 nil] [:append 1 7] [:r 2 nil]")
+
     for kind, ops in (("ok", "[:r 1 []] [:r 2 []]"), ("info", ""), ("fail", "[:r 2 []]"),
                       ("fail", "[:r 1 []] [:append 1 8]")):
         assert history_statistics([invocation, event(kind, 0, 2, ops)], load_start=0, load_end=5_000_000) is None
@@ -103,15 +115,18 @@ def check_delayed_reader_observes_two_writers():
              event("invoke", 2, 3, second), event("ok", 2, 4, second), event("ok", 1, 5, "[:r 1 [1]] [:r 2 [1]]")]
     placements = {1: (1, "A"), 2: (2, "B")}
     coverage = history_statistics(lines, load_start=0, load_end=6_000_000, placements=placements)["workloadCoverage"]
-    counts = coverage["counts"]
-    assert counts["pairReads"] == counts["multiPrimaryPairReads"] == 2
-    assert counts["allVisible"] == counts["noneVisible"] == 1
-    assert counts["someVisible"] == counts["writerPairs"] == 0
+
+    assert coverage["visibility"]["pairReads"] == coverage["visibility"]["multiPrimaryPairReads"] == 2
+    assert coverage["visibility"]["allVisible"] == coverage["visibility"]["noneVisible"] == 1
+    assert coverage["visibility"]["someVisible"] == coverage["competingWrites"]["writerPairs"] == 0
+    assert coverage["visibility"]["multiPrimaryPairRatio"] == 1
     assert coverage["examples"]["allVisible"]["keys"] == [1, 2]
     assert coverage["examples"]["noneVisible"]["transactions"] == [
         {"invoke": 3, "outcome": 4, "type": "ok"}, {"invoke": 0, "outcome": 5, "type": "ok"}]
     lines[-1] = event("fail", 1, 5, "")
-    assert history_statistics(lines, load_start=0, load_end=6_000_000)["workloadCoverage"]["counts"]["pairReads"] == 0
+    failed = history_statistics(lines, load_start=0, load_end=6_000_000)
+
+    assert failed["workloadCoverage"]["visibility"]["pairReads"] == 0
 
 
 def check_reader_finishes_first_and_uses_first_list_and_last_append():
@@ -121,10 +136,12 @@ def check_reader_finishes_first_and_uses_first_list_and_last_append():
              event("ok", 2, 2, "[:r 1 [1]] [:r 2 [1]] [:r 1 [1 2]]"),
              event("ok", 1, 3, writer.replace("nil", "[]"))]
     stats = history_statistics(lines, load_start=0, load_end=4_000_000, placements={1: (1, "A"), 2: (2, "A")})
-    counts = stats["workloadCoverage"]["counts"]
-    assert counts["pairReads"] == counts["someVisible"] == counts["repeatReadPairs"] == 1
-    assert counts["multiPrimaryPairReads"] == 0
-    assert counts["intermediateReadPairs"] == counts["readOwnWrites"] == 1
+    coverage = stats["workloadCoverage"]
+
+    assert coverage["visibility"]["pairReads"] == coverage["visibility"]["someVisible"] == 1
+    assert coverage["otherOverlaps"]["repeatReadPairs"] == 1
+    assert coverage["visibility"]["multiPrimaryPairReads"] == 0
+    assert coverage["otherOverlaps"]["intermediateReadPairs"] == coverage["writers"]["readOwnWrites"] == 1
 
 
 def check_cross_reads_and_shared_writes_count_each_pair_once():
@@ -134,11 +151,13 @@ def check_cross_reads_and_shared_writes_count_each_pair_once():
     lines.extend(event("ok", i, i + 4, plan.replace("nil", "[]")) for i, plan in enumerate(plans))
     lines.extend([event("invoke", 0, 9), event("ok", 0, 10, "[:r 1 []]")])
     stats = history_statistics(lines, load_start=0, load_end=11_000_000)
-    counts = stats["workloadCoverage"]["counts"]
-    assert counts["crossReadPairs"] == counts["multiKeyWriterPairs"] == 1
-    assert counts["writerPairs"] == 5
-    assert counts["readsAfterCommit"] == 1
-    assert stats["readsWithEarlierCommittedAppend"] == 0
+    coverage = stats["workloadCoverage"]
+
+    assert coverage["otherOverlaps"]["crossReadPairs"] == coverage["competingWrites"]["multiKeyWriterPairs"] == 1
+    assert coverage["competingWrites"]["writerPairs"] == 5
+    assert stats["earlierCommitVisibility"]["readsAfterCommit"] == 1
+    assert stats["earlierCommitVisibility"]["earlierCommitVisibilityRatio"] == 0
+    assert stats["earlierCommitVisibility"]["readsWithEarlierCommittedAppend"] == 0
 
 
 def check_abort_counts_exclude_unissued_writes_and_unknown_outcomes():
@@ -147,12 +166,54 @@ def check_abort_counts_exclude_unissued_writes_and_unknown_outcomes():
     lines = [event("invoke", 1, 0, "[:r 2 nil]"), event("invoke", 2, 1, plan), error,
              event("invoke", 2, 3, plan), event("info", 2, 4, plan), event("invoke", 3, 5, plan),
              event("fail", 3, 6, plan), event("ok", 1, 7, "[:r 2 []]")]
-    counts = history_statistics(lines, load_start=0, load_end=8_000_000)["workloadCoverage"]["counts"]
-    assert counts["failedWriters"] == 2
-    assert counts["rollbacks"] == counts["abortedWriteReadPairs"] == 1
+    coverage = history_statistics(lines, load_start=0, load_end=8_000_000)["workloadCoverage"]
+
+    assert coverage["aborts"]["failedWriters"] == 2
+    assert coverage["aborts"]["rollbacks"] == coverage["aborts"]["abortedWriteReadPairs"] == 1
 
 
 def check_malformed_evidence_is_not_empty_coverage():
     for value in ("[:r 1 []] [:bogus 2 1]", "[:r 1 nil]"):
         lines = [event("invoke", 1, 0), event("ok", 1, 1, value)]
+
         assert history_statistics(lines, load_start=0, load_end=2_000_000) is None
+
+
+def check_read_ratios_exclude_failures_unknowns_and_final_reads():
+    plan = "[:r 1 nil] [:append 1 1] [:r 1 nil]"
+    done = "[:r 1 []] [:append 1 1] [:r 1 [1]]"
+    lines = [event("invoke", 1, 0, plan), event("ok", 1, 1, done),
+             event("invoke", 2, 2), event("fail", 2, 3, "[:r 1 [1]]"),
+             event("invoke", 3, 4), event("info", 3, 5, "[:r 1 [1]]"),
+             event("invoke", 4, 6), event("ok", 4, 7, "[:r 1 [1]]")]
+
+    stats = history_statistics(lines, load_start=0, load_end=5_000_000)
+
+    assert stats["readContent"] == {"committedReads": 2, "nonemptyReads": 1,
+                                    "nonemptyReadRatio": .5, "maxListLength": 1}
+
+    assert stats["earlierCommitVisibility"]["earlierCommitVisibilityRatio"] is None
+    assert stats["concurrency"]["successfulOverlapRatio"] is None
+    assert "diagnostics" not in stats
+
+    detailed = history_statistics(lines, load_start=0, load_end=5_000_000, diagnostics=True)
+    diagnostics = detailed.pop("diagnostics")
+
+    assert detailed == stats
+    assert diagnostics["generator"]["choicesPerTransaction"] == {1: 2, 2: 1}
+    assert diagnostics["generator"]["commands"] == {"r": 4, "append": 1}
+    assert diagnostics["generator"]["appendRatio"] == .25
+    assert diagnostics["startGapNs"] == {"min": 2_000_000, "p95": 2_000_000}
+
+
+def check_zero_commits_and_appends_have_explicit_numerators():
+    lines = [event("invoke", 1, 0), event("fail", 1, 1, "[:r 1 []]")]
+    stats = history_statistics(lines, load_start=0, load_end=2_000_000, diagnostics=True)
+    progress = stats["progress"]
+    generator = stats["diagnostics"]["generator"]
+
+    assert progress["starts"] == 1
+    assert progress["commits"] == progress["commitRatio"] == 0
+    assert generator["commands"] == {"r": 1, "append": 0}
+    assert generator["appendRatio"] == 0
+    assert stats["readContent"]["nonemptyReadRatio"] is None

@@ -28,6 +28,7 @@ from ignitetest.tests.consistency.support.replica_check import replica_verdict
 def check_clean_replicas():
     """A successful complete comparison passes."""
     result = replica_verdict("The check procedure has finished, no conflicts have been found.")
+
     assert result.status == PASS
 
 
@@ -35,6 +36,7 @@ def check_replicas_skipped():
     """A success line may be followed by a list of skipped partitions."""
     result = replica_verdict("The check procedure has finished, no conflicts have been found.\n"
                              "Verification was skipped for 374 LOST partitions:")
+
     assert result.status == INCOMPLETE
     assert "374 LOST" in result.reason
 
@@ -44,7 +46,9 @@ def check_replica_conflict_with_skips():
     result = replica_verdict("The check procedure has failed, conflict partitions has been found: "
                              "[counterConflicts=1, hashConflicts=0]\n"
                              "Verification was skipped for 374 LOST partitions:")
+
     assert result.status == FAIL
+    assert [issue.category for issue in result.issues] == ["REPLICA_CONFLICT", "REPLICA_VERIFICATION"]
     assert "counterConflicts=1" in result.reason
     assert "374 LOST" in result.reason
 
@@ -52,6 +56,7 @@ def check_replica_conflict_with_skips():
 def check_replica_check_without_result():
     """An unavailable result makes replica evidence incomplete."""
     result = replica_verdict("The check procedure failed on 2 nodes.")
+
     assert result.status == INCOMPLETE
 
 
@@ -93,11 +98,13 @@ def check_replica_verification_requires_all_servers(monkeypatch, before, after, 
     result = replica_check.verify_replicas(servers)
 
     control.run.assert_called_once_with("--cache idle_verify", node=nodes[0])
+
     if conflict:
         assert result.status == FAIL
         assert "hashConflicts=1" in result.reason
     else:
         assert result.status == (PASS if before == after == 3 else INCOMPLETE)
+
     if before < 3 or after < 3:
         assert "2 of 3" in result.reason
 
@@ -117,6 +124,7 @@ def check_missing_exit_status_after_result_line(monkeypatch, output, expected):
 
     assert result.status == expected
     assert "exit code -1" in result.reason
+
     if expected == FAIL:
         assert "hashConflicts=1" in result.reason
 
