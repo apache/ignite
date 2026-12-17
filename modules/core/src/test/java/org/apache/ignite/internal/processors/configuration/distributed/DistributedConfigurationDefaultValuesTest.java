@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
@@ -33,6 +34,9 @@ import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
+
+import static org.apache.ignite.internal.processors.job.GridJobProcessor.COMPUTE_JOB_WORKER_INTERRUPT_TIMEOUT;
+import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
 
 /**
  * Test default values configuration for distributed properties.
@@ -260,6 +264,18 @@ public class DistributedConfigurationDefaultValuesTest extends GridCommonAbstrac
 
         assertEquals((Long)1L, prop1.get());
         assertEquals((Long)1L, prop0.get());
+    }
+
+    /** */
+    @Test
+    public void testInvalidDefaultPreventsNodeJoin() throws Exception {
+        IgniteEx srv = startGrid(0);
+
+        dfltPropVals = Map.of(COMPUTE_JOB_WORKER_INTERRUPT_TIMEOUT, "invalid");
+
+        assertThrowsAnyCause(log, () -> startGrid(1), IgniteException.class, COMPUTE_JOB_WORKER_INTERRUPT_TIMEOUT);
+
+        assertEquals(1, srv.cluster().topologyVersion());
     }
 
     /** */
