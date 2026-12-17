@@ -139,8 +139,14 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
     /** Lock wait timeout. */
     private final long waitTimeout;
 
+    /** Whether a rejected key leaves the remaining lock attempts active. */
+    private final boolean skipLocked;
+
     /** Time when the first primary batch starts, or zero before mapping. */
     private long lockWaitStartTime;
+
+    /** Whether this operation conditionally locks a data version. */
+    private final boolean versionedLock;
 
     /** Transaction. */
     @GridToStringExclude
@@ -204,6 +210,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
      * @param skipStore Skip store flag.
      * @param skipReadThrough Skip read-through cache store flag.
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
+     * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      */
     public GridDhtColocatedLockFuture(
         GridCacheContext<?, ?> cctx,
@@ -219,7 +226,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         boolean skipReadThrough,
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
-        boolean recovery
+        boolean recovery,
+        boolean skipLocked
     ) {
         super(CU.boolReducer());
 
@@ -232,6 +240,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         this.retval = retval;
         this.timeout = timeout;
         this.waitTimeout = waitTimeout;
+        this.skipLocked = skipLocked;
         this.createTtl = createTtl;
         this.accessTtl = accessTtl;
         this.skipStore = skipStore;
@@ -239,6 +248,10 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         this.keepBinary = keepBinary;
         this.recovery = recovery;
         this.keepBinaryInInterceptor = keepBinaryInInterceptor;
+
+        IgniteTxEntry firstEntry = tx == null || keys.isEmpty() ? null : tx.entry(cctx.txKey(F.first(keys)));
+
+        versionedLock = firstEntry != null && firstEntry.versionedLockPending();
 
         ignoreInterrupts();
 
@@ -650,7 +663,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         if (err != null)
             success = false;
 
-        if (!success && err == null && CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout))
+        // Before VERSIONED_TX_LOCK_FEATURE, SELECT FOR UPDATE sends a wait timeout without expected versions.
+        if (!success && err == null && (versionedLock || CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout)))
             return onComplete(false, true, false);
 
         return onComplete(success, true);
@@ -1135,7 +1149,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
                                         keepBinary,
                                         clientFirst,
                                         false,
-                                        inTx() ? tx.label() : null);
+                                        inTx() ? tx.label() : null,
+                                        skipLocked);
 
                                     mapping.request(req);
                                 }
@@ -1148,7 +1163,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
                                 req.addKeyBytes(
                                     key,
                                     retval,
-                                    dhtVer); // Include DHT version to match remote DHT entry.
+                                    dhtVer,
+                                    versionedLock ? tx.entry(txKey).expectedLockVersion() : null);
                             }
 
                             explicit = inTx() && cand == null;
@@ -1318,7 +1334,8 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
             skipStore,
             skipReadThrough,
             keepBinaryInInterceptor,
-            keepBinary);
+            keepBinary,
+            skipLocked);
 
         // Add new future.
         add(new GridEmbeddedFuture<>(
@@ -1372,8 +1389,12 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
     /** @param keys Locally locked keys. */
     private void markLocalDhtLocksAcquired(Collection<KeyCacheObject> keys) {
         if (inTx()) {
-            for (KeyCacheObject key : keys)
-                tx.entry(cctx.txKey(key)).markLocked();
+            for (KeyCacheObject key : keys) {
+                IgniteTxEntry entry = tx.entry(cctx.txKey(key));
+
+                if (!entry.versionedLockRejected())
+                    entry.markLocked();
+            }
         }
         else {
             for (KeyCacheObject key : keys)
@@ -1771,6 +1792,18 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
             int i = 0;
 
             for (KeyCacheObject k : keys) {
+                if (res.hasLockResults()) {
+                    tx.entry(cctx.txKey(k)).versionedLockResult(res.lockResult(i));
+
+                    if (!res.lockResult(i)) {
+                        assert skipLocked;
+
+                        i++;
+
+                        continue;
+                    }
+                }
+
                 IgniteBiTuple<GridCacheVersion, CacheObject> oldValTup = valMap.get(k);
 
                 CacheObject newVal = res.value(i);

@@ -49,6 +49,7 @@ import org.apache.ignite.internal.util.typedef.CI1;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.S;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteClosure;
 import org.jetbrains.annotations.Nullable;
@@ -307,6 +308,32 @@ public class GridDhtCacheEntry extends GridDistributedCacheEntry {
         checkOwnerChanged(prev, owner, val);
 
         return cand;
+    }
+
+    /**
+     * Checks MVCC lock ownership, value presence, data version, and expiration under the entry mutex.
+     *
+     * @param lockVer MVCC lock version.
+     * @param expVer Expected data version.
+     * @return {@code True} if {@code lockVer} owns the lock and the entry has an unexpired
+     *     value with the expected version at the time of the check.
+     * @throws GridCacheEntryRemovedException If the entry is obsolete.
+     */
+    boolean checkLockVersion(GridCacheVersion lockVer, GridCacheVersion expVer)
+        throws GridCacheEntryRemovedException {
+        lockEntry();
+
+        try {
+            checkObsolete();
+
+            long expireTime = expireTimeExtras();
+
+            return lockedBy(lockVer) && hasValueUnlocked() && expVer.equals(ver)
+                && (expireTime == 0 || expireTime > U.currentTimeMillis());
+        }
+        finally {
+            unlockEntry();
+        }
     }
 
     /** {@inheritDoc} */
