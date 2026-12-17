@@ -44,10 +44,11 @@ import org.apache.ignite.internal.binary.BinaryMarshaller;
 import org.apache.ignite.internal.binary.GridBinaryMarshaller;
 import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.cache.transform.CacheObjectTransformerProcessor;
+import org.apache.ignite.internal.classpath.ClassPathProcessor;
 import org.apache.ignite.internal.managers.checkpoint.GridCheckpointManager;
 import org.apache.ignite.internal.managers.collision.GridCollisionManager;
 import org.apache.ignite.internal.managers.communication.GridIoManager;
-import org.apache.ignite.internal.managers.deployment.GridDeploymentManager;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentProcessor;
 import org.apache.ignite.internal.managers.discovery.GridDiscoveryManager;
 import org.apache.ignite.internal.managers.encryption.GridEncryptionManager;
 import org.apache.ignite.internal.managers.eventstorage.GridEventStorageManager;
@@ -178,6 +179,9 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     /** Marshaller. */
     private final BinaryMarshaller marsh;
 
+    /** Config class loader. */
+    private final ClassLoader cfgLdr;
+
     /** Distributed operation context. */
     private final DistributedOperationContext distrOpCtx = new DistributedOperationContext();
 
@@ -208,6 +212,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
         marshallerCtx = new MarshallerContextImpl(null);
         cfg = prepareIgniteConfiguration();
+        cfgLdr = U.resolveClassLoader(cfg);
 
         try {
             pluginProc = new StandaloneIgnitePluginProcessor(this, cfg);
@@ -525,7 +530,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     }
 
     /** {@inheritDoc} */
-    @Override public GridDeploymentManager deploy() {
+    @Override public GridDeploymentProcessor deploy() {
         return null;
     }
 
@@ -769,6 +774,11 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     }
 
     /** {@inheritDoc} */
+    @Override public ClassPathProcessor classPath() {
+        return null;
+    }
+
+    /** {@inheritDoc} */
     @Override public Executor getAsyncContinuationExecutor() {
         return null;
     }
@@ -776,6 +786,11 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     /** {@inheritDoc} */
     @Override public BinaryMarshaller marshaller() {
         return marsh;
+    }
+
+    /** {@inheritDoc} */
+    @Override public ClassLoader configClassLoader() {
+        return cfgLdr;
     }
 
     /**

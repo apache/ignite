@@ -41,11 +41,12 @@ import org.apache.ignite.internal.binary.BinaryMarshaller;
 import org.apache.ignite.internal.binary.GridBinaryMarshaller;
 import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.cache.transform.CacheObjectTransformerProcessor;
+import org.apache.ignite.internal.classpath.ClassPathProcessor;
 import org.apache.ignite.internal.maintenance.MaintenanceProcessor;
 import org.apache.ignite.internal.managers.checkpoint.GridCheckpointManager;
 import org.apache.ignite.internal.managers.collision.GridCollisionManager;
 import org.apache.ignite.internal.managers.communication.GridIoManager;
-import org.apache.ignite.internal.managers.deployment.GridDeploymentManager;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentProcessor;
 import org.apache.ignite.internal.managers.discovery.GridDiscoveryManager;
 import org.apache.ignite.internal.managers.encryption.GridEncryptionManager;
 import org.apache.ignite.internal.managers.eventstorage.GridEventStorageManager;
@@ -141,7 +142,7 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
 
     /** */
     @GridToStringExclude
-    private GridDeploymentManager depMgr;
+    private GridDeploymentProcessor depMgr;
 
     /** */
     @GridToStringExclude
@@ -368,6 +369,10 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     @GridToStringExclude
     private RollingUpgradeProcessor rollUpProc;
 
+    /** Classpath processor. */
+    @GridToStringExclude
+    private ClassPathProcessor classPathProc;
+
     /** */
     private Thread.UncaughtExceptionHandler hnd;
 
@@ -407,6 +412,9 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     /** Marshaller. */
     private final BinaryMarshaller marsh = new BinaryMarshaller();
 
+    /** */
+    private ClassLoader cfgLdr;
+
     /**
      * No-arg constructor is required by externalization.
      */
@@ -442,6 +450,7 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
 
         this.grid = grid;
         this.cfg = cfg;
+        this.cfgLdr = U.resolveClassLoader(cfg);
         this.gw = gw;
         this.workersRegistry = workerRegistry;
         this.hnd = hnd;
@@ -492,8 +501,8 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
          * ========
          */
 
-        if (comp instanceof GridDeploymentManager)
-            depMgr = (GridDeploymentManager)comp;
+        if (comp instanceof GridDeploymentProcessor)
+            depMgr = (GridDeploymentProcessor)comp;
         else if (comp instanceof GridIoManager)
             ioMgr = (GridIoManager)comp;
         else if (comp instanceof GridDiscoveryManager)
@@ -599,6 +608,8 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
             perfStatProc = (PerformanceStatisticsProcessor)comp;
         else if (comp instanceof RollingUpgradeProcessor)
             rollUpProc = (RollingUpgradeProcessor)comp;
+        else if (comp instanceof ClassPathProcessor)
+            classPathProc = (ClassPathProcessor)comp;
         else if (comp instanceof IndexProcessor)
             indexProc = (IndexProcessor)comp;
         else if (!(comp instanceof DiscoveryNodeValidationProcessor
@@ -762,7 +773,7 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     }
 
     /** {@inheritDoc} */
-    @Override public GridDeploymentManager deploy() {
+    @Override public GridDeploymentProcessor deploy() {
         return depMgr;
     }
 
@@ -1121,6 +1132,11 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     }
 
     /** {@inheritDoc} */
+    @Override public ClassPathProcessor classPath() {
+        return classPathProc;
+    }
+
+    /** {@inheritDoc} */
     @Override public Executor getAsyncContinuationExecutor() {
         return config().getAsyncContinuationExecutor() == null
                 ? IgniteForkJoinPool.commonPool()
@@ -1130,5 +1146,10 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     /** {@inheritDoc} */
     @Override public BinaryMarshaller marshaller() {
         return marsh;
+    }
+
+    /** {@inheritDoc} */
+    @Override public ClassLoader configClassLoader() {
+        return cfgLdr;
     }
 }

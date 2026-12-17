@@ -3301,7 +3301,7 @@ public class GridDhtPartitionTopologyImpl implements GridDhtPartitionTopology {
         boolean isInMemoryCluster = CU.isInMemoryCluster(
             grp.shared().kernalContext().discovery().allNodes(),
             grp.shared().kernalContext().marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(grp.shared().kernalContext().config())
+            grp.shared().kernalContext().configClassLoader()
         );
 
         boolean isIgnorePlcSupported = isInMemoryCluster

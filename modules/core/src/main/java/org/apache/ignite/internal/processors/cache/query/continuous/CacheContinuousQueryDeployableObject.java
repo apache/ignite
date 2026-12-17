@@ -66,7 +66,7 @@ public final class CacheContinuousQueryDeployableObject extends AbstractMessage 
 
         clsName = cls.getName();
 
-        GridDeployment dep = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
+        GridDeployment dep = ctx.deploy().deploy(cls);
 
         if (dep == null)
             throw new IgniteDeploymentCheckedException("Failed to deploy object: " + obj);

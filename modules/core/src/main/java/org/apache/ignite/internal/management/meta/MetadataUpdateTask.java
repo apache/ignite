@@ -23,13 +23,13 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.internal.binary.BinaryMetadata;
-import org.apache.ignite.internal.processors.cache.binary.CacheObjectBinaryProcessorImpl;
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.internal.visor.VisorJob;
 import org.apache.ignite.internal.visor.VisorMultiNodeTask;
 import org.apache.ignite.plugin.security.SecurityPermissionSet;
 import org.jetbrains.annotations.Nullable;
+
 import static org.apache.ignite.plugin.security.SecurityPermission.ADMIN_METADATA_OPS;
 import static org.apache.ignite.plugin.security.SecurityPermissionSetBuilder.systemPermissions;
 
@@ -84,13 +84,9 @@ public class MetadataUpdateTask extends VisorMultiNodeTask<MetaUpdateCommandArg,
             byte[] marshalled = arg.metaMarshalled();
 
             try {
-                BinaryMetadata meta = U.unmarshal(
-                    ignite.context(),
-                    marshalled,
-                    U.resolveClassLoader(ignite.context().config()));
+                BinaryMetadata meta = U.unmarshal(ignite.context(), marshalled, ignite.context().configClassLoader());
 
-                ((CacheObjectBinaryProcessorImpl)ignite.context().cacheObjects()).binaryContext()
-                    .updateMetadata(meta.typeId(), meta, false);
+                ignite.context().cacheObjects().binaryContext().updateMetadata(meta.typeId(), meta, false);
 
                 return new MetadataMarshalled(null, meta);
             }

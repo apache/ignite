@@ -269,7 +269,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                     if (msg.data() == null && msg.dataBytes() != null) {
                         try {
-                            msg.data(U.unmarshal(marsh, msg.dataBytes(), U.resolveClassLoader(ctx.config())));
+                            msg.data(U.unmarshal(marsh, msg.dataBytes(), ctx.configClassLoader()));
                         }
                         catch (IgniteCheckedException e) {
                             U.error(log, "Failed to process message (ignoring): " + msg, e);
@@ -600,7 +600,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
         try {
             if (routineInfo.nodeFilter != null) {
-                nodeFilter = U.unmarshal(marsh, routineInfo.nodeFilter, U.resolveClassLoader(ctx.config()));
+                nodeFilter = U.unmarshal(marsh, routineInfo.nodeFilter, ctx.configClassLoader());
 
                 ctx.resource().injectGeneric(nodeFilter);
             }
@@ -930,7 +930,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                 clsName = cls.getName();
 
-                GridDeployment dep0 = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
+                GridDeployment dep0 = ctx.deploy().deploy(cls);
 
                 if (dep0 == null)
                     throw new IgniteDeploymentCheckedException("Failed to deploy projection predicate: " + nodeFilter);
@@ -990,7 +990,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                     if (msg.data() == null && msg.dataBytes() != null) {
                         try {
-                            msg.data(U.unmarshal(marsh, msg.dataBytes(), U.resolveClassLoader(ctx.config())));
+                            msg.data(U.unmarshal(marsh, msg.dataBytes(), ctx.configClassLoader()));
                         }
                         catch (IgniteCheckedException e) {
                             U.error(log, "Failed to process message (ignoring): " + msg, e);

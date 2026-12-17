@@ -1972,7 +1972,7 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
             throw new IgniteCheckedException("Snapshot metafile cannot be read due to it doesn't exist: " + smf);
 
         try (InputStream in = new BufferedInputStream(Files.newInputStream(smf.toPath()))) {
-            return marsh.unmarshal(in, U.resolveClassLoader(cctx.gridConfig()));
+            return marsh.unmarshal(in, cctx.kernalContext().configClassLoader());
         }
     }
 

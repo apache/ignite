@@ -859,7 +859,7 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
 
             Map<ClusterNode, Collection<DataStreamerEntry>> mappings = new HashMap<>();
 
-            boolean initPda = ctx.deploy().enabled() && jobPda == null;
+            boolean initPda = ctx.config().isPeerClassLoadingEnabled() && jobPda == null;
 
             GridCacheAdapter cache = ctx.cache().internalCache(cacheName);
 
@@ -1973,7 +1973,7 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
                 GridDeployment dep = null;
                 GridPeerDeployAware jobPda0 = jobPda;
 
-                if (ctx.deploy().enabled() && jobPda0 != null) {
+                if (ctx.config().isPeerClassLoadingEnabled() && jobPda0 != null) {
                     try {
                         dep = ctx.deploy().deploy(jobPda0.deployClass(), jobPda0.classLoader());
 
@@ -2210,11 +2210,8 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
         /** {@inheritDoc} */
         @Override public ClassLoader classLoader() {
             if (ldr == null) {
-                ClassLoader ldr0 = deployClass().getClassLoader();
-
                 // Safety.
-                if (ldr0 == null)
-                    ldr0 = U.gridClassLoader();
+                ClassLoader ldr0 = U.orGrid(deployClass().getClassLoader());
 
                 assert ldr0 != null : "Failed to detect classloader [objs=" + objs + ']';
 

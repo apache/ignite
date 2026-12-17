@@ -26,10 +26,11 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.binary.BinaryMarshaller;
 import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.cache.transform.CacheObjectTransformerProcessor;
+import org.apache.ignite.internal.classpath.ClassPathProcessor;
 import org.apache.ignite.internal.managers.checkpoint.GridCheckpointManager;
 import org.apache.ignite.internal.managers.collision.GridCollisionManager;
 import org.apache.ignite.internal.managers.communication.GridIoManager;
-import org.apache.ignite.internal.managers.deployment.GridDeploymentManager;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentProcessor;
 import org.apache.ignite.internal.managers.discovery.GridDiscoveryManager;
 import org.apache.ignite.internal.managers.encryption.GridEncryptionManager;
 import org.apache.ignite.internal.managers.eventstorage.GridEventStorageManager;
@@ -81,6 +82,7 @@ import org.apache.ignite.internal.processors.timeout.GridTimeoutProcessor;
 import org.apache.ignite.internal.suggestions.GridPerformanceSuggestions;
 import org.apache.ignite.internal.thread.context.DistributedOperationContext;
 import org.apache.ignite.internal.util.IgniteExceptionRegistry;
+import org.apache.ignite.internal.util.IgniteUtils;
 import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.worker.WorkersRegistry;
 import org.apache.ignite.maintenance.MaintenanceRegistry;
@@ -382,7 +384,7 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      *
      * @return Deployment manager.
      */
-    public GridDeploymentManager deploy();
+    public GridDeploymentProcessor deploy();
 
     /**
      * Gets communication manager.
@@ -665,6 +667,11 @@ public interface GridKernalContext extends Iterable<GridComponent> {
     public RollingUpgradeProcessor rollingUpgrade();
 
     /**
+     * @return Class path processor.
+     */
+    public ClassPathProcessor classPath();
+
+    /**
      * Executor that is in charge of processing user async continuations.
      *
      * @return Executor that is in charge of processing user async continuations.
@@ -675,4 +682,9 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      * @return Marshaller instance.
      */
     public BinaryMarshaller marshaller();
+
+    /**
+     * @see IgniteUtils#resolveClassLoader(IgniteConfiguration)
+     */
+    public ClassLoader configClassLoader();
 }

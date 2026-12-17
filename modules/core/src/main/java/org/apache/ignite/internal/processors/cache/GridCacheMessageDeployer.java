@@ -44,7 +44,7 @@ public interface GridCacheMessageDeployer<M extends GridCacheMessage> {
             return;
 
         // Deployment info is collected only when peer class loading may need it; skip the field scans otherwise.
-        if (!msg.addDeploymentInfo() && !ctx.deploymentEnabled())
+        if (!msg.addDeploymentInfo() && !ctx.gridConfig().isPeerClassLoadingEnabled())
             return;
 
         GridCacheMessageDeployer deployer = ((IgniteMessageFactory)factory).deployer(msg.directType());

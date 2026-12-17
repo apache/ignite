@@ -571,7 +571,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
 
             try {
                 // Implicit deploy.
-                dep = ctx.deploy().deploy(taskCls, U.detectClassLoader(taskCls));
+                dep = ctx.deploy().deploy(taskCls);
 
                 if (dep == null)
                     throw new IgniteDeploymentCheckedException("Failed to auto-deploy task " +

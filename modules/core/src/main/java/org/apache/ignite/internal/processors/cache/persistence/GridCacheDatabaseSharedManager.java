@@ -398,7 +398,7 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
                             if (name != null && !name.equals(key))
                                 return;
 
-                            Serializable val = metaStorage.marshaller().unmarshal((byte[])valBytes, U.gridClassLoader());
+                            Serializable val = cctx.kernalContext().marshallerContext().jdkMarshaller().unmarshal((byte[])valBytes);
 
                             data.add(new MetastorageView(key, IgniteUtils.toStringSafe(val)));
                         }

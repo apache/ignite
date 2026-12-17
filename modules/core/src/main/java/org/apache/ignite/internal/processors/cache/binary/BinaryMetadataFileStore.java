@@ -225,7 +225,7 @@ class BinaryMetadataFileStore {
     /** */
     private void restoreMetadata(File file, Consumer<BinaryMetadata> consumer) {
         try (FileInputStream in = new FileInputStream(file)) {
-            BinaryMetadata meta = U.unmarshal(ctx.marshaller(), in, U.resolveClassLoader(ctx.config()));
+            BinaryMetadata meta = U.unmarshal(ctx.marshaller(), in, ctx.configClassLoader());
 
             consumer.accept(meta);
         }
@@ -265,7 +265,7 @@ class BinaryMetadataFileStore {
             return null;
 
         try (FileInputStream in = new FileInputStream(file)) {
-            return U.unmarshal(ctx.marshaller(), in, U.resolveClassLoader(ctx.config()));
+            return U.unmarshal(ctx.marshaller(), in, ctx.configClassLoader());
         }
         catch (Exception e) {
             U.warn(log, "Failed to restore metadata from file: " + file.getName() +

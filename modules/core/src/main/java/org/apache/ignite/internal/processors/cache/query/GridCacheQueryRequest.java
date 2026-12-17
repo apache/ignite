@@ -175,7 +175,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         CacheQuery<?> qry = bean.query();
 
         boolean deployFilterOrTransformer = (qry.scanFilter() != null || qry.transform() != null)
-            && cctx.gridDeploy().enabled();
+            && cctx.gridConfig().isPeerClassLoadingEnabled();
 
         return new GridCacheQueryRequest(
             cctx.cacheId(),
@@ -222,7 +222,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             qry.taskHash(),
             cctx.affinity().affinityTopologyVersion(),
             // Force deployment anyway if scan query is used.
-            qry.scanFilter() != null && cctx.gridDeploy().enabled());
+            qry.scanFilter() != null && cctx.gridConfig().isPeerClassLoadingEnabled());
     }
 
     /**
@@ -387,12 +387,15 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     void beforeLocalExecution(GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
         Marshaller marsh = ctx.marshaller();
 
-        rdc = rdc != null ? U.unmarshal(marsh, U.marshal(marsh, rdc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
-        trans = trans != null ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
-        idxQryDesc = idxQryDesc != null ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
+        rdc = rdc != null
+            ? U.unmarshal(marsh, U.marshal(marsh, rdc), ctx.kernalContext().configClassLoader())
+            : null;
+        trans = trans != null
+            ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans), ctx.kernalContext().configClassLoader())
+            : null;
+        idxQryDesc = idxQryDesc != null
+            ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc), ctx.kernalContext().configClassLoader())
+            : null;
     }
 
     /**
