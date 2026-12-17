@@ -506,9 +506,7 @@ Excluded caches or cache groups:
   audit - has no backups: every partition exists in a single copy
 ----
 
-If every cache group is excluded, the command fails with `Nothing to compute`: with no cache group in scope there are no
-partition owners to protect, and printing the whole cluster as one set would invite the user to stop every node
-that holds the only copy of its data.
+If every cache group is excluded, the command fails with `Nothing to compute` and does not print any sets.
 
 === How the Answer Is Verified
 
@@ -604,7 +602,6 @@ checked against the partition distribution. The message names the strategy, prin
 its own line after two spaces and `- `. The reason is `The partition owners are not available: the cluster topology or the
 affinity is not ready, or a partition has no copy that holds the whole data, no answer can be formed`. The message does
 not end with the advice for a rejected split.
-| `4`| `The command requires at least one server node in the topology`| The topology has no server nodes: a client node sees no partition owner, so the computation is not started.
 |===
 
 == Transaction Management
