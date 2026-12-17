@@ -2866,7 +2866,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
         }
 
         if (finishState0 != null) {
-            sendAllPartitionsToNode(finishState0, msg, node.id());
+            waitAndReplyToNode(node.id(), msg);
 
             return;
         }
@@ -3157,10 +3157,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
         }
 
         if (finishState0 != null) {
-            // DynamicCacheChangeFailureMessage was sent.
-            // Thus, there is no need to create and send GridDhtPartitionsFullMessage.
-            if (!isExchangeFailureMsgSent)
-                sendAllPartitionsToNode(finishState0, msg, nodeId);
+            waitAndReplyToNode(nodeId, msg);
 
             return;
         }
