@@ -48,6 +48,8 @@ import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.Gri
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointListener;
 import org.apache.ignite.internal.util.typedef.internal.CU;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
+import org.apache.ignite.testframework.GridTestNode;
 import org.junit.Test;
 
 import static org.apache.ignite.configuration.DataStorageConfiguration.DFLT_CHECKPOINT_FREQ;
@@ -324,8 +326,13 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
         GridTestJobResult ok = new GridTestJobResult(new RebalanceStatusTaskResult(true, rows), null, null, null, null);
         GridTestJobResult failed = new GridTestJobResult(null, jobErr, null, null, null);
 
+        GridTestNode node = new GridTestNode(UUID.randomUUID());
+        RebalanceStatusTask task = new RebalanceStatusTask();
+
+        task.map(List.of(node), new VisorTaskArgument<>(List.of(node.id()), new CacheRebalanceStatusCommandArg(), false));
+
         IgniteException err = assertThrows(IgniteException.class,
-            () -> new RebalanceStatusTask().reduce(List.of(ok, failed)).result());
+            () -> task.reduce(List.of(ok, failed)).result());
 
         assertSame(jobErr, err);
     }
