@@ -74,7 +74,6 @@ import org.apache.ignite.internal.processors.service.DummyService;
 import org.apache.ignite.internal.thread.pool.IgniteStripedExecutor;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
-import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.services.ServiceConfiguration;
 import org.apache.ignite.spi.systemview.view.SystemView;
 import org.apache.ignite.spi.systemview.view.SystemViewRowAttributeWalker.AttributeVisitor;
@@ -1313,13 +1312,11 @@ public class SystemViewCommandTest extends GridCommandHandlerClusterByClassAbstr
 
             String outEnd = "Command [SYSTEM-VIEW] finished with code: " + EXIT_CODE_OK;
 
-            out = out.substring(
-                out.indexOf(outStart) + outStart.length() + 1,
-                out.indexOf(outEnd) - 1
-            );
+            out = out.substring(out.indexOf(outStart) + outStart.length(), out.indexOf(outEnd));
         }
 
-        String[] rows = out.split(U.nl());
+        // CLI and JMX output can use different line separators on Windows.
+        String[] rows = out.split("\\R");
 
         Pattern nodePtrn = Pattern.compile("Results from node with ID: (.*)");
         String tableDelim = "---";

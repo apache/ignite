@@ -47,8 +47,13 @@ public abstract class AbstractRollingUpgradeManagementApiTest extends AbstractRo
 
     /** */
     public static <R> R withCoreVersion(String ver, Callable<R> action) throws Exception {
+        return withCoreVersion(createCoreFeatureSet(ver), action);
+    }
+
+    /** Runs the command with a test-specific set of core features. */
+    public static <R> R withCoreVersion(IgniteCoreFeatureSet features, Callable<R> action) throws Exception {
         IgniteCoreFeatureSet prev = IgniteCoreFeatureSet.INSTANCE;
-        IgniteCoreFeatureSet.INSTANCE = createCoreFeatureSet(ver);
+        IgniteCoreFeatureSet.INSTANCE = features;
 
         try {
             return action.call();

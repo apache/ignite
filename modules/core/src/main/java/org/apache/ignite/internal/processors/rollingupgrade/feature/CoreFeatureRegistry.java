@@ -155,4 +155,7 @@ public class CoreFeatureRegistry {
 
     /** Feature that introduces a dedicated distributed attribute carrying the operation initiator's features. */
     public static final IgniteFeature OP_FEATURES_PROPAGATION_FEATURE = new IgniteCoreFeature(14);
+
+    /** Feature that reports the coordinator and pending replies during snapshot creation and cache dumps. */
+    public static final IgniteFeature SNAPSHOT_PENDING_NODES_FEATURE = new IgniteCoreFeature(15);
 }

@@ -381,6 +381,22 @@ public class DistributedProcess<I extends Message, R extends Message> {
         }
     }
 
+    /**
+     * @param procId Process ID.
+     * @return Immutable snapshot of pending node IDs, empty when all results have been accounted for.
+     *     Returns {@code null} if this node has no initialized coordinator state for the process.
+     */
+    @Nullable public List<UUID> pendingNodeIds(UUID procId) {
+        synchronized (mux) {
+            Process p = processes.get(procId);
+
+            if (p == null || !p.initCrdFut.isDone() || !ctx.localNodeId().equals(p.crdId))
+                return null;
+
+            return List.copyOf(p.remaining.keySet());
+        }
+    }
+
     /** @return Pending node rows for processes coordinated by this node. */
     public List<DistributedProcessPendingNodeView> pendingNodes() {
         List<DistributedProcessPendingNodeView> rows = new ArrayList<>();
@@ -407,7 +423,8 @@ public class DistributedProcess<I extends Message, R extends Message> {
 
     /** @return Node identity used in process logs. */
     private static String describe(ClusterNode node) {
-        return "Node [id=" + node.id() + ", consistentId=" + node.consistentId() + ", client=" + node.isClient() + ']';
+        return "Node [id=" + node.id() + ", consistentId=" + U.toStringSafe(node.consistentId()) +
+            ", client=" + node.isClient() + ']';
     }
 
     /**

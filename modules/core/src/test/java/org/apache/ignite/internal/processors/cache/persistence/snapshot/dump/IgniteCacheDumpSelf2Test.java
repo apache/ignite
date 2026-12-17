@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -68,6 +70,10 @@ import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.management.SystemViewCommandArg;
 import org.apache.ignite.internal.management.SystemViewTask;
 import org.apache.ignite.internal.management.SystemViewTaskResult;
+import org.apache.ignite.internal.management.api.NoArg;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusCommand;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperationStatus;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManager;
 import org.apache.ignite.internal.processors.cache.CacheObject;
@@ -191,34 +197,91 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
 
         crd.getOrCreateCache(DEFAULT_CACHE_NAME).put(1, 1);
 
-        spi.blockMessages((node, msg) ->
+        UUID crdId = crd.localNode().id();
+        UUID pendingId = pending.localNode().id();
+
+        SystemViewCommandArg viewCmd = new SystemViewCommandArg();
+
+        viewCmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
+
+        VisorTaskArgument<SystemViewCommandArg> viewArg = new VisorTaskArgument<>(crdId, viewCmd, false);
+        NoArg statusCmd = new NoArg();
+        VisorTaskArgument<NoArg> statusArg = new VisorTaskArgument<>(crdId, statusCmd, false);
+
+        spi.blockMessages((node, msg) -> node.id().equals(crdId) &&
             msg instanceof SingleNodeMessage<?> single && single.type() == END_SNAPSHOT.ordinal());
 
         IgniteFuture<Void> fut = dump
             ? crd.snapshot().createDump(DMP_NAME, null)
             : crd.snapshot().createSnapshot(DMP_NAME);
 
+        UUID reqId;
+
         try {
             assertTrue(waitForCondition(spi::hasBlockedMessages, getTestTimeout()));
 
-            SystemViewCommandArg cmd = new SystemViewCommandArg();
+            reqId = ((SingleNodeMessage<?>)spi.blockedMessages().get(0).ioMessage().message()).processId();
 
-            cmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
+            IgniteSnapshotManager snpMgr = crd.context().cache().context().snapshotMgr();
 
-            VisorTaskArgument<SystemViewCommandArg> arg = new VisorTaskArgument<>(crd.localNode().id(), cmd, false);
+            assertTrue(waitForCondition(() -> List.of(pendingId).equals(snpMgr.pendingNodeIds(reqId)), getTestTimeout()));
+            assertEquals(List.of(List.of(pendingId, crdId, dump)), pendingSnapshotRows(pending, viewArg, crdId, reqId));
+            assertFalse(fut.isDone());
 
-            SystemViewTaskResult res = pending.compute().execute(SystemViewTask.class, arg).result();
+            Serializable res = pending.compute().execute(SnapshotStatusTask.class, statusArg).result();
 
-            assertTrue(res.rows().get(crd.localNode().id()).stream().anyMatch(row ->
-                END_SNAPSHOT.name().equals(row.get(res.attributes().indexOf("processType"))) &&
-                pending.localNode().id().equals(row.get(res.attributes().indexOf("nodeId"))) &&
-                Boolean.valueOf(dump).equals(row.get(res.attributes().indexOf("client")))));
+            assertTrue(res instanceof Collection<?>);
+
+            Collection<?> statuses = (Collection<?>)res;
+
+            assertEquals(1, statuses.size());
+
+            SnapshotOperationStatus status = (SnapshotOperationStatus)statuses.iterator().next();
+
+            assertEquals(reqId.toString(), status.requestId());
+            assertEquals(crdId, status.coordinatorId());
+            assertEquals(List.of(pendingId), List.copyOf(status.pendingNodes()));
+
+            if (dump)
+                assertFalse(status.progress().containsKey(pendingId));
+
+            List<String> out = new ArrayList<>();
+
+            new SnapshotStatusCommand().printResult(statusCmd, res, out::add);
+
+            List<String> lines = String.join("\n", out).lines().toList();
+
+            assertTrue(out.toString(), lines.contains("Coordinator: " + crdId));
+            assertTrue(out.toString(), lines.contains("Waiting for responses from: " + pendingId));
         }
         finally {
             spi.stopBlock();
         }
 
         fut.get(getTestTimeout());
+
+        assertTrue(pendingSnapshotRows(pending, viewArg, crdId, reqId).isEmpty());
+        assertTrue(waitForCondition(() -> pending.context().cache().context().snapshotMgr().currentCreateRequest() == null,
+            getTestTimeout()));
+        assertEquals(List.of(), pending.compute().execute(SnapshotStatusTask.class, statusArg).result());
+    }
+
+    /** @return Pending node ID, coordinator ID and client flag for each row of this snapshot's end stage. */
+    private static List<List<?>> pendingSnapshotRows(
+        IgniteEx reader,
+        VisorTaskArgument<SystemViewCommandArg> arg,
+        UUID crdId,
+        UUID reqId
+    ) throws Exception {
+        SystemViewTaskResult res = reader.compute().execute(SystemViewTask.class, arg).result();
+        List<String> attrs = res.attributes();
+
+        return res.rows().get(crdId).stream()
+            .filter(row -> END_SNAPSHOT.name().equals(row.get(attrs.indexOf("processType"))) &&
+                reqId.equals(row.get(attrs.indexOf("processId"))))
+            .map(row -> List.of(row.get(attrs.indexOf("nodeId")), row.get(attrs.indexOf("coordinatorId")),
+                row.get(attrs.indexOf("client"))))
+            .collect(Collectors.toList());
     }
 
     /** {@inheritDoc} */

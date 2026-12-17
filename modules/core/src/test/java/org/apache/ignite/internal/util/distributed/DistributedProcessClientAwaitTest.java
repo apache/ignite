@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
@@ -41,7 +42,11 @@ import org.junit.Test;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.MINUTES;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.TEST_PROCESS;
+import static org.apache.ignite.testframework.GridTestUtils.invoke;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link DistributedProcess} awaiting client results.
@@ -140,6 +145,9 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         UUID id = UUID.randomUUID();
         UUID clientId = grid(NODES_CNT).localNode().id();
+        DistributedProcess<?, ?> crd = processes.get(0);
+
+        assertNull(crd.pendingNodeIds(id));
 
         LogListener waiting = LogListener.matches(s ->
             s.contains("Still waiting") && s.contains("type=TEST_PROCESS") &&
@@ -148,18 +156,27 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         crdLog.registerListener(waiting);
 
-        processes.get(0).start(id, null);
+        crd.start(id, null);
 
         clnCommSpi.waitForBlocked();
 
         assertTrue(waitForCondition(() -> pendingNodes(0, id).equals(List.of(clientId)), getTestTimeout()));
         assertTrue(pendingNodes(1, id).isEmpty());
+        assertNull(processes.get(1).pendingNodeIds(id));
+
+        List<UUID> pending = crd.pendingNodeIds(id);
+
+        assertEquals(List.of(clientId), pending);
+        assertThrows(UnsupportedOperationException.class, pending::clear);
         assertTrue(waiting.check(getTestTimeout()));
+        checkBadConsistentId(crd, clientId);
 
         stopGrid(NODES_CNT);
 
         assertTrue(finishLatchRef.get().await(getTestTimeout(), MILLISECONDS));
         assertTrue(pendingNodes(0, id).isEmpty());
+        assertTrue(waitForCondition(() -> crd.pendingNodeIds(id) == null, getTestTimeout()));
+        assertEquals(List.of(clientId), pending);
 
         assertNull(failRef.get());
     }
@@ -197,6 +214,7 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         clnCommSpi.waitForBlocked();
 
         assertTrue(U.isLocalNodeCoordinator((grid(0).context().discovery())));
+        assertNull(processes.get(1).pendingNodeIds(id));
 
         stopGrid(0);
 
@@ -210,13 +228,36 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         UUID clientId = grid(NODES_CNT).localNode().id();
 
         assertTrue(waitForCondition(() -> pendingNodes(1, id).equals(List.of(clientId)), getTestTimeout()));
+        assertEquals(List.of(clientId), crd.pendingNodeIds(id));
+        assertNull(processes.get(2).pendingNodeIds(id));
 
         clnCommSpi.stopBlock();
 
         assertTrue(finishLatchRef.get().await(getTestTimeout(), MILLISECONDS));
         assertTrue(pendingNodes(1, id).isEmpty());
+        assertTrue(waitForCondition(() -> crd.pendingNodeIds(id) == null, getTestTimeout()));
 
         assertNull(failRef.get());
+    }
+
+    /**
+     * @param proc Distributed process whose log formatting is being checked.
+     * @param nodeId Pending node ID.
+     * @throws Exception If the formatter fails.
+     */
+    private void checkBadConsistentId(DistributedProcess<?, ?> proc, UUID nodeId) throws Exception {
+        ClusterNode node = mock(ClusterNode.class);
+
+        when(node.id()).thenReturn(nodeId);
+        when(node.isClient()).thenReturn(true);
+        when(node.consistentId()).thenReturn(new Object() {
+            @Override public String toString() {
+                throw new IllegalStateException("Broken consistent ID");
+            }
+        });
+
+        assertEquals("Node [id=" + nodeId + ", consistentId=Failed to convert object to string: Broken consistent ID" +
+            ", client=true]", invoke(proc, "describe", node));
     }
 
     /** @return Pending nodes of the given process as seen on the specified grid. */

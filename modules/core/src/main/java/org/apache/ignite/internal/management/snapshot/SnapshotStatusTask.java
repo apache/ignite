@@ -37,6 +37,7 @@ import org.apache.ignite.internal.processors.cache.persistence.snapshot.Snapshot
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotOperationRequest;
 import org.apache.ignite.internal.processors.metric.impl.MetricUtils;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteNodeFeatureSet;
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.T5;
@@ -56,6 +57,7 @@ import org.jetbrains.annotations.Nullable;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager.SNAPSHOT_METRICS;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotRestoreProcess.SNAPSHOT_RESTORE_METRICS;
 import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_CHECK_STATUS_FEATURE;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_PENDING_NODES_FEATURE;
 import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.nodeIds;
 
 /**
@@ -74,6 +76,9 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
     /** Flag of the feature availability at the task start. */
     private transient boolean featureEnabled;
 
+    /** Whether the cluster and the command initiator supported pending replies when the task started. */
+    private transient boolean pendingNodesEnabled;
+
     /** {@inheritDoc} */
     @Override protected VisorJob<NoArg, Serializable> job(NoArg arg) {
         return new SnapshotStatusJob(arg, debug);
@@ -81,8 +86,13 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
 
     /** {@inheritDoc} */
     @Override protected Collection<UUID> jobNodes(VisorTaskArgument<NoArg> arg) {
-        featureEnabled = ignite.context().rollingUpgrade().features().isActive(SNAPSHOT_CHECK_STATUS_FEATURE) &&
+        IgniteNodeFeatureSet active = ignite.context().rollingUpgrade().features().activeFeatures();
+
+        featureEnabled = active.contains(SNAPSHOT_CHECK_STATUS_FEATURE) &&
             arg.initiatorFeatures().contains(SNAPSHOT_CHECK_STATUS_FEATURE);
+
+        pendingNodesEnabled = active.contains(SNAPSHOT_PENDING_NODES_FEATURE) &&
+            arg.initiatorFeatures().contains(SNAPSHOT_PENDING_NODES_FEATURE);
 
         return nodeIds(ignite.cluster().forServers().nodes());
     }
@@ -130,9 +140,19 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
             // Progress per node.
             Map<UUID, T5<Long, Long, Long, Long, Long>> progress = new HashMap<>();
 
-            filtered.forEach(s -> progress.putAll(s.progress));
+            SnapshotOperationStatus crdStatus = null;
+
+            for (SnapshotOperationStatus status : filtered) {
+                progress.putAll(status.progress);
+
+                if (pendingNodesEnabled && status.coordinatorId() != null)
+                    crdStatus = status;
+            }
 
             merged = new SnapshotOperationStatus(merged.op, merged.name, merged.incIdx, merged.reqId, merged.startTime, progress);
+
+            if (crdStatus != null)
+                merged = new SnapshotPendingStatus(merged, crdStatus.coordinatorId(), crdStatus.pendingNodes());
 
             taskResult.add(merged);
         }
@@ -196,11 +216,11 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
 
         /** {@inheritDoc} */
         @Override protected @Nullable Serializable run(@Nullable NoArg arg) throws IgniteException {
-            if (!CU.isPersistenceEnabled(ignite.context().config()))
-                return null;
-
             IgniteSnapshotManager snpMgr = ignite.context().cache().context().snapshotMgr();
             SnapshotOperationRequest req = snpMgr.currentCreateRequest();
+
+            if (!CU.isPersistenceEnabled(ignite.context().config()) && (req == null || !req.dump()))
+                return null;
 
             // Only one operation like creation or restoration is allowed at the same time.
             SnapshotStatus createOrRestoreStatus = null;
@@ -208,7 +228,7 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
             if (req != null) {
                 T5<Long, Long, Long, Long, Long> metrics;
 
-                if (req.incremental())
+                if (req.incremental() || req.dump())
                     metrics = new T5<>(-1L, -1L, -1L, -1L, -1L);
                 else {
                     MetricRegistry mreg = ignite.context().metric().registry(SNAPSHOT_METRICS);
@@ -254,8 +274,9 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
                 }
             }
 
-            /** Return old single result. */
-            if (!ignite.context().rollingUpgrade().features().isActive(SNAPSHOT_CHECK_STATUS_FEATURE)) {
+            IgniteNodeFeatureSet active = ignite.context().rollingUpgrade().features().activeFeatures();
+
+            if (!active.contains(SNAPSHOT_CHECK_STATUS_FEATURE)) {
                 log.warning("The snapshot check status feature isn't activated yet. The status is available only " +
                     "for snapshot creation and restoration.");
 
@@ -268,8 +289,16 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
             if (createOrRestoreStatus != null) {
                 snpOpStatuses = new ArrayList<>();
 
-                // Status of creation or restoration operation always goes first. This is important for old command initiators (control.sh).
-                snpOpStatuses.add(new SnapshotOperationStatus(createOrRestoreStatus));
+                SnapshotOperationStatus status = new SnapshotOperationStatus(createOrRestoreStatus);
+
+                if (req != null && active.contains(SNAPSHOT_PENDING_NODES_FEATURE)) {
+                    Collection<UUID> pending = snpMgr.pendingNodeIds(req.requestId());
+
+                    if (!F.isEmpty(pending))
+                        status = new SnapshotPendingStatus(status, ignite.localNode().id(), pending);
+                }
+
+                snpOpStatuses.add(status);
             }
 
             for (ReadOnlyMetricRegistry snpCheckMReg : ignite.context().metric()) {
@@ -480,6 +509,57 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
         /** @return Progress of operation on nodes. */
         public Map<UUID, T5<Long, Long, Long, Long, Long>> progress() {
             return Collections.unmodifiableMap(progress);
+        }
+
+        /** @return Nodes whose replies are pending, or {@code null} if unavailable. */
+        @Nullable public Collection<UUID> pendingNodes() {
+            return null;
+        }
+
+        /** @return Coordinator awaiting replies, or {@code null} if unavailable. */
+        @Nullable public UUID coordinatorId() {
+            return null;
+        }
+    }
+
+    /**
+     * Sent only when {@link CoreFeatureRegistry#SNAPSHOT_PENDING_NODES_FEATURE} is supported.
+     * A 2.19 task can receive job results without propagating initiator features to the job, so the
+     * six-field status must remain serializable without a feature context.
+     */
+    public static class SnapshotPendingStatus extends SnapshotOperationStatus {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** Nodes whose replies the coordinator is awaiting. */
+        @Order(6)
+        Collection<UUID> pendingNodes;
+
+        /** Coordinator collecting replies. */
+        @Order(7)
+        UUID coordinatorId;
+
+        /** For serialization. */
+        public SnapshotPendingStatus() {
+            // No-op.
+        }
+
+        /** */
+        private SnapshotPendingStatus(SnapshotOperationStatus status, UUID coordinatorId, Collection<UUID> pendingNodes) {
+            super(status.op, status.name, status.incIdx, status.reqId, status.startTime, status.progress);
+
+            this.coordinatorId = coordinatorId;
+            this.pendingNodes = pendingNodes;
+        }
+
+        /** {@inheritDoc} */
+        @Override public Collection<UUID> pendingNodes() {
+            return Collections.unmodifiableCollection(pendingNodes);
+        }
+
+        /** {@inheritDoc} */
+        @Override public UUID coordinatorId() {
+            return coordinatorId;
         }
     }
 

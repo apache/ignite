@@ -375,7 +375,8 @@ If the metadata isn't found or cannot be read, snapshot isn't deleted.
 
 == Getting Snapshot Operation Status
 
-The status of the create/restore snapshot operations in the cluster can be obtained using the `control.sh|bat` script.
+Use the control script to check the progress of snapshot creation, restoration, and verification.
+The command also reports active cache dumps, including dumps on clusters without persistence.
 
 [tabs]
 --
@@ -393,6 +394,22 @@ tab:Windows[]
 control.bat --snapshot status
 ----
 --
+
+Servers can finish writing data before the coordinator receives all replies.
+For a cache dump, the progress table shows `unknown` for byte counts and percentages.
+During snapshot creation or a dump, the command lists any pending replies below the table.
+The coordinator can be waiting for a client even though only servers appear in the table.
+
+[source,text]
+----
+Coordinator: 8a7f62d0-24d2-4066-b013-1d3d1888f36e
+Waiting for responses from: 74bca618-041d-4c45-ae53-9cdb67dd431e
+----
+
+The list is omitted if the control script does not support it or the cluster has not yet activated the feature.
+To identify the distributed process and see how long it has been running, look up the operation
+request ID in the `PROCESS_ID` column of the
+link:monitoring-metrics/system-views#distributed_process_pending_nodes[DISTRIBUTED_PROCESS_PENDING_NODES] system view.
 
 [NOTE]
 ====
