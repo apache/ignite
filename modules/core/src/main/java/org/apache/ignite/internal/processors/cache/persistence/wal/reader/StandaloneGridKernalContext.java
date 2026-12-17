@@ -178,7 +178,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
     /** Marshaller. */
     private final BinaryMarshaller marsh;
 
-    /** Marshaller. */
+    /** Config class loader. */
     private final ClassLoader cfgLdr;
 
     /** Distributed operation context. */
