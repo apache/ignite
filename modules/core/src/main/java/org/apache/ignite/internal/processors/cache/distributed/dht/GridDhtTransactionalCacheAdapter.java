@@ -898,9 +898,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                             ", req=" + req + ']');
                     }
 
-                    GridNearLockResponse res = sendClientLockRemapResponse(nearNode,
-                        req,
-                        top.lastTopologyChangeVersion());
+                    GridNearLockResponse res = sendClientLockRemapResponse(nearNode, req, top);
 
                     return new GridFinishedFuture<>(res);
                 }
@@ -1159,13 +1157,15 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
     /**
      * @param nearNode Client node.
      * @param req Request.
-     * @param topVer Remap version.
+     * @param top Topology.
      * @return Response.
      */
-    private GridNearLockResponse sendClientLockRemapResponse(ClusterNode nearNode,
+    private GridNearLockResponse sendClientLockRemapResponse(
+        ClusterNode nearNode,
         GridNearLockRequest req,
-        AffinityTopologyVersion topVer) {
-        assert topVer != null;
+        GridDhtPartitionTopology top
+    ) {
+        GridDhtTopologyFuture topFut = top.topologyVersionFuture();
 
         GridNearLockResponse res = new GridNearLockResponse(
             ctx.cacheId(),
@@ -1174,8 +1174,8 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
             req.miniId(),
             false,
             0,
-            null,
-            topVer,
+            topFut.error() == null ? null : CU.topologyUnavailableError(topFut, req.topologyVersion()),
+            topFut.error() == null ? top.lastTopologyChangeVersion() : null,
             false);
 
         try {
