@@ -19,6 +19,7 @@ package org.apache.ignite.util;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -205,6 +206,78 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
 
     /** */
     @Test
+    public void testFinishedSupplierIsOmitted() throws Exception {
+        startGrid(0);
+        startGrid(1);
+
+        IgniteCache<Integer, Integer> cache = grid(0).getOrCreateCache(new CacheConfiguration<Integer, Integer>(CACHE)
+            .setCacheMode(CacheMode.PARTITIONED)
+            .setBackups(0)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
+        for (int i = 0; i < PARTS; i++)
+            cache.put(i, i);
+
+        awaitPartitionMapExchange();
+
+        boolean[] primaryOn0 = new boolean[PARTS];
+
+        for (int part = 0; part < PARTS; part++)
+            primaryOn0[part] = grid(0).affinity(CACHE).isPrimary(grid(0).localNode(), part);
+
+        blockCacheSupply(grid(0), CACHE);
+
+        startGrid(2);
+
+        IgniteEx blocked = grid(0);
+        IgniteEx demander = grid(2);
+
+        int fromBlocked = 0;
+        int fromOther = 0;
+
+        for (int part = 0; part < PARTS; part++) {
+            if (!demander.affinity(CACHE).isPrimary(demander.localNode(), part))
+                continue;
+
+            if (primaryOn0[part])
+                fromBlocked++;
+            else
+                fromOther++;
+        }
+
+        assertTrue(fromBlocked > 0);
+        assertTrue(fromOther > 0);
+
+        TestRecordingCommunicationSpi spi = TestRecordingCommunicationSpi.spi(blocked);
+
+        spi.waitForBlocked(GridDhtPartitionSupplyMessage.class, demander.name());
+
+        assertTrue(waitForCondition(() -> {
+            Map<UUID, Set<Integer>> left = inProgress(demander);
+
+            return left != null && left.keySet().equals(Collections.singleton(blocked.localNode().id()));
+        }, getTestTimeout()));
+
+        GridDhtPartitionSupplyMessage supply = (GridDhtPartitionSupplyMessage)spi.blockedMessages().get(0)
+            .ioMessage().message();
+
+        List<Integer> parts = new ArrayList<>(supply.last().keySet());
+
+        Collections.sort(parts);
+
+        List<String> exp = new ArrayList<>();
+
+        for (int part : parts)
+            exp.add("grp=" + CACHE + ", part=" + part + ", supplier=" + nodeText(blocked) +
+                ", demander=" + nodeText(demander));
+
+        assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
+
+        assertReport(testOut.toString(), exp);
+    }
+
+    /** */
+    @Test
     public void testRebalanceStaysInProgressUntilCheckpoint() throws Exception {
         persistenceEnable(true);
 
@@ -384,9 +457,14 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     }
 
     /** */
-    private boolean noPartitionsLeft(IgniteEx demander) {
-        Map<UUID, Set<Integer>> left = ((GridDhtPreloader)demander.cachex(CACHE).context().group().preloader())
+    private Map<UUID, Set<Integer>> inProgress(IgniteEx demander) {
+        return ((GridDhtPreloader)demander.cachex(CACHE).context().group().preloader())
             .demander().inProgressPartitions();
+    }
+
+    /** */
+    private boolean noPartitionsLeft(IgniteEx demander) {
+        Map<UUID, Set<Integer>> left = inProgress(demander);
 
         return left != null && left.isEmpty();
     }
