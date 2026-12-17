@@ -78,7 +78,7 @@ public class GridDeploymentPerLoaderStore extends GridDeploymentStoreAdapter {
 
     /** {@inheritDoc} */
     @Override public void start() throws IgniteCheckedException {
-        ctxLdr = U.detectClassLoader(getClass());
+        ctxLdr = U.gridClassLoader();
 
         discoLsnr = new GridLocalEventListener() {
             @Override public void onEvent(Event evt) {
