@@ -1562,13 +1562,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
 
         DiscoveryDataClusterState oldState = globalState;
 
-        boolean isInMemoryCluster = CU.isInMemoryCluster(
-            ctx.discovery().allNodes(),
-            ctx.marshallerContext().jdkMarshaller(),
-            ctx.configClassLoader()
-        );
-
-        boolean autoAdjustBaseline = isInMemoryCluster
+        boolean autoAdjustBaseline = CU.isInMemoryCluster(ctx)
             && oldState.state().active()
             && !oldState.transition()
             && cluster.isBaselineAutoAdjustEnabled()

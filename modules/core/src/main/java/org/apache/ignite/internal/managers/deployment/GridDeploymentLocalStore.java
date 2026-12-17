@@ -174,13 +174,8 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         // Auto-deploy.
         ClassLoader ldr = meta.classLoader();
 
-        if (ldr == null) {
-            ldr = Thread.currentThread().getContextClassLoader();
-
-            // Safety.
-            if (ldr == null)
-                ldr = ctx.configClassLoader();
-        }
+        if (ldr == null)
+            ldr = ctx.orConfigLoader(Thread.currentThread().getContextClassLoader());
 
         if (ldr instanceof GridDeploymentClassLoader) {
             if (log.isDebugEnabled())
@@ -265,10 +260,7 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
                 return dep;
             }
 
-            ClassLoader appLdr = Thread.currentThread().getContextClassLoader();
-
-            if (appLdr == null)
-                appLdr = ctx.configClassLoader();
+            ClassLoader appLdr = ctx.orConfigLoader(Thread.currentThread().getContextClassLoader());
 
             appLdr = (appLdr instanceof GridDeploymentClassLoader) ? null : appLdr;
 

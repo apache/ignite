@@ -1253,7 +1253,7 @@ public class GridJobProcessor extends GridProcessorAdapter {
                         // The job payload waits for this point: only now is there a deployment to unmarshal it with.
                         if (!loc) {
                             CommunicationMarshalling.unmarshal(req, ctx, null,
-                                ctx.firstDefinedLoader(dep.classLoader()));
+                                ctx.orConfigLoader(dep.classLoader()));
                         }
 
                         GridTaskSessionImpl taskSes = ctx.session().createTaskSession(
@@ -1718,7 +1718,7 @@ public class GridJobProcessor extends GridProcessorAdapter {
             boolean loc = ctx.localNodeId().equals(nodeId) && !ctx.config().isMarshalLocalJobs();
 
             if (!loc)
-                req.unmarshalAttributes(marsh, ctx.firstDefinedLoader(ses.getClassLoader()));
+                req.unmarshalAttributes(marsh, ctx.orConfigLoader(ses.getClassLoader()));
 
             Map<?, ?> attrs = req.attributes();
 

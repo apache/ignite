@@ -4713,8 +4713,7 @@ public class GridCacheProcessor extends GridProcessorAdapter {
                         if (ldr == null)
                             ldr = val.getCacheStoreFactory().getClass().getClassLoader();
 
-                        U.unmarshal(marsh, U.marshal(marsh, val.getCacheStoreFactory()),
-                            ctx.firstDefinedLoader(ldr));
+                        U.unmarshal(marsh, U.marshal(marsh, val.getCacheStoreFactory()), U.orGridLoader(ldr));
                     }
                     catch (IgniteCheckedException e) {
                         throw new IgniteCheckedException("Failed to validate cache configuration. " +

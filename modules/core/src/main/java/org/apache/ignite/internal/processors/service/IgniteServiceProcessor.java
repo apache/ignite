@@ -1433,7 +1433,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
             LazyServiceConfiguration srvcCfg = (LazyServiceConfiguration)cfg;
 
             GridDeployment srvcDep = ctx.deploy().getDeployment(srvcCfg.serviceClassName());
-            ClassLoader clsLdr = ctx.firstDefinedLoader(srvcDep != null ? srvcDep.classLoader() : null);
+            ClassLoader clsLdr = ctx.orConfigLoader(srvcDep != null ? srvcDep.classLoader() : null);
             byte[] bytes = srvcCfg.serviceBytes();
 
             Service srvc = U.unmarshal(marsh, bytes, clsLdr);
@@ -1461,7 +1461,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
             try {
                 byte[] bytes = U.marshal(marsh, srvc);
 
-                Service cp = U.unmarshal(marsh, bytes, ctx.firstDefinedLoader(srvc.getClass().getClassLoader()));
+                Service cp = U.unmarshal(marsh, bytes, ctx.orConfigLoader(srvc.getClass().getClassLoader()));
 
                 ctx.resource().inject(cp, svcCtx);
 
@@ -1487,7 +1487,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
     private IgnitePredicate<ClusterNode> unmarshalNodeFilter(LazyServiceConfiguration cfg) throws IgniteCheckedException {
         GridDeployment dep = ctx.deploy().getDeployment(cfg.serviceClassName());
 
-        ClassLoader clsLdr = ctx.firstDefinedLoader(dep != null ? dep.classLoader() : null);
+        ClassLoader clsLdr = ctx.orConfigLoader(dep != null ? dep.classLoader() : null);
 
         try {
             return U.unmarshal(marsh, cfg.nodeFilterBytes(), clsLdr);

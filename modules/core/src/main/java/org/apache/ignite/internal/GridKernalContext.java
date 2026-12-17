@@ -691,7 +691,7 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      * @return Given class loader if it is not {@code null} and is not the one used to load Ignite itself,
      *      {@link #configClassLoader()} otherwise.
      */
-    public default ClassLoader firstDefinedLoader(@Nullable ClassLoader ldr) {
+    public default ClassLoader orConfigLoader(@Nullable ClassLoader ldr) {
         if (ldr != null && !CommonUtils.isGridClassLoader(ldr))
             return ldr;
 

@@ -195,9 +195,9 @@ public final class GridMessageListenHandler extends AbstractMessage implements G
             ClassLoader ldr = ctx.deploy().globalDeployment(predDepInfo, clsName, nodeId).classLoader();
 
             if (topicBytes != null)
-                topic = U.unmarshal(ctx, topicBytes, ctx.firstDefinedLoader(ldr));
+                topic = U.unmarshal(ctx, topicBytes, ctx.orConfigLoader(ldr));
 
-            pred = U.unmarshal(ctx, predBytes, ctx.firstDefinedLoader(ldr));
+            pred = U.unmarshal(ctx, predBytes, ctx.orConfigLoader(ldr));
         }
         catch (IgniteCheckedException | IgniteException e) {
             ((GridFutureAdapter)p2pUnmarshalFut).onDone(e);

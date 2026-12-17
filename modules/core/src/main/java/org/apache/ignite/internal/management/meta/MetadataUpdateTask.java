@@ -89,8 +89,7 @@ public class MetadataUpdateTask extends VisorMultiNodeTask<MetaUpdateCommandArg,
                     marshalled,
                     ignite.context().configClassLoader());
 
-                ((CacheObjectBinaryProcessorImpl)ignite.context().cacheObjects()).binaryContext()
-                    .updateMetadata(meta.typeId(), meta, false);
+                ignite.context().cacheObjects().binaryContext().updateMetadata(meta.typeId(), meta, false);
 
                 return new MetadataMarshalled(null, meta);
             }
