@@ -20,10 +20,12 @@ package org.apache.ignite.compatibility.testframework.junits;
 import java.io.File;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.compatibility.testframework.util.CompatibilityTestsUtils;
@@ -208,32 +210,8 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
                 filteredJvmArgs.add(arg);
         }
 
-        final Collection<Dependency> dependencies = getDependencies(ver);
-
-        Set<String> excluded = getExcluded(ver, dependencies);
-
-        StringBuilder pathBuilder = new StringBuilder();
-
-        for (URL url : CompatibilityTestsUtils.classLoaderUrls(CLASS_LOADER)) {
-            String path = url.getPath();
-
-            if (excluded.stream().noneMatch(path::contains))
-                pathBuilder.append(path).append(File.pathSeparator);
-        }
-
-        for (Dependency dependency : dependencies) {
-            // dependency.version() == null means the default Ignite classpath is used.
-            String pathToArtifact = MavenUtils.getPathToArtifact(
-                dependency.version() == null ? APACHE_IGNITE_GROUP_ID : dependency.groupId(),
-                dependency.artifactId(),
-                dependency.version() == null ? ver : dependency.version(),
-                dependency.classifier());
-
-            pathBuilder.append(pathToArtifact).append(File.pathSeparator);
-        }
-
         filteredJvmArgs.add("-cp");
-        filteredJvmArgs.add(pathBuilder.toString());
+        filteredJvmArgs.add(getProcessClasspath(ver));
 
         final Collection<String> jvmParms = getJvmParams();
 
@@ -241,6 +219,47 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
             filteredJvmArgs.addAll(jvmParms);
 
         return filteredJvmArgs;
+    }
+
+    /** @return Classpath for a child JVM running the requested Ignite version. */
+    protected String getProcessClasspath(String ver) throws Exception {
+        final Collection<Dependency> dependencies = getDependencies(ver);
+
+        Set<String> excluded = getExcluded(ver, dependencies);
+
+        Collection<String> paths = inheritedClasspath(excluded);
+
+        for (Dependency dep : dependencies)
+            paths.add(dependencyPath(ver, dep));
+
+        return String.join(File.pathSeparator, paths);
+    }
+
+    /** @return Parent classpath without modules replaced by the child JVM's dependencies. */
+    protected static Collection<String> inheritedClasspath(Set<String> excluded) throws Exception {
+        // Surefire's manifest-only booter JAR would reintroduce all excluded modules.
+        String cp = System.getProperty("surefire.test.class.path");
+        Collection<String> paths = new ArrayList<>();
+
+        if (cp != null)
+            paths.addAll(Arrays.asList(cp.split(Pattern.quote(File.pathSeparator))));
+        else {
+            for (URL url : CompatibilityTestsUtils.classLoaderUrls(CLASS_LOADER))
+                paths.add(new File(url.toURI()).getPath());
+        }
+
+        paths.removeIf(path -> excluded.stream().anyMatch(path.replace('\\', '/')::contains));
+
+        return paths;
+    }
+
+    /** @return Maven artifact path, using the requested Ignite version for unversioned dependencies. */
+    protected static String dependencyPath(String ver, Dependency dep) throws Exception {
+        return MavenUtils.getPathToArtifact(
+            dep.version() == null ? APACHE_IGNITE_GROUP_ID : dep.groupId(),
+            dep.artifactId(),
+            dep.version() == null ? ver : dep.version(),
+            dep.classifier());
     }
 
     /**
@@ -284,8 +303,9 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
             excluded.add(dependency.artifactPathTemplate());
         }
 
-        // Just to exclude indexing module
+        // Do not load providers built against the current core in an older child JVM.
         excluded.add("indexing");
+        excluded.addAll(Set.of("modules/calcite/", "ignite-calcite", "modules/control-utility/", "ignite-control-utility"));
 
         // Exclude all modules necessary to compile the current version of core module to avoid conflicts with previous versions.
         // When building with TeamCity, JAR files named according to their artifact IDs are added to the classpath.

@@ -21,12 +21,14 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.function.Consumer;
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.security.AnyTypePermission;
 import org.apache.ignite.Ignite;
@@ -49,6 +51,14 @@ public class IgniteCompatibilityNodeRunner extends IgniteNodeRunner {
     /** */
     private static final String IGNITE_COMPATIBILITY_CLOSURE_FILE = System.getProperty("java.io.tmpdir") +
         File.separator + "igniteCompatibilityClosure.tmp_";
+
+    /** Optional line handler installed by a post-start closure. The watcher remains the only reader of stdin. */
+    private static volatile Consumer<String> parentLineHandler;
+
+    /** Register a handler for UTF-8 lines sent by the parent process. */
+    public static void setParentLineHandler(Consumer<String> handler) {
+        parentLineHandler = handler;
+    }
 
     /**
      * Starts {@link Ignite} with test's default configuration.
@@ -141,8 +151,14 @@ public class IgniteCompatibilityNodeRunner extends IgniteNodeRunner {
     private static void startParentPipeWatcher() {
         Thread thread = new Thread(() -> {
             try {
-                while (System.in.read() != -1) {
-                    // No-op
+                BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+                String line;
+
+                while ((line = in.readLine()) != null) {
+                    Consumer<String> hnd = parentLineHandler;
+
+                    if (hnd != null)
+                        hnd.accept(line);
                 }
             }
             catch (IOException e) {
