@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +29,7 @@ import java.util.function.Function;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.google.common.collect.ImmutableList;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptSchema;
@@ -59,8 +61,10 @@ public class RelJsonReader {
     private static final TypeReference<LinkedHashMap<String, Object>> TYPE_REF =
         new TypeReference<LinkedHashMap<String, Object>>() {};
 
-    /** */
-    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+    /** Shared reader. {@link ObjectReader} is immutable and thread-safe, its deserializers cache is reused between calls. */
+    private static final ObjectReader READER = new ObjectMapper()
+        .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        .readerFor(TYPE_REF);
 
     /** */
     private final RelOptSchema relOptSchema;
@@ -69,7 +73,7 @@ public class RelJsonReader {
     private final RelJson relJson;
 
     /** */
-    private final Map<String, RelNode> relMap = new LinkedHashMap<>();
+    private final Map<String, RelNode> relMap = new HashMap<>();
 
     /** */
     private RelNode lastRel;
@@ -92,7 +96,7 @@ public class RelJsonReader {
     public RelNode read(String s) {
         try {
             lastRel = null;
-            Map<String, Object> o = mapper.readValue(s, TYPE_REF);
+            Map<String, Object> o = READER.readValue(s);
             List<Map<String, Object>> rels = (List)o.get("rels");
             readRels(rels);
             return lastRel;
@@ -122,6 +126,15 @@ public class RelJsonReader {
     private class RelInputImpl implements RelInputEx {
         /** */
         private final Map<String, Object> jsonRel;
+
+        /** Lazily resolved inputs. Input references are resolved through this list, so it is worth to be cached. */
+        private List<RelNode> inputs;
+
+        /** Tag of the last deserialized expression list. */
+        private String lastExprsTag;
+
+        /** Last deserialized expression list, allows to derive row type without the second deserialization. */
+        private List<RexNode> lastExprs;
 
         /** */
         private RelInputImpl(Map<String, Object> jsonRel) {
@@ -153,13 +166,25 @@ public class RelJsonReader {
 
         /** {@inheritDoc} */
         @Override public List<RelNode> getInputs() {
+            List<RelNode> inputs0 = inputs;
+
+            if (inputs0 != null)
+                return inputs0;
+
             List<String> jsonInputs = getStringList("inputs");
+
             if (jsonInputs == null)
-                return ImmutableList.of(lastRel);
-            List<RelNode> inputs = new ArrayList<>();
-            for (String jsonInput : jsonInputs)
-                inputs.add(lookupInput(jsonInput));
-            return inputs;
+                inputs0 = ImmutableList.of(lastRel);
+            else {
+                ImmutableList.Builder<RelNode> builder = ImmutableList.builderWithExpectedSize(jsonInputs.size());
+
+                for (String jsonInput : jsonInputs)
+                    builder.add(lookupInput(jsonInput));
+
+                inputs0 = builder.build();
+            }
+
+            return inputs = inputs0;
         }
 
         /** {@inheritDoc} */
@@ -202,10 +227,10 @@ public class RelJsonReader {
         /** {@inheritDoc} */
         @Override public List<AggregateCall> getAggregateCalls(String tag) {
             List<Map<String, Object>> jsonAggs = (List)jsonRel.get(tag);
-            List<AggregateCall> inputs = new ArrayList<>();
+            List<AggregateCall> aggCalls = new ArrayList<>(jsonAggs.size());
             for (Map<String, Object> jsonAggCall : jsonAggs)
-                inputs.add(toAggCall(jsonAggCall));
-            return inputs;
+                aggCalls.add(toAggCall(jsonAggCall));
+            return aggCalls;
         }
 
         /** {@inheritDoc} */
@@ -254,9 +279,13 @@ public class RelJsonReader {
             if (jsonNodes == null)
                 return null;
 
-            List<RexNode> nodes = new ArrayList<>();
+            List<RexNode> nodes = new ArrayList<>(jsonNodes.size());
             for (Object jsonNode : jsonNodes)
                 nodes.add(relJson.toRex(this, jsonNode));
+
+            lastExprsTag = tag;
+            lastExprs = nodes;
+
             return nodes;
         }
 
@@ -268,7 +297,8 @@ public class RelJsonReader {
 
         /** {@inheritDoc} */
         @Override public RelDataType getRowType(String expressionsTag, String fieldsTag) {
-            List<RexNode> expressionList = getExpressionList(expressionsTag);
+            // Usually the same expressions have just been read by the node constructor, only types are required here.
+            List<RexNode> expressionList = expressionsTag.equals(lastExprsTag) ? lastExprs : getExpressionList(expressionsTag);
             List<String> names =
                 (List<String>)get(fieldsTag);
             return Commons.typeFactory(Commons.emptyCluster()).createStructType(
