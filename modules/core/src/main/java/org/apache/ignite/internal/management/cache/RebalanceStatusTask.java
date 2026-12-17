@@ -116,9 +116,9 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
                 for (Map.Entry<UUID, Set<Integer>> e : remaining.entrySet()) {
                     UUID supplierId = e.getKey();
 
-                    ClusterNode supplier = ignite.context().discovery().node(supplierId);
+                    ClusterNode supplier = ignite.context().discovery().historicalNode(supplierId);
 
-                    String supplierConsistentId = supplier == null ? supplierId.toString() : String.valueOf(supplier.consistentId());
+                    String supplierConsistentId = supplier == null ? "unknown" : String.valueOf(supplier.consistentId());
 
                     for (Integer partId : e.getValue()) {
                         res.add(new RebalanceStatusInfoContainer(

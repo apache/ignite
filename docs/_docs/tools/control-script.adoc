@@ -1286,6 +1286,7 @@ Rebalance is in progress.
 
 Output when a rebalance is in progress, one line per partition. `supplier` is the node the partition is demanded from.
 `demander` is the node that receives it. Lines are ordered by cache group, then partition id, then supplier node id, then demander node id.
+A supplier missing from discovery history is printed as `unknown`.
 
 [source,text]
 ----
