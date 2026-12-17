@@ -578,7 +578,7 @@ transactions access the same key or that one transaction picks a key twice.
 To compare profiles, run each with the same seed and transaction budget.
 Check `sameKeyOverlapPairs` for concurrent access and
 `transactionsWithRepeatedKeys` for repeats within a transaction. See
-[Timed-Workload Metrics](#timed-workload-metrics) for a worked example.
+[History Metrics](#history-metrics) for a worked example.
 
 #### Example Configuration
 
@@ -616,29 +616,29 @@ goes at the top level.
 
 ### Reading the Result
 
-Start with `verdict` and `reason`. On a failed run, search `test_log.info` for
-`Consistency results:`. Ducktests logs the report before the assertion, so you
-can read it even when the test returns no result data.
+Start with `verdict` and `reason`. Ducktests logs the report in `test_log.info`
+before checking the verdict. The first matching rule determines the result.
+
+1. `FAIL` means a check found a model violation, a replica conflict or a
+   disallowed event. A history write error invalidates findings from that
+   history. An independent replica conflict can still fail the run.
+2. `INCOMPLETE` means required evidence is missing, such as a final read or
+   a complete replica check.
+3. `NO_VERDICT` means the evidence is available but at least one Elle check
+   could not reach a conclusion.
+4. `PASS` means both Elle checks and all other required checks passed.
+
+For any result other than `PASS`, [investigate each issue](#how-to-investigate-a-failure).
+After a pass, check whether the [history metrics](#history-metrics) show the
+transaction patterns you wanted to test.
 
 `loadServers` shows how many servers the client saw before the first transaction.
 The test needs all three at that point and checks that all three server processes
 are alive before and after `idle_verify`. `idleVerify` reports replica agreement, and
-`checkerVerdicts` gives the result of each Elle model. The same run also reports
-how much load it ran and [which operations overlapped](#workload-coverage).
+`checkerVerdicts` gives the result of each Elle model.
 When `strictOnlyFailure` is true, the ordinary check passed and the strict
 check failed. Inspect the real-time ordering assumption and the events in
 `checker-strict.txt`.
-
-| Verdict | Next step |
-|---|---|
-| `PASS` | Check whether the workload produced the coverage and timing you wanted. |
-| `FAIL` | Open the failing check's output. Follow Elle's event indices to the operations in the history. For a replica conflict, read the `idle_verify` output. |
-| `INCOMPLETE` | Read `reason` for the missing evidence, such as a final read or a replica check. |
-| `NO_VERDICT` | Read the checker diagnostic. For a timeout or an out-of-memory error, consider more time or heap, or a smaller transaction budget. |
-
-A supported finding yields `FAIL` even when some run evidence is missing. A
-history write error makes that history unusable as evidence. Replica conflicts
-can fail the run independently.
 
 #### Run Summary
 
@@ -736,7 +736,7 @@ and `stopReason` is `history_write_error`, even with diagnostics off.
    | `INCOMPLETE` | `REPLICA_VERIFICATION` | Check the exit code and skipped partitions in the `idle_verify` output. |
    | `INCOMPLETE` | `LOG_COLLECTION`, `REPORT_COLLECTION` | Check the file or result marker named in the reason and the SSH command in `test_log.debug`. |
    | `NO_VERDICT` | `CHECKER_SETUP` | Check the client directory, permissions and script transfer. |
-   | `NO_VERDICT` | `CHECKER_TIMEOUT`, `CHECKER_OOM` | Check the mode's output, `checker_timeout_sec` and `checker_heap`. |
+   | `NO_VERDICT` | `CHECKER_TIMEOUT`, `CHECKER_OOM` | Check the mode's output. Consider increasing `checker_timeout_sec` or `checker_heap`, or reducing `tx_budget`. |
    | `NO_VERDICT` | `CHECKER_ERROR`, `CHECKER_UNKNOWN` | Check the process error or Elle's explanation of an inconclusive history. Exit 137 alone cannot distinguish a memory kill from a timeout. |
 
 3. For a history finding, locate the zero-based indices in `history.edn`.
@@ -750,7 +750,18 @@ and `stopReason` is `history_write_error`, even with diagnostics off.
    a saved history without repeating the load. A history write error invalidates
    findings based on that history.
 
-#### Timed-Workload Metrics
+#### History Metrics
+
+Ducktests reports `historyStatistics` by default. [Workload characteristics](#workload-characteristics)
+describe the transactions, their outcomes and the values they read.
+[Workload coverage](#workload-coverage) shows which combinations of operations
+occurred in the same transaction or in overlapping transactions.
+
+Each group includes the counts behind its ratios. A ratio of `0.6` means 60%.
+A zero denominator gives `null`, so you can distinguish a measured zero from
+a missing sample.
+
+##### Workload Characteristics
 
 The following example uses two timed transactions and a load window from 0 to
 30 ms. Both keys start empty. Key `x` is in a partition whose primary is node
@@ -769,12 +780,13 @@ N1, and key `y` is in a different partition whose primary is N2.
 25 ms    B commits
 ```
 
-Each row shows the value for the timed phase alone.
+The table shows the timed phase with **B starting at 15 ms**.
 
-| Field in `historyStatistics` | Value | How A and B contribute |
+| Field | Value | What it counts |
 |---|---|---|
 | `starts` | 2 | A starts at 0 ms and B at 15 ms. Each invocation adds one. |
 | `outcomes` | `{"ok": 2}` | A commits at 10 ms and B at 25 ms. Each commit adds one to `ok`. |
+| `commits` | 2 | Both transactions commit. Each `ok` adds one. |
 | `writeTransactions` | 1 | A plans two appends, so it counts once as a writer. B plans only reads. |
 | `transactionsWithRepeatedKeys` | 1 | A chooses `x` twice, so it counts once. B chooses each key once. |
 | `firstWriteAttempts` | 2 | A plans the first append to each of two distinct keys. Each key counts once, even if the put never runs. |
@@ -803,18 +815,10 @@ In this version, `readsWithEarlierCommittedAppend` drops to zero. A's commit
 appears in the journal after B's invocation, even though B receives both
 values after A commits.
 
-To collect more samples of writes across primaries, increase the load time
-or budget. Key placement depends on cluster affinity. For client profiling,
-set `jfr_enabled` alongside the `consistency` key. Ducktests collects the
-client recording from its `jfr` directory.
+The following groups are directly under `historyStatistics`. The `finalReads`
+group covers the [separate read phase](#did-the-final-reads-cover-every-key).
 
-#### Interpreting the History
-
-Each group under `historyStatistics` answers one question. The report gives
-both counts alongside each ratio. A ratio of `0.6` means 60%. A zero denominator
-gives `null`, so you can distinguish a measured zero from a missing sample.
-
-| Group | Question | Calculation |
+| Group | Question | What to compare |
 |---|---|---|
 | `progress` | How many starts ended in a commit? | `commitRatio` = commits / starts. Check `longestWithoutCommitMs` for pauses. |
 | `transactionMix` | How often did plans include writes or revisit a key? | `writerRatio` = writeTransactions / starts. `repeatedKeyRatio` = transactionsWithRepeatedKeys / starts. |
@@ -831,7 +835,7 @@ is 0.6. Both reads with an earlier commit return its token, so
 stays at 0.6 and the second becomes `null`. Neither key had a recorded commit
 when B started.
 
-#### Workload Coverage
+##### Workload Coverage
 
 Open `historyStatistics.workloadCoverage`. These groups describe observations
 in the timed phase. For each nonzero count, `examples` shows
@@ -844,56 +848,58 @@ either outcome. A worker can wait for a lock during this interval. The
 journal gives the order of transaction events, so the exact timing of
 individual cache calls is unknown.
 
-**Did a reader see both sides of a write?** Open `visibility`. Suppose A appends to `x` and
-`y` and B reads both in a read-only transaction. If their intervals overlap
-and both commit, the pair adds one to `pairReads`. It counts once even if
-they share three keys. For each shared write key, look for A's last token
-in B's first returned list.
+Use the example above with **B starting at 5 ms**. The counts below cover
+committed transactions and pairs of overlapping commits, except for the
+counts in `aborts`. A transaction or pair can contribute to several counts.
 
-| Count | What qualifies |
-|---|---|
-| `pairReads` | A read-only transaction reads at least two keys written by an overlapping transaction. Both commit. |
-| `multiPrimaryPairReads` | The shared write keys have at least two primary owners. |
-| `allVisible` | The reader sees the writer's last token on every shared write key. |
-| `noneVisible` | The reader sees none of those tokens. |
-| `someVisible` | The reader sees some but not all of those tokens. Inspect these pairs for read skew. |
+| Field | Value | What it counts |
+|---|---|---|
+| `readOnly` | 1 | A transaction only reads. |
+| `multiKeyReaders` | 1 | A read-only transaction reads at least two distinct keys. |
+| `repeatedReaders` | 0 | A read-only transaction reads a key more than once. |
+| `multiKeyWriters` | 1 | A transaction appends to at least two distinct keys. |
+| `readOwnWrites` | 1 | A transaction reads a key after appending to it, possibly with other operations in between. |
+| `multipleAppends` | 0 | A transaction appends to a key more than once. |
+| `writerPairs` | 0 | Both transactions append to a common key. These pairs can expose lost updates. |
+| `multiKeyWriterPairs` | 0 | Both append to at least two shared keys. Compare the order of their tokens across the lists. |
+| `pairReads` | 1 | A read-only transaction reads at least two keys written by an overlapping transaction. Both commit. |
+| `multiPrimaryPairReads` | 1 | The shared write keys have at least two primary owners. |
+| `allVisible` | 1 | The reader sees the writer's last token on every shared write key. |
+| `noneVisible` | 0 | The reader sees none of those tokens. |
+| `someVisible` | 0 | The reader sees some but not all of those tokens. Inspect these pairs for read skew. |
+| `repeatReadPairs` | 0 | A read-only transaction reads the same key twice or more while an overlapping transaction writes it. |
+| `intermediateReadPairs` | 0 | One transaction appends twice or more to a key. Its peer reads that key without writing it. |
+| `crossReadPairs` | 0 | The transactions write disjoint keys and each reads a key the other writes. Inspect these pairs for write skew. |
+| `rollbacks` | 0 | The client explicitly rolled back the transaction successfully. |
+| `failedWriters` | 0 | A transaction ended in `fail` after attempting at least one put. This includes deliberate rollbacks. |
+| `abortedWriteReadPairs` | 0 | A failed writer overlaps a committed transaction that reads one of the attempted write keys without writing it. |
 
-Divide the pairs by what the reader saw. Each pair contributes to exactly
-one of `allVisible`, `noneVisible` and `someVisible`. Independently,
-`multiPrimaryPairRatio` gives the fraction of `pairReads` that spanned
-multiple primary owners.
+Use these groups to see which patterns the workload exercised.
 
-**Which other patterns occurred?** Each row counts committed transactions
-or pairs of overlapping commits unless the row specifies a different unit.
-A pair can qualify for several rows.
+| Group | Question | What to compare |
+|---|---|---|
+| `readers` | How often did a read-only transaction read several keys? | `multiKeyReaderRatio` = multiKeyReaders / readOnly. Check `repeatedReaders` for repeated reads of a single key. |
+| `writers` | Did writers spread appends across keys or revisit a key? | Compare `multiKeyWriters`, `readOwnWrites` and `multipleAppends`. One transaction can contribute to all three. |
+| `competingWrites` | How often did competing writers share several write keys? | `multiKeyWriterPairRatio` = multiKeyWriterPairs / writerPairs. |
+| `visibility` | Which writes did readers see, and how often did the keys span primary nodes? | `allVisible` + `noneVisible` + `someVisible` = `pairReads`. `multiPrimaryPairRatio` = multiPrimaryPairReads / pairReads. |
+| `otherOverlaps` | How did reads overlap writes? | Use `repeatReadPairs` for repeated reads, `intermediateReadPairs` for multiple appends and `crossReadPairs` for potential write skew. |
+| `aborts` | Did readers overlap failed writes? | Compare `failedWriters` with `abortedWriteReadPairs`. One failed writer can overlap several readers. `rollbacks` also includes read-only transactions. |
 
-| Count | What qualifies |
-|---|---|
-| `readOnly` | A transaction only reads. |
-| `multiKeyReaders` | A read-only transaction reads at least two distinct keys. |
-| `repeatedReaders` | A read-only transaction reads a key more than once. |
-| `multiKeyWriters` | A transaction appends to at least two distinct keys. |
-| `readOwnWrites` | A transaction reads a key after appending to it, possibly with other operations in between. |
-| `multipleAppends` | A transaction appends to a key more than once. |
-| `writerPairs` | Both transactions append to a common key. These pairs can expose lost updates. |
-| `multiKeyWriterPairs` | Both append to at least two shared keys. Compare the order of their tokens across the lists. |
-| `repeatReadPairs` | A read-only transaction reads the same key twice or more while an overlapping transaction writes it. |
-| `intermediateReadPairs` | One transaction appends twice or more to a key. Its peer reads that key without writing it. |
-| `crossReadPairs` | The transactions write disjoint keys and each reads a key the other writes. Inspect these pairs for write skew. |
-| `rollbacks` | The client explicitly rolled back the transaction successfully. |
-| `failedWriters` | A transaction ended in `fail` after attempting at least one put. This includes deliberate rollbacks. |
-| `abortedWriteReadPairs` | A failed writer overlaps a committed transaction that reads one of the attempted write keys without writing it. |
+**Visibility across two keys.** A appends `a` to `x` and `b` to `y`.
+B reads both keys and commits. The pair counts once in `pairReads` and once
+in `multiPrimaryPairReads` because the keys have different primary owners.
+For each shared write key, the test looks for A's last token in the first
+list B read from that key.
 
-| Group | What to compare |
-|---|---|
-| `readers` | `multiKeyReaderRatio` = multiKeyReaders / readOnly. Compare `repeatedReaders` for repeated choices. |
-| `writers` | Compare `multiKeyWriters`, `readOwnWrites` and `multipleAppends`. One transaction can contribute to all three. |
-| `competingWrites` | `multiKeyWriterPairRatio` = multiKeyWriterPairs / writerPairs. |
-| `otherOverlaps` | Check `repeatReadPairs`, `intermediateReadPairs` and `crossReadPairs` for distinct ways readers and writers overlapped. |
-| `aborts` | Compare explicit `rollbacks` with `failedWriters`. One failed writer can contribute to several `abortedWriteReadPairs`. |
+B sees both tokens, so the pair contributes to `allVisible`. Seeing only
+one would count as `someVisible`, and seeing neither would count as
+`noneVisible`. If B starts at 15 ms instead, the two transactions no longer
+overlap. The pair then contributes zero to `pairReads` and all three visibility counts.
 
-**Tuning the next run.** For more competing writers, try `hot_keys` or
-reduce `keys`. If most transactions access only one key, raise
+**Tuning the next run.** For more writes across primary nodes, increase the
+load time or budget. Key placement depends on cluster affinity.
+For more competing writers, try `hot_keys` or reduce `keys`.
+If most transactions access only one key, raise
 `max_tx_length`. For more read-only transactions, lower `write_percent`.
 To test opposite lock orders, enable `random_order` and watch for deadlocks
 and timeouts. To observe reads around aborted writes, try `rollback_percent`
@@ -921,6 +927,9 @@ history analyzer skips generator and pacing statistics.
 For the original A and B example, `choicesPerTransaction` is `{"2": 1, "3": 1}`.
 The workers plan five reads and two appends, so `appendRatio` is 0.4. There
 is only one start gap. Both `min` and `p95` are 15,000,000 ns.
+
+For client profiling, set `jfr_enabled` alongside the `consistency` key.
+Ducktests collects the client recording from its `jfr` directory.
 
 ##### Did the recorder keep up?
 
