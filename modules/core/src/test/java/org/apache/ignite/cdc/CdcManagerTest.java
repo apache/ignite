@@ -333,6 +333,11 @@ public class CdcManagerTest extends GridCommonAbstractTest {
 
         ByteBuffer walBuf = ByteBuffer.wrap(Files.readAllBytes(segs.get(0).toPath()));
         ByteBuffer cdcBuf = ByteBuffer.wrap(cdcMgr.buf.array());
+
+        if (firstSegActLen < walBuf.limit()
+            && walBuf.get(firstSegActLen) == (byte)(WALRecord.RecordType.SWITCH_SEGMENT_RECORD.index() + 1))
+            firstSegActLen++;
+
         walBuf.limit(firstSegActLen);
         cdcBuf.limit(firstSegActLen);
 
@@ -341,13 +346,8 @@ public class CdcManagerTest extends GridCommonAbstractTest {
         walBuf = ByteBuffer.wrap(Files.readAllBytes(segs.get(1).toPath()));
         cdcBuf = ByteBuffer.wrap(cdcMgr.buf.array());
 
-        int cdcPos = firstSegActLen;
-
-        if (cdcBuf.get(cdcPos) == (byte)(WALRecord.RecordType.SWITCH_SEGMENT_RECORD.index() + 1))
-            cdcPos++;
-
-        cdcBuf.position(cdcPos);
-        cdcBuf.limit(cdcPos + WAL_SEG_SIZE);
+        cdcBuf.position(firstSegActLen);
+        cdcBuf.limit(firstSegActLen + WAL_SEG_SIZE);
 
         assertEquals(0, walBuf.compareTo(cdcBuf));
     }
