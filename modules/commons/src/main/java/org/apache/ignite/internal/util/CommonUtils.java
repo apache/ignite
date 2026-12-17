@@ -764,8 +764,8 @@ public abstract class CommonUtils {
         return Objects.equals(ldr, gridClassLoader);
     }
 
-    /** */
-    public static ClassLoader orGridLoader(ClassLoader ldr) {
+    /** @return Parameter if it not null or {@link #gridClassLoader()}. */
+    public static ClassLoader orGridLoader(@Nullable ClassLoader ldr) {
         return ldr != null ? ldr : gridClassLoader;
     }
 
