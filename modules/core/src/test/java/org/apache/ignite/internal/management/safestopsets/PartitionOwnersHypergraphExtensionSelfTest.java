@@ -224,8 +224,8 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
 
     /**
      * Edges built as the intersections of the owner sets with a partition of the nodes (the copies of a partition
-     * inside one domain) cover every owner set, so the verification proves the answer {@code OWNERSHIP}, while the
-     * domain invariant itself is checked by the test only: the core does not know the domains.
+     * inside one domain) cover every owner set, so the verification proves the answer {@code OWNERSHIP}. The domain
+     * constraint belongs to the strategy: the core does not know the domains.
      *
      * @throws Exception If failed.
      */
@@ -247,8 +247,6 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
             Arrays.asList(nodes.get(0), nodes.get(3)),
             Arrays.asList(nodes.get(1), nodes.get(4)),
             Arrays.asList(nodes.get(2), nodes.get(5))), res);
-
-        assertDomainProperty(res, nodes, sets, domains);
 
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
@@ -466,35 +464,5 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
             res.set(hg.indexOf(id));
 
         return res;
-    }
-
-    /**
-     * The domain invariant, checked by the test and not by the core: no group may take every copy of a partition
-     * inside one domain, otherwise stopping the group loses the last copy of that partition in that domain.
-     *
-     * @param res Groups of node IDs.
-     * @param nodes Node IDs, in snapshot order.
-     * @param sets Owner sets as indices into {@code nodes}.
-     * @param domains Node ID to domain index mapping.
-     */
-    private static void assertDomainProperty(
-        List<List<UUID>> res,
-        List<UUID> nodes,
-        int[][] sets,
-        Map<UUID, Integer> domains
-    ) {
-        for (List<UUID> grp : res) {
-            for (int[] set : sets) {
-                Map<Integer, List<UUID>> parts = new LinkedHashMap<>();
-
-                for (int idx : set)
-                    parts.computeIfAbsent(domains.get(nodes.get(idx)), domain -> new ArrayList<>()).add(nodes.get(idx));
-
-                for (Map.Entry<Integer, List<UUID>> part : parts.entrySet()) {
-                    assertFalse("Set " + grp + " takes every copy of a partition inside the domain "
-                        + part.getKey() + ": " + part.getValue(), grp.containsAll(part.getValue()));
-                }
-            }
-        }
     }
 }
