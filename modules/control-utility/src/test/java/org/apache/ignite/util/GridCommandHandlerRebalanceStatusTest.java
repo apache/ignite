@@ -25,12 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import org.apache.ignite.GridTestJobResult;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
@@ -38,6 +35,7 @@ import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.spi.metric.LongMetric;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.management.cache.CacheRebalanceStatusCommand;
 import org.apache.ignite.internal.management.cache.CacheRebalanceStatusCommandArg;
@@ -47,14 +45,14 @@ import org.apache.ignite.internal.management.cache.RebalanceStatusTaskResult;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPreloader;
-import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointListener;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.testframework.GridTestNode;
 import org.junit.Test;
 
-import static org.apache.ignite.configuration.DataStorageConfiguration.DFLT_CHECKPOINT_FREQ;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK;
+import static org.apache.ignite.internal.processors.cache.CacheGroupMetricsImpl.CACHE_GROUP_METRICS_PREFIX;
+import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 import static org.junit.Assert.assertThrows;
@@ -281,11 +279,9 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     public void testRebalanceStaysInProgressUntilCheckpoint() throws Exception {
         persistenceEnable(true);
 
-        checkpointFreq = 999_999_999_999L;
-
         cleanPersistenceDir();
 
-        CountDownLatch releaseCp = new CountDownLatch(1);
+        IgniteEx demander = null;
 
         try {
             startGrid(0);
@@ -303,57 +299,29 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             resetBaselineTopology();
 
             IgniteEx supplier = grid(0);
-            IgniteEx demander = grid(1);
+            demander = grid(1);
 
             TestRecordingCommunicationSpi.spi(supplier).waitForBlocked(GridDhtPartitionSupplyMessage.class, demander.name());
 
+            enableCheckpoints(demander, false);
+
             IgniteInternalFuture<Boolean> rebFut = demander.cachex(CACHE).context().group().preloader().rebalanceFuture();
 
-            dbMgr(demander).addCheckpointListener(new CheckpointListener() {
-                @Override public void beforeCheckpointBegin(Context ctx) throws IgniteCheckedException {
-                    boolean receivedOrDone = waitForCondition(() -> rebFut.isDone() || noPartitionsLeft(demander),
-                        getTestTimeout());
-
-                    if (!receivedOrDone || rebFut.isDone())
-                        return;
-
-                    try {
-                        if (!releaseCp.await(getTestTimeout(), TimeUnit.MILLISECONDS))
-                            throw new IgniteCheckedException("Rebalance status was not read before the checkpoint timeout");
-                    }
-                    catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-
-                        throw new IgniteCheckedException(e);
-                    }
-                }
-
-                @Override public void onMarkCheckpointBegin(Context ctx) {
-                    // No-op.
-                }
-
-                @Override public void onCheckpointBegin(Context ctx) {
-                    // No-op.
-                }
-            });
+            LongMetric partsLeft = demander.context().metric()
+                .registry(metricName(CACHE_GROUP_METRICS_PREFIX, CACHE))
+                .findMetric("RebalancingPartitionsLeft");
 
             TestRecordingCommunicationSpi.spi(supplier).stopBlock();
 
-            assertTrue("Rebalance did not stay in progress after the last partition was received",
-                waitForCondition(() -> !rebFut.isDone() && noPartitionsLeft(demander), getTestTimeout()));
+            assertTrue(waitForCondition(() -> partsLeft.value() == 0, getTestTimeout()));
 
             assertFalse(rebFut.isDone());
 
             assertEquals(EXIT_CODE_OK, execute("--cache", "rebalance_status"));
 
-            String out = testOut.toString();
+            assertReport(testOut.toString(), Collections.emptyList());
 
-            assertContains(log, out, "Rebalance is in progress.");
-
-            for (String line : out.split("\n"))
-                assertFalse(line.trim().startsWith("grp="));
-
-            releaseCp.countDown();
+            enableCheckpoints(demander, true);
 
             assertTrue("Failed to wait for rebalance to finish",
                 waitForCondition(rebFut::isDone, getTestTimeout()));
@@ -365,7 +333,8 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             assertNoRebalance(testOut.toString());
         }
         finally {
-            releaseCp.countDown();
+            if (demander != null)
+                enableCheckpoints(demander, true);
 
             TestRecordingCommunicationSpi.stopBlockAll();
 
@@ -374,8 +343,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
             cleanPersistenceDir();
 
             persistenceEnable(false);
-
-            checkpointFreq = DFLT_CHECKPOINT_FREQ;
         }
     }
 
@@ -460,13 +427,6 @@ public class GridCommandHandlerRebalanceStatusTest extends GridCommandHandlerAbs
     private Map<UUID, Set<Integer>> inProgress(IgniteEx demander) {
         return ((GridDhtPreloader)demander.cachex(CACHE).context().group().preloader())
             .demander().inProgressPartitions();
-    }
-
-    /** */
-    private boolean noPartitionsLeft(IgniteEx demander) {
-        Map<UUID, Set<Integer>> left = inProgress(demander);
-
-        return left != null && left.isEmpty();
     }
 
     /** */
