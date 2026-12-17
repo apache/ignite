@@ -48,8 +48,9 @@ ARM64 and s390x images can be built in their directories on x64 hardware with `d
 Run image
 =========
 
-The image runs as the unprivileged `ignite` user, so Ignite writes only to the distribution
+The image runs as the unprivileged `ignite` user with pinned ids `1000:1000` (stable across
+image updates), so Ignite writes only to the distribution
 directory (`work/`, `libs/`). If you mount host directories into the container, make sure they
 are writable by that user, e.g.:
 
-        sudo chown -R $(docker run --rm apacheignite/ignite:<version> id -u ignite):$(docker run --rm apacheignite/ignite:<version> id -g ignite) <host-dir>
+        sudo chown -R 1000:1000 <host-dir>

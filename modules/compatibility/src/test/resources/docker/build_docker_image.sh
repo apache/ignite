@@ -160,14 +160,15 @@ for DF in $PATCHED_DOCKERFILES; do
             print "ENV JAVA_HOME=/opt/java/openjdk"
             next
         }
-        # Busybox user/group tools do not exist on Debian: replace with passwd tools
-        if (/addgroup -S ignite/) {
-            sub(/addgroup -S ignite/, "groupadd --system ignite")
+        # Busybox user/group tools do not exist on Debian: replace with passwd tools.
+        # Tolerant to flag variations (e.g. pinned ids: "addgroup -g 1000 -S ignite")
+        if (/addgroup/ && /ignite/) {
+            sub(/addgroup .*-S[[:space:]]+ignite/, "groupadd -g 1000 --system ignite")
             print
             next
         }
-        if (/adduser -S -G ignite/) {
-            sub(/adduser -S -G ignite ignite/, "useradd --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
+        if (/adduser/ && /ignite/) {
+            sub(/adduser .*-G[[:space:]]+ignite[[:space:]]+ignite/, "useradd -u 1000 --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
             print
             next
         }

@@ -37,9 +37,10 @@ COPY apache-ignite* apache-ignite
 # Copy sh files and set permission
 COPY run.sh $IGNITE_HOME/
 
-# Create unprivileged user and grant it the ownership of the distribution
-RUN groupadd --system ignite && \
-    useradd --system --gid ignite --home-dir ${IGNITE_HOME} ignite && \
+# Create unprivileged user with pinned ids (1000:1000, stable across image updates and
+# matching the typical first host user) and grant it the ownership of the distribution
+RUN groupadd -g 1000 --system ignite && \
+    useradd -u 1000 --system --gid ignite --home-dir ${IGNITE_HOME} ignite && \
     chown -R ignite:ignite ${IGNITE_HOME} && \
     chmod 750 ${IGNITE_HOME} && \
     chmod 770 ${IGNITE_HOME}/libs && \
