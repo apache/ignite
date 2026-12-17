@@ -330,7 +330,7 @@ class OptimizedObjectInputStream extends ObjectInputStream {
 
                 InvocationHandler ih = (InvocationHandler)readObject();
 
-                return Proxy.newProxyInstance(CommonUtils.orGrid(clsLdr), intfs, ih);
+                return Proxy.newProxyInstance(CommonUtils.orGridLoader(clsLdr), intfs, ih);
 
             case ENUM:
             case EXTERNALIZABLE:

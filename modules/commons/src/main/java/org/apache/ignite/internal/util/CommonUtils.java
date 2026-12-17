@@ -64,6 +64,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.UUID;
@@ -745,22 +746,6 @@ public abstract class CommonUtils {
     }
 
     /**
-     * @param ldr Class loader.
-     * @return Class loader passed as param in case it is not null or class loader used to load Ignite itself.
-     */
-    public static ClassLoader orGrid(@Nullable ClassLoader ldr) {
-        return ldr == null ? gridClassLoader : ldr;
-    }
-
-    /**
-     * @param ldr Class loader to check.
-     * @return {@code True} if given class loader is the one used to load Ignite itself.
-     */
-    public static boolean isGridClassLoader(@Nullable ClassLoader ldr) {
-        return ldr == gridClassLoader;
-    }
-
-    /**
      * @param ldr Custom class loader.
      * @param cfgLdr Class loader from config.
      * @return ClassLoader passed as param in case it is not null or cfgLdr  in case it is not null or ClassLoader used to start Ignite.
@@ -768,7 +753,20 @@ public abstract class CommonUtils {
     public static ClassLoader resolveClassLoader(@Nullable ClassLoader ldr, @Nullable ClassLoader cfgLdr) {
         return (ldr != null && !isGridClassLoader(ldr))
             ? ldr
-            : orGrid(cfgLdr);
+            : orGridLoader(cfgLdr);
+    }
+
+    /**
+     * @param ldr Class loader to check.
+     * @return {@code True} if given class loader is the one used to load Ignite itself.
+     */
+    public static boolean isGridClassLoader(@Nullable ClassLoader ldr) {
+        return Objects.equals(ldr, gridClassLoader);
+    }
+
+    /** @return Parameter if it not null or {@link #gridClassLoader()}. */
+    public static ClassLoader orGridLoader(@Nullable ClassLoader ldr) {
+        return ldr != null ? ldr : gridClassLoader;
     }
 
     /**
@@ -782,7 +780,7 @@ public abstract class CommonUtils {
     public static boolean isLoadableBy(String clsName, @Nullable ClassLoader ldr) {
         assert clsName != null;
 
-        ldr = orGrid(ldr);
+        ldr = orGridLoader(ldr);
 
         String lambdaParent = lambdaEnclosingClassName(clsName);
 

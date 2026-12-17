@@ -241,7 +241,7 @@ public class IgniteLogInfoProviderImpl implements IgniteLogInfoProvider {
             U.quiet(false, "VM information: " + U.jdkString());
 
         if (log.isInfoEnabled()) {
-            log.info("Language runtime: " + U.language(U.resolveClassLoader(cfg)));
+            log.info("Language runtime: " + U.language(U.orGridLoader(cfg.getClassLoader())));
             log.info("VM information: " + U.jdkString());
             log.info("VM total memory: " + U.heapSize(2) + "GB");
         }

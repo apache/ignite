@@ -117,7 +117,7 @@ public class JdkMarshallerImpl extends AbstractNodeNameAwareMarshaller implement
     @Override protected <T> T unmarshal0(InputStream in, @Nullable ClassLoader clsLdr) throws IgniteCheckedException {
         assert in != null;
 
-        clsLdr = CommonUtils.orGrid(clsLdr);
+        clsLdr = CommonUtils.orGridLoader(clsLdr);
 
         try (ObjectInputStream objIn = new JdkMarshallerObjectInputStream(new JdkMarshallerInputStreamWrapper(in), clsLdr)) {
             return (T)objIn.readObject();

@@ -338,7 +338,7 @@ public class BinaryContext {
      */
     @Nullable private Class<?> loadClassOrNull(String clsName) {
         try {
-            return CommonUtils.orGrid(clsLdr).loadClass(clsName);
+            return CommonUtils.orGridLoader(clsLdr).loadClass(clsName);
         }
         catch (ClassNotFoundException | NoClassDefFoundError ignored) {
             return null;

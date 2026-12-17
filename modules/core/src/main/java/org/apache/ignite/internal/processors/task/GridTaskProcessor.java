@@ -1132,7 +1132,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
             boolean loc = ctx.localNodeId().equals(nodeId) && !ctx.config().isMarshalLocalJobs();
 
             if (!loc)
-                msg.unmarshalAttributes(marsh, U.resolveClassLoader(task.getTask().getClass().getClassLoader(), ctx.configClassLoader()));
+                msg.unmarshalAttributes(marsh, ctx.orConfigLoader(task.getTask().getClass().getClassLoader()));
 
             GridTaskSessionImpl ses = task.getSession();
 

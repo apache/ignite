@@ -164,7 +164,7 @@ public class OptimizedMarshallerImpl extends AbstractNodeNameAwareMarshaller imp
         try {
             objIn = !useCache ? nonCachedRegistry.in() : registry.in();
 
-            objIn.context(clsMap, ctx, CommonUtils.orGrid(clsLdr));
+            objIn.context(clsMap, ctx, CommonUtils.orGridLoader(clsLdr));
 
             objIn.in().inputStream(in);
 
@@ -197,7 +197,7 @@ public class OptimizedMarshallerImpl extends AbstractNodeNameAwareMarshaller imp
         try {
             objIn = registry.in();
 
-            objIn.context(clsMap, ctx, CommonUtils.orGrid(clsLdr));
+            objIn.context(clsMap, ctx, CommonUtils.orGridLoader(clsLdr));
 
             objIn.in().bytes(arr, arr.length);
 

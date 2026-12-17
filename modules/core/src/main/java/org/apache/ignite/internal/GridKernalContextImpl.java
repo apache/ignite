@@ -412,7 +412,7 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     /** Marshaller. */
     private final BinaryMarshaller marsh = new BinaryMarshaller();
 
-    /** */
+    /** Config class loader. */
     private ClassLoader cfgLdr;
 
     /**
@@ -450,7 +450,7 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
 
         this.grid = grid;
         this.cfg = cfg;
-        this.cfgLdr = U.resolveClassLoader(cfg);
+        this.cfgLdr = U.orGridLoader(cfg.getClassLoader());
         this.gw = gw;
         this.workersRegistry = workerRegistry;
         this.hnd = hnd;

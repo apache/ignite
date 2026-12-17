@@ -2211,7 +2211,7 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
         @Override public ClassLoader classLoader() {
             if (ldr == null) {
                 // Safety.
-                ClassLoader ldr0 = U.orGrid(deployClass().getClassLoader());
+                ClassLoader ldr0 = U.orGridLoader(deployClass().getClassLoader());
 
                 assert ldr0 != null : "Failed to detect classloader [objs=" + objs + ']';
 

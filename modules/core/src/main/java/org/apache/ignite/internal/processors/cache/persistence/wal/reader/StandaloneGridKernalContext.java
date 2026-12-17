@@ -212,7 +212,7 @@ public class StandaloneGridKernalContext implements GridKernalContext {
 
         marshallerCtx = new MarshallerContextImpl(null);
         cfg = prepareIgniteConfiguration();
-        cfgLdr = U.resolveClassLoader(cfg);
+        cfgLdr = U.orGridLoader(cfg.getClassLoader());
 
         try {
             pluginProc = new StandaloneIgnitePluginProcessor(this, cfg);

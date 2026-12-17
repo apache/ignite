@@ -108,8 +108,7 @@ class GridAffinityUtils {
             throw new IgniteDeploymentCheckedException("Failed to obtain affinity object (is peer class loading turned on?): " +
                 msg);
 
-        Object src = U.unmarshal(ctx, msg.source(),
-            U.resolveClassLoader(dep.classLoader(), ctx.configClassLoader()));
+        Object src = U.unmarshal(ctx, msg.source(), ctx.orConfigLoader(dep.classLoader()));
 
         // Resource injection.
         ctx.resource().inject(dep, dep.deployedClass(msg.sourceClassName()).get1(), src);
