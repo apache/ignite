@@ -137,10 +137,29 @@ cp "$PROJECT_ROOT/deliveries/docker/apache-ignite/run.sh" "$TARGET_DIR/"
 PATCHED_DOCKERFILES=$(find "$PROJECT_ROOT/deliveries/docker/apache-ignite" -name Dockerfile)
 for DF in $PATCHED_DOCKERFILES; do
     echo -e "\nPatching $DF (Debian base image instead of Alpine)"
-    awk '{
+    awk '
+    BEGINFILE { alpine = 0; skip = 0 }
+    {
         # Replace Alpine base image with Debian (avoids TLS cert issues in corporate networks)
-        if (/jre-alpine/) {
-            sub(/jre-alpine/, "jre")
+        if (/^FROM alpine:[0-9.]+$/) {
+            sub(/^FROM alpine:[0-9.]+$/, "FROM eclipse-temurin:17-jre")
+            alpine = 1
+            print
+            next
+        }
+        # Alpine-based Temurin keeps the JVM at /opt/java/openjdk
+        if (alpine && /^ENV JAVA_HOME=/) {
+            print "ENV JAVA_HOME=/opt/java/openjdk"
+            next
+        }
+        # Busybox user/group tools do not exist on Debian: replace with passwd tools
+        if (/addgroup -S ignite/) {
+            sub(/addgroup -S ignite/, "groupadd --system ignite")
+            print
+            next
+        }
+        if (/adduser -S -G ignite/) {
+            sub(/adduser -S -G ignite ignite/, "useradd --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
             print
             next
         }
@@ -149,8 +168,11 @@ for DF in $PATCHED_DOCKERFILES; do
             skip = 1
             next
         }
-        if (skip && /^[[:space:]]*add bash/) {
-            skip = 0
+        if (skip) {
+            # The apk block ends with the standalone "bash" line
+            if (/^[[:space:]]*bash$/) {
+                skip = 0
+            }
             next
         }
         # Fix COPY directive: when multiple files match the wildcard,
