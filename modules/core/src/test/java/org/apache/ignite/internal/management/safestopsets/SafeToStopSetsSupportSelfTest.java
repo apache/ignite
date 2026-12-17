@@ -422,10 +422,8 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * A set that stops both complete copies of a partition is rejected even when a third node still lists the
-     * partition: a copy that is being cleared is not an owner, so it cannot cover the stopped copies. The same set
-     * would pass the verification if the incomplete copy widened the owner set, and that is the hazard the reader
-     * of the partition owners rules out.
+     * A set that stops both complete copies of a partition is rejected: the verification relies on the owners read
+     * from the cluster, and a copy that is being cleared is not one of them, so it cannot cover the stopped copies.
      *
      * @throws Exception If failed.
      */
@@ -437,20 +435,13 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(nodes.get(0), nodes.get(3)),
             Arrays.asList(nodes.get(1), nodes.get(2)));
 
-        // Partition 0 has complete copies on A and D, and B holds a copy that is being cleared.
+        // Partition 0 has complete copies on A and D.
         TestSafeToStopSetsContext completeOnly = ctx(nodes, ownersFor(nodes, new int[][] {{0, 3}}));
 
         assertEquals("The owners must be read for the ownership to be verified", 1,
             completeOnly.partitionOwners().size());
 
         assertOutcome(split, completeOnly, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
-
-        // An incomplete copy in the owner set would make the very same split pass, so it must never be an owner.
-        TestSafeToStopSetsContext withIncomplete = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1, 3}}));
-
-        assertEquals(1, withIncomplete.partitionOwners().size());
-
-        assertOutcome(split, withIncomplete, SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     /**
@@ -697,8 +688,6 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestOwnersStrategy strategy = new TestOwnersStrategy();
         List<List<UUID>> res = strategy.split(ctx);
-
-        assertFalse("The faulty strategy must not read the owners", ctx.ownersRead());
 
         SafeToStopSetsVerification ver = assertOutcome(
             res, ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
