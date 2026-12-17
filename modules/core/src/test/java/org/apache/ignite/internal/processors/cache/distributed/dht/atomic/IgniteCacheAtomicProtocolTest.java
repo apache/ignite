@@ -22,7 +22,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import javax.cache.processor.MutableEntry;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
@@ -33,26 +35,31 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.NearCacheConfiguration;
+import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteKernal;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
-import org.apache.ignite.internal.util.lang.GridAbsPredicate;
+import org.apache.ignite.internal.thread.pool.IgniteStripedExecutor;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.plugin.extensions.communication.Message;
-import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
 import static org.apache.ignite.cache.CacheRebalanceMode.ASYNC;
 import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_ASYNC;
 import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
 import static org.apache.ignite.cache.CacheWriteSynchronizationMode.PRIMARY_SYNC;
+import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
+import static org.apache.ignite.testframework.GridTestUtils.runAsync;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
  *
@@ -319,6 +326,75 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
         checkData(F.asMap(key, key));
     }
 
+    /** */
+    @Test
+    public void testPutBackupResponseAfterBackupLeft() throws Exception {
+        backupResponseAfterBackupLeft(cache -> {
+            Integer key = primaryKey(grid(0).cache(TEST_CACHE));
+
+            cache.put(key, key);
+
+            return F.asMap(key, key);
+        });
+    }
+
+    /** */
+    @Test
+    public void testPutAllBackupResponseAfterBackupLeft() throws Exception {
+        backupResponseAfterBackupLeft(cache -> {
+            Map<Integer, Integer> map = new HashMap<>();
+
+            for (Integer key : primaryKeys(grid(0).cache(TEST_CACHE), 3))
+                map.put(key, key);
+
+            cache.putAll(map);
+
+            return map;
+        });
+    }
+
+    /** */
+    private void backupResponseAfterBackupLeft(Function<IgniteCache<Integer, Integer>, Map<Integer, Integer>> cacheOp) throws Exception {
+        startGrids(2);
+
+        IgniteEx client = startClientGrid(getConfiguration(getTestIgniteInstanceName(2)).setStripedPoolSize(1));
+
+        IgniteCache<Integer, Integer> nearCache = client.createCache(cacheConfiguration(1, FULL_SYNC));
+
+        awaitPartitionMapExchange();
+
+        CountDownLatch nodeLeftLatch = new CountDownLatch(1);
+
+        client.events().localListen(evt -> {
+            nodeLeftLatch.countDown();
+
+            return true;
+        }, EVT_NODE_LEFT);
+
+        CountDownLatch unblockedLatch = blockStripedPool(client);
+
+        IgniteInternalFuture<Map<Integer, Integer>> fut;
+
+        try {
+            fut = runAsync(() -> cacheOp.apply(nearCache));
+
+            assertTrue(waitForCondition(
+                () -> client.context().pools().getStripedExecutorService().stripes()[0].queue()
+                    .stream()
+                    .anyMatch(task -> task.toString().contains(GridDhtAtomicNearResponse.class.getSimpleName())),
+                getTestTimeout()));
+
+            stopGrid(1);
+
+            assertTrue(nodeLeftLatch.await(getTestTimeout(), MILLISECONDS));
+        }
+        finally {
+            unblockedLatch.countDown();
+        }
+
+        checkData(fut.get(getTestTimeout(), MILLISECONDS));
+    }
+
     /**
      * @throws Exception If failed.
      */
@@ -378,15 +454,13 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
         testSpi(clientNode).stopBlock(true);
 
-        GridTestUtils.waitForCondition(new GridAbsPredicate() {
-            @Override public boolean apply() {
-                for (Integer key : map.keySet()) {
-                    if (nearCache.get(key) == null)
-                        return false;
-                }
-
-                return true;
+        waitForCondition(() -> {
+            for (Integer key : map.keySet()) {
+                if (nearCache.get(key) == null)
+                    return false;
             }
+
+            return true;
         }, 5000);
 
         checkData(map);
@@ -422,11 +496,7 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
         testSpi(srv0).stopBlock(true);
 
-        GridTestUtils.waitForCondition(new GridAbsPredicate() {
-            @Override public boolean apply() {
-                return srv1.cache(TEST_CACHE).localPeek(key) != null;
-            }
-        }, 5000);
+        waitForCondition(() -> srv1.cache(TEST_CACHE).localPeek(key) != null, 5000);
 
         checkData(F.asMap(key, key));
     }
@@ -455,11 +525,7 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
         stopGrid(2);
 
-        GridTestUtils.waitForCondition(new GridAbsPredicate() {
-            @Override public boolean apply() {
-                return ((IgniteKernal)srv0).context().cache().context().mvcc().atomicFuturesCount() == 0;
-            }
-        }, 5000);
+        waitForCondition(() -> ((IgniteKernal)srv0).context().cache().context().mvcc().atomicFuturesCount() == 0, 5000);
 
         assertEquals(0, ((IgniteKernal)srv0).context().cache().context().mvcc().atomicFuturesCount());
         assertEquals(0, ((IgniteKernal)srv1).context().cache().context().mvcc().atomicFuturesCount());
@@ -492,32 +558,28 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
         nearCache.putAllAsync(map);
 
-        boolean wait = GridTestUtils.waitForCondition(new GridAbsPredicate() {
-            @Override public boolean apply() {
-                IgniteCache cache = ignite(0).cache(TEST_CACHE);
+        boolean wait = waitForCondition(() -> {
+            IgniteCache cache = ignite(0).cache(TEST_CACHE);
 
-                for (Integer key : map.keySet()) {
-                    if (cache.get(key) == null)
-                        return false;
-                }
-
-                return true;
+            for (Integer key : map.keySet()) {
+                if (cache.get(key) == null)
+                    return false;
             }
+
+            return true;
         }, 5000);
 
         assertTrue(wait);
 
         stopGrid(SRVS);
 
-        GridTestUtils.waitForCondition(new GridAbsPredicate() {
-            @Override public boolean apply() {
-                for (int i = 0; i < SRVS; i++) {
-                    if (grid(i).context().cache().context().mvcc().atomicFuturesCount() != 0)
-                        return false;
-                }
-
-                return true;
+        waitForCondition(() -> {
+            for (int i = 0; i < SRVS; i++) {
+                if (grid(i).context().cache().context().mvcc().atomicFuturesCount() != 0)
+                    return false;
             }
+
+            return true;
         }, 5000);
 
         for (int i = 0; i < SRVS; i++)
@@ -928,6 +990,26 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
             blockRebalance();
 
         startGrid(cnt - 1);
+    }
+
+    /** */
+    private CountDownLatch blockStripedPool(IgniteEx node) throws Exception {
+        IgniteStripedExecutor exec = node.context().pools().getStripedExecutorService();
+
+        assertEquals(1, exec.stripesCount());
+
+        CountDownLatch blockedLatch = new CountDownLatch(1);
+        CountDownLatch unblockedLatch = new CountDownLatch(1);
+
+        exec.execute(0, () -> {
+            blockedLatch.countDown();
+
+            U.awaitQuiet(unblockedLatch);
+        });
+
+        assertTrue(blockedLatch.await(getTestTimeout(), TimeUnit.MILLISECONDS));
+
+        return unblockedLatch;
     }
 
     /**

@@ -80,7 +80,7 @@ class GridAffinityUtils {
             U.marshal(ctx, o),
             cls.getName(),
             dep.classLoaderId(),
-            dep.deployMode(),
+            ctx.config().getDeploymentMode(),
             dep.userVersion(),
             dep.participants());
     }
@@ -97,7 +97,6 @@ class GridAffinityUtils {
     static Object unmarshall(GridKernalContext ctx, UUID sndNodeId, GridAffinityMessage msg)
         throws IgniteCheckedException {
         GridDeployment dep = ctx.deploy().getGlobalDeployment(
-            msg.deploymentMode(),
             msg.sourceClassName(),
             msg.sourceClassName(),
             msg.userVersion(),

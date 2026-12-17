@@ -19,7 +19,6 @@ package org.apache.ignite.internal.managers.deployment;
 
 import java.util.Map;
 import java.util.UUID;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.lang.IgniteUuid;
 
 /**
@@ -40,11 +39,6 @@ public interface GridDeploymentInfo {
      * @return Sequence number.
      */
     public long sequenceNumber();
-
-    /**
-     * @return Deployment mode.
-     */
-    public DeploymentMode deployMode();
 
     /**
      * @return Participant map for SHARED mode.

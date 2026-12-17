@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.processors.cluster;
 
-import java.util.HashSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.stream.Stream;
 import javax.cache.CacheException;
@@ -29,7 +28,7 @@ import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.failure.StopNodeFailureHandler;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.processors.cache.GridCacheUtilityKey;
+import org.apache.ignite.internal.processors.cache.IgniteInternalCache;
 import org.apache.ignite.internal.processors.cache.distributed.dht.IgniteClusterReadOnlyException;
 import org.apache.ignite.internal.processors.cache.persistence.IgniteCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetaStorage;
@@ -259,22 +258,11 @@ public class ClusterReadOnlyModeSelfTest extends GridCommonAbstractTest {
 
         checkClusterInReadOnlyMode(true, grid);
 
-        GridCacheUtilityKey<?> key = new GridCacheUtilityKey() {
-            @Override protected boolean equalsx(GridCacheUtilityKey key) {
-                return false;
-            }
+        IgniteInternalCache<Integer, String> cache = grid.context().cache().utilityCache();
 
-            @Override public int hashCode() {
-                return 0;
-            }
-        };
+        cache.put(1, "test");
 
-        HashSet<String> sysTypes = GridTestUtils.getFieldValue(grid.context().marshallerContext(), "sysTypesSet");
-        sysTypes.add(key.getClass().getName());
-
-        grid.utilityCache().put(key, "test");
-
-        assertEquals("test", grid.utilityCache().get(key));
+        assertEquals("test", cache.get(1));
     }
 
     /** */

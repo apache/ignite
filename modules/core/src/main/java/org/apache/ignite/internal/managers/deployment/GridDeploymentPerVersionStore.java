@@ -31,7 +31,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeoutException;
 import org.apache.ignite.IgniteCheckedException;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.events.DeploymentEvent;
 import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.events.Event;
@@ -129,7 +128,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                             dep.removeParticipant(discoEvt.eventNode().id());
 
                             if (!dep.hasParticipants()) {
-                                if (dep.deployMode() == SHARED) {
+                                if (ctx.config().getDeploymentMode() == SHARED) {
                                     if (!dep.undeployed()) {
                                         dep.undeploy();
 
@@ -163,7 +162,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                     }
                 }
 
-                recordUndeployed(discoEvt.eventNode().id(), undeployed);
+                recordUndeployed(undeployed);
             }
         };
 
@@ -190,7 +189,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         }
 
         for (SharedDeployment dep : cp)
-            dep.recordUndeployed(null);
+            dep.recordUndeployed();
 
         if (log.isDebugEnabled())
             log.debug(stopInfo());
@@ -212,7 +211,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                             dep.removeParticipant(nodeId);
 
                     if (!dep.hasParticipants()) {
-                        if (dep.deployMode() == SHARED) {
+                        if (ctx.config().getDeploymentMode() == SHARED) {
                             if (!dep.undeployed()) {
                                 dep.undeploy();
 
@@ -239,7 +238,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             }
         }
 
-        recordUndeployed(null, undeployed);
+        recordUndeployed(undeployed);
 
         if (log.isDebugEnabled())
             log.debug("Registered deployment discovery listener: " + discoLsnr);
@@ -336,7 +335,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                         // Warn if local node is in participants.
                         if (ctx.localNodeId().equals(e.getKey())) {
                             // Warn only if mode is not CONTINUOUS.
-                            if (meta.deploymentMode() != CONTINUOUS)
+                            if (ctx.config().getDeploymentMode() != CONTINUOUS)
                                 LT.warn(log, "Local node is in participants (most probably, " +
                                     "IgniteConfiguration.getPeerClassLoadingLocalClassPathExclude() " +
                                     "is not used properly " +
@@ -365,7 +364,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
 
                         // Should try locally cached deployments in CONTINUOUS mode because local node
                         // can have this classes deployed.
-                        if (meta.deploymentMode() != CONTINUOUS)
+                        if (ctx.config().getDeploymentMode() != CONTINUOUS)
                             return null;
                     }
                 }
@@ -394,7 +393,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                         // package access permissions of the subject that resolves a class first and caches the result
                         // per class loader, so a shared loader would extend that subject's permissions to all other
                         // participants. Hence in SHARED mode under the sandbox every sender gets its own deployment.
-                        if (meta.deploymentMode() != SHARED || !ctx.security().sandbox().enabled()) {
+                        if (ctx.config().getDeploymentMode() != SHARED || !ctx.security().sandbox().enabled()) {
                             for (SharedDeployment d : deps) {
                                 if (!d.pendingUndeploy() && !d.undeployed()) {
                                     Map<UUID, IgniteUuid> parties = d.participants();
@@ -500,7 +499,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             for (SharedDeployment d : depsToCheck) {
                 // In SHARED mode a class unknown to the existing deployments gets a separate deployment, so that
                 // a deployment is never extended with classes its participants do not have.
-                if (meta.deploymentMode() != CONTINUOUS)
+                if (ctx.config().getDeploymentMode() != CONTINUOUS)
                     break;
 
                 // We check if any random class from existing deployment can be
@@ -621,53 +620,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         }
     }
 
-    /** {@inheritDoc} */
-    @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants) {
-        synchronized (mux) {
-            for (List<SharedDeployment> deps : cache.values()) {
-                for (SharedDeployment dep : deps) {
-                    if (dep.undeployed() || dep.pendingUndeploy() || dep.deployMode() == CONTINUOUS)
-                        continue;
-
-                    if (hasAnyParticipant(dep, allParticipants)) {
-                        for (Map.Entry<UUID, IgniteUuid> added : addedParticipants.entrySet()) {
-                            UUID nodeId = added.getKey();
-
-                            if (ctx.discovery().node(nodeId) == null)
-                                continue; // For.
-
-                            if (!dep.hasParticipant(nodeId, added.getValue()) &&
-                                dep.addParticipant(nodeId, added.getValue())) {
-                                if (log.isDebugEnabled())
-                                    log.debug("Explicitly added participant [dep=" + dep + ", nodeId=" + nodeId +
-                                        ", ldrId=" + added.getValue() + ']');
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Checks if given deployment contains any of given participants.
-     *
-     * @param dep Deployment to check.
-     * @param participants Participants to check.
-     * @return {@code True} if deployment contains any of given participants.
-     */
-    private boolean hasAnyParticipant(SharedDeployment dep, Map<UUID, IgniteUuid> participants) {
-        assert Thread.holdsLock(mux);
-
-        for (Map.Entry<UUID, IgniteUuid> entry : participants.entrySet()) {
-            if (dep.hasParticipant(entry.getKey(), entry.getValue()))
-                return true;
-        }
-
-        return false;
-    }
-
     /**
      * Checks that given class can be loaded from remote node specified by sender ID in metadata.
      *
@@ -779,13 +731,12 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
     /**
      * Records all undeployed tasks.
      *
-     * @param nodeId Left node ID.
      * @param undeployed Undeployed deployments.
      */
-    private void recordUndeployed(@Nullable UUID nodeId, Collection<SharedDeployment> undeployed) {
+    private void recordUndeployed(Collection<SharedDeployment> undeployed) {
         if (!F.isEmpty(undeployed))
             for (SharedDeployment d : undeployed)
-                d.recordUndeployed(nodeId);
+                d.recordUndeployed();
     }
 
     /**
@@ -820,9 +771,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
 
         assert Thread.holdsLock(mux);
 
-        if (!checkModeMatch(dep, meta))
-            return false;
-
         if (meta.participants() != null) {
             for (Map.Entry<UUID, IgniteUuid> e : meta.participants().entrySet()) {
                 if (ctx.discovery().node(e.getKey()) != null) {
@@ -838,7 +786,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             }
         }
 
-        if (dep.deployMode() == CONTINUOUS || meta.participants() == null) {
+        if (ctx.config().getDeploymentMode() == CONTINUOUS || meta.participants() == null) {
             if (!dep.addParticipant(meta.senderNodeId(), meta.classLoaderId(), first)) {
                 U.warn(log, "Failed to create shared mode deployment " +
                     "(requested class loader was already undeployed, did sender node leave grid?) " +
@@ -850,25 +798,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             if (log.isDebugEnabled())
                 log.debug("Added new participant [nodeId=" + meta.senderNodeId() + ", clsLdrId=" +
                     meta.classLoaderId() + ", seqNum=" + meta.sequenceNumber() + ']');
-        }
-
-        return true;
-    }
-
-    /**
-     * Checks if deployment modes match.
-     *
-     * @param dep Shared deployment.
-     * @param meta Request metadata.
-     * @return {@code True} if shared deployment modes match.
-     */
-    private boolean checkModeMatch(GridDeploymentInfo dep, GridDeploymentMetadata meta) {
-        if (dep.deployMode() != meta.deploymentMode()) {
-            U.warn(log, "Received invalid deployment mode (will not deploy, make sure that all nodes " +
-                "executing the same classes in shared mode have identical GridDeploymentMode parameter) [mode=" +
-                meta.deploymentMode() + ", expected=" + dep.deployMode() + ']');
-
-            return false;
         }
 
         return true;
@@ -889,7 +818,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
 
                     // Only check deployments with no participants.
                     if (!dep.hasParticipants() &&
-                        dep.deployMode() == CONTINUOUS &&
+                        ctx.config().getDeploymentMode() == CONTINUOUS &&
                         dep.existingDeployedClass(meta.className()) != null &&
                         !meta.userVersion().equals(dep.userVersion())) {
                         // In case of SHARED deployment it is possible to get hear if
@@ -951,7 +880,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
 
                                     // Outside synchronization.
                                     if (rmv)
-                                        undep.recordUndeployed(null);
+                                        undep.recordUndeployed();
                                 }
                             });
                         }
@@ -996,7 +925,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             }
         }
 
-        recordUndeployed(null, undeployed);
+        recordUndeployed(undeployed);
     }
 
     /**
@@ -1015,7 +944,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
 
         GridDeploymentClassLoader clsLdr;
 
-        if (meta.deploymentMode() == CONTINUOUS || meta.participants() == null) {
+        if (ctx.config().getDeploymentMode() == CONTINUOUS || meta.participants() == null) {
             // Create peer class loader.
             clsLdr = new GridDeploymentClassLoader(
                 ldrId,
@@ -1026,7 +955,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                 comm,
                 log,
                 ctx.config().getPeerClassLoadingMissedResourcesCacheSize(),
-                meta.deploymentMode() == CONTINUOUS /* enable class byte cache in CONTINUOUS mode */,
+                ctx.config().getDeploymentMode() == CONTINUOUS /* enable class byte cache in CONTINUOUS mode */,
                 false);
 
             if (meta.participants() != null)
@@ -1038,7 +967,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                     "[ldr=" + clsLdr + ", meta=" + meta + ']');
         }
         else {
-            assert meta.deploymentMode() == SHARED;
+            assert ctx.config().getDeploymentMode() == SHARED;
 
             // Create peer class loader.
             clsLdr = new GridDeploymentClassLoader(
@@ -1060,8 +989,7 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         // Give this deployment a unique class loader to emphasize that this
         // ID is unique to this shared deployment and is not ID of loader on
         // sender node.
-        SharedDeployment dep = new SharedDeployment(meta.deploymentMode(), clsLdr, ldrId,
-            meta.userVersion(), meta.alias());
+        SharedDeployment dep = new SharedDeployment(clsLdr, ldrId, meta.userVersion(), meta.alias());
 
         if (log.isDebugEnabled())
             log.debug("Created new deployment: " + dep);
@@ -1093,30 +1021,18 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
         private boolean rmv;
 
         /**
-         * @param depMode Deployment mode.
          * @param clsLdr Class loader.
          * @param clsLdrId Class loader ID.
          * @param userVer User version.
          * @param sampleClsName Sample class name.
          */
-        SharedDeployment(DeploymentMode depMode,
-            GridDeploymentClassLoader clsLdr, IgniteUuid clsLdrId,
-            String userVer, String sampleClsName) {
-            super(depMode, clsLdr, clsLdrId, userVer, sampleClsName, false);
+        SharedDeployment(GridDeploymentClassLoader clsLdr, IgniteUuid clsLdrId, String userVer, String sampleClsName) {
+            super(clsLdr, clsLdrId, userVer, sampleClsName, false);
         }
 
         /** {@inheritDoc} */
         @Override public GridDeploymentClassLoader classLoader() {
             return (GridDeploymentClassLoader)super.classLoader();
-        }
-
-        /**
-         * @param nodeId Grid node ID.
-         * @param ldrId Class loader ID.
-         * @return Whether actually added or not.
-         */
-        boolean addParticipant(UUID nodeId, IgniteUuid ldrId) {
-            return addParticipant(nodeId, ldrId, true);
         }
 
         /**
@@ -1170,27 +1086,6 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
             assert Thread.holdsLock(mux);
 
             return classLoader().registeredNodeIds();
-        }
-
-        /**
-         * @param nodeId Node ID.
-         * @return Class loader ID for node ID.
-         */
-        IgniteUuid getClassLoaderId(UUID nodeId) {
-            assert nodeId != null;
-
-            assert Thread.holdsLock(mux);
-
-            return classLoader().registeredClassLoaderId(nodeId);
-        }
-
-        /**
-         * @return Registered class loader IDs.
-         */
-        Collection<IgniteUuid> getClassLoaderIds() {
-            assert Thread.holdsLock(mux);
-
-            return classLoader().registeredClassLoaderIds();
         }
 
         /**
@@ -1270,12 +1165,8 @@ public class GridDeploymentPerVersionStore extends GridDeploymentStoreAdapter {
                 log.info(msg);
         }
 
-        /**
-         * Called to record all undeployed classes..
-         *
-         * @param leftNodeId Left node ID.
-         */
-        void recordUndeployed(@Nullable UUID leftNodeId) {
+        /** Called to record all undeployed classes. */
+        void recordUndeployed() {
             assert !Thread.holdsLock(mux);
 
             for (Map.Entry<String, Class<?>> depCls : deployedClassMap().entrySet()) {

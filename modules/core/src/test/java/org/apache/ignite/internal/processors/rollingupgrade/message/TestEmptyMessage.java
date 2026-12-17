@@ -15,9 +15,15 @@
  * limitations under the License.
  */
 
-/**
- * <!-- Package description. -->
- * Grid stream protocol implementation.
- */
+package org.apache.ignite.internal.processors.rollingupgrade.message;
 
-package org.apache.ignite.internal.managers.deployment.protocol.gg;
+import java.util.function.Predicate;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeature;
+
+/** */
+public class TestEmptyMessage extends TestDiscoveryMessage {
+    /** {@inheritDoc} */
+    @Override public void fill(Predicate<IgniteFeature> featureStatusProvider) {
+        // No-op.
+    }
+}

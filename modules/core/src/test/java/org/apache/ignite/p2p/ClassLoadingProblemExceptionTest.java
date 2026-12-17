@@ -19,7 +19,6 @@ package org.apache.ignite.p2p;
 import java.io.Serializable;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntFunction;
@@ -200,7 +199,7 @@ public class ClassLoadingProblemExceptionTest extends GridCommonAbstractTest imp
                         qryReq.deploy(new GridDeploymentInfoMessage(
                                 IgniteUuid.fromUuid(UUID.randomUUID()),
                                 qryReq.deployInfo().userVersion(),
-                                qryReq.deployInfo().deployMode(),
+                                SHARED,
                                 null
                             )
                         );
@@ -269,7 +268,7 @@ public class ClassLoadingProblemExceptionTest extends GridCommonAbstractTest imp
             if (spoilDeploymentBeforePrepare) {
                 IgniteUuid ldrId = IgniteUuid.fromUuid(UUID.randomUUID());
 
-                return new GridTestDeployment(SHARED, getClass().getClassLoader(), ldrId, "0", PREDICATE_NAME, false);
+                return new GridTestDeployment(getClass().getClassLoader(), ldrId, "0", PREDICATE_NAME, false);
             }
             else
                 return store.explicitDeploy(cls, clsLdr);
@@ -278,11 +277,6 @@ public class ClassLoadingProblemExceptionTest extends GridCommonAbstractTest imp
         /** {@inheritDoc} */
         @Override public void explicitUndeploy(@Nullable UUID nodeId, String rsrcName) {
             store.explicitUndeploy(nodeId, rsrcName);
-        }
-
-        /** {@inheritDoc} */
-        @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants, Map<UUID, IgniteUuid> addedParticipants) {
-            store.addParticipants(allParticipants, addedParticipants);
         }
     }
 

@@ -37,8 +37,8 @@ test('a link counts if its path is an RFC file on the target branch, whatever br
     const onTarget = f => ['rfcs/IGNITE-7-existing.md', 'rfcs/IGNITE-9-typo.md', 'rfcs/IGNITE-10-permalink.md'].includes(f);
 
     assert.deepStrictEqual(rfcLinks(body, 'apache/ignite', onTarget), {
-        linked: ['rfcs/IGNITE-7-existing.md', 'rfcs/IGNITE-9-typo.md', 'rfcs/IGNITE-10-permalink.md'],
-        badLinks: [{ path: 'rfcs/IGNITE-8-absent.md', reason: 'missing' }, { path: 'rfcs/Bad_Name.md', reason: 'name' }],
+        linked: ['rfcs/IGNITE-10-permalink.md', 'rfcs/IGNITE-7-existing.md', 'rfcs/IGNITE-9-typo.md'],
+        badLinks: [{ path: 'rfcs/Bad_Name.md', reason: 'name' }, { path: 'rfcs/IGNITE-8-absent.md', reason: 'missing' }],
     });
 });
 
@@ -61,6 +61,14 @@ test('only links to the target repository count', () => {
         'https://github.com/owner/stand.repo/blob/master/rfcs/IGNITE-9-w.md';
 
     assert.deepStrictEqual(rfcLinks(body, 'owner/stand.repo', () => true), { linked: ['rfcs/IGNITE-9-w.md'], badLinks: [] });
+});
+
+test('reordering RFC links in the PR description gives the same result', () => {
+    const files = ['IGNITE-1-a.md', 'IGNITE-2-b.md', 'notes.md', 'other.md'];
+    const links = files.map(f => 'https://github.com/apache/ignite/blob/master/rfcs/' + f);
+    const check = urls => rfcLinks(urls.join(' '), 'apache/ignite', () => true);
+
+    assert.deepStrictEqual(check(links.toReversed()), check(links));
 });
 
 test('a malformed URL does not hide a valid link and an encoded slash cannot make a nested file an RFC', () => {

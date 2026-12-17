@@ -29,7 +29,7 @@ import org.jetbrains.annotations.Nullable;
  * Has to be prepared to send to another node and restored after receiving from another node.
  *
  * @see #preparedToSend()
- * @see #received()
+ * @see #afterReceive()
  */
 public class FragmentDescription extends AbstractMessage {
     /** */
@@ -47,9 +47,6 @@ public class FragmentDescription extends AbstractMessage {
     /** */
     @Order(3)
     @Nullable ColocationGroup target;
-
-    /** Transient flag of {@link #received()}-once-invoked. */
-    boolean received;
 
     /** */
     public FragmentDescription() {
@@ -77,18 +74,12 @@ public class FragmentDescription extends AbstractMessage {
         return this;
     }
 
-    /** Properly unwraps fragment description after receiving from another node. */
-    public FragmentDescription received() {
-        if (!received) {
-            if (target != null)
-                target.afterReceive();
+    /** Restores partition assignments after receiving a fragment from a remote node. */
+    public void afterReceive() {
+        if (target != null)
+            target.afterReceive();
 
-            mapping.colocationGrps.forEach(ColocationGroup::afterReceive);
-
-            received = true;
-        }
-
-        return this;
+        mapping.colocationGrps.forEach(ColocationGroup::afterReceive);
     }
 
     /** */

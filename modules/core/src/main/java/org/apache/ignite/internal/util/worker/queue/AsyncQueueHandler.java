@@ -117,6 +117,11 @@ abstract class AsyncQueueHandler<T, W extends OperationContextAwareWrapper<T>> e
         }
     }
 
+    /** @return Worker thread, even if it has not entered its run method yet. */
+    protected synchronized @Nullable Thread workerThread() {
+        return workerThread;
+    }
+
     /** {@inheritDoc} */
     @Override protected void cleanup() {
         synchronized (this) {

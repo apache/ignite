@@ -1095,7 +1095,6 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                             nodeId,
                             depInfo.classLoaderId(),
                             depInfo.userVersion(),
-                            depInfo.deployMode(),
                             depInfo.participants()
                         );
                     }

@@ -147,7 +147,12 @@ public class QueryStartRequest extends AbstractMessage implements DeferredUnmars
      * @return Fragment description.
      */
     public FragmentDescription fragmentDescription() {
-        return fragmentDesc.received();
+        return fragmentDesc;
+    }
+
+    /** Restores fragment assignments after this request is received from another node. */
+    public void afterReceive() {
+        fragmentDesc.afterReceive();
     }
 
     /**

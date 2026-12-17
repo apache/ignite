@@ -34,6 +34,7 @@ import org.apache.ignite.compute.ComputeTaskAdapter;
 import org.apache.ignite.compute.ComputeTaskSession;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridJobExecuteResponse;
+import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.processors.authentication.User;
@@ -55,7 +56,9 @@ import org.junit.Test;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.ignite.events.EventType.EVT_JOB_REJECTED;
 import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
+import static org.apache.ignite.internal.thread.context.OperationContextAttributePropagationTest.createTestKey;
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.MAX_ATTRS_CNT;
+import static org.apache.ignite.internal.thread.context.TestOperationContextSnapshotMessageSerializer.injectTestOperationContextSerializer;
 
 /** */
 public class ComputeTaskOperationContextPropagationTest extends GridCommonAbstractTest {
@@ -421,9 +424,6 @@ public class ComputeTaskOperationContextPropagationTest extends GridCommonAbstra
 
     /** */
     private static class TestIgniteComponent extends AbstractTestPluginProvider {
-        /** */
-        private static final DistributedAttributeKey USR_KEY = new DistributedAttributeKey(MAX_ATTRS_CNT - 1);
-
         /** {@inheritDoc} */
         @Override public String name() {
             return "TestComputeTaskOperationContextAttributeRegistrator";
@@ -431,7 +431,11 @@ public class ComputeTaskOperationContextPropagationTest extends GridCommonAbstra
 
         /** {@inheritDoc} */
         @Override public void start(PluginContext ctx) {
-            ((IgniteEx)ctx.grid()).context().distributedOperationContext().register(USR_KEY, USR_ATTR);
+            GridKernalContext kctx = ((IgniteEx)ctx.grid()).context();
+
+            injectTestOperationContextSerializer(kctx);
+
+            kctx.distributedOperationContext().register(createTestKey(MAX_ATTRS_CNT - 1), USR_ATTR);
         }
     }
 }

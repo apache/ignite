@@ -15,30 +15,33 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache;
+package org.apache.ignite.internal;
 
-import java.io.Serializable;
+import org.apache.ignite.internal.dto.IgniteDataTransferObject;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.TestIgniteReleaseFeatures_2_21_0;
 
-/**
- * Key for system utility cache.
- */
-public abstract class GridCacheUtilityKey<K extends GridCacheUtilityKey> implements GridCacheInternal, Serializable {
+/** */
+@FeatureGated(registry = TestIgniteReleaseFeatures_2_21_0.class)
+public class TestCommandArgument extends IgniteDataTransferObject {
     /** */
     private static final long serialVersionUID = 0L;
 
-    /** {@inheritDoc} */
-    @Override public final boolean equals(Object obj) {
-        return obj == this || obj != null && obj.getClass() == getClass() && equalsx((K)obj);
+    /** */
+    @Order(value = 0, deprecatedBy = "VER_2_21_0_ID_6_FEATURE")
+    public String fldA;
+
+    /** */
+    @Order(1)
+    public String fldB;
+
+    /** */
+    public TestCommandArgument() {
+        // No-op.
     }
 
-    /**
-     * Child-specific equals method.
-     *
-     * @param key Key.
-     * @return {@code True} if equals.
-     */
-    protected abstract boolean equalsx(K key);
-
-    /** {@inheritDoc} */
-    @Override public abstract int hashCode();
+    /** */
+    public TestCommandArgument(String fldA, String fldB) {
+        this.fldA = fldA;
+        this.fldB = fldB;
+    }
 }
