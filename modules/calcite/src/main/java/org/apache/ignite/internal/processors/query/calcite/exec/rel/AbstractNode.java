@@ -41,6 +41,9 @@ public abstract class AbstractNode<Row> implements Node<Row> {
     static final int NOT_WAITING = -1;
 
     /** */
+    public static final String QRY_TIMEOUT_MSG = "The query was timed out.";
+
+    /** */
     public static final int IN_BUFFER_SIZE = IgniteSystemProperties.getInteger(IGNITE_CALCITE_EXEC_IN_BUFFER_SIZE, 512);
 
     /** */
@@ -183,7 +186,7 @@ public abstract class AbstractNode<Row> implements Node<Row> {
         if (context().isCancelled())
             throw new QueryCancelledException();
         if (context().isTimedOut())
-            throw new QueryCancelledException("The query was timed out.");
+            throw new QueryCancelledException(QRY_TIMEOUT_MSG);
         if (Thread.interrupted())
             throw new IgniteInterruptedCheckedException("Thread was interrupted.");
     }

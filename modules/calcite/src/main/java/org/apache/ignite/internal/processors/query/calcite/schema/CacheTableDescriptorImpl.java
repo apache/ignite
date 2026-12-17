@@ -96,6 +96,9 @@ public class CacheTableDescriptorImpl extends NullInitializerExpressionFactory
     private final Object affinityIdentity;
 
     /** */
+    private final boolean hasInterceptor;
+
+    /** */
     private final CacheColumnDescriptor[] descriptors;
 
     /** */
@@ -118,10 +121,11 @@ public class CacheTableDescriptorImpl extends NullInitializerExpressionFactory
 
     /** */
     public CacheTableDescriptorImpl(GridCacheContextInfo<?, ?> cacheInfo, GridQueryTypeDescriptor typeDesc,
-        Object affinityIdentity) {
+        Object affinityIdentity, boolean hasInterceptor) {
         this.cacheInfo = cacheInfo;
         this.typeDesc = typeDesc;
         this.affinityIdentity = affinityIdentity;
+        this.hasInterceptor = hasInterceptor;
 
         Set<String> fields = this.typeDesc.fields().keySet();
 
@@ -247,6 +251,11 @@ public class CacheTableDescriptorImpl extends NullInitializerExpressionFactory
     /** {@inheritDoc} */
     @Override public GridCacheContextInfo cacheInfo() {
         return cacheInfo;
+    }
+
+    /** {@inheritDoc} */
+    @Override public boolean hasInterceptor() {
+        return hasInterceptor;
     }
 
     /** {@inheritDoc} */

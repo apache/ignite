@@ -46,6 +46,9 @@ import static org.apache.ignite.cache.query.QueryCancelledException.ERR_MSG;
  */
 public class RootNode<Row> extends AbstractNode<Row> implements SingleNode<Row>, Downstream<Row>, Iterator<Row> {
     /** */
+    public static final String EXECUTING_ERR_PREFIX = "An error occurred while query executing - ";
+
+    /** */
     private final ReentrantLock lock = new ReentrantLock();
 
     /** */
@@ -321,7 +324,7 @@ public class RootNode<Row> extends AbstractNode<Row> implements SingleNode<Row>,
         if (e == null)
             return;
 
-        throw new IgniteSQLException("An error occurred while query executing - " + e.getMessage(),
+        throw new IgniteSQLException(EXECUTING_ERR_PREFIX + e.getMessage(),
             e instanceof IgniteSQLException ? ((IgniteSQLException)e).statusCode() : IgniteQueryErrorCode.UNKNOWN, e);
     }
 }

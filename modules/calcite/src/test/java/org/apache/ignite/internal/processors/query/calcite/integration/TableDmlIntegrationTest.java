@@ -35,13 +35,16 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.binary.BinaryObjectBuilder;
+import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.query.IgniteSQLException;
 import org.apache.ignite.internal.processors.query.calcite.CalciteQueryProcessorTest;
 import org.apache.ignite.internal.processors.query.calcite.QueryChecker;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteKeyValueModify;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.testframework.GridTestUtils;
+import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.Test;
 
 /** */
@@ -581,6 +584,132 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
 
         assertThrows("INSERT INTO test VALUES (1, 2)", IgniteSQLException.class,
                 "Failed to INSERT some keys because they are already in cache");
+    }
+
+    /** Check that plan cache is aware of partitions. */
+    @Test
+    public void testPureInsertWithPartitions() {
+        sql("CREATE TABLE T1 (id int primary key, val varchar) WITH " + atomicity());
+
+        String kvNodeName = IgniteKeyValueModify.class.getSimpleName();
+
+        IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T1");
+
+        // Cross through plan cache.
+        String res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(1))
+            .getAll().get(0).get(0);
+
+        assertTrue(res.contains(kvNodeName));
+
+        res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(2)
+                .setPartitions(1)).getAll().get(0).get(0);
+
+        assertFalse(res.contains(kvNodeName));
+    }
+
+    /**
+     * Test checks that a single row INSERT is executed as a simple key-value operation.
+     */
+    @Test
+    public void testInsertAsKeyValueOperation() {
+        sql("CREATE TABLE test (id int primary key, val varchar, val2 int default 5) WITH " + atomicity());
+
+        String kvNodeName = IgniteKeyValueModify.class.getSimpleName();
+
+        String kvPlan = "%s(table=[[PUBLIC, TEST]], operation=[PUT]".formatted(kvNodeName);
+
+        assertQuery("INSERT INTO test VALUES (1, 'a', 1)")
+            .matches(QueryChecker.containsSubPlan(kvPlan))
+            .returns(1L)
+            .check();
+
+        assertQuery("INSERT INTO test (id, val) VALUES (?, ?)")
+            .withParams(2, "b")
+            .matches(QueryChecker.containsSubPlan(kvPlan))
+            .returns(1L)
+            .check();
+
+        assertQuery("INSERT INTO test (val2, val, id) VALUES (? + 1, UPPER(?), 3)")
+            .withParams(2, "c")
+            .matches(QueryChecker.containsSubPlan(kvPlan))
+            .returns(1L)
+            .check();
+
+        // The same statement with other parameters (cached plan).
+        assertQuery("INSERT INTO test (val2, val, id) VALUES (? + 1, UPPER(?), 4)")
+            .withParams(3, "d")
+            .matches(QueryChecker.containsSubPlan(kvPlan))
+            .returns(1L)
+            .check();
+
+        // Multi-row and query-based inserts are executed by the regular flow.
+        assertQuery("INSERT INTO test VALUES (5, 'e', 5), (6, 'f', 6)")
+            .matches(CoreMatchers.not(QueryChecker.containsSubPlan(kvNodeName)))
+            .returns(2L)
+            .check();
+
+        assertQuery("INSERT INTO test VALUES (7, 'j', (SELECT SUM(val2) FROM test))")
+            .matches(CoreMatchers.not(QueryChecker.containsSubPlan(kvNodeName)))
+            .returns(1L)
+            .check();
+
+        assertQuery("INSERT INTO test SELECT id + 10, val, val2 FROM test WHERE id = 1")
+            .matches(CoreMatchers.not(QueryChecker.containsSubPlan(kvNodeName)))
+            .returns(1L)
+            .check();
+
+        assertQuery("SELECT id, val, val2 FROM test ORDER BY id")
+            .ordered()
+            .returns(1, "a", 1)
+            .returns(2, "b", 5)
+            .returns(3, "C", 3)
+            .returns(4, "D", 4)
+            .returns(5, "e", 5)
+            .returns(6, "f", 6)
+            .returns(7, "j", 24)
+            .returns(11, "a", 1)
+            .check();
+
+        assertThrows("INSERT INTO test VALUES (1, 'x', 1)", IgniteSQLException.class,
+            "Failed to INSERT some keys because they are already in cache");
+
+        assertThrows("INSERT INTO test (id, val) VALUES (?, ?)", IgniteSQLException.class,
+            "Failed to INSERT some keys because they are already in cache", 2, "x");
+
+        assertQuery("SELECT val FROM test WHERE id IN (1, 2) ORDER BY id")
+            .ordered()
+            .returns("a")
+            .returns("b")
+            .check();
+    }
+
+    /**
+     * Test checks that a single row INSERT with a correlated subquery is not executed as a simple key-value operation.
+     */
+    @Test
+    public void testInsertWithCorrelatedSubqueryIsNotKeyValueOperation() {
+        sql("CREATE TABLE test (id int primary key, val varchar, val2 int) WITH " + atomicity());
+
+        String kvNodeName = IgniteKeyValueModify.class.getSimpleName();
+
+        // Correlated projection over a single row VALUES.
+        assertQuery("INSERT INTO test SELECT x.a, 'a', (SELECT x.a + ?) FROM (VALUES (1)) x(a)")
+            .withParams(10)
+            .matches(CoreMatchers.not(QueryChecker.containsSubPlan(kvNodeName)))
+            .returns(1L)
+            .check();
+
+        // Correlated table scan.
+        assertQuery("INSERT INTO test SELECT x.a + 1, 'b', (SELECT t.val2 FROM test t WHERE t.id = x.a) FROM (VALUES (1)) x(a)")
+            .matches(CoreMatchers.not(QueryChecker.containsSubPlan(kvNodeName)))
+            .returns(1L)
+            .check();
+
+        assertQuery("SELECT id, val, val2 FROM test ORDER BY id")
+            .ordered()
+            .returns(1, "a", 11)
+            .returns(2, "b", 11)
+            .check();
     }
 
     /** */
