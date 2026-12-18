@@ -488,7 +488,7 @@ public abstract class GridDhtAtomicAbstractUpdateFuture extends GridCacheFutureA
                     GridDhtCacheEntry entry = (GridDhtCacheEntry)cctx.cache().peekEx(key);
 
                     if (entry != null)
-                        entry.removeReader(nodeId, res.messageId(), writeVer);
+                        entry.removeReader(nodeId, res.messageId());
                 }
                 catch (GridCacheEntryRemovedException e) {
                     if (log.isDebugEnabled())

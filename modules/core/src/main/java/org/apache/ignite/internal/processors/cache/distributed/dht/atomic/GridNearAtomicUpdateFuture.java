@@ -608,7 +608,7 @@ public class GridNearAtomicUpdateFuture extends GridNearAtomicAbstractUpdateFutu
 
         GridNearAtomicCache near = (GridNearAtomicCache)cctx.dht().near();
 
-        near.processNearAtomicUpdateResponse(req, res, takeNearEntries(req, res));
+        near.processNearAtomicUpdateResponse(req, res, this);
     }
 
     /** {@inheritDoc} */
@@ -757,10 +757,10 @@ public class GridNearAtomicUpdateFuture extends GridNearAtomicAbstractUpdateFutu
             }
 
             if (singleReq0 != null)
-                reserveNearEntries(singleReq0.req.keys(), topVer);
+                reserveNearCacheEntries(singleReq0.req, topVer);
             else {
                 for (PrimaryRequestState reqState : mappings0.values())
-                    reserveNearEntries(reqState.req.keys(), topVer);
+                    reserveNearCacheEntries(reqState.req, topVer);
             }
 
             synchronized (this) {

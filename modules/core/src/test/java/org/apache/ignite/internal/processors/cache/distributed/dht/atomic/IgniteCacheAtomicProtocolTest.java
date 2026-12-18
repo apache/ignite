@@ -48,7 +48,6 @@ import org.apache.ignite.internal.processors.cache.GridCacheConcurrentMap;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryRemovedException;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
-import org.apache.ignite.internal.processors.cache.IgniteCacheProxy;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtCacheEntry;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
 import org.apache.ignite.internal.processors.cache.distributed.near.GridNearGetResponse;
@@ -1243,9 +1242,8 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
         try {
             testSpi(client1).waitForBlocked();
 
-            // A request with application attributes is wrapped and has no message ID of its own, so the reader it
-            // registers is protected from the outdated report by the version check only.
-            ((IgniteCacheProxy<Integer, Integer>)nearCache).withApplicationAttributes(F.asMap("attr", "val")).put(0, 3);
+            // The reader registered by this update has a message ID greater than the one of the outdated report.
+            nearCache.put(0, 3);
 
             assertEquals((Integer)3, nearCache.localPeek(0, CachePeekMode.NEAR));
 
@@ -1264,6 +1262,66 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
         assertTrue("Reader update was not delivered to near node",
             waitForCondition(() -> Integer.valueOf(4).equals(nearCache.localPeek(0, CachePeekMode.NEAR)), 5_000));
+    }
+
+    /**
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearEvictionPolicyOnUpdates() throws Exception {
+        ccfg = cacheConfiguration(1, FULL_SYNC);
+
+        startGrid(0);
+
+        ccfg = null;
+
+        Ignite client = startClientGrid(1);
+
+        IgniteCache<Integer, Integer> nearCache = client.createNearCache(TEST_CACHE,
+            new NearCacheConfiguration<Integer, Integer>()
+                .setNearEvictionPolicyFactory(new FifoEvictionPolicyFactory<>(3, 1, 0)));
+
+        Map<Integer, Integer> vals = new HashMap<>();
+
+        for (int i = 0; i < 100; i++)
+            vals.put(i, i);
+
+        nearCache.putAll(vals);
+
+        assertEquals(3, nearCache.localSize(CachePeekMode.NEAR));
+
+        for (int i = 100; i < 200; i++)
+            nearCache.put(i, i);
+
+        assertEquals(3, nearCache.localSize(CachePeekMode.NEAR));
+    }
+
+    /**
+     * Without any near eviction policy: delete-history tombstones are purged on remove-queue rollover via
+     * {@code markObsoleteVersion}, which is blocked while an update-time eviction reservation is not released.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    @WithSystemProperty(key = IGNITE_ATOMIC_CACHE_DELETE_HISTORY_SIZE, value = "40")
+    public void testNearDeleteHistoryPurgeWithoutEvictionPolicy() throws Exception {
+        ccfg = cacheConfiguration(1, FULL_SYNC);
+
+        startGrid(0);
+
+        ccfg = null;
+
+        Ignite client = startClientGrid(1);
+
+        IgniteCache<Integer, Integer> nearCache = client.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+
+        for (int i = 0; i < 100; i++) {
+            nearCache.put(i, i);
+            nearCache.remove(i);
+        }
+
+        // Remove queue capacity is ceilPow2(historySize / 10) = 4: everything beyond it must be purged.
+        assertEquals(4, ((IgniteKernal)client).internalCache(TEST_CACHE).context().near().map().internalSize());
     }
 
     /**
