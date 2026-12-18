@@ -50,7 +50,7 @@ import static org.apache.ignite.events.EventType.EVT_CACHE_OBJECT_READ;
 @SuppressWarnings({"TooBroadScope"})
 public class GridNearCacheEntry extends GridDistributedCacheEntry {
     /** */
-    private static final int NEAR_SIZE_OVERHEAD = 36 + 16;
+    private static final int NEAR_SIZE_OVERHEAD = 40 + 16;
 
     /** Topology version at the moment when value was initialized from primary node. */
     private volatile AffinityTopologyVersion topVer = AffinityTopologyVersion.NONE;
@@ -61,8 +61,11 @@ public class GridNearCacheEntry extends GridDistributedCacheEntry {
     /** Partition. */
     private int part;
 
-    /** */
+    /** Number of operations in flight that need this entry to stay in the near cache until their reply is processed. */
     private short evictReservations;
+
+    /** Version of the deferred removal that was skipped because the entry was reserved. */
+    private GridCacheVersion skippedRmvVer;
 
     /**
      * @param ctx Cache context.
@@ -718,6 +721,9 @@ public class GridNearCacheEntry extends GridDistributedCacheEntry {
     }
 
     /**
+     * Keeps the entry in the near cache until {@link #releaseEviction()}: a reserved entry is neither evicted nor
+     * removed, so the versions of the updates received in the meantime are not lost.
+     *
      * @throws GridCacheEntryRemovedException If entry was removed.
      */
     void reserveEviction() throws GridCacheEntryRemovedException {
@@ -734,20 +740,57 @@ public class GridNearCacheEntry extends GridDistributedCacheEntry {
     }
 
     /**
-     *
+     * Releases the reservation. A deferred removal skipped while the entry was reserved is done after the last release.
      */
     void releaseEviction() {
+        GridCacheVersion rmvVer = null;
+
         lockEntry();
 
         try {
             assert evictReservations > 0 : this;
             assert !obsolete() : this;
 
-            evictReservations--;
+            if (--evictReservations == 0) {
+                rmvVer = skippedRmvVer;
+
+                skippedRmvVer = null;
+            }
         }
         finally {
             unlockEntry();
         }
+
+        if (rmvVer != null)
+            cctx.near().removeVersionedEntry(key, rmvVer);
+    }
+
+    /** {@inheritDoc} */
+    @Override public boolean markObsoleteVersion(GridCacheVersion ver) {
+        for (int i = 0; i < 2; i++) {
+            if (super.markObsoleteVersion(ver))
+                return true;
+
+            lockEntry();
+
+            try {
+                if (!this.ver.equals(ver))
+                    return false;
+
+                if (evictReservations > 0) {
+                    skippedRmvVer = ver;
+
+                    return false;
+                }
+            }
+            finally {
+                unlockEntry();
+            }
+
+            // The reservation was released in between, nobody else is going to remove the entry: try once more.
+        }
+
+        return false;
     }
 
     /** {@inheritDoc} */

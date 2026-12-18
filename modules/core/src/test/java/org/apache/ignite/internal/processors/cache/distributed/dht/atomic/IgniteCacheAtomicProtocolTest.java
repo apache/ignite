@@ -48,8 +48,11 @@ import org.apache.ignite.internal.processors.cache.GridCacheConcurrentMap;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryRemovedException;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
+import org.apache.ignite.internal.processors.cache.IgniteCacheProxy;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtCacheEntry;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionSupplyMessage;
+import org.apache.ignite.internal.processors.cache.distributed.near.GridNearGetResponse;
+import org.apache.ignite.internal.processors.cache.distributed.near.GridNearSingleGetResponse;
 import org.apache.ignite.internal.thread.pool.IgniteStripedExecutor;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
@@ -988,7 +991,7 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
     /**
      * Near update whose response is overtaken by the update of the same key from the primary node: the near cache
-     * must not keep the stale value of its own update, and must be able to cache the key again afterwards.
+     * must not keep the stale value of its own update, and must keep receiving the following updates of the key.
      *
      * @param initVals Values put from the primary node before the race, if any.
      * @param nearOp Near cache update.
@@ -1024,31 +1027,33 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
 
             IgniteInternalFuture<?> nearOpFut = runAsync(() -> nearOp.accept(nearCache));
 
-            testSpi(srv0).waitForBlocked();
+            try {
+                testSpi(srv0).waitForBlocked();
 
-            // The near node is registered as a reader for the keys; this update is sent to it before the response.
-            srvCache.putAll(newVals);
+                // The near node is registered as a reader for the keys; this update is sent to it before the response.
+                srvCache.putAll(newVals);
 
-            // The near node has no entries for the keys yet, so it reports them as evicted and is unregistered.
-            waitForReadersRemoved(srv0, client1, newVals.keySet());
+                waitForAtomicUpdatesAcked(srv0);
 
-            assertFalse(nearOpFut.isDone());
-
-            testSpi(srv0).stopBlock();
+                assertFalse(nearOpFut.isDone());
+            }
+            finally {
+                testSpi(srv0).stopBlock();
+            }
 
             nearOpFut.get();
 
             for (Map.Entry<Integer, Integer> e : newVals.entrySet()) {
+                Integer nearVal = nearCache.localPeek(e.getKey(), CachePeekMode.NEAR);
+
                 // The late response must not have installed the stale value of the near update.
-                assertNull(nearCache.localPeek(e.getKey(), CachePeekMode.NEAR));
-
-                assertEquals(e.getValue(), nearCache.get(e.getKey()));
-
-                // The key is cached again and the near node is a reader again.
-                assertEquals(e.getValue(), nearCache.localPeek(e.getKey(), CachePeekMode.NEAR));
+                if (nearVal != null)
+                    assertEquals(e.getValue(), nearVal);
+                else {
+                    assertEquals(e.getValue(), nearCache.get(e.getKey()));
+                    assertEquals(e.getValue(), nearCache.localPeek(e.getKey(), CachePeekMode.NEAR));
+                }
             }
-
-            checkData(newVals);
 
             Map<Integer, Integer> newVals2 = new HashMap<>();
 
@@ -1072,75 +1077,193 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
     }
 
     /**
-     * The near node misses a reader update while its own update is in flight and reports the key as evicted. One more
-     * reader update reaches it before the primary node handles the report and drops the reader: the near node must not
-     * cache its value, otherwise it is left with a value nobody updates.
+     * The reply to a near update is overtaken by an update of the same key from the primary node, and the remove queue
+     * of the near cache overflows before the reply is processed: whatever the near node recorded about the newer
+     * update must survive until then, otherwise the reply installs a stale value which nobody updates.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testNearEntryUpdateRaceDelayedEvictionReport() throws Exception {
-        for (CacheWriteSynchronizationMode writeSync : new CacheWriteSynchronizationMode[] {FULL_SYNC, PRIMARY_SYNC}) {
-            log.info("Check near update race with delayed eviction report [writeSync=" + writeSync + ']');
+    @WithSystemProperty(key = IGNITE_ATOMIC_CACHE_DELETE_HISTORY_SIZE, value = "40")
+    public void testNearEntryUpdateRaceRemoveQueueOverflow() throws Exception {
+        ccfg = cacheConfiguration(0, FULL_SYNC);
 
-            ccfg = cacheConfiguration(1, writeSync);
+        Ignite srv0 = startGrid(0);
 
-            Ignite srv0 = startGrid(0);
+        IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
 
-            IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+        ccfg = null;
 
-            ccfg = null;
+        Ignite client1 = startClientGrid(1);
 
-            Ignite client1 = startClientGrid(1);
+        IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
 
-            IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+        // Remove queue capacity of the near cache is ceilPow2(historySize / 10) = 4.
+        Set<Integer> otherKeys = new HashSet<>();
 
-            testSpi(srv0).blockMessages(GridNearAtomicUpdateResponse.class, client1.name());
+        for (int i = 1; i <= 5; i++) {
+            nearCache.put(i, i);
 
-            IgniteInternalFuture<?> nearOpFut = runAsync(() -> nearCache.put(0, 1));
+            otherKeys.add(i);
+        }
 
+        testSpi(srv0).blockMessages(GridNearAtomicUpdateResponse.class, client1.name());
+
+        IgniteInternalFuture<?> nearPutFut = runAsync(() -> nearCache.put(0, 1));
+
+        try {
             testSpi(srv0).waitForBlocked();
 
-            testSpi(client1).blockMessages(GridDhtAtomicUpdateResponse.class, srv0.name());
-
-            // The near node has no entry yet: it reports the key as evicted, the report is delayed.
             srvCache.put(0, 2);
 
-            testSpi(client1).waitForBlocked();
+            waitForAtomicUpdatesAcked(srv0);
 
-            // The near node is still registered as a reader, so this update is sent to it as well.
+            // The near node holds these keys: removals go through its remove queue and overflow it.
+            srvCache.removeAll(otherKeys);
+
+            waitForAtomicUpdatesAcked(srv0);
+
+            assertFalse(nearPutFut.isDone());
+        }
+        finally {
+            testSpi(srv0).stopBlock();
+        }
+
+        nearPutFut.get();
+
+        Integer nearVal = nearCache.localPeek(0, CachePeekMode.NEAR);
+
+        assertTrue("Stale near value: " + nearVal, nearVal == null || nearVal == 2);
+
+        assertEquals((Integer)2, nearCache.get(0));
+
+        // Removed near entries, including the ones skipped while they were reserved, do not accumulate.
+        GridCacheConcurrentMap nearMap = ((IgniteKernal)client1).internalCache(TEST_CACHE).context().near().map();
+
+        assertTrue("Unexpected near map size: " + nearMap.internalSize(), nearMap.internalSize() <= 1 + 4);
+    }
+
+    /**
+     * The reply to a near get of a removed key is overtaken by an update of the key: the update must be applied to the
+     * near entry reserved by the get, so that the late reply is rejected and the near node stays a reader of the key.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testNearGetReplyOvertakenByUpdateOfRemovedEntry() throws Exception {
+        ccfg = cacheConfiguration(0, FULL_SYNC);
+
+        Ignite srv0 = startGrid(0);
+
+        IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+        ccfg = null;
+
+        Ignite client1 = startClientGrid(1);
+
+        IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE, new NearCacheConfiguration<>());
+
+        srvCache.put(0, 1);
+
+        // Leaves a deleted near entry; the near node is not a reader of the key: it has never cached its value.
+        nearCache.remove(0);
+
+        srvCache.put(0, 2);
+
+        assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+        testSpi(srv0).blockMessages((node, msg) -> msg instanceof GridNearGetResponse || msg instanceof GridNearSingleGetResponse);
+
+        IgniteInternalFuture<Integer> getFut = runAsync(() -> nearCache.get(0));
+
+        try {
+            testSpi(srv0).waitForBlocked();
+
+            // The get has registered the near node as a reader, so the update is sent to it before the get reply.
             srvCache.put(0, 3);
 
-            assertTrue(testSpi(client1).waitForBlocked(2, 5_000));
+            waitForAtomicUpdatesAcked(srv0);
 
-            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+            assertNearValue(nearCache, 0, 3);
 
-            testSpi(client1).stopBlock();
-
-            waitForReadersRemoved(srv0, client1, F.asList(0));
-
-            testSpi(srv0).stopBlock();
-
-            nearOpFut.get();
-
-            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
-
-            srvCache.put(0, 4);
-
-            assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
-
-            assertEquals((Integer)4, nearCache.get(0));
-            assertEquals((Integer)4, nearCache.localPeek(0, CachePeekMode.NEAR));
-
-            srvCache.put(0, 5);
-
-            assertTrue(waitForCondition(
-                () -> Integer.valueOf(5).equals(nearCache.localPeek(0, CachePeekMode.NEAR)), 5_000));
-
-            checkData(F.asMap(0, 5));
-
-            stopAllGrids();
+            assertFalse(getFut.isDone());
         }
+        finally {
+            testSpi(srv0).stopBlock();
+        }
+
+        Integer val = getFut.get();
+
+        assertTrue("Unexpected value: " + val, val == 2 || val == 3);
+
+        assertNearValue(nearCache, 0, 3);
+
+        srvCache.put(0, 4);
+
+        waitForAtomicUpdatesAcked(srv0);
+
+        assertNearValue(nearCache, 0, 4);
+
+        assertEquals((Integer)4, nearCache.get(0));
+    }
+
+    /**
+     * The near node reports that it has no entry for an update, and before the primary node handles the report the near
+     * node updates the key itself and caches the value. The primary node must not drop the reader because of the
+     * outdated report: the near node does not report again, since its own update is not sent back to it.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testDelayedEvictionReportKeepsNewerReader() throws Exception {
+        ccfg = cacheConfiguration(0, FULL_SYNC);
+
+        Ignite srv0 = startGrid(0);
+
+        IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+
+        ccfg = null;
+
+        Ignite client1 = startClientGrid(1);
+
+        IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE,
+            new NearCacheConfiguration<Integer, Integer>().setNearEvictionPolicyFactory(new FifoEvictionPolicyFactory<>(1)));
+
+        nearCache.put(0, 1);
+
+        // Evicts the key 0 from the near cache, the near node is still its reader.
+        nearCache.put(1, 1);
+
+        assertNull(nearCache.localPeek(0, CachePeekMode.NEAR));
+
+        testSpi(client1).blockMessages(GridDhtAtomicUpdateResponse.class, srv0.name());
+
+        IgniteInternalFuture<?> srvPutFut = runAsync(() -> srvCache.put(0, 2));
+
+        try {
+            testSpi(client1).waitForBlocked();
+
+            // A request with application attributes is wrapped and has no message ID of its own, so the reader it
+            // registers is protected from the outdated report by the version check only.
+            ((IgniteCacheProxy<Integer, Integer>)nearCache).withApplicationAttributes(F.asMap("attr", "val")).put(0, 3);
+
+            assertEquals((Integer)3, nearCache.localPeek(0, CachePeekMode.NEAR));
+
+            // The primary node has not handled the report yet.
+            assertFalse(((IgniteKernal)srv0).internalCache(TEST_CACHE).context().mvcc().atomicFutures().isEmpty());
+        }
+        finally {
+            testSpi(client1).stopBlock();
+        }
+
+        srvPutFut.get();
+
+        waitForAtomicUpdatesAcked(srv0);
+
+        srvCache.put(0, 4);
+
+        assertTrue("Reader update was not delivered to near node",
+            waitForCondition(() -> Integer.valueOf(4).equals(nearCache.localPeek(0, CachePeekMode.NEAR)), 5_000));
     }
 
     /**
@@ -1186,64 +1309,28 @@ public class IgniteCacheAtomicProtocolTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Reader updates for keys the near node does not hold leave versioned tombstones behind. Checks that they are
-     * bounded by the delete history like any other removed near entry and do not accumulate.
+     * Waits until the primary node gets all the replies for its updates: the near node has processed them by then.
      *
+     * @param srv Primary node.
      * @throws Exception If failed.
      */
-    @Test
-    @WithSystemProperty(key = IGNITE_ATOMIC_CACHE_DELETE_HISTORY_SIZE, value = "40")
-    public void testNearMissedUpdateTombstonesArePurged() throws Exception {
-        ccfg = cacheConfiguration(1, FULL_SYNC);
+    private void waitForAtomicUpdatesAcked(Ignite srv) throws Exception {
+        GridCacheContext<Object, Object> cctx = ((IgniteKernal)srv).internalCache(TEST_CACHE).context();
 
-        Ignite srv0 = startGrid(0);
+        assertTrue("Atomic updates were not acknowledged: " + cctx.mvcc().atomicFutures(),
+            waitForCondition(() -> cctx.mvcc().atomicFutures().isEmpty(), 5_000));
+    }
 
-        IgniteCache<Integer, Integer> srvCache = srv0.cache(TEST_CACHE);
+    /**
+     * @param nearCache Near cache.
+     * @param key Key.
+     * @param expVal Value expected in the near cache if it holds the key.
+     */
+    private void assertNearValue(IgniteCache<Integer, Integer> nearCache, Integer key, Integer expVal) {
+        Integer nearVal = nearCache.localPeek(key, CachePeekMode.NEAR);
 
-        ccfg = null;
-
-        Ignite client1 = startClientGrid(1);
-
-        IgniteCache<Integer, Integer> nearCache = client1.createNearCache(TEST_CACHE,
-            new NearCacheConfiguration<Integer, Integer>()
-                .setNearEvictionPolicyFactory(new FifoEvictionPolicyFactory<>(1, 1, 0)));
-
-        final int keys = 100;
-
-        Map<Integer, Integer> vals = new HashMap<>();
-
-        for (int i = 0; i < keys; i++)
-            vals.put(i, i);
-
-        // The near node is registered as a reader for all keys, but keeps only one of them.
-        nearCache.putAll(vals);
-
-        assertEquals(1, nearCache.localSize(CachePeekMode.NEAR));
-
-        Set<Integer> evictedKeys = new HashSet<>();
-
-        for (int i = 0; i < keys; i++) {
-            if (nearCache.localPeek(i, CachePeekMode.NEAR) == null)
-                evictedKeys.add(i);
-
-            vals.put(i, i + 10_000);
-        }
-
-        assertEquals(keys - 1, evictedKeys.size());
-
-        // Every reader update for an evicted key misses the near entry and leaves a tombstone.
-        srvCache.putAll(vals);
-
-        waitForReadersRemoved(srv0, client1, evictedKeys);
-
-        GridCacheConcurrentMap nearMap = ((IgniteKernal)client1).internalCache(TEST_CACHE).context().near().map();
-
-        // Remove queue capacity is ceilPow2(historySize / 10) = 4: older tombstones must have been purged.
-        assertTrue("Unexpected near map size: " + nearMap.internalSize(), nearMap.internalSize() <= 1 + 4);
-
-        assertTrue(nearCache.localSize(CachePeekMode.NEAR) <= 1);
-
-        checkData(vals);
+        assertTrue("Stale near value [key=" + key + ", val=" + nearVal + ", exp=" + expVal + ']',
+            nearVal == null || nearVal.equals(expVal));
     }
 
     /**

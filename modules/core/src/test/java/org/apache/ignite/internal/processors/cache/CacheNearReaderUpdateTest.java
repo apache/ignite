@@ -22,8 +22,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.cache.Cache;
 import javax.cache.configuration.Factory;
@@ -38,6 +40,7 @@ import org.apache.ignite.cache.store.CacheStoreAdapter;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.NearCacheConfiguration;
+import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
@@ -120,6 +123,116 @@ public class CacheNearReaderUpdateTest extends GridCommonAbstractTest {
     @Test
     public void testOneBackupStoreEnabled() throws Exception {
         runTestGetUpdateMultithreaded(cacheConfiguration(PARTITIONED, FULL_SYNC, 1, true, false));
+    }
+
+    /**
+     * A pessimistic read waits for the lock behind a removal and an update of the key. The near node is registered as
+     * a reader only when the read owns the lock (a reader added earlier can be wiped by the committing removal), and
+     * must then receive the following updates of the value it has cached.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPessimisticReadKeepsReaderAfterConcurrentRemove() throws Exception {
+        Ignite srv = ignite(0);
+        Ignite client = ignite(SRVS);
+
+        IgniteCache<Integer, Integer> srvCache = srv.createCache(cacheConfiguration(PARTITIONED, FULL_SYNC, 0, false, false));
+
+        try {
+            IgniteCache<Integer, Integer> nearCache =
+                client.getOrCreateNearCache(DEFAULT_CACHE_NAME, new NearCacheConfiguration<>());
+
+            Integer key = primaryKey(srvCache);
+
+            srvCache.put(key, 0);
+
+            CountDownLatch rmvLatch = new CountDownLatch(1);
+            CountDownLatch commitLatch = new CountDownLatch(1);
+
+            IgniteInternalFuture<?> rmvFut = GridTestUtils.runAsync(() -> {
+                try (Transaction tx = srv.transactions().txStart(PESSIMISTIC, REPEATABLE_READ)) {
+                    srvCache.remove(key);
+
+                    rmvLatch.countDown();
+
+                    assertTrue(commitLatch.await(getTestTimeout(), TimeUnit.MILLISECONDS));
+
+                    tx.commit();
+                }
+
+                return null;
+            });
+
+            IgniteInternalFuture<?> putFut;
+            IgniteInternalFuture<Integer> getFut;
+
+            try {
+                assertTrue(rmvLatch.await(getTestTimeout(), TimeUnit.MILLISECONDS));
+
+                // Gets the lock after the removal and before the read.
+                putFut = GridTestUtils.runAsync(() -> {
+                    try (Transaction tx = srv.transactions().txStart(PESSIMISTIC, REPEATABLE_READ)) {
+                        srvCache.put(key, 1);
+
+                        tx.commit();
+                    }
+
+                    return null;
+                });
+
+                waitForLockCandidates(srv, key, 2);
+
+                getFut = GridTestUtils.runAsync(() -> {
+                    try (Transaction tx = client.transactions().txStart(PESSIMISTIC, REPEATABLE_READ)) {
+                        Integer val = nearCache.get(key);
+
+                        tx.commit();
+
+                        return val;
+                    }
+                });
+
+                waitForLockCandidates(srv, key, 3);
+            }
+            finally {
+                commitLatch.countDown();
+            }
+
+            rmvFut.get();
+            putFut.get();
+
+            assertEquals((Integer)1, getFut.get());
+
+            srvCache.put(key, 2);
+
+            assertEquals((Integer)2, nearCache.get(key));
+        }
+        finally {
+            destroyCache(srv, DEFAULT_CACHE_NAME);
+        }
+    }
+
+    /**
+     * @param srv Primary node.
+     * @param key Key.
+     * @param cnt Expected number of transactions holding or waiting for the key lock.
+     * @throws Exception If failed.
+     */
+    private void waitForLockCandidates(Ignite srv, Integer key, int cnt) throws Exception {
+        GridCacheContext<Object, Object> cctx = ((IgniteEx)srv).context().cache().internalCache(DEFAULT_CACHE_NAME).context();
+
+        assertTrue("Failed to wait for lock candidates [key=" + key + ", cnt=" + cnt + ']',
+            GridTestUtils.waitForCondition(() -> {
+                GridCacheEntryEx entry = cctx.cache().peekEx(cctx.toCacheKeyObject(key));
+
+                try {
+                    return entry != null && entry.localCandidates().size() >= cnt;
+                }
+                catch (GridCacheEntryRemovedException e) {
+                    return false;
+                }
+            }, 10_000));
     }
 
     /**

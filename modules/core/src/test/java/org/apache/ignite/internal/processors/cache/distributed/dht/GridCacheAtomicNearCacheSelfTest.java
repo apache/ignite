@@ -690,14 +690,8 @@ public class GridCacheAtomicNearCacheSelfTest extends GridCommonAbstractTest {
                 val,
                 ignite.cache(near.name()).localPeek(key, CachePeekMode.ONHEAP));
         }
-        else {
-            // An update missed by a node holding no near value leaves a deleted entry (tombstone), which holds no value.
-            assertTrue("Unexpected near entry: " + nearEntry + ", grid: " + ignite.name(),
-                nearEntry == null || nearEntry.deleted());
-
-            if (!expectDht)
-                assertNull(ignite.cache(near.name()).localPeek(key, CachePeekMode.NEAR));
-        }
+        else
+            assertNull("Unexpected near entry: " + nearEntry + ", grid: " + ignite.name(), nearEntry);
 
         GridDhtCacheAdapter<Integer, Integer> dht = ((GridNearCacheAdapter<Integer, Integer>)near).dht();
 

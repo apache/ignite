@@ -22,10 +22,12 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
+import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.NearCacheConfiguration;
+import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.GridTestUtils.SF;
 import org.junit.Test;
 
@@ -330,9 +332,54 @@ public abstract class GridCacheValueConsistencyAbstractSelfTest extends GridCach
     }
 
     /**
+     * Checks that a value cached by a near node is the value stored on the primary node. Should be called before the
+     * keys are read, otherwise the reads refresh near entries. This also catches a near value left behind a removal.
+     *
      * @param range Key range.
+     * @throws Exception If failed.
      */
-    private void checkConsistency(int range) {
+    private void checkNearValues(int range) throws Exception {
+        if (!nearEnabled())
+            return;
+
+        Affinity<Integer> aff = ignite(0).affinity(DEFAULT_CACHE_NAME);
+
+        for (int i = 0; i < range; i++) {
+            int key = i;
+
+            IgniteCache<Integer, Object> primaryCache = grid(aff.mapKeyToNode(key)).cache(DEFAULT_CACHE_NAME);
+
+            for (int g = 0; g < gridCount(); g++) {
+                IgniteCache<Integer, Object> cache = grid(g).cache(DEFAULT_CACHE_NAME);
+
+                // A stale value is never fixed, the wait is only for the updates which are still being delivered.
+                boolean consistent = GridTestUtils.waitForCondition(() -> {
+                    Object nearVal = cache.localPeek(key, CachePeekMode.NEAR);
+
+                    return nearVal == null || nearVal.equals(primaryCache.localPeek(key, CachePeekMode.PRIMARY));
+                }, 5_000);
+
+                if (!consistent) {
+                    log.error("All values: ");
+
+                    printValues(aff, key);
+
+                    fail("Stale near value found [key=" + key +
+                        ", node=" + g +
+                        ", nearVal=" + cache.localPeek(key, CachePeekMode.NEAR) +
+                        ", primaryVal=" + primaryCache.localPeek(key, CachePeekMode.PRIMARY) + ']');
+                }
+            }
+        }
+    }
+
+    /**
+     * @param range Key range.
+     * @throws Exception If failed.
+     */
+    private void checkConsistency(int range) throws Exception {
+        checkNearValues(range);
+
         int present = 0;
         int absent = 0;
 

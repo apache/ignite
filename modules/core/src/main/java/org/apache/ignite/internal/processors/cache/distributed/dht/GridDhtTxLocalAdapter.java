@@ -220,7 +220,9 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
     protected abstract IgniteUuid nearFutureId();
 
     /**
-     * Adds reader to cached entry.
+     * Adds the near node as a reader to the cached entry. Should be called only when the transaction holds the lock on
+     * the entry: a reader added before the lock is acquired can be wiped by a concurrently committing remove of the
+     * same key, and the near node then misses the following updates of the value it has cached.
      *
      * @param msgId Message ID.
      * @param cached Cached entry.
@@ -456,10 +458,6 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
     }
 
     /**
-     * Adds an entry to the transaction. The near node is registered as the entry reader later, in
-     * {@link GridDhtTxPrepareFuture}, once the entry is locked: a reader added before the lock is acquired can be
-     * wiped by a concurrently committing remove of the same key.
-     *
      * @param e Entry to add.
      * @throws IgniteCheckedException If failed.
      */
@@ -633,8 +631,6 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
                             txEntry.ttl(accessTtl);
 
                         txEntry.cached(cached);
-
-                        addReader(msgId, cached, txEntry, topVer);
                     }
                     else {
                         if (skipped == null)
@@ -664,6 +660,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
             return obtainLockAsync(cacheCtx,
                 ret,
                 passedKeys,
+                msgId,
                 read,
                 needRetVal,
                 createTtl,
@@ -685,6 +682,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
      * @param cacheCtx Context.
      * @param ret Return value.
      * @param passedKeys Passed keys.
+     * @param msgId Message ID of the lock request.
      * @param read {@code True} if read.
      * @param needRetVal Return value flag.
      * @param createTtl TTL for create operation.
@@ -698,6 +696,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
         final GridCacheContext cacheCtx,
         GridCacheReturn ret,
         final Collection<KeyCacheObject> passedKeys,
+        final long msgId,
         final boolean read,
         final boolean needRetVal,
         final long createTtl,
@@ -767,6 +766,17 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
                             CU.empty0(),
                             /*computeInvoke*/false,
                             /*skipIfLockLost*/CU.isWaitTimeoutExpiresFirst(waitTimeout, timeout));
+
+                        if (ret.success() && !isRollbackOnly()) {
+                            for (KeyCacheObject key : passedKeys) {
+                                IgniteTxEntry txEntry = entry(cacheCtx.txKey(key));
+
+                                if (txEntry == null || txEntry.cached().isLocal())
+                                    continue;
+
+                                addReader(msgId, (GridDhtCacheEntry)txEntry.cached(), txEntry, topologyVersion());
+                            }
+                        }
                     }
 
                     return ret;

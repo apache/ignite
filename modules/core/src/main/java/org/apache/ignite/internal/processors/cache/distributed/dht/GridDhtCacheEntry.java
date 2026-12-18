@@ -556,7 +556,9 @@ public class GridDhtCacheEntry extends GridDistributedCacheEntry {
     }
 
     /**
-     * Removes the reader unless the entry was updated after the given version.
+     * Removes the reader which reported that it holds no near entry for the update of the given version, unless the
+     * entry was updated since then: the report is outdated in this case, a later update of the reader's own could have
+     * registered it again, and the reader is not notified about its own updates, so it would not report once more.
      *
      * @param nodeId Reader to remove.
      * @param msgId Message ID.
@@ -564,7 +566,8 @@ public class GridDhtCacheEntry extends GridDistributedCacheEntry {
      * @return {@code True} if reader was removed as a result of this operation.
      * @throws GridCacheEntryRemovedException If entry was removed.
      */
-    public boolean removeReader(UUID nodeId, long msgId, GridCacheVersion updVer) throws GridCacheEntryRemovedException {
+    public boolean removeReader(UUID nodeId, long msgId, GridCacheVersion updVer)
+        throws GridCacheEntryRemovedException {
         lockEntry();
 
         try {

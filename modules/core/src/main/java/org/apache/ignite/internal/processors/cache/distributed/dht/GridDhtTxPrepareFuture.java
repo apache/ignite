@@ -1603,7 +1603,6 @@ public final class GridDhtTxPrepareFuture extends GridCacheCompoundFuture<Ignite
 
         GridDhtCacheEntry cached = (GridDhtCacheEntry)entry.cached();
 
-        // The entry is locked by the transaction here, so the reader cannot be cleared by a concurrent remove.
         tx.addReader(req.messageId(), cached, entry, tx.topologyVersion());
 
         GridCacheContext cacheCtx = entry.context();

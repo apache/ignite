@@ -128,12 +128,68 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
     }
 
     /**
+     * Creates the near entry for the key if there is none and reserves it, so the entry stays in the near cache until
+     * {@link #releaseEntry(GridNearCacheEntry)}. An update of the key sent by the primary node while this node's own
+     * update is in flight is then applied to the reserved entry instead of being reported as evicted, and the reply
+     * to the own update, if it comes later and carries an older version, fails the version check (IGNITE-627).
+     *
+     * @param key Key.
+     * @param topVer Topology version.
+     * @return Reserved entry.
+     */
+    public GridNearCacheEntry reserveEntry(KeyCacheObject key, AffinityTopologyVersion topVer) {
+        while (true) {
+            try {
+                GridNearCacheEntry entry = entryExx(key, topVer);
+
+                entry.reserveEviction();
+
+                return entry;
+            }
+            catch (GridCacheEntryRemovedException ignored) {
+                if (log.isDebugEnabled())
+                    log.debug("Got removed entry while reserving near entry (will retry): " + key);
+            }
+        }
+    }
+
+    /**
+     * @param entry Entry reserved by {@link #reserveEntry(KeyCacheObject, AffinityTopologyVersion)}.
+     */
+    public void releaseEntry(GridNearCacheEntry entry) {
+        entry.releaseEviction();
+
+        entry.touch();
+    }
+
+    /**
      * @param req Update request.
      * @param res Update response.
+     * @param reserved Entries reserved for the request keys, all of them are released by this method.
      */
     public void processNearAtomicUpdateResponse(
         GridNearAtomicAbstractUpdateRequest req,
-        GridNearAtomicUpdateResponse res
+        GridNearAtomicUpdateResponse res,
+        Map<KeyCacheObject, GridNearCacheEntry> reserved
+    ) {
+        try {
+            updateNearEntries(req, res, reserved);
+        }
+        finally {
+            for (GridNearCacheEntry entry : reserved.values())
+                releaseEntry(entry);
+        }
+    }
+
+    /**
+     * @param req Update request.
+     * @param res Update response.
+     * @param reserved Entries reserved for the request keys, an entry is removed from the map once it is released.
+     */
+    private void updateNearEntries(
+        GridNearAtomicAbstractUpdateRequest req,
+        GridNearAtomicUpdateResponse res,
+        Map<KeyCacheObject, GridNearCacheEntry> reserved
     ) {
         if (F.size(res.failedKeys()) == req.size())
             return;
@@ -170,6 +226,11 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
 
             // Reader became backup.
             if (ctx.affinity().partitionBelongs(ctx.localNode(), ctx.affinity().partition(key), req.topologyVersion())) {
+                GridNearCacheEntry reservedEntry = reserved.remove(key);
+
+                if (reservedEntry != null)
+                    reservedEntry.releaseEviction();
+
                 GridCacheEntryEx entry = peekEx(key);
 
                 if (entry != null && entry.markObsolete(ver))
@@ -201,6 +262,7 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
             try {
                 processNearAtomicUpdateResponse(ver,
                     key,
+                    reserved.remove(key),
                     val,
                     ttl,
                     expireTime,
@@ -219,6 +281,8 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
     /**
      * @param ver Version.
      * @param key Key.
+     * @param reserved Entry reserved for the key, if any. It is updated instead of looking the entry up again, because
+     *      it has seen every update of the key sent to this node since the request, and is released by this method.
      * @param val Value.
      * @param ttl TTL.
      * @param expireTime Expire time.
@@ -230,6 +294,7 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
     private void processNearAtomicUpdateResponse(
         GridCacheVersion ver,
         KeyCacheObject key,
+        @Nullable GridNearCacheEntry reserved,
         @Nullable CacheObject val,
         long ttl,
         long expireTime,
@@ -245,7 +310,7 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
                 AffinityTopologyVersion topVer = ctx.affinity().affinityTopologyVersion();
 
                 try {
-                    entry = entryEx(key, topVer);
+                    entry = reserved != null ? reserved : entryEx(key, topVer);
 
                     GridCacheOperation op = val != null ? UPDATE : DELETE;
 
@@ -281,25 +346,40 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
                         null,
                         transformedValue);
 
+                    // Released before the removal is enqueued and the entry is touched, otherwise neither the remove
+                    // queue nor the eviction policy could drop the entry.
+                    if (reserved != null) {
+                        reserved.releaseEviction();
+
+                        reserved = null;
+                    }
+
                     if (updRes.removeVersion() != null)
                         ctx.onDeferredDelete(entry, updRes.removeVersion());
 
                     break; // While.
                 }
                 catch (GridCacheEntryRemovedException ignored) {
+                    assert reserved == null : "Reserved near entry was removed: " + entry;
+
                     if (log.isDebugEnabled())
                         log.debug("Got removed entry while updating near cache value (will retry): " + key);
 
                     entry = null;
+                    reserved = null;
                 }
                 finally {
-                    if (entry != null)
+                    if (entry != null && reserved == null)
                         entry.touch();
                 }
             }
         }
         catch (GridDhtInvalidPartitionException ignored) {
             // Ignore.
+        }
+        finally {
+            if (reserved != null)
+                releaseEntry(reserved);
         }
     }
 
@@ -334,16 +414,7 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
                     try {
                         GridCacheEntryEx entry = peekEx(key);
 
-                        if (entry == null || entry.deleted()) {
-                            // The local node holds no value for the key: the entry was evicted or removed, or this
-                            // node's own update of the key is still in flight and its response was overtaken by this
-                            // request. The key is reported as evicted, so the primary node drops the reader, and a
-                            // versioned tombstone is left behind so that the late response, carrying an older version,
-                            // fails the version check instead of installing a stale value. The value must not be
-                            // cached here even if the tombstone already exists: the primary node may be about to drop
-                            // the reader because of the previous report, and later updates would not be delivered.
-                            fenceMissedUpdate(nodeId, key, ver, req.topologyVersion());
-
+                        if (entry == null) {
                             if (nearEvicted == null)
                                 nearEvicted = new ArrayList<>();
 
@@ -417,82 +488,6 @@ public class GridNearAtomicCache<K, V> extends GridNearCacheAdapter<K, V> {
         }
 
         return nearEvicted;
-    }
-
-    /**
-     * Leaves a deleted near entry carrying the version of an update this node missed because it holds no value for
-     * the key. Any older update of the same key that is still in flight (the reordered response to this node's own
-     * update, see IGNITE-627) then fails the version check and cannot install a stale value. The tombstone is a
-     * regular deferred-delete entry: it is transparent to reads and is purged through the remove queue like any other
-     * removed near entry.
-     *
-     * @param nodeId Sender node ID.
-     * @param key Key.
-     * @param ver Version of the missed update.
-     * @param topVer Topology version.
-     * @throws IgniteCheckedException If failed.
-     */
-    private void fenceMissedUpdate(UUID nodeId, KeyCacheObject key, GridCacheVersion ver, AffinityTopologyVersion topVer)
-        throws IgniteCheckedException {
-        try {
-            while (true) {
-                GridCacheEntryEx entry = null;
-
-                try {
-                    entry = entryEx(key, topVer);
-
-                    GridCacheUpdateAtomicResult updRes = entry.innerUpdate(
-                        ver,
-                        nodeId,
-                        nodeId,
-                        DELETE,
-                        null,
-                        null,
-                        /*write-through*/false,
-                        /*read-through*/false,
-                        /*retval*/false,
-                        /*keep binary*/false,
-                        /*keep binary in interceptor*/false,
-                        /*expiry policy*/null,
-                        /*event*/false,
-                        /*metrics*/false,
-                        /*primary*/false,
-                        /*check version*/true,
-                        false,
-                        topVer,
-                        CU.empty0(),
-                        DR_NONE,
-                        CU.TTL_ETERNAL,
-                        CU.EXPIRE_TIME_ETERNAL,
-                        null,
-                        false,
-                        /*intercept*/false,
-                        null,
-                        null,
-                        null,
-                        null,
-                        false);
-
-                    if (updRes.removeVersion() != null)
-                        ctx.onDeferredDelete(entry, updRes.removeVersion());
-
-                    break;
-                }
-                catch (GridCacheEntryRemovedException ignored) {
-                    if (log.isDebugEnabled())
-                        log.debug("Got removed entry while fencing missed near update (will retry): " + key);
-
-                    entry = null;
-                }
-                finally {
-                    if (entry != null)
-                        entry.touch();
-                }
-            }
-        }
-        catch (GridDhtInvalidPartitionException ignored) {
-            // Ignore.
-        }
     }
 
     /** {@inheritDoc} */

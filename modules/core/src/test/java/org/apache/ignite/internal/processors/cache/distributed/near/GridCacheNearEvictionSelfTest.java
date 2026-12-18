@@ -31,7 +31,6 @@ import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
-import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
 import static org.apache.ignite.cache.CacheMode.PARTITIONED;
 import static org.apache.ignite.cache.CacheRebalanceMode.SYNC;
@@ -153,17 +152,6 @@ public class GridCacheNearEvictionSelfTest extends GridCommonAbstractTest {
                     return true;
                 }
             });
-
-            // A near node whose atomic update was overtaken by a concurrent update of the same key keeps no value
-            // for the key instead of a possibly stale one, so the near entries are loaded explicitly.
-            if (atomicityMode() == ATOMIC) {
-                for (int i = 0; i < gridCnt; i++) {
-                    IgniteCache<Integer, String> c = grid(i).cache(DEFAULT_CACHE_NAME);
-
-                    for (int k = 0; k < cnt; k++)
-                        assertEquals(Integer.toString(k), c.get(k));
-                }
-            }
 
             for (int i = 0; i < gridCnt; i++) {
                 final GridCacheAdapter cache = internalCache(i);

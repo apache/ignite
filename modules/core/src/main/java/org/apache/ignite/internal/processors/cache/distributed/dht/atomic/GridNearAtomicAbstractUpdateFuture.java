@@ -47,9 +47,12 @@ import org.apache.ignite.internal.processors.cache.GridCacheMvccManager;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
 import org.apache.ignite.internal.processors.cache.GridCacheReturn;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
+import org.apache.ignite.internal.processors.cache.distributed.near.GridNearAtomicCache;
+import org.apache.ignite.internal.processors.cache.distributed.near.GridNearCacheEntry;
 import org.apache.ignite.internal.util.future.GridFutureAdapter;
 import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
+import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
@@ -152,6 +155,9 @@ public abstract class GridNearAtomicAbstractUpdateFuture extends GridCacheFuture
 
     /** Handle binary in interceptor operation flag. */
     protected boolean keepBinaryInInterceptor;
+
+    /** Near entries reserved until the replies for their keys are processed or the future is done. */
+    private Map<KeyCacheObject, GridNearCacheEntry> nearReserved;
 
     /**
      * Constructor.
@@ -303,6 +309,105 @@ public abstract class GridNearAtomicAbstractUpdateFuture extends GridCacheFuture
     }
 
     /**
+     * Reserves near entries for the keys which are not reserved yet, so a key keeps a single reservation across remaps.
+     * Should be called before the future is registered and the requests are sent: the reserved entry then sees every
+     * update of the key which the primary node sends to this node while the reply to the request is in flight.
+     *
+     * @param keys Keys of the requests to send.
+     * @param topVer Topology version.
+     */
+    final void reserveNearEntries(Collection<KeyCacheObject> keys, AffinityTopologyVersion topVer) {
+        // In FULL_ASYNC mode there is no reply and the near cache is not updated.
+        if (!nearEnabled || !storeFuture())
+            return;
+
+        GridNearAtomicCache<?, ?> near = (GridNearAtomicCache<?, ?>)cctx.dht().near();
+
+        for (KeyCacheObject key : keys) {
+            // The key is stored in the local DHT cache, there is no near entry for it.
+            if (cctx.affinity().partitionBelongs(cctx.localNode(), cctx.affinity().partition(key), topVer))
+                continue;
+
+            synchronized (this) {
+                if (nearReserved != null && nearReserved.containsKey(key))
+                    continue;
+            }
+
+            GridNearCacheEntry entry = near.reserveEntry(key, topVer);
+
+            synchronized (this) {
+                if (nearReserved == null)
+                    nearReserved = U.newHashMap(keys.size());
+
+                nearReserved.put(key, entry);
+            }
+        }
+
+        // The future could be completed concurrently (the node is stopping), nobody else will release the entries then.
+        if (isDone())
+            releaseNearEntries();
+    }
+
+    /**
+     * @param req Request.
+     * @param res Reply to the request.
+     * @return Entries reserved for the updated keys. They are not tracked by the future anymore and should be released
+     *      by the caller. Failed keys stay reserved: they are either remapped or released when the future is done.
+     */
+    final Map<KeyCacheObject, GridNearCacheEntry> takeNearEntries(
+        GridNearAtomicAbstractUpdateRequest req,
+        GridNearAtomicUpdateResponse res
+    ) {
+        Map<KeyCacheObject, GridNearCacheEntry> taken = null;
+
+        Collection<KeyCacheObject> failed = res.failedKeys();
+
+        if (F.size(failed) != req.size()) {
+            Set<KeyCacheObject> failedKeys = F.isEmpty(failed) ? Collections.emptySet() : new HashSet<>(failed);
+
+            synchronized (this) {
+                if (nearReserved != null) {
+                    for (KeyCacheObject key : req.keys()) {
+                        if (failedKeys.contains(key))
+                            continue;
+
+                        GridNearCacheEntry entry = nearReserved.remove(key);
+
+                        if (entry != null) {
+                            if (taken == null)
+                                taken = U.newHashMap(req.size());
+
+                            taken.put(key, entry);
+                        }
+                    }
+                }
+            }
+        }
+
+        return taken != null ? taken : new HashMap<>(0);
+    }
+
+    /**
+     * Releases near entries which are still reserved.
+     */
+    private void releaseNearEntries() {
+        Map<KeyCacheObject, GridNearCacheEntry> reserved;
+
+        synchronized (this) {
+            reserved = nearReserved;
+
+            nearReserved = null;
+        }
+
+        if (reserved != null) {
+            GridNearAtomicCache<?, ?> near = (GridNearAtomicCache<?, ?>)cctx.dht().near();
+
+            for (GridNearCacheEntry entry : reserved.values())
+                near.releaseEntry(entry);
+        }
+    }
+
+    /**
      * Maps future to single node.
      *
      * @param nodeId Node ID.
@@ -376,6 +481,8 @@ public abstract class GridNearAtomicAbstractUpdateFuture extends GridCacheFuture
         if (futId != null)
             cctx.mvcc().removeAtomicFuture(futId);
 
+        releaseNearEntries();
+
         super.onDone(retval, err);
     }
 
@@ -397,6 +504,8 @@ public abstract class GridNearAtomicAbstractUpdateFuture extends GridCacheFuture
         if (super.onDone(null, err)) {
             if (futId != null)
                 cctx.mvcc().removeAtomicFuture(futId);
+
+            releaseNearEntries();
 
             return true;
         }
