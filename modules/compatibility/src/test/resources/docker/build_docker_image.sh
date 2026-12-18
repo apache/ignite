@@ -133,14 +133,42 @@ cd "$PROJECT_ROOT"
 echo -e "\nCopying startup script"
 cp "$PROJECT_ROOT/deliveries/docker/apache-ignite/run.sh" "$TARGET_DIR/"
 
-# Patch Dockerfiles: switch apk repos to HTTP (bypasses TLS cert issues in corporate networks)
+# Patch Dockerfiles: switch Alpine-based base images to Debian ones (bypasses apk TLS cert
+# issues in corporate networks) and fix directives incompatible with the Debian base
 PATCHED_DOCKERFILES=$(find "$PROJECT_ROOT/deliveries/docker/apache-ignite" -name Dockerfile)
 for DF in $PATCHED_DOCKERFILES; do
     echo -e "\nPatching $DF (Debian base image instead of Alpine)"
-    awk '{
-        # Replace Alpine base image with Debian (avoids TLS cert issues in corporate networks)
+    awk '
+    BEGIN { alpine = 0; skip = 0 }
+    {
+        # Historical style: drop the Alpine variant of Temurin in favor of the Debian one
+        # ("FROM eclipse-temurin:17-jre-alpine" -> "FROM eclipse-temurin:17-jre")
         if (/jre-alpine/) {
             sub(/jre-alpine/, "jre")
+            print
+            next
+        }
+        # Replace a plain Alpine base image with Debian (avoids TLS cert issues in corporate networks)
+        if (/^FROM alpine:[0-9.]+$/) {
+            sub(/^FROM alpine:[0-9.]+$/, "FROM eclipse-temurin:17-jre")
+            alpine = 1
+            print
+            next
+        }
+        # Alpine-based Temurin keeps the JVM at /opt/java/openjdk
+        if (alpine && /^ENV JAVA_HOME=/) {
+            print "ENV JAVA_HOME=/opt/java/openjdk"
+            next
+        }
+        # Busybox user/group tools do not exist on Debian: replace with passwd tools.
+        # Tolerant to flag variations (e.g. pinned ids: "addgroup -g 1000 -S ignite")
+        if (/addgroup/ && /ignite/) {
+            sub(/addgroup .*-S[[:space:]]+ignite/, "groupadd -g 1000 --system ignite")
+            print
+            next
+        }
+        if (/adduser/ && /ignite/) {
+            sub(/adduser .*-G[[:space:]]+ignite[[:space:]]+ignite/, "useradd -u 1000 --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
             print
             next
         }
@@ -149,8 +177,12 @@ for DF in $PATCHED_DOCKERFILES; do
             skip = 1
             next
         }
-        if (skip && /^[[:space:]]*add bash/) {
-            skip = 0
+        if (skip) {
+            # The apk block ends with the "bash" package line: either a standalone
+            # "bash" line or the "add bash" continuation of the "RUN apk" command
+            if (/^[[:space:]]*(add[[:space:]]+)?bash$/) {
+                skip = 0
+            }
             next
         }
         # Fix COPY directive: when multiple files match the wildcard,

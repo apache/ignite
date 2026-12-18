@@ -15,17 +15,19 @@
 # limitations under the License.
 #
 
-# Start from Java 17 based on Alpine Linux image
-ARG JDK_VERSION=17
-FROM eclipse-temurin:${JDK_VERSION}-jre-alpine
+# Start from Alpine Linux image
+FROM alpine:3.24
 
 # Settings
-ENV IGNITE_HOME /opt/ignite/apache-ignite
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+ENV PATH=$JAVA_HOME/bin:$PATH
+ENV IGNITE_HOME=/opt/ignite/apache-ignite
 WORKDIR /opt/ignite
 
-# Add missing software
-RUN apk --no-cache \
-    add bash
+# Install Java 17 (JRE headless) and missing software
+RUN apk --no-cache add \
+        openjdk17-jre-headless \
+        bash
 
 # Copy main binary archive
 COPY apache-ignite* apache-ignite
@@ -33,17 +35,20 @@ COPY apache-ignite* apache-ignite
 # Copy sh files and set permission
 COPY run.sh $IGNITE_HOME/
 
-# Grant permission to copy optional libs
-RUN chmod 777 ${IGNITE_HOME}/libs
+# Create unprivileged user with pinned ids (1000:1000, stable across image updates and
+# matching the typical first host user) and grant it the ownership of the distribution
+RUN addgroup -g 1000 -S ignite && \
+    adduser -S -u 1000 -G ignite ignite && \
+    chown -R ignite:ignite ${IGNITE_HOME} && \
+    chmod 750 ${IGNITE_HOME} && \
+    chmod 770 ${IGNITE_HOME}/libs && \
+    chmod 555 $IGNITE_HOME/run.sh
 
-# Grant permission to create work directory
-RUN chmod 777 ${IGNITE_HOME}
-
-# Grant permission to execute entry point
-RUN chmod 555 $IGNITE_HOME/run.sh
+# Run as unprivileged user
+USER ignite
 
 # Entry point
-CMD $IGNITE_HOME/run.sh
+CMD ["/bin/bash", "-c", "exec $IGNITE_HOME/run.sh"]
 
 # Container port exposure
 EXPOSE 11211 47100 47500 49112 10800 8080

@@ -15,56 +15,42 @@
 # limitations under the License.
 #
 
+# Start from Ubuntu Noble Linux image with Java 17 (JRE headless)
+FROM ubuntu:24.04
 
-# Base Image
-FROM  s390x/ubuntu:20.04
+# Settings
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+ENV PATH=$JAVA_HOME/bin:$PATH
+ENV IGNITE_HOME=/opt/ignite/apache-ignite
+WORKDIR /opt/ignite
 
-# Dockerfile variables
-ARG IGNITE_VER
-
-# Set Environment Variables
-ENV JAVA_HOME="/opt/jdk-17.0.19.0"
-ENV IGNITE_HOME="/opt/apache-ignite-${IGNITE_VER}-bin"
-ENV PATH="${JAVA_HOME}/bin:/opt/apache-ignite-${IGNITE_VER}-bin/bin:${PATH}"
-ENV JDK_FILE="ibm-semeru-open-jdk_s390x_linux_17.0.19.0.tar.gz"
-
-# The Author
-LABEL maintainer="LoZ Open Source Ecosystem (https://www.ibm.com/community/z/usergroups/opensource)"
-
-
-# Main directory
-WORKDIR /opt 
-
-# Install dependencies
+# Install Java 17 (JRE headless) and create an architecture-independent JAVA_HOME symlink
 RUN apt-get update && \
-    apt-get install -y \
-        wget \
-        tar \
-        unzip && \
+    apt-get install -y --no-install-recommends openjdk-17-jre-headless && \
+    ln -sn /usr/lib/jvm/java-17-openjdk-* /usr/lib/jvm/java-17-openjdk && \
     apt-get -y clean autoremove && \
     rm -rf /var/lib/apt/lists/*
 
-# Download JDK 17
-RUN wget https://github.com/ibmruntimes/semeru17-binaries/releases/download/jdk-17.0.19.0/${JDK_FILE} && \
-    tar xvf ${JDK_FILE} && \
-    rm -rf ${JDK_FILE}
-
-# Install Apache Ignite
-RUN wget https://archive.apache.org/dist/ignite/${IGNITE_VER}/apache-ignite-${IGNITE_VER}-bin.zip && \
-    unzip -q apache-ignite-${IGNITE_VER}-bin.zip && \
-    rm -rfv apache-ignite-${IGNITE_VER}-bin.zip
+# Copy main binary archive
+COPY apache-ignite* apache-ignite
 
 # Copy sh files and set permission
-COPY run.sh ${IGNITE_HOME}/
+COPY run.sh $IGNITE_HOME/
 
-# Grant permission to copy optional libs
-RUN chmod -R 777 ${IGNITE_HOME}/libs ${IGNITE_HOME}
+# Create unprivileged user with pinned ids (1000:1000, stable across image updates and
+# matching the typical first host user) and grant it the ownership of the distribution
+RUN groupadd -g 1000 --system ignite && \
+    useradd -u 1000 --system --gid ignite --home-dir ${IGNITE_HOME} ignite && \
+    chown -R ignite:ignite ${IGNITE_HOME} && \
+    chmod 750 ${IGNITE_HOME} && \
+    chmod 770 ${IGNITE_HOME}/libs && \
+    chmod 555 $IGNITE_HOME/run.sh
 
-# Grant permission to execute entry point
-RUN chmod 555 ${IGNITE_HOME}/run.sh
+# Run as unprivileged user
+USER ignite
 
 # Entry point
-CMD ${IGNITE_HOME}/run.sh
+CMD ["/bin/bash", "-c", "exec $IGNITE_HOME/run.sh"]
 
-# Exposing the ports.
-EXPOSE 11211 47100 47500 49112
+# Container port exposure
+EXPOSE 11211 47100 47500 49112 10800 8080
