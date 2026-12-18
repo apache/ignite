@@ -27,6 +27,17 @@ ARG jdk_version="eclipse-temurin:17"
 FROM $jdk_version AS jdk_source
 
 # ---------------------------------------------------------------------
+# Consistency checker: a JDK of its own
+# and Elle with its libraries, apart from the classpath of nodes and clients
+# ---------------------------------------------------------------------
+FROM eclipse-temurin:21.0.13.1_2-jdk AS checker_jdk
+
+# Resolve Elle's transitive dependencies at image build time.
+FROM maven:3.9.11-eclipse-temurin-21 AS elle_dependencies
+COPY ./checker/pom.xml /checker/pom.xml
+RUN mvn -q -B -f /checker/pom.xml dependency:copy-dependencies -DoutputDirectory=/checker/lib
+
+# ---------------------------------------------------------------------
 # Stage 2: Main Image Build
 # ---------------------------------------------------------------------
 FROM python:${python_version}-slim
@@ -158,6 +169,11 @@ ARG JMXTERM_VERSION="1.0.1"
 ARG JMXTERM_ARTIFACT="$JMXTERM_NAME-$JMXTERM_VERSION-uber.jar"
 RUN cd /opt && curl -OL https://github.com/jiaqi/jmxterm/releases/download/v$JMXTERM_VERSION/$JMXTERM_ARTIFACT \
     && mv $JMXTERM_ARTIFACT $JMXTERM_NAME.jar
+
+# Install the consistency checker
+COPY --from=checker_jdk /opt/java/openjdk /opt/consistency-checker/jdk
+COPY --from=elle_dependencies /checker/lib /opt/consistency-checker/lib
+RUN /opt/consistency-checker/jdk/bin/java -version
 
 # ---------------------------------------------------------------------
 # 7. User Isolation Permissions (Ducker Execution Account Setup)

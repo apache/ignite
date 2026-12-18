@@ -78,10 +78,8 @@ public abstract class IgniteAwareApplication {
     /** Cfg path. */
     protected String cfgPath;
 
-    /**
-     * Default constructor.
-     */
-    protected IgniteAwareApplication() {
+    /** Installs the process-wide termination handler for the standalone application JVM. */
+    final void registerTerminationHandler() {
         Signal.handle(new Signal("TERM"), signal -> {
             log.info("SIGTERM recorded.");
 
