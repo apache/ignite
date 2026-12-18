@@ -37,6 +37,7 @@ import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
+import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
@@ -52,6 +53,9 @@ import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.A;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
+import org.apache.ignite.spi.IgniteSpiAdapter;
+import org.apache.ignite.spi.encryption.EncryptionSpi;
+import org.apache.ignite.spi.encryption.noop.NoopEncryptionSpi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -176,35 +180,60 @@ public class IgniteWalIteratorFactory {
         iteratorParametersBuilder.validate();
 
         if (iteratorParametersBuilder.sharedCtx == null) {
+            EncryptionSpi encSpi = iteratorParametersBuilder.encSpi;
+
+            A.ensure(!(encSpi instanceof IgniteSpiAdapter adapter) || adapter.started(),
+                "EncryptionSpi must be started before WAL iteration.");
+        }
+
+        List<FileDescriptor> walFiles = resolveWalFiles(iteratorParametersBuilder);
+        IgniteLogger iterLog = iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log;
+
+        if (iteratorParametersBuilder.sharedCtx == null) {
             GridCacheSharedContext<?, ?> sctx = prepareSharedCtx(iteratorParametersBuilder);
 
-            startAllComponents(sctx.kernalContext());
+            boolean ok = false;
 
-            return new StandaloneWalRecordsIterator(
-                iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log,
-                sctx,
-                iteratorParametersBuilder.ioFactory,
-                resolveWalFiles(iteratorParametersBuilder),
-                iteratorParametersBuilder.filter,
-                iteratorParametersBuilder.lowBound,
-                iteratorParametersBuilder.highBound,
-                iteratorParametersBuilder.keepBinary,
-                iteratorParametersBuilder.bufferSize,
-                iteratorParametersBuilder.strictBoundsCheck
-            ) {
-                @Override protected void onClose() throws IgniteCheckedException {
-                    super.onClose();
+            try {
+                startAllComponents(sctx.kernalContext());
 
+                StandaloneWalRecordsIterator it = new StandaloneWalRecordsIterator(
+                    iterLog,
+                    sctx,
+                    iteratorParametersBuilder.ioFactory,
+                    walFiles,
+                    iteratorParametersBuilder.filter,
+                    iteratorParametersBuilder.lowBound,
+                    iteratorParametersBuilder.highBound,
+                    iteratorParametersBuilder.keepBinary,
+                    iteratorParametersBuilder.bufferSize,
+                    iteratorParametersBuilder.strictBoundsCheck
+                ) {
+                    @Override protected void onClose() throws IgniteCheckedException {
+                        try {
+                            super.onClose();
+                        }
+                        finally {
+                            closeAllComponents(sctx.kernalContext());
+                        }
+                    }
+                };
+
+                ok = true;
+
+                return it;
+            }
+            finally {
+                if (!ok)
                     closeAllComponents(sctx.kernalContext());
-                }
-            };
+            }
         }
         else {
             return new StandaloneWalRecordsIterator(
-                iteratorParametersBuilder.log == null ? log : iteratorParametersBuilder.log,
+                iterLog,
                 iteratorParametersBuilder.sharedCtx,
                 iteratorParametersBuilder.ioFactory,
-                resolveWalFiles(iteratorParametersBuilder),
+                walFiles,
                 iteratorParametersBuilder.filter,
                 iteratorParametersBuilder.lowBound,
                 iteratorParametersBuilder.highBound,
@@ -389,6 +418,8 @@ public class IgniteWalIteratorFactory {
     @NotNull private GridCacheSharedContext prepareSharedCtx(
         IteratorParametersBuilder iteratorParametersBuilder
     ) throws IgniteCheckedException {
+        EncryptionCacheKeyProvider keys = iteratorParametersBuilder.encKeyProvider;
+
         GridKernalContext kernalCtx = new StandaloneGridKernalContext(log, iteratorParametersBuilder.ft) {
             @Override protected IgniteConfiguration prepareIgniteConfiguration() {
                 IgniteConfiguration cfg = super.prepareIgniteConfiguration();
@@ -398,7 +429,14 @@ public class IgniteWalIteratorFactory {
                 if (modifier != null)
                     modifier.accept(cfg);
 
+                if (iteratorParametersBuilder.encSpi != null)
+                    cfg.setEncryptionSpi(iteratorParametersBuilder.encSpi);
+
                 return cfg;
+            }
+
+            @Override public EncryptionCacheKeyProvider encryptionKeyProvider() {
+                return keys;
             }
         };
 
@@ -455,6 +493,12 @@ public class IgniteWalIteratorFactory {
          * Ignite configuration modifier.
          */
         @Nullable private Consumer<IgniteConfiguration> ignCfgMod;
+
+        /** Encryption SPI for offline WAL record decryption. */
+        @Nullable private EncryptionSpi encSpi;
+
+        /** Cache group key provider for offline WAL record decryption. */
+        @Nullable private EncryptionCacheKeyProvider encKeyProvider;
 
         /** */
         @Nullable private IgniteBiPredicate<RecordType, WALPointer> filter;
@@ -584,6 +628,28 @@ public class IgniteWalIteratorFactory {
         }
 
         /**
+         * Enables offline WAL decryption. Cannot be combined with {@link #sharedContext(GridCacheSharedContext)}.
+         * If the provider returns {@code null}, the iterator returns a placeholder for the encrypted record or entry.
+         *
+         * @param encSpi The caller must start this SPI before creating the iterator and stop it after closing the iterator.
+         * @param encKeyProvider Supplies cache group keys by group ID and key ID.
+         * @return This builder.
+         */
+        public IteratorParametersBuilder decryption(
+            EncryptionSpi encSpi,
+            EncryptionCacheKeyProvider encKeyProvider
+        ) {
+            A.ensure(encSpi != null, "EncryptionSpi cannot be null.");
+            A.ensure(!(encSpi instanceof NoopEncryptionSpi), "NoopEncryptionSpi cannot decrypt WAL records.");
+            A.ensure(encKeyProvider != null, "EncryptionCacheKeyProvider cannot be null.");
+
+            this.encSpi = encSpi;
+            this.encKeyProvider = encKeyProvider;
+
+            return this;
+        }
+
+        /**
          * @param filter Record filter for skip records during iteration.
          * @return IteratorParametersBuilder Self reference.
          */
@@ -639,7 +705,7 @@ public class IgniteWalIteratorFactory {
          * @return IteratorParametersBuilder Self reference.
          */
         public IteratorParametersBuilder copy() {
-            return new IteratorParametersBuilder()
+            IteratorParametersBuilder copy = new IteratorParametersBuilder()
                 .filesOrDirs(filesOrDirs)
                 .pageSize(pageSize)
                 .bufferSize(bufferSize)
@@ -651,6 +717,11 @@ public class IgniteWalIteratorFactory {
                 .to(highBound)
                 .filter(filter)
                 .strictBoundsCheck(strictBoundsCheck);
+
+            if (encSpi != null)
+                copy.decryption(encSpi, encKeyProvider);
+
+            return copy;
         }
 
         /**
@@ -663,6 +734,8 @@ public class IgniteWalIteratorFactory {
             A.ensure(bufferSize >= pageSize * 2, "Buffer to small.");
 
             A.ensure(sharedCtx == null || ft == null, "GridCacheSharedContext and NodeFileTree can't be specified in the same time");
+            A.ensure(sharedCtx == null || encKeyProvider == null,
+                "GridCacheSharedContext and offline decryption can't be specified in the same time");
         }
 
         /**
