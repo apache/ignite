@@ -141,6 +141,8 @@ public class CdcResendCommandTest extends GridCommandHandlerAbstractTest {
 
         ign = startGrid(0);
 
+        ign.cluster().state(ACTIVE);
+
         assertEquals(KEYS_CNT, ign.cache(DEFAULT_CACHE_NAME).size());
     }
 

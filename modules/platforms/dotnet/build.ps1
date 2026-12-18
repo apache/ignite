@@ -178,11 +178,14 @@ Get-ChildItem $jarDirs.Split(',') *.jar -recurse `
    | % { Copy-Item -Force $_ $libsDir }
 
 # Dependencies of the Calcite SQL engine (the same set as libs\ignite-calcite in the binary distribution).
-$calciteLibsDir = "modules\calcite\target\libs"
+$calciteLibsDir = "modules/calcite/target/libs"
 
-if ([IO.Directory]::Exists($calciteLibsDir)) {
-    Get-ChildItem $calciteLibsDir *.jar | % { Copy-Item -Force $_ $libsDir }
+if (-not (Test-Path $calciteLibsDir)) {
+    echo "Calcite libs not found: '$calciteLibsDir'. Build the 'modules/calcite' Maven module first: it provides the default SQL engine for the NuGet package."
+    exit -1
 }
+
+Get-ChildItem $calciteLibsDir *.jar | % { Copy-Item -Force $_ $libsDir }
 
 # Restore directory
 cd $PSScriptRoot

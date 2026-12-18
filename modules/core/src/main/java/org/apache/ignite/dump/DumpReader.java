@@ -330,7 +330,7 @@ public class DumpReader implements Runnable {
         return Arrays.stream(files)
             .map(meta -> {
                 try (InputStream in = new BufferedInputStream(Files.newInputStream(meta.toPath()))) {
-                    return marsh.<SnapshotMetadata>unmarshal(in);
+                    return marsh.<SnapshotMetadata>unmarshal(in, null);
                 }
                 catch (IOException | IgniteCheckedException e) {
                     throw new IgniteException(e);

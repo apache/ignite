@@ -125,8 +125,10 @@ public class GridH2DmlResponse extends AbstractMessage implements GridCacheQuery
         if (errKeys != null || errKeysBytes == null)
             return;
 
+        final ClassLoader ldr = ctx.configClassLoader();
+
         // To avoid deserializing of enum types.
-        errKeys = BinaryUtils.rawArrayFromBinary(ctx.marshaller().binaryMarshaller().unmarshal(errKeysBytes, ctx.configClassLoader()));
+        errKeys = BinaryUtils.rawArrayFromBinary(ctx.marshaller().binaryMarshaller().unmarshal(errKeysBytes, ldr));
     }
 
     /** {@inheritDoc} */

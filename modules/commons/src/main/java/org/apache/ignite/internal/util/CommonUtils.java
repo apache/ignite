@@ -746,17 +746,6 @@ public abstract class CommonUtils {
     }
 
     /**
-     * @param ldr Custom class loader.
-     * @param cfgLdr Class loader from config.
-     * @return ClassLoader passed as param in case it is not null or cfgLdr  in case it is not null or ClassLoader used to start Ignite.
-     */
-    public static ClassLoader resolveClassLoader(@Nullable ClassLoader ldr, @Nullable ClassLoader cfgLdr) {
-        return (ldr != null && !isGridClassLoader(ldr))
-            ? ldr
-            : orGridLoader(cfgLdr);
-    }
-
-    /**
      * @param ldr Class loader to check.
      * @return {@code True} if given class loader is the one used to load Ignite itself.
      */
@@ -764,7 +753,7 @@ public abstract class CommonUtils {
         return Objects.equals(ldr, gridClassLoader);
     }
 
-    /** @return Parameter if it not null or {@link #gridClassLoader()}. */
+    /** @return Parameter if it is not null or {@link #gridClassLoader()}. */
     public static ClassLoader orGridLoader(@Nullable ClassLoader ldr) {
         return ldr != null ? ldr : gridClassLoader;
     }

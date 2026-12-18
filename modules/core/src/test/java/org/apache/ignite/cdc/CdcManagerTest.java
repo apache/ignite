@@ -38,6 +38,7 @@ import org.apache.ignite.internal.cdc.CdcUtilityActiveCdcManager;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.CheckpointRecord;
 import org.apache.ignite.internal.pagemem.wal.record.RolloverType;
+import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedManagerAdapter;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.IgniteCacheDatabaseSharedManager;
@@ -208,6 +209,9 @@ public class CdcManagerTest extends GridCommonAbstractTest {
         ByteBuffer buf0 = cdcMgr.buf;
 
         ign = startGrid(0);
+
+        ign.cluster().state(ClusterState.ACTIVE);
+
         cdcMgr = cdcMgr(ign);
 
         for (int i = 0; i < 100; i++)
@@ -329,6 +333,11 @@ public class CdcManagerTest extends GridCommonAbstractTest {
 
         ByteBuffer walBuf = ByteBuffer.wrap(Files.readAllBytes(segs.get(0).toPath()));
         ByteBuffer cdcBuf = ByteBuffer.wrap(cdcMgr.buf.array());
+
+        if (firstSegActLen < walBuf.limit()
+            && walBuf.get(firstSegActLen) == (byte)(WALRecord.RecordType.SWITCH_SEGMENT_RECORD.index() + 1))
+            firstSegActLen++;
+
         walBuf.limit(firstSegActLen);
         cdcBuf.limit(firstSegActLen);
 
@@ -336,8 +345,9 @@ public class CdcManagerTest extends GridCommonAbstractTest {
 
         walBuf = ByteBuffer.wrap(Files.readAllBytes(segs.get(1).toPath()));
         cdcBuf = ByteBuffer.wrap(cdcMgr.buf.array());
-        cdcBuf.position(firstSegActLen + 1);
-        cdcBuf.limit(firstSegActLen + 1 + WAL_SEG_SIZE);
+
+        cdcBuf.position(firstSegActLen);
+        cdcBuf.limit(firstSegActLen + WAL_SEG_SIZE);
 
         assertEquals(0, walBuf.compareTo(cdcBuf));
     }

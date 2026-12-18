@@ -60,7 +60,7 @@ final class DistributedMetaStorageUtil {
 
     /** */
     public static Serializable unmarshal(JdkMarshaller marshaller, byte[] valBytes) throws IgniteCheckedException {
-        return valBytes == null ? null : marshaller.unmarshal(valBytes);
+        return valBytes == null ? null : marshaller.unmarshal(valBytes, null);
     }
 
     /** */
