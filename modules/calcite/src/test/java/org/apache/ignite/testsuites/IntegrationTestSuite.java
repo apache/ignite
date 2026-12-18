@@ -46,6 +46,7 @@ import org.apache.ignite.internal.processors.query.calcite.integration.HashSpool
 import org.apache.ignite.internal.processors.query.calcite.integration.IndexDdlIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.IndexMultiRangeScanIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.IndexRebuildIntegrationTest;
+import org.apache.ignite.internal.processors.query.calcite.integration.IndexScanFullRowReadMetricTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.IndexScanMultiNodeIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.IndexScanlIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.IndexSpoolIntegrationTest;
@@ -140,6 +141,7 @@ import org.junit.platform.suite.api.Suite;
     IndexSpoolIntegrationTest.class,
     HashSpoolIntegrationTest.class,
     IndexScanlIntegrationTest.class,
+    IndexScanFullRowReadMetricTest.class,
     IndexScanMultiNodeIntegrationTest.class,
     SetOpIntegrationTest.class,
     UnstableTopologyIntegrationTest.class,
