@@ -1115,7 +1115,7 @@ public class CacheObjectBinaryProcessorImpl extends GridProcessorAdapter impleme
     @Override public Object unmarshal(CacheObjectValueContext ctx, byte[] bytes, ClassLoader clsLdr)
         throws IgniteCheckedException {
         if (!ctx.binaryEnabled() || binaryMarsh == null)
-            return U.unmarshal(this.ctx, bytes, U.resolveClassLoader(clsLdr, this.ctx.config()));
+            return U.unmarshal(this.ctx, bytes, this.ctx.orConfigLoader(clsLdr));
 
         return binaryMarsh.unmarshal(bytes, clsLdr);
     }

@@ -83,9 +83,6 @@ import sun.misc.Unsafe;
  * For information about Spring framework visit <a href="http://www.springframework.org/">www.springframework.org</a>
  */
 public class OptimizedMarshallerImpl extends AbstractNodeNameAwareMarshaller implements OptimizedMarshaller {
-    /** Default class loader. */
-    private final ClassLoader dfltClsLdr = CommonUtils.gridClassLoader();
-
     /** Whether or not to require an object to be serializable in order to be marshalled. */
     private final boolean requireSer;
 
@@ -167,7 +164,7 @@ public class OptimizedMarshallerImpl extends AbstractNodeNameAwareMarshaller imp
         try {
             objIn = !useCache ? nonCachedRegistry.in() : registry.in();
 
-            objIn.context(clsMap, ctx, clsLdr != null ? clsLdr : dfltClsLdr);
+            objIn.context(clsMap, ctx, CommonUtils.orGridLoader(clsLdr));
 
             objIn.in().inputStream(in);
 
@@ -200,7 +197,7 @@ public class OptimizedMarshallerImpl extends AbstractNodeNameAwareMarshaller imp
         try {
             objIn = registry.in();
 
-            objIn.context(clsMap, ctx, clsLdr != null ? clsLdr : dfltClsLdr);
+            objIn.context(clsMap, ctx, CommonUtils.orGridLoader(clsLdr));
 
             objIn.in().bytes(arr, arr.length);
 
