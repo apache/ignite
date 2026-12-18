@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.calcite.linq4j.tree.Types;
+import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexNode;
@@ -205,6 +206,49 @@ public class RexSimplificationPlannerTest extends AbstractPlannerTest {
                 .and(s -> "OR(AND(=($t0, 0), =($t1, 1)), AND(=($t0, 0), =($t2, 2)), AND(=($t0, 1), =($t1, $t2)))"
                     .equals(s.condition().toString()))
         );
+    }
+
+    /**
+     * Checks that conditions on a single table are extracted from a disjunction and pushed down to the table scan.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPushDownDisjunctionUnderJoins() throws Exception {
+        IgniteSchema schema = createSchema(
+            createTable("SUPPLIER", 100, single(), "ID", INTEGER, "NATION_ID", INTEGER),
+            createTable("CUSTOMER", 1_500, single(), "ID", INTEGER, "NATION_ID", INTEGER),
+            createTable("ORDERS", 15_000, single(), "SUPPLIER_ID", INTEGER, "CUSTOMER_ID", INTEGER),
+            createTable("NATION", 25, single(), "ID", INTEGER, "CODE", INTEGER)
+        );
+
+        String joins = "SELECT n1.code AS code1, n2.code AS code2 " +
+            "FROM supplier s, orders o, customer c, nation n1, nation n2 " +
+            "WHERE s.id = o.supplier_id AND c.id = o.customer_id AND s.nation_id = n1.id AND c.nation_id = n2.id";
+
+        String sql = joins + " AND ((n1.code = 1 AND n2.code = 3) OR (n1.code = 2 AND n2.code = 4))";
+
+        Predicate<RelNode> bothNationsFiltered =
+            hasChildThat(isTableScan("NATION")
+                .and(s -> String.valueOf(s.condition()).contains("SEARCH($t1, Sarg[1, 2])")))
+                .and(hasChildThat(isTableScan("NATION")
+                    .and(s -> String.valueOf(s.condition()).contains("SEARCH($t1, Sarg[3, 4])"))));
+
+        assertPlan(sql, schema, bothNationsFiltered);
+
+        // Disjunction above a correlated subquery.
+        assertPlan(sql + " AND EXISTS (SELECT 1 FROM orders o2 WHERE o2.supplier_id = s.id)", schema, bothNationsFiltered);
+
+        // Disjunction above a set operator.
+        assertPlan("SELECT * FROM (" + joins + " UNION ALL " + joins + ") " +
+            "WHERE (code1 = 1 AND code2 = 3) OR (code1 = 2 AND code2 = 4)", schema, bothNationsFiltered);
+
+        // Disjunction with many other conditions.
+        String otherConditions = IntStream.range(1, 30)
+            .mapToObj(i -> " AND o.supplier_id * " + i + " <> o.customer_id + " + i)
+            .collect(Collectors.joining());
+
+        assertPlan(sql + otherConditions, schema, bothNationsFiltered);
     }
 
     /** */
