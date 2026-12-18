@@ -287,10 +287,22 @@ final class ReliableChannelImpl implements ReliableChannelEx {
 
                 ClientConnectionException connEx = (ClientConnectionException)err;
 
+                UUID nodeId = ch.serverNodeId();
+
+                ClientChannelHolder hld = (nodeId != null) ? nodeChannels.get(nodeId) : null;
+
                 if (!shouldRetry(op, failures.size() - 1, connEx)) {
                     failures.add(connEx);
 
-                    fut.completeExceptionally(composeException(failures));
+                    try {
+                        // The retry policy only decides whether this request is sent again. The channel has failed
+                        // either way: drop it, so that the next request connects again instead of reusing it.
+                        if (hld != null)
+                            onChannelFailure(hld, ch);
+                    }
+                    finally {
+                        fut.completeExceptionally(composeException(failures));
+                    }
 
                     return null;
                 }
@@ -299,10 +311,6 @@ final class ReliableChannelImpl implements ReliableChannelEx {
                 ClientChannel retryCh;
 
                 try {
-                    UUID nodeId = ch.serverNodeId();
-
-                    ClientChannelHolder hld = (nodeId != null) ? nodeChannels.get(nodeId) : null;
-
                     if (hld == null)
                         throw connEx;
 
