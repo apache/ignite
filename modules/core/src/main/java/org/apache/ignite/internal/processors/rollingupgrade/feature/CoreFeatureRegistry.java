@@ -158,4 +158,7 @@ public class CoreFeatureRegistry {
 
     /** Feature that lets servers report activation errors safely. */
     public static final IgniteFeature ACTIVATION_ERROR_REPORTING_FEATURE = new IgniteCoreFeature(15);
+
+    /** Feature that reports the coordinator and pending replies during snapshot creation and cache dumps. */
+    public static final IgniteFeature SNAPSHOT_PENDING_NODES_FEATURE = new IgniteCoreFeature(16);
 }

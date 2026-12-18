@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,6 +66,14 @@ import org.apache.ignite.dump.DumpEntry;
 import org.apache.ignite.dump.DumpReader;
 import org.apache.ignite.dump.DumpReaderConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.management.SystemViewCommandArg;
+import org.apache.ignite.internal.management.SystemViewTask;
+import org.apache.ignite.internal.management.SystemViewTaskResult;
+import org.apache.ignite.internal.management.api.NoArg;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusCommand;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperationStatus;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManager;
 import org.apache.ignite.internal.processors.cache.CacheObject;
@@ -90,10 +100,12 @@ import org.apache.ignite.internal.processors.cache.version.GridCacheVersionManag
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersionedEntryEx;
 import org.apache.ignite.internal.processors.cacheobject.UserCacheObjectImpl;
 import org.apache.ignite.internal.processors.dr.GridDrType;
+import org.apache.ignite.internal.util.distributed.SingleNodeMessage;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.platform.model.User;
 import org.apache.ignite.plugin.AbstractCachePluginProvider;
@@ -128,6 +140,7 @@ import static org.apache.ignite.internal.processors.cache.persistence.snapshot.d
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.invokeCheckCommand;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.DumpEntrySerializer.HEADER_SZ;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
@@ -146,6 +159,130 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
 
     /** */
     private boolean persistence;
+
+    /** */
+    @Test
+    public void testDumpFinalizationStatus() throws Exception {
+        checkPendingNode(true);
+    }
+
+    /** */
+    @Test
+    public void testSnapshotWaitsForNonBaselineServer() throws Exception {
+        checkPendingNode(false);
+    }
+
+    /** @param dump Whether to create an in-memory dump or a persistent snapshot. */
+    private void checkPendingNode(boolean dump) throws Exception {
+        persistence = !dump;
+
+        IgniteEx crd = startGrid(getConfiguration(getTestIgniteInstanceName(0))
+            .setCommunicationSpi(new TestRecordingCommunicationSpi()));
+
+        if (persistence) {
+            crd.cluster().baselineAutoAdjustEnabled(false);
+            crd.cluster().state(ClusterState.ACTIVE);
+        }
+
+        TestRecordingCommunicationSpi spi = new TestRecordingCommunicationSpi();
+
+        IgniteEx pending = startGrid(getConfiguration(getTestIgniteInstanceName(1))
+            .setClientMode(dump)
+            .setCommunicationSpi(spi));
+
+        if (persistence) {
+            assertTrue(crd.cluster().currentBaselineTopology().stream()
+                .noneMatch(node -> node.consistentId().equals(pending.localNode().consistentId())));
+        }
+
+        crd.getOrCreateCache(DEFAULT_CACHE_NAME).put(1, 1);
+
+        UUID crdId = crd.localNode().id();
+        UUID pendingId = pending.localNode().id();
+
+        SystemViewCommandArg viewCmd = new SystemViewCommandArg();
+
+        viewCmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
+
+        VisorTaskArgument<SystemViewCommandArg> viewArg = new VisorTaskArgument<>(crdId, viewCmd, false);
+        NoArg statusCmd = new NoArg();
+        VisorTaskArgument<NoArg> statusArg = new VisorTaskArgument<>(crdId, statusCmd, false);
+
+        spi.blockMessages((node, msg) -> node.id().equals(crdId) &&
+            msg instanceof SingleNodeMessage<?> single && single.type() == END_SNAPSHOT.ordinal());
+
+        IgniteFuture<Void> fut = dump
+            ? crd.snapshot().createDump(DMP_NAME, null)
+            : crd.snapshot().createSnapshot(DMP_NAME);
+
+        UUID reqId;
+
+        try {
+            assertTrue(waitForCondition(spi::hasBlockedMessages, getTestTimeout()));
+
+            reqId = ((SingleNodeMessage<?>)spi.blockedMessages().get(0).ioMessage().message()).processId();
+
+            IgniteSnapshotManager snpMgr = crd.context().cache().context().snapshotMgr();
+
+            assertTrue(waitForCondition(() -> List.of(pendingId).equals(snpMgr.pendingNodeIds(reqId)), getTestTimeout()));
+            assertEquals(List.of(List.of(pendingId, crdId, dump)), pendingSnapshotRows(pending, viewArg, crdId, reqId));
+            assertFalse(fut.isDone());
+
+            Serializable res = pending.compute().execute(SnapshotStatusTask.class, statusArg).result();
+
+            assertTrue(res instanceof Collection<?>);
+
+            Collection<?> statuses = (Collection<?>)res;
+
+            assertEquals(1, statuses.size());
+
+            SnapshotOperationStatus status = (SnapshotOperationStatus)statuses.iterator().next();
+
+            assertEquals(reqId.toString(), status.requestId());
+            assertEquals(crdId, status.coordinatorId());
+            assertEquals(List.of(pendingId), List.copyOf(status.pendingNodes()));
+
+            if (dump)
+                assertFalse(status.progress().containsKey(pendingId));
+
+            List<String> out = new ArrayList<>();
+
+            new SnapshotStatusCommand().printResult(statusCmd, res, out::add);
+
+            List<String> lines = String.join("\n", out).lines().toList();
+
+            assertTrue(out.toString(), lines.contains("Coordinator: " + crdId));
+            assertTrue(out.toString(), lines.contains("Waiting for responses from: " + pendingId));
+        }
+        finally {
+            spi.stopBlock();
+        }
+
+        fut.get(getTestTimeout());
+
+        assertTrue(pendingSnapshotRows(pending, viewArg, crdId, reqId).isEmpty());
+        assertTrue(waitForCondition(() -> pending.context().cache().context().snapshotMgr().currentCreateRequest() == null,
+            getTestTimeout()));
+        assertEquals(List.of(), pending.compute().execute(SnapshotStatusTask.class, statusArg).result());
+    }
+
+    /** @return Pending node ID, coordinator ID and client flag for each row of this snapshot's end stage. */
+    private static List<List<?>> pendingSnapshotRows(
+        IgniteEx reader,
+        VisorTaskArgument<SystemViewCommandArg> arg,
+        UUID crdId,
+        UUID reqId
+    ) throws Exception {
+        SystemViewTaskResult res = reader.compute().execute(SystemViewTask.class, arg).result();
+        List<String> attrs = res.attributes();
+
+        return res.rows().get(crdId).stream()
+            .filter(row -> END_SNAPSHOT.name().equals(row.get(attrs.indexOf("processType"))) &&
+                reqId.equals(row.get(attrs.indexOf("processId"))))
+            .map(row -> List.of(row.get(attrs.indexOf("nodeId")), row.get(attrs.indexOf("coordinatorId")),
+                row.get(attrs.indexOf("client"))))
+            .collect(Collectors.toList());
+    }
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {

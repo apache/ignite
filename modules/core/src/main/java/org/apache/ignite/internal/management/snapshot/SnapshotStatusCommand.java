@@ -136,6 +136,12 @@ public class SnapshotStatusCommand extends AbstractSnapshotCommand<NoArg, Serial
 
             SystemViewCommand.printTable(desc.titles(), desc.types(), rows, printer);
 
+            if (!F.isEmpty(s0.pendingNodes())) {
+                printer.accept("Coordinator: " + s0.coordinatorId());
+                printer.accept("Waiting for responses from: " + s0.pendingNodes().stream()
+                    .sorted().map(UUID::toString).collect(Collectors.joining(", ")));
+            }
+
             separator = true;
         }
     }
