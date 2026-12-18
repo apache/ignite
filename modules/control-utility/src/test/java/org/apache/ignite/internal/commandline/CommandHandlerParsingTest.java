@@ -83,6 +83,7 @@ import org.apache.ignite.internal.management.meta.MetaUpdateCommand;
 import org.apache.ignite.internal.management.metric.MetricCommand;
 import org.apache.ignite.internal.management.performancestatistics.PerformanceStatisticsCommand;
 import org.apache.ignite.internal.management.property.PropertyCommand;
+import org.apache.ignite.internal.management.property.PropertySetCommandArg;
 import org.apache.ignite.internal.management.snapshot.SnapshotCommand;
 import org.apache.ignite.internal.management.snapshot.SnapshotDeleteCommand;
 import org.apache.ignite.internal.management.snapshot.SnapshotRestoreCommand;
@@ -183,6 +184,24 @@ public class CommandHandlerParsingTest {
 
     /** */
     @Rule public final TestRule methodRule = new SystemPropertiesRule();
+
+    /** */
+    @Test
+    public void testInlineArgumentValue() {
+        ConnectionAndSslParameters<PropertySetCommandArg> args = parseArgs(asList(
+            "--property", "set", "--name", "example", "--val=--state"));
+
+        assertEquals("--state", args.commandArg().val());
+    }
+
+    /** */
+    @Test
+    public void testMaskInlinePassword() {
+        ConnectionAndSslParameters<?> args = parseArgs(asList("--password=secret", "--state"));
+
+        assertEquals("secret", args.password());
+        assertEquals("--password=***** --state", args.safeCommandString().trim());
+    }
 
     /**
      * validate_indexes command arguments parsing and validation

@@ -80,10 +80,11 @@ public class CLIArgumentParser {
 
         while (argsIter.hasNext()) {
             String arg = argsIter.next();
+            String[] parts = arg.split("=", 2);
 
-            CLIArgument<?> cliArg = argConfiguration.get(arg.toLowerCase());
+            CLIArgument<?> cliArg = getArgumentDescriptor(parts[0].toLowerCase());
 
-            if (cliArg == null) {
+            if (cliArg == null || (cliArg.isFlag() && parts.length == 2)) {
                 if (positionalIdx < positionalArgCfg.size()) {
                     cliArg = positionalArgCfg.get(positionalIdx);
 
@@ -103,7 +104,7 @@ public class CLIArgumentParser {
             else if (parsedArgs.get(cliArg.name()) != null)
                 throw new IllegalArgumentException(cliArg.name() + " argument specified twice");
 
-            String argVal = readArgumentValue(cliArg, argsIter);
+            String argVal = parts.length == 2 ? parts[1] : readArgumentValue(cliArg, argsIter);
 
             try {
                 Object val = parseVal(argVal, cliArg.type());
