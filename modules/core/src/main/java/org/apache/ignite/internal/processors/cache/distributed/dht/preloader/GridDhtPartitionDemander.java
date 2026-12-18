@@ -253,6 +253,14 @@ public class GridDhtPartitionDemander {
     }
 
     /**
+     * @return Partitions still left on the current rebalance future when it has started and has not finished.
+     *         Empty when that future is in progress and nothing is left. {@code null} when it is not in progress.
+     */
+    @Nullable public Map<UUID, Set<Integer>> inProgressPartitions() {
+        return rebalanceFut.inProgressPartitions();
+    }
+
+    /**
      * @return Rebalance future.
      */
     IgniteInternalFuture<Boolean> forceRebalance() {
@@ -1339,6 +1347,25 @@ public class GridDhtPartitionDemander {
          */
         public boolean isInitial() {
             return topVer == null;
+        }
+
+        /**
+         * @return Partitions still left when this future has started and has not finished.
+         *         Empty when it is in progress and nothing is left. {@code null} when it is not in progress.
+         */
+        @Nullable private synchronized Map<UUID, Set<Integer>> inProgressPartitions() {
+            if (state != RebalanceFutureState.STARTED || isDone())
+                return null;
+
+            if (remaining.isEmpty())
+                return Collections.emptyMap();
+
+            Map<UUID, Set<Integer>> snap = new HashMap<>(remaining.size());
+
+            for (Map.Entry<UUID, IgniteDhtDemandedPartitionsMap> e : remaining.entrySet())
+                snap.put(e.getKey(), new HashSet<>(e.getValue().all()));
+
+            return snap;
         }
 
         /**
