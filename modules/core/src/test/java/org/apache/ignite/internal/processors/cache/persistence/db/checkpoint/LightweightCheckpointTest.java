@@ -20,7 +20,6 @@ package org.apache.ignite.internal.processors.cache.persistence.db.checkpoint;
 import java.io.File;
 import java.util.Arrays;
 import org.apache.ignite.IgniteCache;
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
@@ -30,20 +29,16 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.WALMode;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.processors.cache.CacheGroupDescriptor;
 import org.apache.ignite.internal.processors.cache.persistence.CheckpointState;
 import org.apache.ignite.internal.processors.cache.persistence.DataRegion;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.CheckpointListener;
 import org.apache.ignite.internal.processors.cache.persistence.checkpoint.LightweightCheckpointManager;
-import org.apache.ignite.internal.processors.cache.persistence.metastorage.MetaStorage;
-import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryEx;
 import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryImpl;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static org.apache.ignite.configuration.DataStorageConfiguration.DFLT_DATA_REG_DEFAULT_NAME;
-import static org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager.METASTORE_DATA_REGION_NAME;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
@@ -146,7 +141,6 @@ public class LightweightCheckpointTest extends GridCommonAbstractTest {
             ctx.workersRegistry(),
             ctx.config().getDataStorageConfiguration(),
             () -> Arrays.asList(regionForCheckpoint),
-            grpId -> getPageMemoryForCacheGroup(grpId, db, ctx),
             PageMemoryImpl.ThrottlingPolicy.CHECKPOINT_BUFFER_ONLY,
             db.dataStorageMetricsImpl(),
             ctx.longJvmPauseDetector(),
@@ -197,26 +191,5 @@ public class LightweightCheckpointTest extends GridCommonAbstractTest {
 
         //then: Expected only two pairs checkpoint markers - both from the start of node.
         assertEquals(4, cpMarkersDir.listFiles().length);
-    }
-
-    /**
-     * @return Page memory which corresponds to grpId.
-     */
-    private PageMemoryEx getPageMemoryForCacheGroup(
-        int grpId,
-        GridCacheDatabaseSharedManager db,
-        GridKernalContext context
-    ) throws IgniteCheckedException {
-        if (grpId == MetaStorage.METASTORAGE_CACHE_ID)
-            return (PageMemoryEx)db.dataRegion(METASTORE_DATA_REGION_NAME).pageMemory();
-
-        CacheGroupDescriptor desc = context.cache().cacheGroupDescriptors().get(grpId);
-
-        if (desc == null)
-            return null;
-
-        String memPlcName = desc.config().getDataRegionName();
-
-        return (PageMemoryEx)context.cache().context().database().dataRegion(memPlcName).pageMemory();
     }
 }
