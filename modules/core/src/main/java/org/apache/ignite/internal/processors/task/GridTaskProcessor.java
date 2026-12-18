@@ -573,10 +573,6 @@ public class GridTaskProcessor extends GridProcessorAdapter {
                 // Implicit deploy.
                 dep = ctx.deploy().deploy(taskCls);
 
-                if (dep == null)
-                    throw new IgniteDeploymentCheckedException("Failed to auto-deploy task " +
-                        "(was task (re|un)deployed?): " + taskCls);
-
                 taskName = taskName(dep, taskCls, opts);
             }
             catch (IgniteCheckedException e) {

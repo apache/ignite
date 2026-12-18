@@ -36,6 +36,7 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.lang.IgniteUuid;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -210,8 +211,13 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
-    @Nullable public GridDeployment deploy(Class<?> cls) throws IgniteCheckedException {
-        return deploy(cls, U.detectClassLoader(cls));
+    @NotNull public GridDeployment deploy(Class<?> cls) throws IgniteCheckedException {
+        GridDeployment dep = deploy(cls, U.detectClassLoader(cls));
+
+        if (dep == null)
+            throw new IgniteDeploymentCheckedException("Failed to deploy class (was it (re|un)deployed?): " + cls.getName());
+
+        return dep;
     }
 
     /**

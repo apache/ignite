@@ -321,7 +321,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @param ldr Class loader.
      * @throws IgniteCheckedException If registration failed.
      */
-    public void registerClass(Class<?> cls, ClassLoader ldr) throws IgniteCheckedException {
+    public void registerClass(Class<?> cls, @Nullable ClassLoader ldr) throws IgniteCheckedException {
         assert peerClassLoadingEnabled;
 
         if (cls == null || GridCacheInternal.class.isAssignableFrom(cls))

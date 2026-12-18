@@ -1985,9 +1985,6 @@ public class GridIoManager extends GridManagerAdapter<CommunicationSpi<Object>> 
 
             dep = ctx.deploy().deploy(cls0);
 
-            if (dep == null)
-                throw new IgniteDeploymentCheckedException("Failed to deploy user message: " + msg);
-
             depClsName = cls0.getName();
         }
 
