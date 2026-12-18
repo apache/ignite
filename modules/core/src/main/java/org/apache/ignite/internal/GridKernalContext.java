@@ -683,6 +683,7 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      * @see IgniteConfiguration#setClassLoader(ClassLoader)
      * @see IgniteUtils#orGridLoader(ClassLoader)
      * @see IgniteUtils#gridClassLoader()
+     * @return {@link IgniteConfiguration#getClassLoader()} is it set, or {@link CommonUtils#gridClassLoader()} otherwise.
      */
     public ClassLoader configClassLoader();
 
