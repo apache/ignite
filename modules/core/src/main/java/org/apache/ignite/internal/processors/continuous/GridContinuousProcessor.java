@@ -44,7 +44,6 @@ import org.apache.ignite.failure.FailureContext;
 import org.apache.ignite.failure.FailureType;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteClientDisconnectedCheckedException;
-import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.IgniteFutureTimeoutCheckedException;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
@@ -930,10 +929,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                 clsName = cls.getName();
 
-                GridDeployment dep0 = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
-
-                if (dep0 == null)
-                    throw new IgniteDeploymentCheckedException("Failed to deploy projection predicate: " + nodeFilter);
+                GridDeployment dep0 = ctx.deploy().deploy(cls);
 
                 dep = new GridDeploymentInfoMessage(dep0, ctx.config().getDeploymentMode());
             }

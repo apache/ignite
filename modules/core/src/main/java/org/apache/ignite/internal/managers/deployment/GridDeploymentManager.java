@@ -38,6 +38,7 @@ import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.lang.IgniteUuid;
 import org.apache.ignite.spi.deployment.DeploymentSpi;
 import org.apache.ignite.spi.deployment.IgnoreIfPeerClassLoadingDisabled;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -231,6 +232,20 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
         locStore.explicitUndeploy(nodeId, taskName);
         rmtStore.explicitUndeploy(nodeId, taskName);
+    }
+
+    /**
+     * @param cls Class to deploy.
+     * @throws IgniteCheckedException If deployment failed.
+     * @return Grid deployment.
+     */
+    @NotNull public GridDeployment deploy(Class<?> cls) throws IgniteCheckedException {
+        GridDeployment dep = deploy(cls, U.detectClassLoader(cls));
+
+        if (dep == null)
+            throw new IgniteDeploymentCheckedException("Failed to deploy class (was it (re|un)deployed?): " + cls.getName());
+
+        return dep;
     }
 
     /**

@@ -20,7 +20,6 @@ package org.apache.ignite.internal.processors.cache.query.continuous;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.GridKernalContext;
-import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
@@ -66,10 +65,7 @@ public final class CacheContinuousQueryDeployableObject extends AbstractMessage 
 
         clsName = cls.getName();
 
-        GridDeployment dep = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
-
-        if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy object: " + obj);
+        GridDeployment dep = ctx.deploy().deploy(cls);
 
         depInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
 
