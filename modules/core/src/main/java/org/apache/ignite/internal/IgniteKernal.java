@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.ListIterator;
@@ -1025,10 +1026,24 @@ public class IgniteKernal implements IgniteEx, Externalizable {
 
             if (mntcProc.isMaintenanceMode()) {
                 if (log.isInfoEnabled()) {
-                    log.info(
-                        "Node is being started in maintenance mode. " +
-                        "Starting IsolatedDiscoverySpi instead of configured discovery SPI."
-                    );
+                    List<String> maintAttentions = List.of(
+                        "ATTENTION! MAINTENANCE MODE IS ENABLED!",
+                        "Node is being started in maintenance mode.",
+                        "Starting IsolatedDiscoverySpi instead of configured discovery SPI.");
+
+                    String dash = U.dash(maintAttentions.stream()
+                        .max(Comparator.comparingInt(String::length)).orElse("").length());
+
+                    SB sb = new SB();
+
+                    sb.a(NL).a(">>> ").a(dash).a(NL);
+
+                    for (String line : maintAttentions)
+                        sb.a(">>> ").a(line).a(NL);
+
+                    sb.a(">>> ").a(dash);
+
+                    log.info(sb.toString());
                 }
 
                 cfg.setClusterStateOnStart(ClusterState.INACTIVE);
