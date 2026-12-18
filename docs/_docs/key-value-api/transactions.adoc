@@ -434,6 +434,68 @@ include::code-snippets/dotnet/PerformingTransactions.cs[tag=pmeTimeout,indent=0]
 tab:C++[unsupported]
 --
 
+== Transactions in SUSPENDED state
+=== Overview
+
+Apache Ignite implements a mechanism for suspending user transactions.
+
+A transaction is suspended in two cases:
+* Explicitly by user request as a result of calling the tx.suspend() method on the ClientTransaction object.
+* When the transaction is started via a thin client. In this case, the transaction is immediately transitioned to the SUSPENDED status after creation and leaves this status upon receiving subsequent requests from the client.
+
+In both cases, at the moment of suspension, the transaction is transitioned to the SUSPENDED status.
+This mechanism allows for more optimal use of server node resources – when a transaction is suspended, the thread responsible for client connections will not wait for the next message from the client but can switch to other work. This scenario eliminates situations in which threads on the server may wait for a long time for a slow client (e.g., in case of network connectivity issues), during which other tasks may be idle.
+
+Consider the following example of starting a transaction from a thin client:
+
+[tabs]
+--
+tab:Java[]
+[source,java]
+----
+include::{javaFile}[tags=suspend,indent=0]
+----
+--
+
+. When the transaction is started, the thin client sends a ClientTxStartRequest to the server. Immediately after creation, the transaction has the ACTIVE status, but is transitioned to the SUSPENDED status, after which the suspended transaction is stored in the client's transactional context on the server.
+. The client performs cache.put(), and a ClientCachePutRequest is sent to the cluster. On the server, the method GridNearTxLocal#resume is called, and the transaction is transitioned back to the ACTIVE state. After cache.put() is executed, the transactional context is released, and the transaction is transitioned to SUSPENDED again.
+. The client performs cache.get(), and the transaction is transitioned to ACTIVE again. The trigger is ClientCacheGetRequest. Similar to step 2, after cache.get() is executed, the transactional context is released, and the transaction is transitioned back to SUSPENDED.
+. After calling tx.commit(), the transaction exits the SUSPENDED status and its commit is performed.
+
+Thus, during its lifecycle, a transaction may enter and exit the SUSPENDED status multiple times.
+
+=== Diagnosing LRT in SUSPENDED status.
+
+Problem: Long-running transactions in SUSPENDED status are observed on server nodes, while the Transaction.suspend() call is not used in the application.
+
+The following lines appear in the Apache Ignite logs:
+
+----
+[WARN ][sys-#292468][org.apache.ignite.internal.diagnostic] >>> Transaction [startTime=15:17:13,809, curTime=15:37:15,563, systemTime=0, userTime=1201754, tx=GridNearTxLocal [mappings=IgniteTxMappingsImpl [], nearLocallyMapped=false, colocatedLocallyMapped=false, needCheckBackup=null, hasRemoteLocks=false, trackTimeout=false, sysTime=0, sysStartTime=0, prepareStartTime=0, prepareTime=0, commitOrRollbackStartTime=0, commitOrRollbackTime=0, lb=null, thread=client-connector-#85, mappings=IgniteTxMappingsImpl [], super=GridDhtTxLocalAdapter [nearOnOriginatingNode=false, nearNodes=KeySetView [], dhtNodes=KeySetView [], explicitLock=false, super=IgniteTxLocalAdapter [doneFlag=0, completedBase=null, commitErr=null, depEnabled=false, txState=IgniteTxStateImpl [activeCacheIds=[], recovery=null, txMap=EmptySet []], syncMode=null, super=IgniteTxAdapter [xidVer=GridCacheVersion [topVer=385590803, order=1774141905756, nodeOrder=2, dataCenterId=0], writeVer=null, implicit=false, loc=true, threadId=133, startTime=1776341833809, startTimeNanos=-1, nodeId=a8dd4427-907a-4515-a02d-1113ac169683, needRetVal=false, isolation=REPEATABLE_READ, concurrency=PESSIMISTIC, timeout=0, sysInvalidate=false, internal=false, sys=false, plc=2, commitVer=null, finalizing=NONE, invalidParts=null, state=SUSPENDED, timedOut=false, topVer=AffinityTopologyVersion [topVer=-1, minorTopVer=0], subjId=bcdcf208-46fa-385a-9d3d-56f8bcec8209, taskNameHash=0, storeEnabled=true, incSnpId=null, skipCompletedVers=false, parentTx=null, duration=1201754ms, onePhaseCommit=false], size=0]]]]
+----
+
+Solution: Explicitly specify a timeout when starting the transaction in the application code, for example:
+
+[tabs]
+--
+tab:Java[]
+[source,java]
+----
+include::{javaFile}[tags=timeout,indent=0]
+----
+--
+
+For recurring occurrences of LRT in SUSPENDED status, use labels for transactions. The label will be displayed in the logs when the long LRT list is printed. This will help determine exactly how the problematic transactions are started and what they are doing.
+
+[tabs]
+--
+tab:Java[]
+[source,java]
+----
+include::{javaFile}[tags=label,indent=0]
+----
+--
+
 == Monitoring Transactions
 
 Refer to the link:monitoring-metrics/new-metrics-system#monitoring-transactions[Monitoring Transactions] section for the list of metrics that expose some transaction-related information.
