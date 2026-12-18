@@ -21,6 +21,7 @@ import org.apache.ignite.compatibility.cdc.CdcEventSerializationCompatibilityTes
 import org.apache.ignite.compatibility.clients.JavaThinCompatibilityStoragePathTest;
 import org.apache.ignite.compatibility.clients.JavaThinCompatibilityTest;
 import org.apache.ignite.compatibility.clients.JdbcThinCompatibilityTest;
+import org.apache.ignite.compatibility.management.ManagementCommandFormatCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.CheckpointMapSnapshotCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.CompoundIndexCompatibilityTest;
 import org.apache.ignite.compatibility.persistence.FoldersReuseCompatibilityTest;
@@ -34,6 +35,8 @@ import org.apache.ignite.compatibility.persistence.PersistenceBasicCompatibility
 import org.apache.ignite.compatibility.persistence.SnapshotCompatibilityTest;
 import org.apache.ignite.compatibility.spi.discovery.TcpDiscoveryDifferentClusterVersionsTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtilsTest;
+import org.apache.ignite.internal.commandline.CommandDiscoveryTest;
+import org.apache.ignite.internal.management.api.CommandFormatTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -58,7 +61,10 @@ import org.junit.runners.Suite;
     SnapshotCompatibilityTest.class,
     CheckpointMapSnapshotCompatibilityTest.class,
     CdcEventSerializationCompatibilityTest.class,
-    TcpDiscoveryDifferentClusterVersionsTest.class
+    TcpDiscoveryDifferentClusterVersionsTest.class,
+    ManagementCommandFormatCompatibilityTest.class,
+    CommandDiscoveryTest.class,
+    CommandFormatTest.class
 })
 public class IgniteCompatibilityBasicTestSuite {
 }
