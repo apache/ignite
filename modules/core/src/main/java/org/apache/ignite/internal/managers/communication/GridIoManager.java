@@ -1983,10 +1983,7 @@ public class GridIoManager extends GridManagerAdapter<CommunicationSpi<Object>> 
             if (U.isJdk(cls0) && topic != null)
                 cls0 = U.detectClass(topic);
 
-            dep = ctx.deploy().deploy(cls0, U.detectClassLoader(cls0));
-
-            if (dep == null)
-                throw new IgniteDeploymentCheckedException("Failed to deploy user message: " + msg);
+            dep = ctx.deploy().deploy(cls0, "user message");
 
             depClsName = cls0.getName();
         }
