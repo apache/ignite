@@ -236,6 +236,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
     /**
      * @param cls Class to deploy.
+     * @param name Name of deployed object to include in error message.
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
@@ -246,6 +247,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     /**
      * @param cls Class to deploy.
      * @param clsLdr Class loader.
+     * @param name Name of deployed object to include in error message.
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
