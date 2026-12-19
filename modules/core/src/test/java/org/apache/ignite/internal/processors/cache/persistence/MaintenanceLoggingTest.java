@@ -114,6 +114,8 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
 
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
+        super.afterTest();
+
         stopAllGrids();
 
         cleanPersistenceDir();
@@ -121,8 +123,6 @@ public class MaintenanceLoggingTest extends GridCommonAbstractTest {
         listeningLog.clearListeners();
 
         ACTION_EXECUTED.set(0);
-
-        super.afterTest();
     }
 
     /** */

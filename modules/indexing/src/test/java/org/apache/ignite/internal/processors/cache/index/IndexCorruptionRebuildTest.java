@@ -43,6 +43,7 @@ import org.apache.ignite.internal.cache.query.index.sorted.maintenance.Maintenan
 import org.apache.ignite.internal.management.cache.ValidateIndexesClosure;
 import org.apache.ignite.internal.management.cache.ValidateIndexesJobResult;
 import org.apache.ignite.internal.managers.indexing.IndexesRebuildTask;
+import org.apache.ignite.internal.plugin.IgniteLogInfoProviderImpl;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.persistence.CacheDataRowAdapter;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
@@ -116,8 +117,6 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
         cfg.setDataStorageConfiguration(new DataStorageConfiguration().setDefaultDataRegionConfiguration(
             new DataRegionConfiguration().setPersistenceEnabled(true)
         ));
-
-        cfg.setMetricsLogFrequency(1000);
 
         cfg.setGridLogger(listeningLog);
 
@@ -230,7 +229,11 @@ public class IndexCorruptionRebuildTest extends GridCommonAbstractTest {
 
         checkCacheToCorruptedIndexMap(idxTasksByCache);
 
-        assertTrue(listener.check(10000));
+        IgniteLogInfoProviderImpl logProvider = new IgniteLogInfoProviderImpl();
+
+        logProvider.ackNodeBasicMetrics(listeningLog, srv);
+
+        assertTrue(listener.check(2000));
 
         stopGrid(0);
 

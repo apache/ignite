@@ -90,6 +90,8 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
 
     /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
+        super.afterTest();
+
         stopAllGrids();
 
         cleanPersistenceDir();
@@ -97,8 +99,6 @@ public class MaintenanceDefragmentationLoggingTest extends GridCommonAbstractTes
         listeningLog.clearListeners();
 
         markerReached = null;
-
-        super.afterTest();
     }
 
     /**

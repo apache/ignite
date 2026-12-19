@@ -180,6 +180,8 @@ public class MaintenanceProcessor extends GridProcessorAdapter implements Mainte
     @Override public void stop(boolean cancel) throws IgniteCheckedException {
         try {
             fileStorage.stop();
+
+            tasksStates.clear();
         }
         catch (IOException e) {
             log.warning("Failed to free maintenance file resources", e);
