@@ -929,7 +929,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                 clsName = cls.getName();
 
-                GridDeployment dep0 = ctx.deploy().deploy(cls);
+                GridDeployment dep0 = ctx.deploy().deploy(cls, "projection predicate");
 
                 dep = new GridDeploymentInfoMessage(dep0, ctx.config().getDeploymentMode());
             }

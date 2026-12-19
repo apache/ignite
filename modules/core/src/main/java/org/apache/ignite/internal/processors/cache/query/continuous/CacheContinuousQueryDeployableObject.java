@@ -65,7 +65,7 @@ public final class CacheContinuousQueryDeployableObject extends AbstractMessage 
 
         clsName = cls.getName();
 
-        GridDeployment dep = ctx.deploy().deploy(cls);
+        GridDeployment dep = ctx.deploy().deploy(cls, "object");
 
         depInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
 

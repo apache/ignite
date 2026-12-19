@@ -239,11 +239,21 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
-    @NotNull public GridDeployment deploy(Class<?> cls) throws IgniteCheckedException {
-        GridDeployment dep = deploy(cls, U.detectClassLoader(cls));
+    @NotNull public GridDeployment deploy(Class<?> cls, String name) throws IgniteCheckedException {
+        return deploy(cls, U.detectClassLoader(cls), name);
+    }
+
+    /**
+     * @param cls Class to deploy.
+     * @param clsLdr Class loader.
+     * @throws IgniteCheckedException If deployment failed.
+     * @return Grid deployment.
+     */
+    @NotNull public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr, String name) throws IgniteCheckedException {
+        GridDeployment dep = maybeDeploy(cls, clsLdr);
 
         if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy class (was it (re|un)deployed?): " + cls.getName());
+            throw new IgniteDeploymentCheckedException("Failed to deploy " + name + ": " + cls.getName());
 
         return dep;
     }
@@ -254,7 +264,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
-    @Nullable public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
+    @Nullable public GridDeployment maybeDeploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
         if (clsLdr == null)
             clsLdr = getClass().getClassLoader();
 
