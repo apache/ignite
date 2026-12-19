@@ -360,21 +360,20 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
                     break;
             }
 
-                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
+            GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
 
-                if (dep != null) {
-                    // Check new deployment.
-                    if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
-                        if (locDep.compareAndSet(dep, newDep))
-                            break; // While loop.
-                    }
-                    else
-                        throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
-                            "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
+            if (dep != null) {
+                // Check new deployment.
+                if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
+                    if (locDep.compareAndSet(dep, newDep))
+                        break; // While loop.
                 }
-                else if (locDep.compareAndSet(null, newDep))
-                    break; // While loop.
+                else
+                    throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
+                        "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
             }
+            else if (locDep.compareAndSet(null, newDep))
+                break; // While loop.
         }
     }
 

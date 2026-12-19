@@ -36,8 +36,6 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.lang.IgniteUuid;
-import org.apache.ignite.spi.deployment.DeploymentSpi;
-import org.apache.ignite.spi.deployment.IgnoreIfPeerClassLoadingDisabled;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -210,16 +208,12 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
 
     /**
      * @param cls Class to deploy.
+     * @param name Name of deployed object to include in error message.
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
-    @NotNull public GridDeployment deploy(Class<?> cls) throws IgniteCheckedException {
-        GridDeployment dep = deploy(cls, U.detectClassLoader(cls));
-
-        if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy class (was it (re|un)deployed?): " + cls.getName());
-
-        return dep;
+    @NotNull public GridDeployment deploy(Class<?> cls, String name) throws IgniteCheckedException {
+        return deploy(cls, U.detectClassLoader(cls), name);
     }
 
     /**
@@ -229,7 +223,22 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
-    @Nullable public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
+    @NotNull public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr, String name) throws IgniteCheckedException {
+        GridDeployment dep = maybeDeploy(cls, clsLdr);
+
+        if (dep == null)
+            throw new IgniteDeploymentCheckedException("Failed to deploy " + name + ": " + cls.getName());
+
+        return dep;
+    }
+
+    /**
+     * @param cls Class to deploy.
+     * @param clsLdr Class loader.
+     * @throws IgniteCheckedException If deployment failed.
+     * @return Grid deployment.
+     */
+    @Nullable public GridDeployment maybeDeploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
         clsLdr = U.orGridLoader(clsLdr);
 
         String clsName = cls.getName();
