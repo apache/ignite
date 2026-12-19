@@ -1040,7 +1040,7 @@ public class GridEventStorageManager extends GridManagerAdapter<EventStorageSpi>
 
             ioMgr.addMessageListener(resTopic, resLsnr);
 
-            GridDeployment dep = ctx.deploy().deploy(p.getClass());
+            GridDeployment dep = ctx.deploy().deploy(p.getClass(), "event filter");
 
             GridEventStorageRequest msg = new GridEventStorageRequest(resTopicId, p,
                 new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode()));

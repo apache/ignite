@@ -360,9 +360,8 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
                     break;
             }
 
-            GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr);
+                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
 
-            if (newDep != null) {
                 if (dep != null) {
                     // Check new deployment.
                     if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
@@ -376,9 +375,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
                 else if (locDep.compareAndSet(null, newDep))
                     break; // While loop.
             }
-            else
-                throw new IgniteCheckedException("Failed to deploy class for local deployment [clsName=" + cls.getName() +
-                    ", ldr=" + ldr + ']');
         }
     }
 

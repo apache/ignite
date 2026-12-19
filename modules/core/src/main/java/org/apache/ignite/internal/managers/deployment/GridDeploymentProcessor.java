@@ -36,6 +36,8 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.lang.IgniteUuid;
+import org.apache.ignite.spi.deployment.DeploymentSpi;
+import org.apache.ignite.spi.deployment.IgnoreIfPeerClassLoadingDisabled;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -223,6 +225,7 @@ public class GridDeploymentProcessor extends GridProcessorAdapter {
     /**
      * @param cls Class to deploy.
      * @param clsLdr Class loader.
+     * @param name Name of deployed object to include in error message.
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
