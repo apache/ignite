@@ -158,7 +158,7 @@ public class MavenUtils {
      * @return Output of result of executed command.
      * @throws Exception In case of an error.
      */
-    private static String exec(String cmd) throws Exception {
+    static String exec(String cmd) throws Exception {
         ProcessBuilder pb = new ProcessBuilder();
         pb.redirectErrorStream(true);
 
@@ -231,7 +231,7 @@ public class MavenUtils {
     /**
      * @return Maven executable command.
      */
-    private static String buildMvnCommand() {
+    static String buildMvnCommand() {
         String mvnCmd = resolveMavenApplicationPath();
 
         if (U.isWindows())

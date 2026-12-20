@@ -17,8 +17,12 @@
 
 package org.apache.ignite.compatibility.testframework.util;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.Assert;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import static org.apache.ignite.compatibility.testframework.util.MavenUtils.escapeSpaceCharsInPath;
 
@@ -58,5 +62,32 @@ public class MavenUtilsTest {
         Assert.assertEquals(ESCAPED_PATH_0, escapeSpaceCharsInPath(UNESCAPED_PATH_0));
 
         Assert.assertEquals(ESCAPED_PATH_1, escapeSpaceCharsInPath(UNESCAPED_PATH_1));
+    }
+
+    /** Isolated Maven repository for the staging check. */
+    @Rule public final TemporaryFolder tmp = new TemporaryFolder();
+
+    /** Verify that the compatibility runner can fetch an unpublished Ignite JAR from ASF staging. */
+    @Test
+    public void testStagingDownload() throws Exception {
+        Path dir = tmp.getRoot().toPath();
+        Path pom = dir.resolve("pom.xml");
+        Path repo = dir.resolve("repository");
+
+        Files.writeString(pom, "<project><modelVersion>4.0.0</modelVersion><groupId>org.apache.ignite</groupId>" +
+            "<artifactId>staging-check</artifactId><version>1</version></project>");
+
+        String output = MavenUtils.exec(MavenUtils.buildMvnCommand() +
+            " -B -f \"" + pom + "\" -Dmaven.repo.local=\"" + repo + "\"" +
+            " org.apache.maven.plugins:maven-dependency-plugin:3.2.0:get" +
+            " -Dartifact=org.apache.ignite:ignite-core:2.19.0 -Dtransitive=false" +
+            " -DremoteRepositories=staging::default::https://repository.apache.org/content/repositories/orgapacheignite-1618/");
+
+        Path jar = repo.resolve("org/apache/ignite/ignite-core/2.19.0/ignite-core-2.19.0.jar");
+
+        Assert.assertTrue("Missing staged JAR", Files.isRegularFile(jar));
+        Assert.assertTrue("Maven did not download the JAR directly from staging",
+            output.contains("Downloaded from staging: https://repository.apache.org/content/repositories/" +
+                "orgapacheignite-1618/org/apache/ignite/ignite-core/2.19.0/ignite-core-2.19.0.jar"));
     }
 }
