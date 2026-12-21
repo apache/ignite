@@ -260,56 +260,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     }
 
     /**
-     * @param info Entry to marshal.
-     * @param ctx Context.
-     * @param cacheObjCtx Cache object context.
-     * @throws IgniteCheckedException If failed.
-     */
-    public final void deployInfo(GridCacheEntryInfo info,
-        GridCacheSharedContext<?, ?> ctx,
-        CacheObjectContext cacheObjCtx
-    ) throws IgniteCheckedException {
-        assert ctx != null;
-
-        if (info != null) {
-            if (addDepInfo) {
-                if (info.key() != null)
-                    deployObject(info.key().value(cacheObjCtx, false), ctx);
-
-                CacheObject val = info.value();
-
-                if (val != null) {
-                    val.unmarshal(cacheObjCtx, ctx.deploy().globalLoader());
-
-                    deployObject(val.value(cacheObjCtx, false), ctx);
-                }
-            }
-        }
-    }
-
-    /** Deploys all {@code infos}, resolving shared and cache-object contexts from {@code cctx}; no-op when {@code cctx} is absent. */
-    public final void deployInfos(@Nullable Iterable<? extends GridCacheEntryInfo> infos, @Nullable GridCacheContext<?, ?> cctx)
-        throws IgniteCheckedException {
-        if (cctx != null)
-            deployInfos(infos, cctx.shared(), cctx.cacheObjectContext());
-    }
-
-    /**
-     * @param infos Entries to marshal.
-     * @param ctx Context.
-     * @throws IgniteCheckedException If failed.
-     */
-    final void deployInfos(@Nullable Iterable<? extends GridCacheEntryInfo> infos, GridCacheSharedContext<?, ?> ctx,
-        CacheObjectContext cacheObjCtx) throws IgniteCheckedException {
-        assert ctx != null;
-
-        if (infos != null) {
-            for (GridCacheEntryInfo e : infos)
-                deployInfo(e, ctx, cacheObjCtx);
-        }
-    }
-
-    /**
      * @param txEntries Entries to marshal.
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.

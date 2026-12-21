@@ -857,8 +857,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             GridNearGetResponse res = new GridNearGetResponse(
                 req.cacheId(),
                 req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+                req.miniId());
 
             res.error(req.classError());
 
@@ -948,8 +947,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 req.futureId(),
                 req.topologyVersion(),
                 null,
-                false,
-                req.deployInfo() != null);
+                false);
 
             res.error(req.classError());
 
