@@ -610,9 +610,6 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 return;
             }
 
-            if (depEnabled)
-                cctx.deploy().ignoreOwnership(true);
-
             unmarshall(nodeId, cacheMsg);
 
             if (cacheMsg.classError() != null)
@@ -640,10 +637,6 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
 
             if (e instanceof Error)
                 throw (Error)e;
-        }
-        finally {
-            if (depEnabled)
-                cctx.deploy().ignoreOwnership(false);
         }
     }
 
