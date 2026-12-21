@@ -179,6 +179,11 @@ public class CacheTableDescriptorImpl extends NullInitializerExpressionFactory
             }
         }
 
+        // A composite value without value fields (e.g. a table with only primary key columns) is built
+        // on insert, so _val can't be an insert column. The same rule as in isUpdateAllowed().
+        if (!QueryUtils.isSqlType(typeDesc.valueClass()))
+            virtualFields.set(1);
+
         virtualFields.set(descriptors.size());
         descriptors.add(new SystemDescriptor(QueryUtils.VER_FIELD_NAME, GridCacheVersion.class, descriptors.size()) {
             @Override public Object value(ExecutionContext<?> ectx, GridCacheContext<?, ?> cctx, CacheDataRow src)

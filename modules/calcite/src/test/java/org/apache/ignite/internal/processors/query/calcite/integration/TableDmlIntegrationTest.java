@@ -238,6 +238,21 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
     }
 
     /**
+     * Test insert without a column list into tables that have only primary key columns.
+     */
+    @Test
+    public void testInsertIntoPkOnlyTable() {
+        executeSql("CREATE TABLE t(id INT PRIMARY KEY) WITH " + atomicity());
+        executeSql("CREATE TABLE t2(id INT, id2 INT, PRIMARY KEY(id, id2)) WITH " + atomicity());
+
+        executeSql("INSERT INTO t VALUES (1)");
+        executeSql("INSERT INTO t2 VALUES (1, 2)");
+
+        assertQuery("SELECT * FROM t").returns(1).check();
+        assertQuery("SELECT * FROM t2").returns(1, 2).check();
+    }
+
+    /**
      * Test full MERGE command.
      */
     @Test
