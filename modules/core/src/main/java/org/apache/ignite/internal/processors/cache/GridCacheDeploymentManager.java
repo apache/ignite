@@ -67,13 +67,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     private final AtomicReference<GridDeployment> locDep = new AtomicReference<>();
 
     /** */
-    private final ThreadLocal<Boolean> ignoreOwnership = new ThreadLocal<Boolean>() {
-        @Override protected Boolean initialValue() {
-            return false;
-        }
-    };
-
-    /** */
     private boolean depEnabled;
 
     /** Class loader id for local thread. */
@@ -147,17 +140,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      */
     public void onEnter() {
         // No-op.
-    }
-
-    /**
-     * @param ignore {@code True} to ignore.
-     */
-    public boolean ignoreOwnership(boolean ignore) {
-        boolean old = ignoreOwnership.get();
-
-        ignoreOwnership.set(ignore);
-
-        return old;
     }
 
     /**
