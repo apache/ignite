@@ -545,6 +545,8 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
+        deployCacheObjects(skipKeys, cctx);
+
         if (keyValFilter != null && keyValFilterBytes == null) {
             if (addDepInfo)
                 deployObject(keyValFilter, cctx);

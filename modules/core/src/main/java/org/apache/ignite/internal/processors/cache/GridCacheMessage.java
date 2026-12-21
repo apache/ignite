@@ -374,16 +374,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     }
 
     /**
-     * @param obj Object.
-     * @param ctx Context.
-     * @throws IgniteCheckedException If failed.
-     */
-    public final void deployCacheObject(@Nullable CacheObject obj, @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (ctx != null && obj != null && addDepInfo)
-            deployObject(obj.value(ctx.cacheObjectContext(), false), ctx.shared());
-    }
-
-    /**
      * @param col Collection.
      * @param ctx Cache context.
      * @throws IgniteCheckedException If failed.
