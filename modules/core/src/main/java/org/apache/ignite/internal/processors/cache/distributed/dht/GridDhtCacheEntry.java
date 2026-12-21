@@ -311,9 +311,9 @@ public class GridDhtCacheEntry extends GridDistributedCacheEntry {
     }
 
     /**
-     * Checks MVCC lock ownership, value presence, data version, and expiration under the entry mutex.
+     * Checks lock ownership, value presence, data version, and expiration under the entry mutex.
      *
-     * @param lockVer MVCC lock version.
+     * @param lockVer Lock version.
      * @param expVer Expected data version.
      * @return {@code True} if {@code lockVer} owns the lock and the entry has an unexpired
      *     value with the expected version at the time of the check.

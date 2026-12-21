@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import com.google.common.primitives.UnsignedBytes;
@@ -1219,20 +1220,17 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 );
             }
 
-            Function<Object, Object> fieldConverter = keepBinary ? null :
-                o -> CacheObjectUtils.unwrapBinaryIfNeeded(objValCtx, o, false, true, null);
-
             HeavyQueriesTracker.ResultSetChecker resultSetChecker = ctx.query().runningQueryManager()
                 .heavyQueriesTracker().resultSetChecker(qry);
 
-            Function<List<Object>, List<Object>> rowConverter;
+            Consumer<List<Object>> onRow;
 
             // Fire EVT_CACHE_QUERY_OBJECT_READ on initiator node before return result to cursor.
             if (qryProps != null && qryProps.cacheName() != null && evtMgr.isRecordable(EVT_CACHE_QUERY_OBJECT_READ)) {
                 ClusterNode locNode = ctx.discovery().localNode();
                 UUID subjId = SecurityUtils.securitySubjectId(ctx);
 
-                rowConverter = row -> {
+                onRow = row -> {
                     evtMgr.record(new CacheQueryReadEvent<>(
                         locNode,
                         "SQL fields query result set row read.",
@@ -1252,17 +1250,10 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                         row));
 
                     resultSetChecker.checkOnFetchNext();
-
-                    return row;
                 };
             }
-            else {
-                rowConverter = row -> {
-                    resultSetChecker.checkOnFetchNext();
-
-                    return row;
-                };
-            }
+            else
+                onRow = row -> resultSetChecker.checkOnFetchNext();
 
             Runnable onClose = () -> {
                 if (udfQry) // Restore UDF queries limit.
@@ -1283,8 +1274,8 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 resultSetChecker.checkOnClose();
             };
 
-            Iterator<List<?>> it = iteratorsHolder().iterator(new ConvertingClosableIterator<>(qry.iterator(), ectx,
-                userColCnt, fieldConverter, rowConverter, onClose));
+            Iterator<List<?>> it = iteratorsHolder().iterator(new ConvertingClosableIterator<>(qry.iterator(),
+                rowTransformer(keepBinary, userColCnt, onRow), onClose));
 
             // Make yet another tracking layer for cursor.getAll(), so tracking hierarchy will look like:
             // Row tracker -> Cursor memory tracker -> Query memory tracker -> Global memory tracker.
@@ -1300,6 +1291,34 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
             throw e;
         }
+    }
+
+    /**
+     * Creates a row transformer that converts the internal row representation to a list of user-visible values.
+     *
+     * @param keepBinary Whether to keep user-visible values in binary form.
+     * @param userColCnt Number of user-visible columns preceding any internal lock columns.
+     * @param onRow Callback invoked once per converted row.
+     * @return Row transformer for the result cursor.
+     */
+    private Function<Row, List<Object>> rowTransformer(boolean keepBinary, int userColCnt, Consumer<List<Object>> onRow) {
+        return row -> {
+            int size = handler.columnCount(row);
+            List<Object> res = new ArrayList<>(size);
+
+            for (int i = 0; i < size; i++) {
+                Object val = handler.get(i, row);
+
+                if (!keepBinary && i < userColCnt)
+                    val = CacheObjectUtils.unwrapBinaryIfNeeded(objValCtx, val, false, true, null);
+
+                res.add(val);
+            }
+
+            onRow.accept(res);
+
+            return res;
+        };
     }
 
     /** */

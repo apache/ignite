@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.apache.ignite.Ignite;
+import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.query.FieldsQueryCursor;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.configuration.IgniteConfiguration;
@@ -41,12 +42,15 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.apache.ignite.internal.processors.query.calcite.integration.AbstractBasicIntegrationTransactionalTest.SqlTransactionMode.ALL;
 import static org.apache.ignite.transactions.TransactionConcurrency.OPTIMISTIC;
 import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
 import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED;
 import static org.apache.ignite.transactions.TransactionState.ACTIVE;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
  * Integration tests for {@code SELECT ... FOR UPDATE} syntax.
@@ -458,23 +462,47 @@ public class SelectForUpdateIntegrationTest extends AbstractBasicIntegrationTest
         }
     }
 
-    /** Hidden lock columns of a SQL-created table must not require Java classes for deserialization. */
-    @Test
-    public void testSelectForUpdateWithKeepBinaryFalse() {
-        SqlFieldsQuery qry = new SqlFieldsQuery("SELECT id, name FROM Person WHERE id = 2 FOR UPDATE")
-            .setSchema("PUBLIC");
+    /**
+     * Only the explicitly selected _VAL should follow keepBinary. The hidden Person value has no Java class.
+     *
+     * @param keepBinary Whether to return the department as a binary object.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void testSelectForUpdateWithKeepBinary(boolean keepBinary) {
+        sql("CREATE TABLE Dept (id INT PRIMARY KEY, \"name\" VARCHAR) " +
+            "WITH \"ATOMICITY=TRANSACTIONAL, VALUE_TYPE=" + Dept.class.getName() + "\"");
+        sql("INSERT INTO Dept VALUES (1, 'Engineering')");
+
+        SqlFieldsQuery qry = new SqlFieldsQuery(
+            "SELECT p.name, d._VAL FROM Person p JOIN Dept d ON p.deptId = d.id WHERE p.id = 1 FOR UPDATE"
+        ).setSchema("PUBLIC");
 
         try (Transaction tx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
-            try (FieldsQueryCursor<List<?>> cur = client.context().query().querySqlFields(qry, /*keepBinary*/false)) {
-                assertEquals(List.of(List.of(2, "Bob")), cur.getAll());
+            try (FieldsQueryCursor<List<?>> cur = client.context().query().querySqlFields(qry, keepBinary)) {
+                List<List<?>> rows = cur.getAll();
+
+                assertEquals(1, rows.size());
+
+                List<?> row = rows.get(0);
+
+                assertEquals(2, row.size());
+                assertEquals("Alice", row.get(0));
+
+                if (keepBinary)
+                    assertEquals("Engineering", assertInstanceOf(BinaryObject.class, row.get(1)).field("name"));
+                else
+                    assertEquals("Engineering", assertInstanceOf(Dept.class, row.get(1)).name);
             }
 
-            assertRowLocked(ignite0, 2);
+            assertRowLocked(ignite0, 1);
+            assertTableRowLocked(ignite0, "Dept", 1);
 
             tx.commit();
         }
 
-        assertTableRowUnlocked(ignite0, "Person", 2);
+        assertTableRowUnlocked(ignite0, "Person", 1);
+        assertTableRowUnlocked(ignite0, "Dept", 1);
     }
 
     /** Basic SELECT FOR UPDATE returns the correct rows and commits successfully. */
@@ -707,4 +735,9 @@ public class SelectForUpdateIntegrationTest extends AbstractBasicIntegrationTest
         }
     }
 
+    /** Java value type for the explicitly selected department. */
+    private static class Dept {
+        /** */
+        private String name;
+    }
 }

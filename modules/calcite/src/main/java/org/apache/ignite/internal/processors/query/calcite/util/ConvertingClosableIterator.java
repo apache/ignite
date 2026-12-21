@@ -17,37 +17,22 @@
 
 package org.apache.ignite.internal.processors.query.calcite.util;
 
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
-
-import org.apache.ignite.internal.processors.query.calcite.exec.ExecutionContext;
-import org.apache.ignite.internal.processors.query.calcite.exec.RowHandler;
 import org.jetbrains.annotations.Nullable;
 
-/**
- *
- */
+/** Converts query rows on demand and closes the underlying iterator once. */
 public class ConvertingClosableIterator<Row> implements Iterator<List<?>>, AutoCloseable {
     /** */
     private final Iterator<Row> it;
 
-    /** Row handler. */
-    private final RowHandler<Row> rowHnd;
-
-    /** Number of leading columns to which the field converter applies. */
-    private final int userColCnt;
+    /** */
+    private final Function<Row, List<Object>> transform;
 
     /** */
-    @Nullable private final Function<Object, Object> fieldConverter;
-
-    /** */
-    @Nullable Function<List<Object>, List<Object>> rowConverter;
-
-    /** */
-    @Nullable Runnable onClose;
+    @Nullable private final Runnable onClose;
 
     /** */
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -55,17 +40,11 @@ public class ConvertingClosableIterator<Row> implements Iterator<List<?>>, AutoC
     /** */
     public ConvertingClosableIterator(
         Iterator<Row> it,
-        ExecutionContext<Row> ectx,
-        int userColCnt,
-        @Nullable Function<Object, Object> fieldConverter,
-        @Nullable Function<List<Object>, List<Object>> rowConverter,
+        Function<Row, List<Object>> transform,
         @Nullable Runnable onClose
     ) {
         this.it = it;
-        rowHnd = ectx.rowHandler();
-        this.userColCnt = userColCnt;
-        this.fieldConverter = fieldConverter;
-        this.rowConverter = rowConverter;
+        this.transform = transform;
         this.onClose = onClose;
     }
 
@@ -80,19 +59,7 @@ public class ConvertingClosableIterator<Row> implements Iterator<List<?>>, AutoC
      * {@inheritDoc}
      */
     @Override public List<Object> next() {
-        Row next = it.next();
-
-        int rowSize = rowHnd.columnCount(next);
-
-        List<Object> res = new ArrayList<>(rowSize);
-
-        for (int i = 0; i < rowSize; i++) {
-            Object val = rowHnd.get(i, next);
-
-            res.add(fieldConverter != null && i < userColCnt ? fieldConverter.apply(val) : val);
-        }
-
-        return rowConverter == null ? res : rowConverter.apply(res);
+        return transform.apply(it.next());
     }
 
     /**
