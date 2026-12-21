@@ -27,7 +27,6 @@ import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.DeferredUnmarshalMessage;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.StripedMessage;
-import org.apache.ignite.internal.managers.deployment.GridDeployment;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfo;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
@@ -220,7 +219,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         assert addDepInfo || forceAddDepInfo;
 
         if (!skipPrepare && o != null) {
-            GridDeploymentInfo d = ctx.deploy().globalDeploymentInfo();
+            GridDeploymentInfoMessage d = ctx.deploy().globalDeploymentInfo();
 
             if (d != null) {
                 deploy(d);
@@ -236,7 +235,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
                 ClassLoader ldr = U.detectClassLoader(cls);
 
                 if (ldr instanceof GridDeploymentInfo)
-                    deploy((GridDeploymentInfo)ldr);
+                    deploy(new GridDeploymentInfoMessage((GridDeploymentInfo)ldr, ctx.gridConfig().getDeploymentMode()));
             }
         }
     }
@@ -251,16 +250,8 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param depInfo Deployment to set.
      * @see GridCacheDeployable#deploy(GridDeploymentInfo)
      */
-    public final void deploy(GridDeploymentInfo depInfo) {
-        if (depInfo != this.depInfo) {
-            if (this.depInfo != null && depInfo instanceof GridDeployment)
-                // Make sure not to replace remote deployment with local.
-                if (((GridDeployment)depInfo).local())
-                    return;
-
-            this.depInfo = depInfo instanceof GridDeploymentInfoMessage ?
-                (GridDeploymentInfoMessage)depInfo : new GridDeploymentInfoMessage(depInfo);
-        }
+    public final void deploy(GridDeploymentInfoMessage depInfo) {
+        this.depInfo = depInfo;
     }
 
     /**

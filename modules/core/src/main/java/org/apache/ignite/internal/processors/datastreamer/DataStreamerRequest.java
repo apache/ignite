@@ -21,7 +21,6 @@ import java.util.Collection;
 import org.apache.ignite.internal.DeferredUnmarshalMessage;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.StripedMessage;
-import org.apache.ignite.internal.managers.deployment.GridDeploymentInfo;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
@@ -60,7 +59,7 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
     Collection<DataStreamerEntry> entries;
 
     /** {@code True} to ignore deployment ownership. */
-    @Order(5)
+    @Order(value = 5, deprecatedBy = "P2P_FIELDS_DEPRECATION")
     boolean ignoreDepOwnership;
 
     /** */
@@ -102,7 +101,6 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
      * @param cacheName Cache name.
      * @param updaterMsg Cache updater.
      * @param entries Entries to put.
-     * @param ignoreDepOwnership Ignore ownership.
      * @param skipStore Skip store flag.
      * @param keepBinary Keep binary flag.
      * @param depInfo Deployment of the streamed classes.
@@ -117,10 +115,9 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         @Nullable String cacheName,
         DataStreamerReceiverMessage updaterMsg,
         Collection<DataStreamerEntry> entries,
-        boolean ignoreDepOwnership,
         boolean skipStore,
         boolean keepBinary,
-        GridDeploymentInfo depInfo,
+        GridDeploymentInfoMessage depInfo,
         String sampleClsName,
         boolean forceLocDep,
         @NotNull AffinityTopologyVersion topVer,
@@ -133,10 +130,9 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         this.cacheName = cacheName;
         this.updaterMsg = updaterMsg;
         this.entries = entries;
-        this.ignoreDepOwnership = ignoreDepOwnership;
         this.skipStore = skipStore;
         this.keepBinary = keepBinary;
-        this.depInfo = depInfo != null ? new GridDeploymentInfoMessage(depInfo) : null;
+        this.depInfo = depInfo;
         this.sampleClsName = sampleClsName;
         this.forceLocDep = forceLocDep;
         this.topVer = topVer;
@@ -173,11 +169,6 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         return entries;
     }
 
-    /** @return {@code True} to ignore ownership. */
-    boolean ignoreDeploymentOwnership() {
-        return ignoreDepOwnership;
-    }
-
     /** @return Skip store flag. */
     boolean skipStore() {
         return skipStore;
@@ -189,7 +180,7 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
     }
 
     /** @return Deployment of the streamed classes. */
-    GridDeploymentInfo deploymentInfo() {
+    GridDeploymentInfoMessage deploymentInfo() {
         return depInfo;
     }
 

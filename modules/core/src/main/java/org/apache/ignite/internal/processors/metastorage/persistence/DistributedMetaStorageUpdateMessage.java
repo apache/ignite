@@ -26,7 +26,7 @@ import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteUuid;
-import org.apache.ignite.marshaller.Marshaller;
+import org.apache.ignite.marshaller.jdk.JdkMarshaller;
 import org.apache.ignite.plugin.extensions.communication.MessageFactory;
 import org.jetbrains.annotations.Nullable;
 
@@ -84,13 +84,13 @@ public class DistributedMetaStorageUpdateMessage extends DiscoveryCustomMessage 
     }
 
     /** @param marsh Marshaller. */
-    public void marshal(Marshaller marsh) throws IgniteCheckedException {
+    public void marshal(JdkMarshaller marsh) throws IgniteCheckedException {
         if (val != null && valBytes == null)
             valBytes = U.marshal(marsh, val);
     }
 
     /** @param marsh Marshaller. */
-    public void unmarshal(Marshaller marsh) throws IgniteCheckedException {
+    public void unmarshal(JdkMarshaller marsh) throws IgniteCheckedException {
         // No-op.
     }
 

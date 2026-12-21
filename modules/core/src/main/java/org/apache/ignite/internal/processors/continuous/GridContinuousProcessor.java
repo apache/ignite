@@ -44,7 +44,6 @@ import org.apache.ignite.failure.FailureContext;
 import org.apache.ignite.failure.FailureType;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteClientDisconnectedCheckedException;
-import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.IgniteFutureTimeoutCheckedException;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
@@ -269,7 +268,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                     if (msg.data() == null && msg.dataBytes() != null) {
                         try {
-                            msg.data(U.unmarshal(marsh, msg.dataBytes(), U.resolveClassLoader(ctx.config())));
+                            msg.data(U.unmarshal(marsh, msg.dataBytes(), ctx.configClassLoader()));
                         }
                         catch (IgniteCheckedException e) {
                             U.error(log, "Failed to process message (ignoring): " + msg, e);
@@ -600,7 +599,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
         try {
             if (routineInfo.nodeFilter != null) {
-                nodeFilter = U.unmarshal(marsh, routineInfo.nodeFilter, U.resolveClassLoader(ctx.config()));
+                nodeFilter = U.unmarshal(marsh, routineInfo.nodeFilter, ctx.configClassLoader());
 
                 ctx.resource().injectGeneric(nodeFilter);
             }
@@ -930,12 +929,9 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                 clsName = cls.getName();
 
-                GridDeployment dep0 = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
+                GridDeployment dep0 = ctx.deploy().deploy(cls, "projection predicate");
 
-                if (dep0 == null)
-                    throw new IgniteDeploymentCheckedException("Failed to deploy projection predicate: " + nodeFilter);
-
-                dep = new GridDeploymentInfoMessage(dep0);
+                dep = new GridDeploymentInfoMessage(dep0, ctx.config().getDeploymentMode());
             }
         }
 
@@ -990,7 +986,7 @@ public class GridContinuousProcessor extends GridProcessorAdapter {
 
                     if (msg.data() == null && msg.dataBytes() != null) {
                         try {
-                            msg.data(U.unmarshal(marsh, msg.dataBytes(), U.resolveClassLoader(ctx.config())));
+                            msg.data(U.unmarshal(marsh, msg.dataBytes(), ctx.configClassLoader()));
                         }
                         catch (IgniteCheckedException e) {
                             U.error(log, "Failed to process message (ignoring): " + msg, e);

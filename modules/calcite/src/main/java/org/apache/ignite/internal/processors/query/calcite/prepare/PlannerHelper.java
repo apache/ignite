@@ -129,6 +129,11 @@ public class PlannerHelper {
 
             rel = planner.extractConjunctionOverDisjunctionCommonPart(rel);
 
+            // Push down filters first: disjunctions above correlates and set operators can't be expanded.
+            rel = planner.transform(PlannerPhase.HEP_FILTER_PUSH_DOWN, rel.getTraitSet(), rel);
+
+            rel = planner.transform(PlannerPhase.HEP_EXPAND_DISJUNCTION, rel.getTraitSet(), rel);
+
             rel = planner.transform(PlannerPhase.HEP_FILTER_PUSH_DOWN, rel.getTraitSet(), rel);
 
             rel = planner.trimUnusedFields(root.withRel(rel)).rel;

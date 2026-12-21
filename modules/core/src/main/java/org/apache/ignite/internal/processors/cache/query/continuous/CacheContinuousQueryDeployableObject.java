@@ -20,7 +20,6 @@ package org.apache.ignite.internal.processors.cache.query.continuous;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.GridKernalContext;
-import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
@@ -66,12 +65,9 @@ public final class CacheContinuousQueryDeployableObject extends AbstractMessage 
 
         clsName = cls.getName();
 
-        GridDeployment dep = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
+        GridDeployment dep = ctx.deploy().deploy(cls, "object");
 
-        if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy object: " + obj);
-
-        depInfo = new GridDeploymentInfoMessage(dep);
+        depInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
 
         bytes = U.marshal(ctx, obj);
     }
@@ -87,7 +83,7 @@ public final class CacheContinuousQueryDeployableObject extends AbstractMessage 
 
         GridDeployment dep = ctx.deploy().globalDeployment(depInfo, clsName, nodeId);
 
-        return U.unmarshal(ctx, bytes, U.resolveClassLoader(dep.classLoader(), ctx.config()));
+        return U.unmarshal(ctx, bytes, ctx.orConfigLoader(dep.classLoader()));
     }
 
     /** {@inheritDoc} */

@@ -26,13 +26,11 @@ import java.util.Collection;
 import java.util.Map;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteCompute;
-import org.apache.ignite.IgniteDeploymentException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterGroup;
 import org.apache.ignite.compute.ComputeTask;
 import org.apache.ignite.compute.ComputeTaskFuture;
 import org.apache.ignite.internal.cluster.ClusterGroupAdapter;
-import org.apache.ignite.internal.managers.deployment.GridDeployment;
 import org.apache.ignite.internal.processors.task.TaskExecutionOptions;
 import org.apache.ignite.internal.util.typedef.internal.A;
 import org.apache.ignite.internal.util.typedef.internal.U;
@@ -481,10 +479,7 @@ public class IgniteComputeImpl extends AsyncSupportAdapter<IgniteCompute>
         guard();
 
         try {
-            GridDeployment dep = ctx.deploy().deploy(taskCls, clsLdr);
-
-            if (dep == null)
-                throw new IgniteDeploymentException("Failed to deploy task (was task (re|un)deployed?): " + taskCls);
+            ctx.deploy().deploy(taskCls, clsLdr, "task (was task (re|un)deployed?)");
         }
         catch (IgniteCheckedException e) {
             throw U.convertException(e);

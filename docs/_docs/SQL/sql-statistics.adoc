@@ -32,7 +32,11 @@ A node checks partitions and collects statistics for each of them, which can be 
 
 By default, statistics functionality is enabled.
 
-Statistics are stored locally, while statistics configuration parameters are stored cluster-wide.
+The statistics configuration applies to the whole cluster. Each node collects statistics for its own
+partitions and can finish at a different time. As a result, two nodes can have different statistics
+available when planning the same query. When comparing plans, check
+link:monitoring-metrics/system-views#statistics_local_data[SYS.STATISTICS_LOCAL_DATA] on the nodes that
+produced the plans. Each node reports only its own statistics.
 
 To enable or disable statistics in cluster use, execute the following command, specifying  `ON`, `OFF`,  or `NO_UPDATE` values:
 
@@ -110,9 +114,13 @@ control.bat --property set --name 'statistics.usage.state' --val 'NO_UPDATE'
 
 == Obtaining a Better Execution Plan Using Statistics
 
-The steps below show an example of obtaining an optimized execution plan for basic query.
+This example uses the link:SQL/sql-calcite#legacy-h2-engine[H2-based engine] on a single server node. It shows how collecting
+statistics changes the index chosen for a query with two range conditions.
 
-. Create a table and insert data into it:
+. Open a JDBC connection with `queryEngine=h2`, for example
+  `jdbc:ignite:thin://127.0.0.1:10800?queryEngine=h2`. Run the following steps on that connection.
+
+. Create a table and insert data into it.
 +
 [source, sql]
 ----
@@ -128,8 +136,8 @@ INSERT INTO statistics_test(col1, col2, col3) VALUES(7, 'val7', '2020-05-01');
 INSERT INTO statistics_test(col1, col2, col3) VALUES(8, 'val8', '2020-08-01');
 INSERT INTO statistics_test(col1, col2, col3) VALUES(9, 'val9', '2020-11-01');
 ----
-+
-. Create indexes for each column:
+
+. Create indexes for each column.
 +
 [source, sql]
 ----
@@ -137,46 +145,48 @@ CREATE INDEX st_col1 ON statistics_test(col1);
 CREATE INDEX st_col2 ON statistics_test(col2);
 CREATE INDEX st_col3 ON statistics_test(col3);
 ----
-+
-. Get execution plan for basic query:
-+
-Note that the `col2` value is less than the max value in the table, while the `col3` value is higher than the maximum one. So it is highly probable that the second condition returns no result, which makes its selectivity higher. Therefore the database should use `st_col3` index.
+
+. Inspect the execution plan before collecting statistics.
 +
 [source, sql]
 ----
-EXPLAIN SELECT * FROM statistics_test WHERE col2 > 'val2' AND col3 > '2020-12-01'
-
-SELECT
-"__Z0"."COL1" AS "__C0_0",
-"__Z0"."COL2" AS "__C0_1",
-"__Z0"."COL3" AS "__C0_2"
-FROM "PUBLIC"."STATISTICS_TEST" "__Z0"
-/* PUBLIC.ST_COL2: COL2 > 'val2' */
-WHERE ("__Z0"."COL2" > 'val2')
-AND ("__Z0"."COL3" > DATE '2020-12-01')
+EXPLAIN SELECT * FROM statistics_test WHERE col2 > 'val2' AND col3 > '2020-12-01';
 ----
 +
-Note that without collected statistics the database does not have enough information to choose the right index (as both indexes have the same selectivity from the planner's point of view). This issue is fixed below.
+Look for the index comment after the `FROM` clause in the map part of the plan. It shows that H2 uses `ST_COL2`.
 +
-. Collect statistics for `statistics_test table`:
+[source, sql]
+----
+FROM "PUBLIC"."STATISTICS_TEST" "__Z0"
+/* PUBLIC.ST_COL2: COL2 > 'val2' */
+----
+
+. Collect statistics for the `statistics_test` table.
 +
 [source, sql]
 ----
 ANALYZE statistics_test;
 ----
-+
-. Get execution plan again and make sure that `st_col3 index` is chosen:
+
+. Check link:monitoring-metrics/system-views#statistics_local_data[SYS.STATISTICS_LOCAL_DATA]
+  for column statistics. Collection runs asynchronously, so the plan can still show `ST_COL2` immediately
+  after `ANALYZE`. Repeat the check until the view returns rows for `COL2` and `COL3`.
 +
 [source, sql]
 ----
-EXPLAIN SELECT * FROM statistics_test WHERE col2 > 'val2' AND col3 > '2020-12-01'
+SELECT NAME, COLUMN, ROWS_COUNT FROM SYS.STATISTICS_LOCAL_DATA
+WHERE SCHEMA = 'PUBLIC' AND NAME = 'STATISTICS_TEST';
+----
 
-SELECT
-"__Z0"."COL1" AS "__C0_0",
-"__Z0"."COL2" AS "__C0_1",
-"__Z0"."COL3" AS "__C0_2"
+. Run the same `EXPLAIN` again. The index comment in the map plan now shows `ST_COL3`.
++
+[source, sql]
+----
 FROM "PUBLIC"."STATISTICS_TEST" "__Z0"
 /* PUBLIC.ST_COL3: COL3 > DATE '2020-12-01' */
-WHERE ("__Z0"."COL2" > 'val2')
-AND ("__Z0"."COL3" > DATE '2020-12-01')
 ----
+
+The latest date in the table is November 1, 2020. With statistics, H2 can compare this maximum with
+the December 1 bound and estimate that no rows match the date condition, which favors the date index.
+For a comparison with a dynamic parameter, see
+link:perf-and-troubleshooting/sql-tuning#comparing-plans-with-dynamic-parameters[Comparing Plans with Dynamic Parameters].

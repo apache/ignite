@@ -20,7 +20,8 @@
 'use strict';
 
 /** @return Declaration line in the format of describe/describe.sh. */
-const line = (area, key, value, flags = '', location = 'A.java:1') => [area, key, value, flags, location].join('\t');
+const line = (area, key, value, flags = '', location = 'A.java:1', deprecation = '') =>
+    [area, key, value, flags, location, deprecation].join('\t');
 
 /** @return Line of a system property. */
 const property = (name, value, flags) => line('Configuration', 'system property ' + name, value, flags);

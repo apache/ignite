@@ -66,6 +66,11 @@ public class JavaVersionCommandParserTest {
                     "Java(TM) SE Runtime Environment (build 19+36-2238)\n" +
                     "Java HotSpot(TM) 64-Bit Server VM (build 19+36-2238, mixed mode, sharing)\n",
                 19
+            },
+            new Object[] {
+                "Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStoreType=KeychainStore\n" +
+                    "openjdk version \"23.0.2\" 2025-01-21\n",
+                23
             }
         );
     }

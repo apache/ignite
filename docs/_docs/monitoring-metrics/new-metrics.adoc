@@ -832,9 +832,22 @@ Register name: `failure.ignored`
 |{failure_type} | long | The number of failures of the given type suppressed in accordance with the configured failure handler.
 |===
 
+== Logging
+
+Register name: `logging`
+
+[cols="2,1,3",opts="header"]
+|===
+|Name | Type | Description
+|ErrorCount | long | Number of ERROR messages passed to the logger.
+|WarningCount | long | Number of WARN messages passed to the logger.
+|===
+
+Messages are counted before the logging backend applies its filters.
+
 == Change Data Capture
 
-The `ignite-cdc.sh` application runs in a separate JVM and exports its own registers, `cdc` and `cdc.consumer`, and the link:#binary-metadata[`binary.metadata`] register through the exporters configured in `CdcConfiguration`.
+The `ignite-cdc.sh` application runs in a separate JVM and exports its own registers, `cdc`, `cdc.consumer` and `logging`, and the link:#binary-metadata[`binary.metadata`] register through the exporters configured in `CdcConfiguration`.
 See link:persistence/change-data-capture#metrics[Change Data Capture] for the list of metrics.
 
 == Custom Metrics

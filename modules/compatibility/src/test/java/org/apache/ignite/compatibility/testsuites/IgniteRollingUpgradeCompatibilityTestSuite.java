@@ -49,7 +49,7 @@ import org.junit.runners.Suite;
  * Y defaults to the checkout version. If X is omitted, the suite selects the latest compatible earlier release
  * listed in {@code IgniteReleasedVersion}. Specify X explicitly when no such release is listed.
  * Versions other than the checkout must be resolvable by Maven. For an unpublished snapshot, run
- * {@code mvn install -pl modules/calcite,modules/indexing,modules/control-utility -am -DskipTests} in its checkout first.
+ * {@code mvn install -pl modules/calcite,modules/indexing,modules/spring,modules/control-utility -am -DskipTests} in its checkout first.
  */
 @RunWith(Suite.class)
 @Suite.SuiteClasses({

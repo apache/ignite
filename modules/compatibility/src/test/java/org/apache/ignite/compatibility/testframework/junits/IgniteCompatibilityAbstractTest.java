@@ -254,7 +254,7 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
     }
 
     /** @return Maven artifact path, using the requested Ignite version for unversioned dependencies. */
-    protected static String dependencyPath(String ver, Dependency dep) throws Exception {
+    protected String dependencyPath(String ver, Dependency dep) throws Exception {
         return MavenUtils.getPathToArtifact(
             dep.version() == null ? APACHE_IGNITE_GROUP_ID : dep.groupId(),
             dep.artifactId(),
@@ -305,6 +305,9 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
 
         // Do not load providers built against the current core in an older child JVM.
         excluded.add("indexing");
+
+        // RU tests add Calcite and the control utility to the parent classpath. Exclude both module directories and JARs
+        // so their current-build classes cannot shadow the versions resolved for the child JVM or link against an older core.
         excluded.addAll(Set.of("modules/calcite/", "ignite-calcite", "modules/control-utility/", "ignite-control-utility"));
 
         // Exclude all modules necessary to compile the current version of core module to avoid conflicts with previous versions.

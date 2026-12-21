@@ -68,6 +68,7 @@ import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
 import org.apache.ignite.internal.cluster.ClusterTopologyServerNotFoundException;
 import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.managers.eventstorage.GridLocalEventListener;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.affinity.GridAffinityProcessor;
@@ -1864,7 +1865,6 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
                                 log,
                                 cacheName,
                                 entries,
-                                false,
                                 skipStore,
                                 keepBinary,
                                 receiver()),
@@ -1974,7 +1974,7 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
 
                 if (ctx.deploy().enabled() && jobPda0 != null) {
                     try {
-                        dep = ctx.deploy().deploy(jobPda0.deployClass(), jobPda0.classLoader());
+                        dep = ctx.deploy().maybeDeploy(jobPda0.deployClass(), jobPda0.classLoader());
 
                         GridCacheAdapter<Object, Object> cache = ctx.cache().internalCache(cacheName);
 
@@ -2010,10 +2010,9 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
                     cacheName,
                     rcvrMsg0,
                     entries,
-                    true,
                     skipStore,
                     keepBinary,
-                    dep,
+                    dep != null ? new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode()) : null,
                     dep != null ? jobPda0.deployClass().getName() : null,
                     dep == null,
                     topVer,
@@ -2209,11 +2208,8 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
         /** {@inheritDoc} */
         @Override public ClassLoader classLoader() {
             if (ldr == null) {
-                ClassLoader ldr0 = deployClass().getClassLoader();
-
                 // Safety.
-                if (ldr0 == null)
-                    ldr0 = U.gridClassLoader();
+                ClassLoader ldr0 = U.orGridLoader(deployClass().getClassLoader());
 
                 assert ldr0 != null : "Failed to detect classloader [objs=" + objs + ']';
 

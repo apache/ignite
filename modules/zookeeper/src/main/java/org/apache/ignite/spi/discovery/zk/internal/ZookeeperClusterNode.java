@@ -154,7 +154,7 @@ public class ZookeeperClusterNode implements IgniteClusterNode, Externalizable, 
         byte[] nodeFeaturesAttr = attribute(ATTR_IGNITE_FEATURES);
 
         try {
-            return Marshallers.jdk().unmarshal(nodeFeaturesAttr, U.gridClassLoader());
+            return Marshallers.jdk().unmarshal(nodeFeaturesAttr, null);
         }
         catch (IgniteCheckedException e) {
             throw new IgniteSpiException("Failed to resolve Ignite Node Features", e);

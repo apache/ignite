@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
-import org.apache.ignite.internal.managers.deployment.GridDeployment;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.continuous.GridContinuousBatch;
@@ -161,12 +160,10 @@ public final class GridMessageListenHandler extends AbstractMessage implements G
 
         clsName = pda.deployClass().getName();
 
-        GridDeployment dep = ctx.deploy().deploy(pda.deployClass(), pda.classLoader());
-
-        if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy message listener.");
-
-        predDepInfo = new GridDeploymentInfoMessage(dep);
+        predDepInfo = new GridDeploymentInfoMessage(
+            ctx.deploy().deploy(pda.deployClass(), pda.classLoader(), "message listener"),
+            ctx.config().getDeploymentMode()
+        );
     }
 
     /** {@inheritDoc} */
@@ -195,9 +192,9 @@ public final class GridMessageListenHandler extends AbstractMessage implements G
             ClassLoader ldr = ctx.deploy().globalDeployment(predDepInfo, clsName, nodeId).classLoader();
 
             if (topicBytes != null)
-                topic = U.unmarshal(ctx, topicBytes, U.resolveClassLoader(ldr, ctx.config()));
+                topic = U.unmarshal(ctx, topicBytes, ctx.orConfigLoader(ldr));
 
-            pred = U.unmarshal(ctx, predBytes, U.resolveClassLoader(ldr, ctx.config()));
+            pred = U.unmarshal(ctx, predBytes, ctx.orConfigLoader(ldr));
         }
         catch (IgniteCheckedException | IgniteException e) {
             ((GridFutureAdapter)p2pUnmarshalFut).onDone(e);

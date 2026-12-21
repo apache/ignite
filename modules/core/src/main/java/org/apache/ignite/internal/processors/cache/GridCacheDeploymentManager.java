@@ -67,13 +67,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     private final AtomicReference<GridDeployment> locDep = new AtomicReference<>();
 
     /** */
-    private final ThreadLocal<Boolean> ignoreOwnership = new ThreadLocal<Boolean>() {
-        @Override protected Boolean initialValue() {
-            return false;
-        }
-    };
-
-    /** */
     private boolean depEnabled;
 
     /** Class loader id for local thread. */
@@ -150,33 +143,22 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     }
 
     /**
-     * @param ignore {@code True} to ignore.
-     */
-    public boolean ignoreOwnership(boolean ignore) {
-        boolean old = ignoreOwnership.get();
-
-        ignoreOwnership.set(ignore);
-
-        return old;
-    }
-
-    /**
      * @param sndId Sender node ID.
      * @param ldrId Loader ID.
      * @param userVer User version.
-     * @param mode Deployment mode.
      * @param participants Node participants.
      */
     public void p2pContext(
         UUID sndId,
         IgniteUuid ldrId,
         String userVer,
-        DeploymentMode mode,
         Map<UUID, IgniteUuid> participants
     ) throws IgnitePeerToPeerClassLoadingException {
         localLdrId.set(ldrId);
 
         assert depEnabled;
+
+        DeploymentMode mode = cctx.gridConfig().getDeploymentMode();
 
         if (mode == PRIVATE || mode == ISOLATED) {
             ClusterNode node = cctx.discovery().node(sndId);
@@ -201,14 +183,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
             return;
         }
 
-        if (mode != cctx.gridConfig().getDeploymentMode()) {
-            LT.warn(log, "Local and remote deployment mode mismatch (please fix configuration and restart) " +
-                "[locDepMode=" + cctx.gridConfig().getDeploymentMode() + ", rmtDepMode=" + mode + ", rmtNodeId=" +
-                sndId + ']');
-
-            return;
-        }
-
         if (log.isDebugEnabled())
             log.debug("Setting p2p context [sndId=" + sndId + ", ldrId=" + ldrId + ", userVer=" + userVer +
                 ", seqNum=" + ldrId.localId() + ", mode=" + mode + ", participants=" + participants +
@@ -226,7 +200,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
                         "[clsLdrId=" + ldrId + ", senderId=" + sndId + ", participants=null]");
                 }
 
-                depInfo = new CachedDeploymentInfo<>(sndId, ldrId, userVer, mode, participants);
+                depInfo = new CachedDeploymentInfo<>(sndId, ldrId, userVer, participants);
 
                 CachedDeploymentInfo<K, V> old = deps.putIfAbsent(ldrId, depInfo);
 
@@ -356,31 +330,26 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
                     // If current deployment is either system loader or GG loader,
                     // then we don't check it, as new loader is most likely wider.
-                    if (!curLdr.equals(U.gridClassLoader()) && dep.deployedClass(cls.getName()).get1() != null)
+                    if (!U.isGridClassLoader(curLdr) && dep.deployedClass(cls.getName()).get1() != null)
                         // Local deployment can load this class already, so no reason
                         // to look for another class loader.
                         break;
                 }
 
-                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr);
+                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
 
-                if (newDep != null) {
-                    if (dep != null) {
-                        // Check new deployment.
-                        if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
-                            if (locDep.compareAndSet(dep, newDep))
-                                break; // While loop.
-                        }
-                        else
-                            throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
-                                "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
+                if (dep != null) {
+                    // Check new deployment.
+                    if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
+                        if (locDep.compareAndSet(dep, newDep))
+                            break; // While loop.
                     }
-                    else if (locDep.compareAndSet(null, newDep))
-                        break; // While loop.
+                    else
+                        throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
+                            "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
                 }
-                else
-                    throw new IgniteCheckedException("Failed to deploy class for local deployment [clsName=" + cls.getName() +
-                        ", ldr=" + ldr + ']');
+                else if (locDep.compareAndSet(null, newDep))
+                    break; // While loop.
             }
         }
     }
@@ -402,7 +371,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
                 if (locDep0 != null) {
                     // Will copy sequence number to bean.
-                    dep = new GridDeploymentInfoMessage(locDep0);
+                    dep = new GridDeploymentInfoMessage(locDep0, cctx.gridConfig().getDeploymentMode());
 
                     checkDeploymentIsCorrect(dep, deployable, false);
                 }
@@ -487,7 +456,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
                     return new GridDeploymentInfoMessage(
                         d.loaderId(),
                         d.userVersion(),
-                        d.mode(),
+                        cctx.gridConfig().getDeploymentMode(),
                         participants
                     );
                 }
@@ -631,20 +600,13 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
             String name,
             CachedDeploymentInfo<K, V> deploymentInfo
         ) {
-            UUID sndId = deploymentInfo.senderId();
-            IgniteUuid ldrId = deploymentInfo.loaderId();
-            String userVer = deploymentInfo.userVersion();
-            DeploymentMode mode = deploymentInfo.mode();
-            Map<UUID, IgniteUuid> participants = deploymentInfo.participants();
-
             GridDeployment d = cctx.gridDeploy().getGlobalDeployment(
-                mode,
                 name,
                 name,
-                userVer,
-                sndId,
-                ldrId,
-                participants);
+                deploymentInfo.userVersion(),
+                deploymentInfo.senderId(),
+                deploymentInfo.loaderId(),
+                deploymentInfo.participants());
 
             return d != null ? d.deployedClass(name) : null;
         }
@@ -664,9 +626,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
         private final String userVer;
 
         /** */
-        private final DeploymentMode depMode;
-
-        /** */
         @GridToStringInclude
         private Map<UUID, IgniteUuid> participants;
 
@@ -677,18 +636,15 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
          * @param sndId Sender.
          * @param ldrId Loader ID.
          * @param userVer User version.
-         * @param depMode Deployment mode.
          * @param participants Participants.
          */
-        private CachedDeploymentInfo(UUID sndId, IgniteUuid ldrId, String userVer, DeploymentMode depMode,
-            Map<UUID, IgniteUuid> participants) {
+        private CachedDeploymentInfo(UUID sndId, IgniteUuid ldrId, String userVer, Map<UUID, IgniteUuid> participants) {
             assert sndId.equals(ldrId.globalId()) || participants != null : "[senderId=" + sndId +
                 ", loaderGlobalId=" + ldrId.globalId() + ", participants is null]";
 
             this.sndId = sndId;
             this.ldrId = ldrId;
             this.userVer = userVer;
-            this.depMode = depMode;
             this.participants = F.isEmpty(participants) ? null : new ConcurrentLinkedHashMap<>(participants);
         }
 
@@ -768,13 +724,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
          */
         String userVersion() {
             return userVer;
-        }
-
-        /**
-         * @return Deployment mode.
-         */
-        public DeploymentMode mode() {
-            return depMode;
         }
 
         /** {@inheritDoc} */

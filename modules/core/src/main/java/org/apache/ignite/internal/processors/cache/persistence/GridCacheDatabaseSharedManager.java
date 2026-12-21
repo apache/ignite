@@ -398,7 +398,7 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
                             if (name != null && !name.equals(key))
                                 return;
 
-                            Serializable val = metaStorage.marshaller().unmarshal((byte[])valBytes, U.gridClassLoader());
+                            Serializable val = ctx.marshallerContext().jdkMarshaller().unmarshal((byte[])valBytes, null);
 
                             data.add(new MetastorageView(key, IgniteUtils.toStringSafe(val)));
                         }
@@ -918,6 +918,8 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
         onKernalStop0(false);
 
         super.onDeActivate(kctx);
+
+        checkpointedDataRegions.clear();
 
         /* Must be here, because after deactivate we can invoke activate and file lock must be already configured */
         checkpointManager.unblockCheckpointLock();

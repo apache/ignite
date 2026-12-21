@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.configuration.DeploymentMode;
 import org.apache.ignite.events.DeploymentEvent;
 import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.events.Event;
@@ -302,8 +301,7 @@ public class GridDeploymentPerLoaderStore extends GridDeploymentStoreAdapter {
                     false,
                     false);
 
-                dep = new IsolatedDeployment(meta.deploymentMode(), clsLdr, meta.classLoaderId(),
-                    meta.userVersion(), snd, meta.className());
+                dep = new IsolatedDeployment(clsLdr, meta.classLoaderId(), meta.userVersion(), snd, meta.className());
 
                 cache.put(meta.classLoaderId(), dep);
 
@@ -330,12 +328,6 @@ public class GridDeploymentPerLoaderStore extends GridDeploymentStoreAdapter {
     /** {@inheritDoc} */
     @Override public GridDeployment searchDeploymentCache(GridDeploymentMetadata meta) {
         return cache.get(meta.classLoaderId());
-    }
-
-    /** {@inheritDoc} */
-    @Override public void addParticipants(Map<UUID, IgniteUuid> allParticipants,
-        Map<UUID, IgniteUuid> addedParticipants) {
-        assert false;
     }
 
     /**
@@ -415,16 +407,15 @@ public class GridDeploymentPerLoaderStore extends GridDeploymentStoreAdapter {
         private final ClusterNode sndNode;
 
         /**
-         * @param depMode Deployment mode.
          * @param clsLdr Class loader.
          * @param clsLdrId Class loader ID.
          * @param userVer User version.
          * @param sndNode Sender node.
          * @param sampleClsName Sample class name.
          */
-        IsolatedDeployment(DeploymentMode depMode, ClassLoader clsLdr, IgniteUuid clsLdrId,
+        IsolatedDeployment(ClassLoader clsLdr, IgniteUuid clsLdrId,
             String userVer, ClusterNode sndNode, String sampleClsName) {
-            super(depMode, clsLdr, clsLdrId, userVer, sampleClsName, false);
+            super(clsLdr, clsLdrId, userVer, sampleClsName, false);
 
             this.sndNode = sndNode;
         }

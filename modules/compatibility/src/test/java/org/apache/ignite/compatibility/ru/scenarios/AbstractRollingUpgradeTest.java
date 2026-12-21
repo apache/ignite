@@ -58,12 +58,12 @@ import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.
 import static org.apache.ignite.internal.IgniteVersionUtils.VER_STR;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
-/** Multi-version rolling upgrade and rollback under the same configured user load. */
+/** Base class for rolling upgrade and rollback integration tests. */
 public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbstractTest {
-    /** Stable client indices, following the server indices. */
+    /** Index of the client that joins before RU starts. */
     private static final int CLIENT_X = SERVER_COUNT + 1;
 
-    /** Client joining after the upgrade is enabled. */
+    /** Index of the client that joins after RU starts. */
     private static final int CLIENT_Y = SERVER_COUNT + 2;
 
     /** Allow a persistent server to recover before joining. */
@@ -103,23 +103,21 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** Persistent server directories reused across replacements. */
     private Path workDir;
 
-    /** Build role for the synchronous compatibility framework startup callback. */
-    private boolean launchingTarget;
-
     /**
      * Run a rolling upgrade or rollback and verify the workloads at each step.
      *
-     * @param cfg Source and target versions, storage, replacement timing and rebalance mode.
-     * @param rollback {@code true} to roll back after upgrading at least half the servers, {@code false} to complete the upgrade.
-     * @param check Cluster-wide check to run on one server at each step of an idle scenario, or {@code null} for client workloads.
-     * @param workloads Operations to run on each active client node. Omit for idle scenarios.
+     * @param cfg Scenario configuration.
+     * @param rollback Whether to roll back halfway through RU.
+     * @param check Optional cluster check at each step.
+     * @param workloads Workloads for each active client.
      */
     void runScenario(RollingUpgradeConfig cfg, boolean rollback, @Nullable Workload check, Workload... workloads) throws Exception {
         this.cfg = cfg;
         this.workloads = workloads;
         clusterCheck = check;
 
-        log.info("Rolling upgrade scenario [X=" + cfg.source() + ", Y=" + cfg.target() + ", rollback=" + rollback + ']');
+        if (log.isInfoEnabled())
+            log.info("Rolling upgrade scenario [X=" + cfg.source() + ", Y=" + cfg.target() + ", rollback=" + rollback + ']');
 
         if (cfg.storage() != Storage.IN_MEMORY)
             workDir = Files.createTempDirectory("ignite-ru-scenario-");
@@ -189,31 +187,26 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /**
      * Start a server or client node.
      *
-     * @param idx Node index. Indices 1 through {@code SERVER_COUNT} identify servers; higher indices identify clients.
-     * @param toUpgrade {@code true} to start the node with the upgrade target build (Y), {@code false} to use the original build (X).
+     * @param idx Node index.
+     * @param toUpgrade Whether to use version Y instead of X.
      */
     private void startNode(int idx, boolean toUpgrade) throws Exception {
         String dir = workDir != null && idx <= SERVER_COUNT ? workDir.resolve(consistentId(idx)).toString() : null;
+
         NodeConfiguration nodeCfg = new NodeConfiguration(cfg, idx, toUpgrade, dir, nodes.isEmpty());
 
-        launchingTarget = toUpgrade;
+        String ver = toUpgrade ? cfg.target() : cfg.source();
 
-        try {
-            String ver = toUpgrade ? cfg.target() : cfg.source();
+        RollingUpgradeNode ctx = new RollingUpgradeNode(workloads, clusterCheck, toUpgrade);
 
-            RollingUpgradeNode ctx = new RollingUpgradeNode(workloads, clusterCheck, toUpgrade);
-            IgniteProcessProxy node = (IgniteProcessProxy)startGrid(idx, ver, nodeCfg, ctx);
+        IgniteProcessProxy node = (IgniteProcessProxy)startGrid(idx, ver, nodeCfg, ctx);
 
-            ((ListeningTestLogger)node.log()).registerListener(this::onResponse);
+        ((ListeningTestLogger)node.log()).registerListener(this::onResponse);
 
-            nodes.put(idx, node);
+        nodes.put(idx, node);
 
-            if (toUpgrade)
-                this.toUpgrade.add(idx);
-        }
-        finally {
-            launchingTarget = false;
-        }
+        if (toUpgrade)
+            this.toUpgrade.add(idx);
     }
 
     /** The base test supports only bulk remote shutdown. Stop one JVM and keep the join anchor live. */
@@ -473,12 +466,14 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     @Override protected @NotNull Collection<Dependency> getDependencies(String ver) {
         Collection<Dependency> deps = super.getDependencies(ver);
 
+        // The Spring deployment helper calls internal methods of the node's core.
+        deps.add(new Dependency("spring", "ignite-spring", false));
         deps.add(new Dependency("indexing", "ignite-indexing", false));
         deps.add(new Dependency("calcite", "ignite-calcite", false));
 
         boolean split = IgniteProductVersion.fromString(ver).compareToIgnoreTimestamp(VER_2_19) >= 0;
 
-        if (!launchingTarget && System.getProperty("ru.source.modular") != null)
+        if (ver.equals(cfg.source()) && System.getProperty("ru.source.modular") != null)
             split = Boolean.getBoolean("ru.source.modular");
 
         if (split) {
@@ -496,52 +491,44 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
     /** Keep normal Maven resolution for releases and allow separate local source/target builds. */
     @Override protected String getProcessClasspath(String ver) throws Exception {
-        String targetCp = launchingTarget ? System.getProperty("ru.target.classpath", "") : "";
-        Map<String, String> overrides = new LinkedHashMap<>();
-
-        if (!launchingTarget) {
-            for (String module : List.of("core", "indexing", "calcite", "control-utility")) {
-                String path = System.getProperty("ru.source." + module + ".jar");
-
-                if (path != null)
-                    overrides.put("ignite-" + module, path);
-            }
-        }
-
-        String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-
-        if (targetCp.isBlank() && overrides.isEmpty())
-            return VER_STR.equals(ver) ? cp : super.getProcessClasspath(ver);
-
-        Collection<Dependency> deps = getDependencies(ver);
-        Set<String> excluded = getExcluded(ver, deps);
-        List<String> paths = new ArrayList<>();
-
-        if (!targetCp.isBlank()) {
-            for (String path : targetCp.split(Pattern.quote(File.pathSeparator))) {
-                if (!new File(path).exists())
-                    throw new IllegalArgumentException("Target classpath entry does not exist: " + path);
-
-                paths.add(path);
-            }
-
-            paths.add(new File(IgniteProcessProxy.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath());
-        }
-
-        paths.addAll(inheritedClasspath(excluded));
+        String targetCp = ver.equals(cfg.target()) ? System.getProperty("ru.target.classpath", "") : "";
 
         if (targetCp.isBlank()) {
-            for (Dependency dep : deps) {
-                String path = dep.classifier() == null ? overrides.get(dep.artifactId()) : null;
+            if (VER_STR.equals(ver) && (!ver.equals(cfg.source()) || System.getProperties().stringPropertyNames().stream()
+                .noneMatch(key -> key.startsWith("ru.source.") && key.endsWith(".jar"))))
+                return System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
 
-                if (path != null && !new File(path).isFile())
-                    throw new IllegalArgumentException("Missing source artifact: " + path);
-
-                paths.add(path == null ? dependencyPath(ver, dep) : path);
-            }
+            return super.getProcessClasspath(ver);
         }
 
+        List<String> paths = new ArrayList<>();
+
+        for (String path : targetCp.split(Pattern.quote(File.pathSeparator))) {
+            if (!new File(path).exists())
+                throw new IllegalArgumentException("Target classpath entry does not exist: " + path);
+
+            paths.add(path);
+        }
+
+        paths.add(new File(IgniteProcessProxy.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath());
+        paths.addAll(inheritedClasspath(getExcluded(ver, getDependencies(ver))));
+
         return String.join(File.pathSeparator, paths);
+    }
+
+    /** Allow local source JARs without replacing the core test JAR. */
+    @Override protected String dependencyPath(String ver, Dependency dep) throws Exception {
+        if (ver.equals(cfg.source()) && dep.classifier() == null && dep.artifactId().startsWith("ignite-")) {
+            String path = System.getProperty("ru.source." + dep.artifactId().substring("ignite-".length()) + ".jar");
+
+            if (path != null && !new File(path).isFile())
+                throw new IllegalArgumentException("Missing source artifact: " + path);
+
+            if (path != null)
+                return path;
+        }
+
+        return super.dependencyPath(ver, dep);
     }
 
     /** {@inheritDoc} */
@@ -700,8 +687,11 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
                     finally {
                         workers.shutdownNow();
                         workers = null;
-                        log.info("Periodic workload intervals [client=" + consistentId(idx) + ", intervalMs=" + cfg.operationInterval()
-                            + ", maxGapMs=" + maxGaps + ']');
+
+                        if (log.isInfoEnabled()) {
+                            log.info("Periodic workload intervals [client=" + consistentId(idx) + ", intervalMs=" + cfg.operationInterval()
+                                + ", maxGapMs=" + maxGaps + ']');
+                        }
                     }
                 }
             }

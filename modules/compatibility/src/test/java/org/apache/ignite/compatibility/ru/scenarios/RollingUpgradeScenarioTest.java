@@ -27,6 +27,7 @@ import org.apache.ignite.compatibility.ru.scenarios.ComputeAndServiceWorkloads.C
 import org.apache.ignite.compatibility.ru.scenarios.ComputeAndServiceWorkloads.ServiceLifecycleWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.ComputeAndServiceWorkloads.ServiceWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.ScanWorkload;
+import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.SqlWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.TextWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode;
 import org.apache.ignite.compatibility.ru.scenarios.SubscriptionWorkloads.ContinuousQueryWorkload;
