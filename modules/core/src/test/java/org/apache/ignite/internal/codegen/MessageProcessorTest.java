@@ -38,7 +38,6 @@ import org.apache.ignite.cache.QueryIndexType;
 import org.apache.ignite.internal.MessageProcessor;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.cache.query.QueryIndexMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
 import org.apache.ignite.internal.util.CommonUtils;
 import org.apache.ignite.internal.util.IgniteUtils;
 import org.apache.ignite.internal.util.typedef.F;
@@ -791,20 +790,6 @@ public class MessageProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("org.apache.ignite.internal.TestMarshalledArrayMapMessageMarshaller")
             .hasSourceEquivalentTo(javaFile("TestMarshalledArrayMapMessageMarshaller.java"));
-    }
-
-    /** Verifies a deployable {@link GridCacheIdMessage} gets a generated deployer that bridges tx-entry fields. */
-    @Test
-    public void testDeployerGeneration() {
-        Compilation compilation = compile("TestCacheIdMessage.java");
-
-        assertThat(compilation).succeeded();
-
-        assertEquals(3, compilation.generatedSourceFiles().size());
-
-        assertThat(compilation)
-            .generatedSourceFile("org.apache.ignite.internal.TestCacheIdMessageDeployer")
-            .hasSourceEquivalentTo(javaFile("TestCacheIdMessageDeployer.java"));
     }
 
     /** Verifies a {@code DeployableMessage}'s generated deployer delegates to its custom {@code deploy}. */

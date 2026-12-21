@@ -25,17 +25,14 @@ import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
-import javax.lang.model.type.DeclaredType;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
-import javax.lang.model.type.WildcardType;
 import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.internal.MessageProcessor.IGNITE_CHECKED_EXCEPTION_CLS;
 
 /**
  * Generates a {@code *Deployer} class for messages whose {@code @Order} fields have a type that indicates deployment
- * need: {@code Iterable<IgniteTxEntry>}, or a nested {@code GridCacheMessage} (whose deployment is delegated).
+ * need: a nested {@code GridCacheMessage} (whose deployment is delegated).
  * The strategy is inferred entirely from the field type.
  *
  * <p>A message with deployment logic that cannot be inferred from field types implements {@code DeployableMessage};
@@ -47,9 +44,6 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
     /** */
     private static final String DEPLOYABLE_MESSAGE_CLS = "org.apache.ignite.internal.processors.cache.DeployableMessage";
-
-    /** */
-    private static final String IGNITE_TX_ENTRY_CLS = "org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry";
 
     /** Interface the generated deployers implement. */
     private static final String GRID_CACHE_MESSAGE_DEPLOYER_CLS = "org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer";
@@ -63,12 +57,6 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     /** */
     private final TypeMirror deployableMsgType;
 
-    /** */
-    private final TypeMirror txEntryType;
-
-    /** */
-    private final TypeMirror iterableType;
-
     /** Accumulated source lines for the generated {@code GridCacheMessageDeployer#deploy} implementation. */
     private final List<String> deploy = new ArrayList<>();
 
@@ -78,8 +66,6 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
         gridCacheMsgType = type(GRID_CACHE_MESSAGE_CLS);
         deployableMsgType = type(DEPLOYABLE_MESSAGE_CLS);
-        txEntryType = type(IGNITE_TX_ENTRY_CLS);
-        iterableType = erasedType(type(Iterable.class.getName()));
     }
 
     /** {@inheritDoc} */
@@ -159,48 +145,15 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
     /** Returns the deployment strategy for {@code field} based on its Java type, or {@code null} if not deployable. */
     private @Nullable DeployKind deployKind(VariableElement field) {
-        TypeMirror fieldType = field.asType();
-
-        if (fieldType.getKind() == TypeKind.ARRAY || fieldType.getKind().isPrimitive())
-            return null;
-
-        if (!(fieldType instanceof DeclaredType))
-            return null;
-
-        List<? extends TypeMirror> args = ((DeclaredType)fieldType).getTypeArguments();
-        TypeMirror erased = erasedType(fieldType);
-
-        if (!args.isEmpty()) {
-            TypeMirror elemType = erasedType(elementBound(args.get(0)));
-
-            if (txEntryType != null && iterableType != null
-                && assignableFrom(erased, iterableType)
-                && env.getTypeUtils().isSameType(elemType, txEntryType))
-                return DeployKind.TX_ENTRIES;
-        }
-
         // A nested message field delegates its own deployment (a no-op when that message has no deployer).
-        if (gridCacheMsgType != null && assignableFrom(fieldType, gridCacheMsgType))
+        if (gridCacheMsgType != null && assignableFrom(field.asType(), gridCacheMsgType))
             return DeployKind.NESTED;
 
         return null;
     }
 
-    /** Unwraps the upper bound of a wildcard type; returns the type as-is for non-wildcards. */
-    private TypeMirror elementBound(TypeMirror arg) {
-        if (arg instanceof WildcardType) {
-            TypeMirror bound = ((WildcardType)arg).getExtendsBound();
-            return bound != null ? bound : arg;
-        }
-
-        return arg;
-    }
-
     /** Deployment strategy inferred from a field's type. */
     private enum DeployKind {
-        /** {@code Iterable<IgniteTxEntry>}. */
-        TX_ENTRIES("msg.deployTx(%s, ctx);"),
-
         /** Nested {@code GridCacheMessage} delegating its own deployment. */
         NESTED("GridCacheMessageDeployer.deploy(ctx.kernalContext().messageFactory(), %s, ctx);");
 

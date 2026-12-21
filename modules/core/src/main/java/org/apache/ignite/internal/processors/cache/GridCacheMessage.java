@@ -237,12 +237,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         }
     }
 
-    /** Forces deployment info to be added when peer-class-loading is enabled. */
-    public final void forceDeploymentInfo(GridCacheSharedContext<?, ?> ctx) {
-        if (!addDepInfo && ctx.deploymentEnabled())
-            addDepInfo = true;
-    }
-
     /**
      * @param depInfo Deployment to set.
      * @see GridCacheDeployable#deploy(GridDeploymentInfo)
@@ -264,7 +258,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
      */
-    public final void deployTx(Iterable<IgniteTxEntry> txEntries, GridCacheSharedContext<?, ?> ctx)
+    protected final void deployTx(Iterable<IgniteTxEntry> txEntries, GridCacheSharedContext<?, ?> ctx)
         throws IgniteCheckedException {
         assert ctx != null;
 
