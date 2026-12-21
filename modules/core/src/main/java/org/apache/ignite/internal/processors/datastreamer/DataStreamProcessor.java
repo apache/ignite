@@ -315,7 +315,6 @@ public class DataStreamProcessor extends GridProcessorAdapter {
                         log,
                         req.cacheName(),
                         req.entries(),
-                        req.ignoreDeploymentOwnership(),
                         req.skipStore(),
                         req.keepBinary(),
                         updater);
