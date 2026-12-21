@@ -23,7 +23,6 @@ import java.util.Map;
 import org.apache.ignite.calcite.CalciteQueryEngineConfiguration;
 import org.apache.ignite.compatibility.IgniteReleasedVersion;
 import org.apache.ignite.compatibility.testframework.plugins.TestCompatibilityPluginProvider;
-import org.apache.ignite.configuration.BinaryConfiguration;
 import org.apache.ignite.configuration.ClientConnectorConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
@@ -65,12 +64,6 @@ final class RollingUpgradeConfig {
     /** Storage layout selected by the test. */
     private final Storage storage;
 
-    /** Binary footer format used by all nodes of this run. */
-    private boolean compactFooter = BinaryConfiguration.DFLT_COMPACT_FOOTER;
-
-    /** Enable the WAL compressor for archive compatibility checks. */
-    private boolean compactWal;
-
     /** Replacement policy. */
     private final boolean waitForRebalance;
 
@@ -91,13 +84,6 @@ final class RollingUpgradeConfig {
         this(storage, true, RebalanceTransferMode.AUTO);
     }
 
-    /** Select a binary footer format for a storage compatibility check. */
-    RollingUpgradeConfig(Storage storage, boolean compactFooter) {
-        this(storage);
-
-        this.compactFooter = compactFooter;
-    }
-
     /** Resolve and validate the configuration before starting any processes. */
     RollingUpgradeConfig(Storage storage, boolean waitForRebalance, RebalanceTransferMode transfer) {
         this.storage = storage;
@@ -112,13 +98,6 @@ final class RollingUpgradeConfig {
 
         if (transfer != RebalanceTransferMode.AUTO && (storage == Storage.IN_MEMORY || !waitForRebalance))
             throw new IllegalArgumentException("Explicit rebalance mode requires persistence and rebalance pacing");
-    }
-
-    /** @return This configuration with WAL archive compaction enabled. */
-    RollingUpgradeConfig withWalCompaction() {
-        compactWal = true;
-
-        return this;
     }
 
     /** @return Target build. */
@@ -161,21 +140,26 @@ final class RollingUpgradeConfig {
         return timeout;
     }
 
-    /** Resolve explicit pairs as supplied; never silently substitute a different version hop. */
+    /** Use the requested source or the latest listed release eligible for a direct upgrade to the target. */
     private static String resolveSourceVersion(String target) {
         String override = System.getProperty("ru.source.version");
+        IgniteProductVersion targetVer = IgniteProductVersion.fromString(target);
 
-        if (override != null && !override.isBlank())
+        if (override != null && !override.isBlank()) {
+            if (!compatible(IgniteProductVersion.fromString(override), targetVer)) {
+                throw new IllegalArgumentException("Expected 2.18.0 <= X < Y within the same or adjacent Ignite 2 minor versions " +
+                    "[ru.source.version=" + override + ", ru.target.version=" + target + ']');
+            }
+
             return override;
+        }
 
-        IgniteProductVersion cur = IgniteProductVersion.fromString(target);
         IgniteReleasedVersion latest = null;
 
         for (IgniteReleasedVersion release : IgniteReleasedVersion.values()) {
             IgniteProductVersion ver = release.version();
 
-            if (ver.major() == cur.major() && cur.minor() - ver.minor() <= 1 && ver.compareToIgnoreTimestamp(cur) < 0
-                && (latest == null || ver.compareToIgnoreTimestamp(latest.version()) > 0))
+            if (compatible(ver, targetVer) && (latest == null || ver.compareToIgnoreTimestamp(latest.version()) > 0))
                 latest = release;
         }
 
@@ -183,6 +167,12 @@ final class RollingUpgradeConfig {
             throw new IllegalStateException("No compatible earlier release is listed for " + target + "; set ru.source.version");
 
         return latest.toString();
+    }
+
+    /** RU and RD both start at X. Only the rollback sequence changes direction. */
+    private static boolean compatible(IgniteProductVersion src, IgniteProductVersion target) {
+        return src.major() == 2 && target.major() == 2 && src.minor() >= 18 && target.minor() - src.minor() <= 1
+            && src.compareToIgnoreTimestamp(target) < 0;
     }
 
     /** @return Stable identity, independent of the build running at this index. */
@@ -205,7 +195,7 @@ final class RollingUpgradeConfig {
         /** Process index. */
         private final int idx;
 
-        /** Source and target can have the same product version. */
+        /** Whether this node runs the target build. */
         private final boolean target;
 
         /** Persistent server directory, reused across replacements. */
@@ -213,12 +203,6 @@ final class RollingUpgradeConfig {
 
         /** Additional in-memory region. */
         private final boolean mixed;
-
-        /** Binary footer format. */
-        private final boolean compactFooter;
-
-        /** Whether the server compacts archived segments. */
-        private final boolean compactWal;
 
         /** Expected transfer mode. */
         private final RebalanceTransferMode transfer;
@@ -233,15 +217,12 @@ final class RollingUpgradeConfig {
             this.workDir = workDir;
             this.bootstrap = bootstrap;
             mixed = cfg.storage == Storage.MIXED;
-            compactFooter = cfg.compactFooter;
-            compactWal = cfg.compactWal;
             transfer = cfg.transfer;
         }
 
         /** {@inheritDoc} */
         @Override public void apply(IgniteConfiguration cfg) {
             cfg.setConsistentId(consistentId(idx));
-            cfg.setBinaryConfiguration(new BinaryConfiguration().setCompactFooter(compactFooter));
             cfg.setGridLogger(new JavaLogger());
             cfg.setClientMode(idx > SERVER_COUNT);
             cfg.setLocalHost("127.0.0.1");
@@ -272,9 +253,6 @@ final class RollingUpgradeConfig {
                 storage.setDataRegionConfigurations(new DataRegionConfiguration()
                     .setName(IN_MEM_REGION).setInitialSize(64L << 20).setMaxSize(128L << 20));
             }
-
-            if (compactWal)
-                storage.setWalCompactionEnabled(true).setWalSegmentSize(4 << 20);
 
             cfg.setDataStorageConfiguration(storage);
 

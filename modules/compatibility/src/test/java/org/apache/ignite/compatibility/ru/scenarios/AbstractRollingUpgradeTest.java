@@ -81,7 +81,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** Live child processes, changed only on the scenario thread. */
     private final Map<Integer, IgniteProcessProxy> nodes = new LinkedHashMap<>();
 
-    /** Expected build roles by index, even for two builds of the same product version. */
+    /** Indices of nodes running the target build. */
     private final Set<Integer> toUpgrade = new HashSet<>();
 
     /** Keep the first unexpected error per client/operation, including errors followed by successful calls. */
@@ -118,6 +118,8 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         this.cfg = cfg;
         this.workloads = workloads;
         clusterCheck = check;
+
+        log.info("Rolling upgrade scenario [X=" + cfg.source() + ", Y=" + cfg.target() + ", rollback=" + rollback + ']');
 
         if (cfg.storage() != Storage.IN_MEMORY)
             workDir = Files.createTempDirectory("ignite-ru-scenario-");
@@ -212,51 +214,6 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         finally {
             launchingTarget = false;
         }
-    }
-
-    /** Run a compatibility probe in an isolated JVM and stop it before starting the other build. */
-    String runIsolated(RollingUpgradeConfig cfg, boolean target, boolean upgrade, NodeCall op) throws Exception {
-        this.cfg = cfg;
-        workloads = new Workload[0];
-
-        if (cfg.storage() != Storage.IN_MEMORY && workDir == null)
-            workDir = Files.createTempDirectory("ignite-compatibility-");
-
-        startNode(1, target);
-
-        IgniteProcessProxy node = nodes.get(1);
-
-        try {
-            if (cfg.storage() != Storage.IN_MEMORY) {
-                remoteCall(node, (NodeAction)ctx -> {
-                    if (!ctx.node().context().maintenanceRegistry().isMaintenanceMode())
-                        ctx.activate();
-                });
-            }
-
-            if (upgrade) {
-                remoteCall(node, (NodeAction)RollingUpgradeNode::enableUpgrade);
-                assertEquals("true", remoteCall(node, RollingUpgradeNode::upgradeEnabled));
-            }
-
-            return remoteCall(node, op);
-        }
-        finally {
-            stopNode(1);
-        }
-    }
-
-    /** Run on one side of a two-server mixed cluster with both builds available to compute jobs. */
-    String runOnMixedCluster(boolean target, NodeCall op) throws Exception {
-        cfg = new RollingUpgradeConfig(Storage.IN_MEMORY);
-        workloads = new Workload[0];
-
-        startNode(1, false);
-        remoteCall(nodes.get(1), (NodeAction)RollingUpgradeNode::enableUpgrade);
-        startNode(2, true);
-        awaitTopology();
-
-        return remoteCall(nodes.get(target ? 2 : 1), op);
     }
 
     /** The base test supports only bulk remote shutdown. Stop one JVM and keep the join anchor live. */
