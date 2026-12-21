@@ -193,7 +193,9 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      *
      * @return {@code true} or if deployment info must be added to the message, {@code false} otherwise.
      */
-    public abstract boolean addDeploymentInfo();
+    public boolean addDeploymentInfo() {
+        return addDepInfo;
+    }
 
     /**
      * @param o Object to deploy.

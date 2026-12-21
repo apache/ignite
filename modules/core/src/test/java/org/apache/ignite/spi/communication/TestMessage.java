@@ -36,11 +36,6 @@ public class TestMessage extends GridCacheMessage {
         entries.add(entry);
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
     /** @return Collection of test messages. */
     public Collection<TestMessage1> entries() {
         return entries;

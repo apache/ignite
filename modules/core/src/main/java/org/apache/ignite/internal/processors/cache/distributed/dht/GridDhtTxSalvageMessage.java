@@ -43,9 +43,4 @@ public class GridDhtTxSalvageMessage extends GridCacheMessage {
     public GridCacheVersion version() {
         return ver;
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
 }

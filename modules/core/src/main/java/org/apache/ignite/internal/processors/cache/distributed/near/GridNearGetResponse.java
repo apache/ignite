@@ -160,11 +160,6 @@ public class GridNearGetResponse extends GridCacheIdMessage implements GridCache
             errMsg = new ErrorMessage(err);
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
 
     /** {@inheritDoc} */
     @Override public String toString() {

@@ -84,11 +84,6 @@ public class GridDhtAffinityAssignmentRequest extends GridCacheGroupIdMessage {
     }
 
     /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
-    /** {@inheritDoc} */
     @Override public boolean partitionExchangeMessage() {
         return true;
     }

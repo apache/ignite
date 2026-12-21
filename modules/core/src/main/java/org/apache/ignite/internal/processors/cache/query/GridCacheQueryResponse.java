@@ -99,11 +99,6 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
         finished = true;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
     /**
      * @return IndexQuery metadata.
      */

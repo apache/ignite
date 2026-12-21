@@ -85,9 +85,4 @@ public class IncrementalSnapshotAwareMessage extends GridCacheMessage {
     @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         payload.deploy(ctx);
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
 }

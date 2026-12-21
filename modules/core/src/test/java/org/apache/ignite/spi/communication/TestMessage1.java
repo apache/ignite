@@ -45,11 +45,6 @@ public class TestMessage1 extends GridCacheMessage {
         this.body = body;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
     /** @return Body. */
     public String body() {
         return body;

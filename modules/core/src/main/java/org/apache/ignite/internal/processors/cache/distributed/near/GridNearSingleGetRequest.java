@@ -239,11 +239,6 @@ public class GridNearSingleGetRequest extends GridCacheIdMessage implements Grid
         return (flags & RECOVERY_FLAG_MASK) != 0;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
 
     /** {@inheritDoc} */
     @Override public String toString() {
