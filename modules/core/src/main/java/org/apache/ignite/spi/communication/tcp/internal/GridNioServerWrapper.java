@@ -54,8 +54,6 @@ import org.apache.ignite.internal.IgniteTooManyOpenFilesException;
 import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
 import org.apache.ignite.internal.direct.DirectMessageWriter;
 import org.apache.ignite.internal.managers.communication.IgniteMessageFactory;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.internal.processors.metric.GridMetricManager;
 import org.apache.ignite.internal.processors.metric.MetricRegistryImpl;
 import org.apache.ignite.internal.util.GridConcurrentFactory;
@@ -812,15 +810,14 @@ public class GridNioServerWrapper {
         for (int port = cfg.localPort(); port <= lastPort; port++) {
             try {
                 MessageFactory<Message> msgFactory = new IgniteMessageFactory<>() {
-                    private IgniteMessageFactory<Message, GridCacheMessage> impl;
+                    private IgniteMessageFactory<Message> impl;
 
                     @Override public void register(
                         short directType,
                         MessageSerializer<Message> serializer,
-                        @Nullable MessageMarshaller<Message> marshaller,
-                        @Nullable GridCacheMessageDeployer<GridCacheMessage> deployer
+                        @Nullable MessageMarshaller<Message> marshaller
                     ) throws IgniteException {
-                        get().register(directType, serializer, marshaller, deployer);
+                        get().register(directType, serializer, marshaller);
                     }
 
                     @Nullable @Override public Message create(short type) {
@@ -839,13 +836,9 @@ public class GridNioServerWrapper {
                         return get().marshaller(type);
                     }
 
-                    @Nullable @Override public GridCacheMessageDeployer<GridCacheMessage> deployer(short type) {
-                        return get().deployer(type);
-                    }
-
-                    private IgniteMessageFactory<Message, GridCacheMessage> get() {
+                    private IgniteMessageFactory<Message> get() {
                         if (impl == null) {
-                            impl = (IgniteMessageFactory<Message, GridCacheMessage>)stateProvider.getSpiContext().messageFactory();
+                            impl = (IgniteMessageFactory<Message>)stateProvider.getSpiContext().messageFactory();
 
                             assert impl != null;
                         }

@@ -18,8 +18,10 @@
 package org.apache.ignite.internal.processors.cache.distributed.dht;
 
 import java.util.Map;
+import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.cache.GridCacheMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxPrepareRequest;
 
 /** Wraps transaction prepare request with application attributes. */
@@ -53,6 +55,11 @@ public class TransactionAttributesAwareRequest extends GridCacheMessage {
     /** @return Application attributes. */
     public Map<String, String> applicationAttributes() {
         return appAttrs;
+    }
+
+    /** {@inheritDoc} */
+    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        payload.deploy(ctx);
     }
 
     /** {@inheritDoc} */

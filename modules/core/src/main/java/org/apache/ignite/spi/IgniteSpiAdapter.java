@@ -40,8 +40,6 @@ import org.apache.ignite.internal.IgniteNodeAttributes;
 import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.managers.communication.IgniteMessageFactory;
 import org.apache.ignite.internal.managers.eventstorage.GridLocalEventListener;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.internal.processors.timeout.GridSpiTimeoutObject;
 import org.apache.ignite.internal.util.IgniteExceptionRegistry;
 import org.apache.ignite.internal.util.typedef.internal.SB;
@@ -761,8 +759,7 @@ public abstract class IgniteSpiAdapter implements IgniteSpi {
                     @Override public void register(
                         short directType,
                         MessageSerializer<Message> serializer,
-                        @Nullable MessageMarshaller<Message> marshaller,
-                        @Nullable GridCacheMessageDeployer<GridCacheMessage> deployer
+                        @Nullable MessageMarshaller<Message> marshaller
                     ) throws IgniteException {
                         throw new IgniteException("Failed to register message, node is not started.");
                     }
@@ -779,9 +776,6 @@ public abstract class IgniteSpiAdapter implements IgniteSpi {
                         throw new IgniteException("Failed to register message, node is not started.");
                     }
 
-                    @Nullable @Override public GridCacheMessageDeployer<GridCacheMessage> deployer(short type) {
-                        throw new IgniteException("Failed to register message, node is not started.");
-                    }
                 };
             }
 

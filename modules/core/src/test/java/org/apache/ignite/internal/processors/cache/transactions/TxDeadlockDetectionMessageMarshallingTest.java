@@ -29,7 +29,6 @@ import org.apache.ignite.internal.managers.communication.CommunicationMarshallin
 import org.apache.ignite.internal.managers.communication.GridIoPolicy;
 import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
-import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.IgniteCacheProxy;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
@@ -91,7 +90,7 @@ public class TxDeadlockDetectionMessageMarshallingTest extends GridCommonAbstrac
             TxLocksResponse msg = new TxLocksResponse();
             msg.addKey(cctx.txKey(key));
 
-            GridCacheMessageDeployer.deploy(cctx.kernalContext().messageFactory(), msg, cctx.shared());
+            msg.deploy(cctx.shared());
 
             ((IgniteKernal)ignite).context().cache().context().gridIO().sendToCustomTopic(
                 ((IgniteKernal)client).localNode(), TOPIC, msg, GridIoPolicy.PUBLIC_POOL);

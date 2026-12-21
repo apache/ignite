@@ -42,8 +42,6 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Parent of all cache messages.
- *
- * @see DeployableMessage
  */
 public abstract class GridCacheMessage extends AbstractMessage implements DeferredUnmarshalMessage, StripedMessage {
     /** Maximum number of cache lookup indexes. */
@@ -235,6 +233,16 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
                     deploy(new GridDeploymentInfoMessage((GridDeploymentInfo)ldr, ctx.gridConfig().getDeploymentMode()));
             }
         }
+    }
+
+    /**
+     * Prepares deployment info for the objects this message carries. No-op by default.
+     *
+     * @param ctx Cache shared context.
+     * @throws IgniteCheckedException If failed.
+     */
+    public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        // No-op.
     }
 
     /**

@@ -33,7 +33,7 @@ import org.apache.ignite.spi.discovery.zk.internal.ZkMessageFactory;
 /** Writes the direct types of the registered messages with their classes to {@code ids.json}. */
 public class MessageIdsWriter {
     /** */
-    private final IgniteMessageFactoryImpl<?, ?> factory;
+    private final IgniteMessageFactoryImpl<?> factory;
 
     /** @param providers Message factory providers. */
     public MessageIdsWriter(MessageFactoryProvider[] providers) {

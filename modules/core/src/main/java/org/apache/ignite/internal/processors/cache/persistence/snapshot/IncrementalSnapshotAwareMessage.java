@@ -18,8 +18,10 @@
 package org.apache.ignite.internal.processors.cache.persistence.snapshot;
 
 import java.util.UUID;
+import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.cache.GridCacheMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -77,6 +79,11 @@ public class IncrementalSnapshotAwareMessage extends GridCacheMessage {
     /** @return Incremental snapshot topology version. */
     public long snapshotTopologyVersion() {
         return topVer;
+    }
+
+    /** {@inheritDoc} */
+    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        payload.deploy(ctx);
     }
 
     /** {@inheritDoc} */

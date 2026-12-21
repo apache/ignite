@@ -20,9 +20,6 @@ package org.apache.ignite.internal.managers.communication;
 import java.lang.reflect.Array;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.MarshallableMessage;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.plugin.extensions.communication.MessageFactoryProvider;
 import org.apache.ignite.plugin.extensions.communication.MessageMarshaller;
@@ -34,7 +31,7 @@ import org.jetbrains.annotations.Nullable;
  * Message factory implementation responsible for instantiation of all messages sent between nodes, both over the
  * communication SPI and via discovery.
  */
-public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMessage> implements IgniteMessageFactory<M, CM> {
+public class IgniteMessageFactoryImpl<M extends Message> implements IgniteMessageFactory<M> {
     /** Offset. */
     private static final int OFF = -Short.MIN_VALUE;
 
@@ -46,10 +43,6 @@ public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMes
 
     /** Message marshallers (null entry = no marshaller registered for that type). */
     private final MessageMarshaller<M>[] msgMarshallers = (MessageMarshaller<M>[])Array.newInstance(MessageMarshaller.class, ARR_SIZE);
-
-    /** Message deployers (null entry = no deployer registered for that type). */
-    private final GridCacheMessageDeployer<CM>[] msgDeployers =
-        (GridCacheMessageDeployer<CM>[])Array.newInstance(GridCacheMessageDeployer.class, ARR_SIZE);
 
     /** Initialized flag. If {@code true} then new message type couldn't be registered. */
     private final boolean initialized;
@@ -75,15 +68,14 @@ public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMes
     }
 
     /**
-     * Registers a message with a serializer, an optional marshaller, and an optional deployer.
+     * Registers a message with a serializer and an optional marshaller.
      *
      * @param directType Direct type ({@link Message#directType()}) to register the message under.
      * @param serializer Message serializer.
      * @param marshaller Message marshaller, or {@code null} for {@link NonMarshallableMessage} types.
-     * @param deployer Message deployer, or {@code null} for messages without deployable fields.
      */
     @Override public void register(short directType, MessageSerializer<M> serializer,
-        @Nullable MessageMarshaller<M> marshaller, @Nullable GridCacheMessageDeployer<CM> deployer) throws IgniteException {
+        @Nullable MessageMarshaller<M> marshaller) throws IgniteException {
         if (initialized) {
             throw new IllegalStateException("Message factory is already initialized. " +
                     "Registration of new message types is forbidden.");
@@ -95,12 +87,6 @@ public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMes
             if (marshaller == null && (msg instanceof MarshallableMessage)) {
                 throw new IgniteException("Failed to register a message: it marshals fields of its own but no" +
                     " marshaller is provided [directType=" + directType +
-                    ", cls=" + msg.getClass().getName() + ']');
-            }
-
-            if (deployer == null && msg instanceof DeployableMessage) {
-                throw new IgniteException("Failed to register a message: it implements DeployableMessage but no" +
-                    " deployer is provided [directType=" + directType +
                     ", cls=" + msg.getClass().getName() + ']');
             }
 
@@ -118,7 +104,6 @@ public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMes
         if (curr == null) {
             msgSerializers[idx] = serializer;
             msgMarshallers[idx] = marshaller;
-            msgDeployers[idx] = deployer;
 
             minIdx = Math.min(idx, minIdx);
 
@@ -159,11 +144,6 @@ public class IgniteMessageFactoryImpl<M extends Message, CM extends GridCacheMes
     /** {@inheritDoc} */
     @Override public @Nullable MessageMarshaller<M> marshaller(short directType) {
         return msgMarshallers[directTypeToIndex(directType)];
-    }
-
-    /** {@inheritDoc} */
-    @Override public @Nullable GridCacheMessageDeployer<CM> deployer(short directType) {
-        return msgDeployers[directTypeToIndex(directType)];
     }
 
     /**

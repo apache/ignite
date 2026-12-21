@@ -48,7 +48,7 @@ import org.apache.ignite.internal.systemview.SystemViewRowAttributeWalkerProcess
 
 /**
  * Base class for generators of Java companion classes of a message ({@link MessageSerializerGenerator},
- * {@link MessageMarshallerGenerator}, {@link MessageDeploymentGenerator}).
+ * {@link MessageMarshallerGenerator}).
  */
 public abstract class MessageCompanionGenerator implements MessageGenerator {
     /** Blank separator line in generated code. */

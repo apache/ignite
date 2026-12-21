@@ -21,8 +21,6 @@ import java.lang.reflect.Constructor;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.MarshallableMessage;
 import org.apache.ignite.internal.managers.communication.IgniteMessageFactory;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.plugin.extensions.communication.MessageFactoryProvider;
 import org.apache.ignite.plugin.extensions.communication.MessageMarshaller;
@@ -37,7 +35,7 @@ public abstract class AbstractMessageFactoryProvider implements MessageFactoryPr
     /** Generated-companion constructors per message class, including cached negative lookups. */
     private static final ClassValue<Companions> COMPANIONS = new ClassValue<>() {
         @Override protected Companions computeValue(Class<?> cls) {
-            return new Companions(companionCtor(cls, "Serializer"), companionCtor(cls, "Marshaller"), companionCtor(cls, "Deployer"));
+            return new Companions(companionCtor(cls, "Serializer"), companionCtor(cls, "Marshaller"));
         }
     };
 
@@ -59,17 +57,11 @@ public abstract class AbstractMessageFactoryProvider implements MessageFactoryPr
             marshaller = loadGenerated(cls, "Marshaller", required);
         }
 
-        // Deployers are generated for GridCacheMessage subclasses only, so the class lookup is skipped for the rest;
-        // a DeployableMessage left without a deployer is then rejected at registration.
-        GridCacheMessageDeployer<?> deployer = GridCacheMessage.class.isAssignableFrom(cls)
-            ? loadGenerated(cls, "Deployer", false)
-            : null;
-
-        factory.register(id, serializer, marshaller, deployer);
+        factory.register(id, serializer, marshaller);
     }
 
     /**
-     * Instantiates the generated companion class {@code <message>Serializer/Marshaller/Deployer}. Companions are
+     * Instantiates the generated companion class {@code <message>Serializer/Marshaller}. Companions are
      * stateless: the marshaller, when one is needed, is passed per call by the transport. Constructor lookups,
      * including missing companions, are cached per message class in {@link #COMPANIONS}.
      *
@@ -117,13 +109,9 @@ public abstract class AbstractMessageFactoryProvider implements MessageFactoryPr
         private final @Nullable Constructor<?> marshaller;
 
         /** */
-        private final @Nullable Constructor<?> deployer;
-
-        /** */
-        Companions(@Nullable Constructor<?> serializer, @Nullable Constructor<?> marshaller, @Nullable Constructor<?> deployer) {
+        Companions(@Nullable Constructor<?> serializer, @Nullable Constructor<?> marshaller) {
             this.serializer = serializer;
             this.marshaller = marshaller;
-            this.deployer = deployer;
         }
 
         /** @return the constructor of the {@code suffix} companion, or {@code null} when it is not generated. */
@@ -134,9 +122,6 @@ public abstract class AbstractMessageFactoryProvider implements MessageFactoryPr
 
                 case "Marshaller":
                     return marshaller;
-
-                case "Deployer":
-                    return deployer;
 
                 default:
                     throw new IllegalArgumentException("Unknown companion suffix: " + suffix);

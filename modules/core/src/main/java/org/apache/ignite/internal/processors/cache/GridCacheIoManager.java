@@ -1112,7 +1112,9 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             msg.messageId(idGen.incrementAndGet());
 
         if (destNodeId == null || !cctx.localNodeId().equals(destNodeId)) {
-            GridCacheMessageDeployer.deploy(cctx.kernalContext().messageFactory(), msg, cctx);
+            // Deployment info is collected only when peer class loading may need it.
+            if (msg.addDeploymentInfo() || cctx.deploymentEnabled())
+                msg.deploy(cctx);
 
             if (msg instanceof GridCacheDeployable && msg.addDeploymentInfo())
                 cctx.deploy().prepare((GridCacheDeployable)msg);

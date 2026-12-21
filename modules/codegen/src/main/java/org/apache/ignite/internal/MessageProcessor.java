@@ -207,7 +207,6 @@ public class MessageProcessor extends AbstractProcessor {
         List<Supplier<MessageGenerator>> generators = List.of(
             () -> new MessageSerializerGenerator(processingEnv),
             () -> new MessageMarshallerGenerator(processingEnv),
-            () -> new MessageDeploymentGenerator(processingEnv),
             () -> jsonGen);
 
         for (Map.Entry<TypeElement, List<VariableElement>> type: msgFields.entrySet()) {

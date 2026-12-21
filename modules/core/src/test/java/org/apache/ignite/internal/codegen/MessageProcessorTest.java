@@ -792,30 +792,6 @@ public class MessageProcessorTest {
             .hasSourceEquivalentTo(javaFile("TestMarshalledArrayMapMessageMarshaller.java"));
     }
 
-    /** Verifies a {@code DeployableMessage}'s generated deployer delegates to its custom {@code deploy}. */
-    @Test
-    public void testDeployerDelegatesToCustomDeployment() {
-        Compilation compilation = compile("TestDeployableMessage.java");
-
-        assertThat(compilation).succeeded();
-
-        assertThat(compilation)
-            .generatedSourceFile("org.apache.ignite.internal.TestDeployableMessageDeployer")
-            .hasSourceEquivalentTo(javaFile("TestDeployableMessageDeployer.java"));
-    }
-
-    /** Verifies a nested {@link GridCacheMessage} field is deployed by delegating to the static facade entry point. */
-    @Test
-    public void testDeployerHandlesNestedMessage() {
-        Compilation compilation = compile("TestNestedDeployMessage.java", "TestCacheIdMessage.java");
-
-        assertThat(compilation).succeeded();
-
-        assertThat(compilation)
-            .generatedSourceFile("org.apache.ignite.internal.TestNestedDeployMessageDeployer")
-            .hasSourceEquivalentTo(javaFile("TestNestedDeployMessageDeployer.java"));
-    }
-
     /** Verifies the processor rejects a {@code NonMarshallableMessage} with declared marshalling logic. */
     @Test
     public void testNonMarshallableWithMarshalledFieldFailed() {
