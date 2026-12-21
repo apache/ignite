@@ -681,6 +681,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
                 keepBinaryInInterceptor,
                 keepBinary,
                 waitTimeout,
+                expectedVers != null,
                 skipLocked);
         }
         catch (IgniteCheckedException e) {
@@ -701,6 +702,9 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
      * @param skipStore Skip store flag.
      * @param skipReadThrough Skip read-through cache store flag.
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
+     * @param keepBinary Keep binary flag.
+     * @param waitTimeout Lock wait timeout.
+     * @param versionedLock Whether the request includes expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      * @return Future for lock acquisition.
      */
@@ -717,6 +721,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
         long waitTimeout,
+        boolean versionedLock,
         boolean skipLocked) {
         if (log.isDebugEnabled())
             log.debug("Before acquiring transaction lock on keys [keys=" + passedKeys + ']');
@@ -736,9 +741,6 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
 
         if (isRollbackOnly())
             return new GridFinishedFuture<>(rollbackException());
-
-        boolean versionedLock = passedKeys.stream()
-            .anyMatch(key -> entry(cacheCtx.txKey(key)).versionedLockPending());
 
         IgniteInternalFuture<Boolean> fut = dhtCache.lockAllAsyncInternal(passedKeys,
             timeout,

@@ -4306,8 +4306,8 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
         if (timeout == -1)
             return new GridFinishedFuture<>(timeoutException());
 
-        boolean versionedLock = keys.stream().anyMatch(key ->
-            entry(cacheCtx.txKey((KeyCacheObject)key)).versionedLockPending());
+        // All keys in a batch use the same lock mode.
+        boolean versionedLock = entry(cacheCtx.txKey((KeyCacheObject)F.first(keys))).versionedLockPending();
 
         IgniteInternalFuture<Boolean> fut = cacheCtx.colocated().lockAllAsyncInternal(keys,
             timeout,

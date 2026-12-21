@@ -1089,11 +1089,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                             if (e == null && req.expectedVersions() != null) {
                                 // A transaction timeout can also return false without rejecting individual keys.
                                 // Keep those entries enlisted so that transaction rollback releases their locks.
-                                boolean rejectAll = !req.skipLocked() && !lockAcquired && entries.stream().anyMatch(entry -> {
-                                    IgniteTxEntry txEntry = t.entry(entry.txKey());
-
-                                    return txEntry != null && txEntry.versionedLockRejected();
-                                });
+                                boolean rejectAll = !req.skipLocked() && !lockAcquired && hasRejectedLocks(t, entries);
 
                                 for (GridCacheEntryEx entry : entries) {
                                     IgniteTxEntry txEntry = t.entry(entry.txKey());
@@ -1186,6 +1182,18 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
             return new GridDhtFinishedFuture<>(
                 new IgniteCheckedException(e));
         }
+    }
+
+    /** @return Whether the primary rejected a versioned lock in this batch. */
+    private static boolean hasRejectedLocks(GridDhtTxLocal tx, Collection<GridCacheEntryEx> entries) {
+        for (GridCacheEntryEx entry : entries) {
+            IgniteTxEntry txEntry = tx.entry(entry.txKey());
+
+            if (txEntry != null && txEntry.versionedLockRejected())
+                return true;
+        }
+
+        return false;
     }
 
     /**
