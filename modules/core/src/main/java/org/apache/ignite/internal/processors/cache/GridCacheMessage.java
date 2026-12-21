@@ -75,9 +75,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     /** */
     protected boolean addDepInfo;
 
-    /** Force addition of deployment info regardless of {@code addDepInfo} flag value.*/
-    protected boolean forceAddDepInfo;
-
     /** */
     private IgniteCheckedException err;
 
@@ -216,7 +213,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @throws IgniteCheckedException If failed.
      */
     final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        assert addDepInfo || forceAddDepInfo;
+        assert addDepInfo;
 
         if (!skipPrepare && o != null) {
             GridDeploymentInfoMessage d = ctx.deploy().globalDeploymentInfo();
@@ -321,32 +318,17 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         throws IgniteCheckedException {
         assert ctx != null;
 
-        if (txEntries != null) {
-            boolean p2pEnabled = ctx.deploymentEnabled();
+        if (txEntries == null || !ctx.deploymentEnabled())
+            return;
 
-            for (IgniteTxEntry e : txEntries) {
-                GridCacheContext<?, ?> cctx = e.context();
+        for (IgniteTxEntry e : txEntries) {
+            if (e.entryProcessors() == null)
+                continue;
 
-                if (addDepInfo) {
-                    if (e.key() != null)
-                        deployObject(e.key().value(cctx.cacheObjectContext(), false), ctx);
+            addDepInfo = true;
 
-                    if (e.value() != null)
-                        deployObject(e.value().value(cctx.cacheObjectContext(), false), ctx);
-
-                    if (e.entryProcessors() != null) {
-                        for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
-                            deployObject(entProc.get1(), ctx);
-                    }
-                }
-                else if (p2pEnabled && e.entryProcessors() != null) {
-                    if (!forceAddDepInfo)
-                        forceAddDepInfo = true;
-
-                    for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
-                        deployObject(entProc.get1(), ctx);
-                }
-            }
+            for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
+                deployObject(entProc.get1(), ctx);
         }
     }
 
