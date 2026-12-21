@@ -91,11 +91,18 @@ esac
 rm -rf "$TARGET_DIR/apache-ignite-"*-bin
 rm -f "$TARGET_DIR"/apache-ignite-*.zip
 
-# Resolve the distribution archive path (the glob must match an existing file)
-ARCHIVE_PATH=$(ls $SOURCE_ARCHIVE 2>/dev/null) || {
+# Resolve the distribution archive path (the glob must match exactly one file)
+mapfile -t ARCHIVES < <(ls $SOURCE_ARCHIVE 2>/dev/null)
+if [ ${#ARCHIVES[@]} -eq 0 ]; then
     echo -e "\nArchive not found: $SOURCE_ARCHIVE"
     exit 1
-}
+elif [ ${#ARCHIVES[@]} -gt 1 ]; then
+    echo -e "\nMultiple archives found in target/bin, expected exactly one:"
+    printf '  %s\n' "${ARCHIVES[@]}"
+    echo -e "\nRemove the extra or stale archive and rerun."
+    exit 1
+fi
+ARCHIVE_PATH="${ARCHIVES[0]}"
 
 # Copy archive to target directory
 cp "$ARCHIVE_PATH" "$TARGET_DIR/"

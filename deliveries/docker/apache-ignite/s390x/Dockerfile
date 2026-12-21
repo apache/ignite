@@ -20,8 +20,9 @@ FROM ubuntu:24.04
 
 # Settings
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
-ENV PATH=$JAVA_HOME/bin:$PATH
 ENV IGNITE_HOME=/opt/ignite/apache-ignite
+ENV PATH=${IGNITE_HOME}/bin:$JAVA_HOME/bin:$PATH
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 WORKDIR /opt/ignite
 
 RUN apt-get update && \

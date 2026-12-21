@@ -54,6 +54,8 @@ distribution itself is world-readable, so the image can also run under a foreign
 (`docker run --user <uid>` / `runAsUser`), provided the work directory is writable by that
 uid: mount a volume over `work/`, or point `IGNITE_WORK_DIR` at a writable location —
 otherwise the node fails to start ("Work directory does not exist and cannot be created").
+Note that `EXTERNAL_LIBS` downloads to `${IGNITE_HOME}/libs/external`, which is writable
+only by uid 1001, so the feature is not available under a foreign uid.
 If you mount host directories into the container, make sure they are writable by the uid the
 container runs as, e.g.:
 
