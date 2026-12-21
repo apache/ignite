@@ -31,8 +31,8 @@ RUN apt-get update && \
     apt-get -y autoremove && apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-RUN groupadd -g 1000 --system ignite && \
-    useradd -u 1000 --system --gid ignite --home-dir ${IGNITE_HOME} ignite
+RUN groupadd -g 1001 --system ignite && \
+    useradd -u 1001 --system --gid ignite --home-dir ${IGNITE_HOME} ignite
 
 COPY --chown=ignite:ignite apache-ignite* apache-ignite/
 

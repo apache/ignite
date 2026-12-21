@@ -30,8 +30,8 @@ RUN apk --no-cache add \
         ca-certificates \
         bash
 
-RUN addgroup -g 1000 -S ignite && \
-    adduser -S -u 1000 -G ignite ignite
+RUN addgroup -g 1001 -S ignite && \
+    adduser -S -u 1001 -G ignite ignite
 
 COPY --chown=ignite:ignite apache-ignite* apache-ignite/
 

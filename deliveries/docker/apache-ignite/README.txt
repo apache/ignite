@@ -48,7 +48,7 @@ ARM64 and s390x images can be built in their directories on x64 hardware with `d
 Run image
 =========
 
-The image runs as the unprivileged `ignite` user with pinned ids `1000:1000` (stable across
+The image runs as the unprivileged `ignite` user with pinned ids `1001:1001` (stable across
 image updates), so Ignite writes only to the distribution directory (`work/`, `libs/`). The
 distribution itself is world-readable, so the image can also run under a foreign uid
 (`docker run --user <uid>` / `runAsUser`), provided the work directory is writable by that
@@ -57,4 +57,4 @@ otherwise the node fails to start ("Work directory does not exist and cannot be 
 If you mount host directories into the container, make sure they are writable by the uid the
 container runs as, e.g.:
 
-        sudo chown -R 1000:1000 <host-dir>
+        sudo chown -R 1001:1001 <host-dir>

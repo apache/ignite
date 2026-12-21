@@ -28,28 +28,15 @@ cd "$PROJECT_ROOT" || exit 1
 ORIGINAL_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
 ORIGINAL_COMMIT=$(git rev-parse HEAD)
 
-# Track whether Dockerfiles were patched (for cleanup on exit)
-DOCKERFILES_PATCHED=0
-PATCHED_DOCKERFILES=""
-
-# Function to restore original Dockerfiles
-restore_dockerfiles() {
-    if [ "$DOCKERFILES_PATCHED" -eq 1 ] && [ -n "$PATCHED_DOCKERFILES" ]; then
-        echo -e "\nRestoring patched Dockerfiles"
-        git checkout "$ORIGINAL_COMMIT" -- $PATCHED_DOCKERFILES || true
-    fi
-}
-
 # Function to restore original git state
 restore_git_state() {
     if [ -n "$ORIGINAL_BRANCH" ]; then
         echo -e "\nRestoring git state to branch: $ORIGINAL_BRANCH"
-        git checkout "$ORIGINAL_BRANCH" 2>/dev/null || true
+        git checkout --quiet "$ORIGINAL_BRANCH"
     else
         echo -e "\nRestoring git state to detached commit: $ORIGINAL_COMMIT"
-        git checkout "$ORIGINAL_COMMIT" 2>/dev/null || true
+        git checkout --quiet "$ORIGINAL_COMMIT"
     fi
-    restore_dockerfiles
 }
 
 # Set trap to restore git state on exit (success or failure)
@@ -125,11 +112,8 @@ cd "$PROJECT_ROOT"
 echo -e "\nCopying startup script"
 cp "$PROJECT_ROOT/deliveries/docker/apache-ignite/run.sh" "$TARGET_DIR/"
 
-# Patch Dockerfiles: switch Alpine-based base images to Debian ones (bypasses apk TLS cert
-# issues in corporate networks) and fix directives incompatible with the Debian base
-PATCHED_DOCKERFILES=$(find "$PROJECT_ROOT/deliveries/docker/apache-ignite" -name Dockerfile)
-for DF in $PATCHED_DOCKERFILES; do
-    echo -e "\nPatching $DF (Debian base image instead of Alpine)"
+# Adapt the Dockerfile for corporate networks with apk TLS issues without changing the checkout.
+patch_dockerfile() {
     awk '
     BEGIN { alpine = 0; skip = 0 }
     {
@@ -153,13 +137,13 @@ for DF in $PATCHED_DOCKERFILES; do
         }
         # Busybox user/group tools do not exist on Debian: replace with passwd tools
         if (/addgroup/ && /ignite/) {
-            sub(/addgroup .*-S[[:space:]]+ignite/, "groupadd -g 1000 --system ignite")
+            sub(/addgroup .*-S[[:space:]]+ignite/, "groupadd -g 1001 --system ignite")
             print
             next
         }
         if (/adduser/ && /ignite/) {
             # ${IGNITE_HOME} is expanded by the Dockerfile shell at RUN time (see the ENV above)
-            sub(/adduser .*-G[[:space:]]+ignite[[:space:]]+ignite/, "useradd -u 1000 --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
+            sub(/adduser .*-G[[:space:]]+ignite[[:space:]]+ignite/, "useradd -u 1001 --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
             print
             next
         }
@@ -183,14 +167,13 @@ for DF in $PATCHED_DOCKERFILES; do
             sub(/COPY apache-ignite\* apache-ignite$/, "COPY apache-ignite* apache-ignite/")
         }
         print
-    }' "$DF" > "${DF}.tmp" && mv "${DF}.tmp" "$DF"
-done
-DOCKERFILES_PATCHED=1
+    }' "$TARGET_DIR/Dockerfile"
+}
 
 # Build Docker image
 echo -e "\nBuilding Docker image - apacheignite/ignite:$COMMIT_HASH"
 cd "$TARGET_DIR"
-docker build . -t apacheignite/ignite:"$COMMIT_HASH"
+patch_dockerfile | docker build -f - -t "apacheignite/ignite:$COMMIT_HASH" .
 
 # Return to project root directory
 cd "$PROJECT_ROOT"
