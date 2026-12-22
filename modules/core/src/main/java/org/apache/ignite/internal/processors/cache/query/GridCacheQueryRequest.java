@@ -375,11 +375,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         return topVer != null ? topVer : AffinityTopologyVersion.NONE;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
     /**
      * @param ctx Context.
      * @throws IgniteCheckedException In case of error.

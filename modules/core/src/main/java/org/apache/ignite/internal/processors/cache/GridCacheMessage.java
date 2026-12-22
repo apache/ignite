@@ -195,7 +195,9 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      *
      * @return {@code true} or if deployment info must be added to the message, {@code false} otherwise.
      */
-    public abstract boolean addDeploymentInfo();
+    public final boolean addDeploymentInfo() {
+        return addDepInfo;
+    }
 
     /**
      * @param o Object to deploy.
@@ -235,12 +237,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
                     deploy(new GridDeploymentInfoMessage((GridDeploymentInfo)ldr, ctx.gridConfig().getDeploymentMode()));
             }
         }
-    }
-
-    /** Forces deployment info to be added when peer-class-loading is enabled. */
-    public final void forceDeploymentInfo(GridCacheSharedContext<?, ?> ctx) {
-        if (!addDepInfo && ctx.deploymentEnabled())
-            addDepInfo = true;
     }
 
     /**

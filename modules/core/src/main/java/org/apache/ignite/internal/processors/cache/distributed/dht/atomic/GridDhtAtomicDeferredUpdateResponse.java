@@ -80,11 +80,6 @@ public class GridDhtAtomicDeferredUpdateResponse extends GridCacheIdMessage impl
         return CACHE_MSG_IDX;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
     /** @return List of ACKed future ids. */
     public GridLongList futureIds() {
         return futIds;

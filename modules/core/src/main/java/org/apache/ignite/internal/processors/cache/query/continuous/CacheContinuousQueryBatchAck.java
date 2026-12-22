@@ -67,11 +67,6 @@ public class CacheContinuousQueryBatchAck extends GridCacheIdMessage {
         return updateCntrs;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
 
     /** {@inheritDoc} */
     @Override public String toString() {

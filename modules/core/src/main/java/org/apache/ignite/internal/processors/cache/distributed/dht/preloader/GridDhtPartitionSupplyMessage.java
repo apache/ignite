@@ -218,11 +218,6 @@ public class GridDhtPartitionSupplyMessage extends GridCacheGroupIdMessage imple
         infoCol.add(info);
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
     /**
      * @return Number of entries in message.
      */

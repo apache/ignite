@@ -82,11 +82,6 @@ public abstract class GridDistributedBaseMessage extends GridCacheIdMessage impl
         this.ver = ver;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
     /**
      * @return Version.
      */
