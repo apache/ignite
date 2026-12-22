@@ -372,7 +372,7 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
                             "with default class loader.");
                     }
 
-                    wrapper.p2pUnmarshal(ctx.marshaller(), U.resolveClassLoader(ldr, ctx.config()));
+                    wrapper.p2pUnmarshal(ctx.marshaller(), ctx.orConfigLoader(ldr));
                 }
                 catch (IgniteCheckedException e) {
                     U.error(ctx.log(getClass()), "Failed to unmarshal event.", e);
@@ -401,10 +401,7 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
 
             clsName = cls.getName();
 
-            GridDeployment dep = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
-
-            if (dep == null)
-                throw new IgniteDeploymentCheckedException("Failed to deploy event filter: " + filter);
+            GridDeployment dep = ctx.deploy().deploy(cls, "event filter");
 
             depInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
 
@@ -426,7 +423,7 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
             try {
                 GridDeployment dep = ctx.deploy().globalDeployment(depInfo, clsName, nodeId);
 
-                filter = U.unmarshal(ctx, filterBytes, U.resolveClassLoader(dep.classLoader(), ctx.config()));
+                filter = U.unmarshal(ctx, filterBytes, ctx.orConfigLoader(dep.classLoader()));
 
                 ((GridFutureAdapter)p2pUnmarshalFut).onDone();
             }

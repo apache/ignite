@@ -610,9 +610,6 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 return;
             }
 
-            if (depEnabled)
-                cctx.deploy().ignoreOwnership(true);
-
             unmarshall(nodeId, cacheMsg);
 
             if (cacheMsg.classError() != null)
@@ -640,10 +637,6 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
 
             if (e instanceof Error)
                 throw (Error)e;
-        }
-        finally {
-            if (depEnabled)
-                cctx.deploy().ignoreOwnership(false);
         }
     }
 
@@ -857,8 +850,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             GridNearGetResponse res = new GridNearGetResponse(
                 req.cacheId(),
                 req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+                req.miniId());
 
             res.error(req.classError());
 
@@ -948,8 +940,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 req.futureId(),
                 req.topologyVersion(),
                 null,
-                false,
-                req.deployInfo() != null);
+                false);
 
             res.error(req.classError());
 

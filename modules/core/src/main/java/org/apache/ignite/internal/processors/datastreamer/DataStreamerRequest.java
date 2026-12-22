@@ -59,7 +59,7 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
     Collection<DataStreamerEntry> entries;
 
     /** {@code True} to ignore deployment ownership. */
-    @Order(5)
+    @Order(value = 5, deprecatedBy = "P2P_FIELDS_DEPRECATION")
     boolean ignoreDepOwnership;
 
     /** */
@@ -101,7 +101,6 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
      * @param cacheName Cache name.
      * @param updaterMsg Cache updater.
      * @param entries Entries to put.
-     * @param ignoreDepOwnership Ignore ownership.
      * @param skipStore Skip store flag.
      * @param keepBinary Keep binary flag.
      * @param depInfo Deployment of the streamed classes.
@@ -116,7 +115,6 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         @Nullable String cacheName,
         DataStreamerReceiverMessage updaterMsg,
         Collection<DataStreamerEntry> entries,
-        boolean ignoreDepOwnership,
         boolean skipStore,
         boolean keepBinary,
         GridDeploymentInfoMessage depInfo,
@@ -132,7 +130,6 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
         this.cacheName = cacheName;
         this.updaterMsg = updaterMsg;
         this.entries = entries;
-        this.ignoreDepOwnership = ignoreDepOwnership;
         this.skipStore = skipStore;
         this.keepBinary = keepBinary;
         this.depInfo = depInfo;
@@ -170,11 +167,6 @@ public class DataStreamerRequest extends AbstractMessage implements DeferredUnma
     /** @return Entries to update. */
     Collection<DataStreamerEntry> entries() {
         return entries;
-    }
-
-    /** @return {@code True} to ignore ownership. */
-    boolean ignoreDeploymentOwnership() {
-        return ignoreDepOwnership;
     }
 
     /** @return Skip store flag. */

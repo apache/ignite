@@ -153,6 +153,8 @@ public class CdcCacheConfigOnRestartTest extends AbstractCdcTest {
         stopAllGrids();
         node = startGrid();
 
+        node.cluster().state(ClusterState.ACTIVE);
+
         // Create one more cache to know for sure CDC updated cache data.
         node.createCache(persistence(persistenceCache2));
 

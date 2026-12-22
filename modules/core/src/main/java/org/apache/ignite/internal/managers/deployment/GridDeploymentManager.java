@@ -38,6 +38,7 @@ import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.lang.IgniteUuid;
 import org.apache.ignite.spi.deployment.DeploymentSpi;
 import org.apache.ignite.spi.deployment.IgnoreIfPeerClassLoadingDisabled;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -76,7 +77,7 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
             locDep = ann != null ?
                 new LocalDeployment(
-                    ctx.config().getClassLoader() != null ? ctx.config().getClassLoader() : U.gridClassLoader(),
+                    ctx.configClassLoader(),
                     IgniteUuid.fromUuid(ctx.localNodeId()),
                     ctx.userVersion(U.gridClassLoader()),
                     String.class.getName()) :
@@ -235,11 +236,37 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
 
     /**
      * @param cls Class to deploy.
+     * @param name Name of deployed object to include in error message.
+     * @throws IgniteCheckedException If deployment failed.
+     * @return Grid deployment.
+     */
+    @NotNull public GridDeployment deploy(Class<?> cls, String name) throws IgniteCheckedException {
+        return deploy(cls, U.detectClassLoader(cls), name);
+    }
+
+    /**
+     * @param cls Class to deploy.
+     * @param clsLdr Class loader.
+     * @param name Name of deployed object to include in error message.
+     * @throws IgniteCheckedException If deployment failed.
+     * @return Grid deployment.
+     */
+    @NotNull public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr, String name) throws IgniteCheckedException {
+        GridDeployment dep = maybeDeploy(cls, clsLdr);
+
+        if (dep == null)
+            throw new IgniteDeploymentCheckedException("Failed to deploy " + name + ": " + cls.getName());
+
+        return dep;
+    }
+
+    /**
+     * @param cls Class to deploy.
      * @param clsLdr Class loader.
      * @throws IgniteCheckedException If deployment failed.
      * @return Grid deployment.
      */
-    @Nullable public GridDeployment deploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
+    @Nullable public GridDeployment maybeDeploy(Class<?> cls, ClassLoader clsLdr) throws IgniteCheckedException {
         if (clsLdr == null)
             clsLdr = getClass().getClassLoader();
 
@@ -386,9 +413,9 @@ public class GridDeploymentManager extends GridManagerAdapter<DeploymentSpi> {
     public ClassLoader classLoader(@Nullable GridDeploymentInfo depInfo, String clsName, UUID sndNodeId)
         throws IgniteDeploymentCheckedException {
         if (depInfo == null)
-            return U.resolveClassLoader(ctx.config());
+            return ctx.configClassLoader();
 
-        return U.resolveClassLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader(), ctx.config());
+        return ctx.orConfigLoader(globalDeployment(depInfo, clsName, sndNodeId).classLoader());
     }
 
     /**

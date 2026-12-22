@@ -196,7 +196,7 @@ public class DistributedProcessResultMarshallingTest extends GridCommonAbstractT
         Object err;
 
         try {
-            err = U.unmarshal(Marshallers.jdk(), msg.err.errBytes, U.gridClassLoader());
+            err = U.unmarshal(Marshallers.jdk(), msg.err.errBytes, null);
         }
         catch (IgniteCheckedException e) {
             throw new AssertionError("A pinned message nested into a plain one must still go through the JDK "

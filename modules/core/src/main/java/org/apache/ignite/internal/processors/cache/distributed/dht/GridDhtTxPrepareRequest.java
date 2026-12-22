@@ -22,13 +22,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.Marshalled;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxPrepareRequest;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxKey;
@@ -43,7 +39,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * DHT prepare request.
  */
-public class GridDhtTxPrepareRequest extends GridDistributedTxPrepareRequest implements DeployableMessage {
+public class GridDhtTxPrepareRequest extends GridDistributedTxPrepareRequest {
     /** Max order. */
     @Order(0)
     UUID nearNodeId;
@@ -297,18 +293,6 @@ public class GridDhtTxPrepareRequest extends GridDistributedTxPrepareRequest imp
      */
     @Nullable public String txLabel() {
         return txLbl;
-    }
-
-    /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (owned != null && ownedKeys == null) {
-            for (IgniteTxKey key : owned.keySet()) {
-                GridCacheContext<?, ?> cctx = ctx.cacheContext(key.cacheId());
-
-                if (addDepInfo)
-                    deployObject(key, cctx);
-            }
-        }
     }
 
     /** {@inheritDoc} */

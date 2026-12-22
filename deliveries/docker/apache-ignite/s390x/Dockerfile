@@ -15,56 +15,38 @@
 # limitations under the License.
 #
 
+# Start from Ubuntu Noble Linux image (Java 17 JRE headless is installed below)
+FROM ubuntu:24.04
 
-# Base Image
-FROM  s390x/ubuntu:20.04
+# Settings
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+ENV IGNITE_HOME=/opt/ignite/apache-ignite
+ENV PATH=${IGNITE_HOME}/bin:$JAVA_HOME/bin:$PATH
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+WORKDIR /opt/ignite
 
-# Dockerfile variables
-ARG IGNITE_VER
-
-# Set Environment Variables
-ENV JAVA_HOME="/opt/jdk-17.0.19.0"
-ENV IGNITE_HOME="/opt/apache-ignite-${IGNITE_VER}-bin"
-ENV PATH="${JAVA_HOME}/bin:/opt/apache-ignite-${IGNITE_VER}-bin/bin:${PATH}"
-ENV JDK_FILE="ibm-semeru-open-jdk_s390x_linux_17.0.19.0.tar.gz"
-
-# The Author
-LABEL maintainer="LoZ Open Source Ecosystem (https://www.ibm.com/community/z/usergroups/opensource)"
-
-
-# Main directory
-WORKDIR /opt 
-
-# Install dependencies
 RUN apt-get update && \
-    apt-get install -y \
-        wget \
-        tar \
-        unzip && \
-    apt-get -y clean autoremove && \
+    apt-get install -y --no-install-recommends openjdk-17-jre-headless wget ca-certificates && \
+    ln -sn "/usr/lib/jvm/java-17-openjdk-$(dpkg --print-architecture)" /usr/lib/jvm/java-17-openjdk && \
+    test -x "${JAVA_HOME}/bin/java" && \
+    apt-get -y autoremove && apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Download JDK 17
-RUN wget https://github.com/ibmruntimes/semeru17-binaries/releases/download/jdk-17.0.19.0/${JDK_FILE} && \
-    tar xvf ${JDK_FILE} && \
-    rm -rf ${JDK_FILE}
+RUN groupadd -g 1001 --system ignite && \
+    useradd -u 1001 --system --gid ignite --home-dir ${IGNITE_HOME} ignite
 
-# Install Apache Ignite
-RUN wget https://archive.apache.org/dist/ignite/${IGNITE_VER}/apache-ignite-${IGNITE_VER}-bin.zip && \
-    unzip -q apache-ignite-${IGNITE_VER}-bin.zip && \
-    rm -rfv apache-ignite-${IGNITE_VER}-bin.zip
+COPY --chown=ignite:ignite apache-ignite* apache-ignite/
 
-# Copy sh files and set permission
-COPY run.sh ${IGNITE_HOME}/
+COPY --chown=ignite:ignite run.sh ${IGNITE_HOME}/
 
-# Grant permission to copy optional libs
-RUN chmod -R 777 ${IGNITE_HOME}/libs ${IGNITE_HOME}
+RUN chmod 755 ${IGNITE_HOME} && \
+    chmod 755 ${IGNITE_HOME}/libs && \
+    chmod 555 ${IGNITE_HOME}/run.sh
 
-# Grant permission to execute entry point
-RUN chmod 555 ${IGNITE_HOME}/run.sh
+USER ignite
 
 # Entry point
-CMD ${IGNITE_HOME}/run.sh
+CMD ["/bin/bash", "-c", "exec ${IGNITE_HOME}/run.sh"]
 
-# Exposing the ports.
-EXPOSE 11211 47100 47500 49112
+# Container port exposure
+EXPOSE 11211 47100 47500 49112 10800 8080

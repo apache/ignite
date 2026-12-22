@@ -136,11 +136,8 @@ public class CoreFeatureRegistry {
     /** Feature that introduces statuses of the snapshot check operations. */
     public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
 
-    /**
-     * Feature that deprecates {@code GridDeploymentInfoMessage#depMode}.
-     * Deployment mode is the same on all nodes, so a receiver uses its own configuration instead of the value sent.
-     */
-    public static final IgniteFeature DEPLOYMENT_INFO_MODE_DEPRECATED_FEATURE = new IgniteCoreFeature(12);
+    /** Feature that deprecates unused p2p fields. */
+    public static final IgniteFeature P2P_FIELDS_DEPRECATION = new IgniteCoreFeature(12);
 
     /**
      * Feature that makes distributed operation context attributes Rolling Upgrade-compatible. It introduces:

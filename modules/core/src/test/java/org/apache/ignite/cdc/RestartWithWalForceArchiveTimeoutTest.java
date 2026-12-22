@@ -120,12 +120,14 @@ public class RestartWithWalForceArchiveTimeoutTest extends GridCommonAbstractTes
 
         stopGrid(0);
         srv = startGrid(0);
+        srv.cluster().state(ACTIVE);
         cache = srv.cache(DEFAULT_CACHE_NAME);
 
         cache.put(2, 2);
 
         stopGrid(0);
         srv = startGrid(0);
+        srv.cluster().state(ACTIVE);
         cache = srv.cache(DEFAULT_CACHE_NAME);
 
         assertEquals(2, cache.size());

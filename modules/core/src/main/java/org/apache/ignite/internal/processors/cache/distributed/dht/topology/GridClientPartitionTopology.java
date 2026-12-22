@@ -1029,13 +1029,7 @@ public class GridClientPartitionTopology implements GridDhtPartitionTopology {
 
             final GridClusterStateProcessor state = cctx.kernalContext().state();
 
-            boolean isInMemoryCluster = CU.isInMemoryCluster(
-                    cctx.kernalContext().discovery().allNodes(),
-                    cctx.kernalContext().marshallerContext().jdkMarshaller(),
-                    U.resolveClassLoader(cctx.kernalContext().config())
-            );
-
-            boolean compatibleWithIgnorePlc = isInMemoryCluster
+            boolean compatibleWithIgnorePlc = CU.isInMemoryCluster(cctx.kernalContext())
                     && state.isBaselineAutoAdjustEnabled() && state.baselineAutoAdjustTimeout() == 0L;
 
             // Calculate how loss data is handled.
