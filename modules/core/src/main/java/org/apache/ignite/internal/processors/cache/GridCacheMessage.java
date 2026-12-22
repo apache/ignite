@@ -75,9 +75,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     /** */
     protected boolean addDepInfo;
 
-    /** Force addition of deployment info regardless of {@code addDepInfo} flag value.*/
-    protected boolean forceAddDepInfo;
-
     /** */
     private IgniteCheckedException err;
 
@@ -198,7 +195,9 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      *
      * @return {@code true} or if deployment info must be added to the message, {@code false} otherwise.
      */
-    public abstract boolean addDeploymentInfo();
+    public final boolean addDeploymentInfo() {
+        return addDepInfo;
+    }
 
     /**
      * @param o Object to deploy.
@@ -216,7 +215,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @throws IgniteCheckedException If failed.
      */
     final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        assert addDepInfo || forceAddDepInfo;
+        assert addDepInfo;
 
         if (!skipPrepare && o != null) {
             GridDeploymentInfoMessage d = ctx.deploy().globalDeploymentInfo();
@@ -240,12 +239,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         }
     }
 
-    /** Forces deployment info to be added when peer-class-loading is enabled. */
-    public final void forceDeploymentInfo(GridCacheSharedContext<?, ?> ctx) {
-        if (!addDepInfo && ctx.deploymentEnabled())
-            addDepInfo = true;
-    }
-
     /**
      * @param depInfo Deployment to set.
      * @see GridCacheDeployable#deploy(GridDeploymentInfo)
@@ -263,56 +256,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     }
 
     /**
-     * @param info Entry to marshal.
-     * @param ctx Context.
-     * @param cacheObjCtx Cache object context.
-     * @throws IgniteCheckedException If failed.
-     */
-    public final void deployInfo(GridCacheEntryInfo info,
-        GridCacheSharedContext<?, ?> ctx,
-        CacheObjectContext cacheObjCtx
-    ) throws IgniteCheckedException {
-        assert ctx != null;
-
-        if (info != null) {
-            if (addDepInfo) {
-                if (info.key() != null)
-                    deployObject(info.key().value(cacheObjCtx, false), ctx);
-
-                CacheObject val = info.value();
-
-                if (val != null) {
-                    val.unmarshal(cacheObjCtx, ctx.deploy().globalLoader());
-
-                    deployObject(val.value(cacheObjCtx, false), ctx);
-                }
-            }
-        }
-    }
-
-    /** Deploys all {@code infos}, resolving shared and cache-object contexts from {@code cctx}; no-op when {@code cctx} is absent. */
-    public final void deployInfos(@Nullable Iterable<? extends GridCacheEntryInfo> infos, @Nullable GridCacheContext<?, ?> cctx)
-        throws IgniteCheckedException {
-        if (cctx != null)
-            deployInfos(infos, cctx.shared(), cctx.cacheObjectContext());
-    }
-
-    /**
-     * @param infos Entries to marshal.
-     * @param ctx Context.
-     * @throws IgniteCheckedException If failed.
-     */
-    final void deployInfos(@Nullable Iterable<? extends GridCacheEntryInfo> infos, GridCacheSharedContext<?, ?> ctx,
-        CacheObjectContext cacheObjCtx) throws IgniteCheckedException {
-        assert ctx != null;
-
-        if (infos != null) {
-            for (GridCacheEntryInfo e : infos)
-                deployInfo(e, ctx, cacheObjCtx);
-        }
-    }
-
-    /**
      * @param txEntries Entries to marshal.
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
@@ -321,32 +264,17 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         throws IgniteCheckedException {
         assert ctx != null;
 
-        if (txEntries != null) {
-            boolean p2pEnabled = ctx.deploymentEnabled();
+        if (txEntries == null || !ctx.deploymentEnabled())
+            return;
 
-            for (IgniteTxEntry e : txEntries) {
-                GridCacheContext<?, ?> cctx = e.context();
+        for (IgniteTxEntry e : txEntries) {
+            if (e.entryProcessors() == null)
+                continue;
 
-                if (addDepInfo) {
-                    if (e.key() != null)
-                        deployObject(e.key().value(cctx.cacheObjectContext(), false), ctx);
+            addDepInfo = true;
 
-                    if (e.value() != null)
-                        deployObject(e.value().value(cctx.cacheObjectContext(), false), ctx);
-
-                    if (e.entryProcessors() != null) {
-                        for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
-                            deployObject(entProc.get1(), ctx);
-                    }
-                }
-                else if (p2pEnabled && e.entryProcessors() != null) {
-                    if (!forceAddDepInfo)
-                        forceAddDepInfo = true;
-
-                    for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
-                        deployObject(entProc.get1(), ctx);
-                }
-            }
+            for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
+                deployObject(entProc.get1(), ctx);
         }
     }
 
@@ -439,16 +367,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
 
         for (Object o : col)
             deployObject(o, ctx.shared());
-    }
-
-    /**
-     * @param obj Object.
-     * @param ctx Context.
-     * @throws IgniteCheckedException If failed.
-     */
-    public final void deployCacheObject(@Nullable CacheObject obj, @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (ctx != null && obj != null && addDepInfo)
-            deployObject(obj.value(ctx.cacheObjectContext(), false), ctx.shared());
     }
 
     /**

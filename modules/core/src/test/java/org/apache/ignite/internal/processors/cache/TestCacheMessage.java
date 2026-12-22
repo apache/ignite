@@ -19,8 +19,4 @@ package org.apache.ignite.internal.processors.cache;
 
 /** Test cache message. */
 public class TestCacheMessage extends GridCacheMessage implements GridCacheDeployable {
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
 }

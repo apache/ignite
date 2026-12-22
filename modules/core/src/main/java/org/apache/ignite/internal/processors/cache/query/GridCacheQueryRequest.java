@@ -375,11 +375,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         return topVer != null ? topVer : AffinityTopologyVersion.NONE;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
     /**
      * @param ctx Context.
      * @throws IgniteCheckedException In case of error.
@@ -387,12 +382,15 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     void beforeLocalExecution(GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
         Marshaller marsh = ctx.marshaller();
 
-        rdc = rdc != null ? U.unmarshal(marsh, U.marshal(marsh, rdc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
-        trans = trans != null ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
-        idxQryDesc = idxQryDesc != null ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
+        rdc = rdc != null
+            ? U.unmarshal(marsh, U.marshal(marsh, rdc), ctx.kernalContext().configClassLoader())
+            : null;
+        trans = trans != null
+            ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans), ctx.kernalContext().configClassLoader())
+            : null;
+        idxQryDesc = idxQryDesc != null
+            ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc), ctx.kernalContext().configClassLoader())
+            : null;
     }
 
     /**
@@ -541,6 +539,8 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     /** {@inheritDoc} */
     @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
+
+        deployCacheObjects(skipKeys, cctx);
 
         if (keyValFilter != null && keyValFilterBytes == null) {
             if (addDepInfo)

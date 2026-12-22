@@ -564,7 +564,8 @@ public class GridNearAtomicSingleUpdateFuture extends GridNearAtomicAbstractUpda
                     op,
                     invokeArgs,
                     taskNameHash,
-                    flags);
+                    flags,
+                    cctx.shared().deploymentEnabled());
             }
             else {
                 if (filter == null || filter.length == 0) {
@@ -605,7 +606,8 @@ public class GridNearAtomicSingleUpdateFuture extends GridNearAtomicAbstractUpda
                 filter,
                 taskNameHash,
                 flags,
-                1);
+                1,
+                cctx.shared().deploymentEnabled());
         }
 
         req.addUpdateEntry(cacheKey,

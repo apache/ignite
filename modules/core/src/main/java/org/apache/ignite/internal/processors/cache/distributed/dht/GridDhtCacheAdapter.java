@@ -1209,8 +1209,7 @@ public abstract class GridDhtCacheAdapter<K, V> extends GridDistributedCacheAdap
                             req.futureId(),
                             null,
                             res0,
-                            false,
-                            req.addDeploymentInfo()
+                            false
                         );
 
                         if (info != null && req.skipValues())
@@ -1224,8 +1223,7 @@ public abstract class GridDhtCacheAdapter<K, V> extends GridDistributedCacheAdap
                             req.futureId(),
                             topVer,
                             null,
-                            true,
-                            req.addDeploymentInfo()
+                            true
                         );
                     }
                 }
@@ -1239,8 +1237,7 @@ public abstract class GridDhtCacheAdapter<K, V> extends GridDistributedCacheAdap
                         req.futureId(),
                         req.topologyVersion(),
                         null,
-                        false,
-                        req.addDeploymentInfo());
+                        false);
 
                     res.error(e);
                 }
@@ -1288,8 +1285,7 @@ public abstract class GridDhtCacheAdapter<K, V> extends GridDistributedCacheAdap
             @Override public void apply(IgniteInternalFuture<Collection<GridCacheEntryInfo>> f) {
                 GridNearGetResponse res = new GridNearGetResponse(ctx.cacheId(),
                     req.futureId(),
-                    req.miniId(),
-                    req.deployInfo() != null);
+                    req.miniId());
 
                 GridDhtFuture<Collection<GridCacheEntryInfo>> fut =
                     (GridDhtFuture<Collection<GridCacheEntryInfo>>)f;

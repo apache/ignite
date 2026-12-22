@@ -30,7 +30,6 @@ import org.apache.calcite.rel.logical.LogicalSort;
 import org.apache.calcite.rel.rules.AggregateExpandDistinctAggregatesRule;
 import org.apache.calcite.rel.rules.AggregateMergeRule;
 import org.apache.calcite.rel.rules.CoreRules;
-import org.apache.calcite.rel.rules.ExpandDisjunctionForTableRule;
 import org.apache.calcite.rel.rules.FilterJoinRule.FilterIntoJoinRule;
 import org.apache.calcite.rel.rules.FilterJoinRule.JoinConditionPushRule;
 import org.apache.calcite.rel.rules.FilterMergeRule;
@@ -128,6 +127,29 @@ public enum PlannerPhase {
     },
 
     /** */
+    HEP_EXPAND_DISJUNCTION("Heuristic phase to expand disjunctions") {
+        /** {@inheritDoc} */
+        @Override public RuleSet getRules(PlanningContext ctx) {
+            return ctx.rules(
+                RuleSets.ofList(
+                    CoreRules.EXPAND_FILTER_DISJUNCTION_GLOBAL,
+                    CoreRules.EXPAND_JOIN_DISJUNCTION_GLOBAL
+                )
+            );
+        }
+
+        /** {@inheritDoc} */
+        @Override public Program getProgram(PlanningContext ctx) {
+            // Simplify filters first: the expansion is skipped if the added conditions are too long.
+            HepProgram sub = new HepProgramBuilder()
+                .addRuleInstance(CoreRules.FILTER_REDUCE_EXPRESSIONS)
+                .build();
+
+            return hep(getRules(ctx), sub);
+        }
+    },
+
+    /** */
     HEP_FILTER_PUSH_DOWN("Heuristic phase to push down filters") {
         /** {@inheritDoc} */
         @Override public RuleSet getRules(PlanningContext ctx) {
@@ -213,9 +235,6 @@ public enum PlannerPhase {
 
                     JoinPushExpressionsRule.Config.DEFAULT
                         .withOperandFor(LogicalJoin.class).toRule(),
-
-                    ExpandDisjunctionForTableRule.Config.FILTER.withDescription("ExpandFilterDisjunctionGlobal").toRule(),
-                    ExpandDisjunctionForTableRule.Config.JOIN.withDescription("ExpandJoinDisjunctionGlobal").toRule(),
 
                     JoinConditionPushRule.JoinConditionPushRuleConfig.DEFAULT
                         .withOperandSupplier(b -> b.operand(LogicalJoin.class)

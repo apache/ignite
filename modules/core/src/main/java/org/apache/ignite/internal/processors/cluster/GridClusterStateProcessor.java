@@ -281,14 +281,14 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
         if (nodes.stream().anyMatch(serNode -> CU.isPersistenceEnabled(extractDataStorage(
             serNode,
             ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config()))
+            ctx.configClassLoader())
         )))
             return null;
 
         DataStorageConfiguration crdDsCfg = extractDataStorage(
             node,
             ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config())
+            ctx.configClassLoader()
         );
 
         if (!CU.isPersistenceEnabled(crdDsCfg))
@@ -1562,13 +1562,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
 
         DiscoveryDataClusterState oldState = globalState;
 
-        boolean isInMemoryCluster = CU.isInMemoryCluster(
-            ctx.discovery().allNodes(),
-            ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config())
-        );
-
-        boolean autoAdjustBaseline = isInMemoryCluster
+        boolean autoAdjustBaseline = CU.isInMemoryCluster(ctx)
             && oldState.state().active()
             && !oldState.transition()
             && cluster.isBaselineAutoAdjustEnabled()
@@ -1940,7 +1934,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
                         dataRegionCfg = CU.findRemoteDataRegionConfiguration(
                             n,
                             ctx.marshallerContext().jdkMarshaller(),
-                            U.resolveClassLoader(ctx.config()),
+                            ctx.configClassLoader(),
                             dataRegionName);
 
                         if (dataRegionCfg != null)
@@ -1969,7 +1963,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
                         dataRegionCfg = CU.findRemoteDataRegionConfiguration(
                             n,
                             ctx.marshallerContext().jdkMarshaller(),
-                            U.resolveClassLoader(ctx.config()),
+                            ctx.configClassLoader(),
                             dataRegionName);
 
                         if (dataRegionCfg != null)

@@ -139,8 +139,8 @@ public class MarshallerContextImpl implements MarshallerContext {
                 sysTypesSet.add(clsName);
             });
 
-            checkHasClassName(GridDhtPartitionFullMap.class.getName(), U.gridClassLoader(), CLS_NAMES_FILE);
-            checkHasClassName(HashMap.class.getName(), U.gridClassLoader(), JDK_CLS_NAMES_FILE);
+            checkHasClassName(GridDhtPartitionFullMap.class.getName(), CLS_NAMES_FILE);
+            checkHasClassName(HashMap.class.getName(), JDK_CLS_NAMES_FILE);
         }
         catch (IOException e) {
             throw new IllegalStateException("Failed to initialize marshaller context.", e);
@@ -280,16 +280,15 @@ public class MarshallerContextImpl implements MarshallerContext {
 
     /**
      * @param clsName Class name.
-     * @param ldr Class loader used to get properties file.
      * @param fileName File name.
      */
-    public void checkHasClassName(String clsName, ClassLoader ldr, String fileName) {
+    public void checkHasClassName(String clsName, String fileName) {
         ConcurrentMap<Integer, MappedName> cache = getCacheFor(JAVA_ID);
 
         if (!cache.containsKey(clsName.hashCode()))
             throw new IgniteException("Failed to read class name from class names properties file. " +
                 "Make sure class names properties file packaged with ignite binaries is not corrupted " +
-                "[clsName=" + clsName + ", fileName=" + fileName + ", ldr=" + ldr + ']');
+                "[clsName=" + clsName + ", fileName=" + fileName + ", ldr=" + U.gridClassLoader() + ']');
     }
 
     /** {@inheritDoc} */
