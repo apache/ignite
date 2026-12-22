@@ -18,21 +18,18 @@
 package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.CacheLifecycleWorkload;
-import org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.CacheWorkload;
-import org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.ThinCacheWorkload;
-import org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.TransactionWorkload;
+import java.util.Map;
+import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.compatibility.ru.scenarios.ComputeAndServiceWorkloads.ComputeWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.ComputeAndServiceWorkloads.ServiceLifecycleWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.ComputeAndServiceWorkloads.ServiceWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.ScanWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.SqlWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.TextWorkload;
+import org.apache.ignite.compatibility.ru.scenarios.QueryWorkloads.ThinQueryWorkload;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode;
-import org.apache.ignite.compatibility.ru.scenarios.SubscriptionWorkloads.ContinuousQueryWorkload;
-import org.apache.ignite.compatibility.ru.scenarios.SubscriptionWorkloads.EventListenerWorkload;
-import org.apache.ignite.compatibility.ru.scenarios.ThinClientWorkload.ThinApiWorkload;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -41,18 +38,16 @@ import org.junit.runners.Parameterized.Parameters;
 
 import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.IN_MEM_REGION;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode.AUTO;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode.FULL;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode.HISTORICAL;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.IN_MEMORY;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.MIXED;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.PDS;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeNode.CACHE;
 
-/** Rolling upgrade and rollback under concurrent user load. */
+/** Tests concurrent client workloads during RU/RD. */
 @RunWith(Parameterized.class)
-public class RollingUpgradeScenarioTest extends AbstractRollingUpgradeTest {
+public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
     /** Transfer kind expected when a server rejoins. */
     @Parameter(1)
     public RebalanceTransferMode transfer;
@@ -65,43 +60,75 @@ public class RollingUpgradeScenarioTest extends AbstractRollingUpgradeTest {
     @Parameter(3)
     public boolean rollback;
 
-    /** Workloads executed on the versioned client nodes. */
+    /** Cache modes exercised by both client APIs. */
     @Parameter(4)
-    public Workload[] clientWorkloads;
+    public List<CacheAtomicityMode> modes;
 
-    /** @return Supported combinations, with fresh workload instances for each run. */
-    @Parameters(name = "storage={0}, transfer={1}, waitForRebalance={2}, rollback={3}")
+    /**
+     * Persistent cache creation and removal on every topology can exceed the standard test timeout.
+     * Run PDS and MIXED separately for each cache mode to shorten each test while retaining the full RU or RD sequence.
+     * In-memory tests share one cluster for both modes to avoid extra restarts.
+     * For a focused run, set {@code -Dru.scenarios=RU_IN_MEMORY,RD_PDS_ATOMIC}. The default is the full matrix.
+     *
+     * @return Supported combinations of storage, rebalance, direction and cache modes.
+     */
+    @Parameters(name = "storage={0}, transfer={1}, waitForRebalance={2}, rollback={3}, modes={4}")
     public static List<Object[]> parameters() {
-        List<Object[]> params = new ArrayList<>();
+        Map<String, Object[]> params = new LinkedHashMap<>();
+        List<CacheAtomicityMode> modes = List.of(ATOMIC, TRANSACTIONAL);
 
         for (boolean rollback : List.of(false, true)) {
-            params.add(new Object[] {IN_MEMORY, AUTO, true, rollback, new Workload[] {
-                new CacheWorkload(ATOMIC), new CacheWorkload(TRANSACTIONAL), new CacheLifecycleWorkload(),
-                new ContinuousQueryWorkload(), new EventListenerWorkload(),
-                new ComputeWorkload(), new ServiceWorkload(), new ServiceLifecycleWorkload(),
-                new ScanWorkload(), new TextWorkload(), new SqlWorkload(true), new SqlWorkload(false), new ThinApiWorkload()
-            }});
+            String prefix = rollback ? "RD_" : "RU_";
 
-            params.add(new Object[] {IN_MEMORY, AUTO, false, rollback, new Workload[] {
-                new CacheWorkload(ATOMIC), new CacheWorkload(TRANSACTIONAL), new CacheLifecycleWorkload(),
-                new ThinCacheWorkload(false), new ThinCacheWorkload(true)
-            }});
+            params.put(prefix + "IN_MEMORY", new Object[] {IN_MEMORY, AUTO, true, rollback, modes});
+            params.put(prefix + "IN_MEMORY_TIMER", new Object[] {IN_MEMORY, AUTO, false, rollback, modes});
 
-            params.add(new Object[] {PDS, FULL, true, rollback,
-                new Workload[] {new CacheWorkload(ATOMIC), new CacheWorkload(TRANSACTIONAL)}});
-
-            params.add(new Object[] {MIXED, HISTORICAL, true, rollback,
-                new Workload[] {new TransactionWorkload(CACHE, null), new TransactionWorkload("ru-in-mem-cache", IN_MEM_REGION)}});
+            for (CacheAtomicityMode mode : modes) {
+                params.put(prefix + "PDS_" + mode, new Object[] {PDS, FULL, true, rollback, List.of(mode)});
+                params.put(prefix + "MIXED_" + mode, new Object[] {MIXED, HISTORICAL, true, rollback, List.of(mode)});
+            }
         }
 
-        return params;
+        String selected = System.getProperty("ru.scenarios");
+
+        if (selected == null)
+            return new ArrayList<>(params.values());
+
+        List<Object[]> res = new ArrayList<>();
+
+        for (String name : selected.split(",", -1)) {
+            Object[] scenario = params.get(name.trim());
+
+            if (scenario == null)
+                throw new IllegalArgumentException("Unknown RU/RD scenario: " + name + "; expected one of " + params.keySet());
+
+            res.add(scenario);
+        }
+
+        return res;
     }
 
     /** Verify the selected workloads throughout the upgrade or rollback. */
     @Test
     public void testRollingUpgrade() throws Exception {
+        List<Workload> loads = new ArrayList<>(SubscriptionWorkloads.create());
+
+        for (CacheAtomicityMode mode : modes)
+            loads.addAll(CacheWorkloads.create(mode, storage == MIXED));
+
         RollingUpgradeConfig cfg = new RollingUpgradeConfig(storage, waitForRebalance, transfer);
 
-        runScenario(cfg, rollback, null, clientWorkloads);
+        if (cfg.sqlEnabled()) {
+            loads.add(new ComputeWorkload());
+            loads.add(new ServiceWorkload());
+            loads.add(new ServiceLifecycleWorkload());
+            loads.add(new ScanWorkload());
+            loads.add(new TextWorkload());
+            loads.add(new SqlWorkload(true));
+            loads.add(new SqlWorkload(false));
+            loads.add(new ThinQueryWorkload());
+        }
+
+        runScenario(cfg, rollback, /*clusterCheck*/null, loads.toArray(new Workload[0]));
     }
 }

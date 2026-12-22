@@ -36,7 +36,6 @@ import org.apache.ignite.logger.java.JavaLogger;
 import org.apache.ignite.plugin.PluginContext;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
-import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PDS_WAL_REBALANCE_THRESHOLD;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PREFER_WAL_REBALANCE;
@@ -45,20 +44,28 @@ import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
 import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
 import static org.apache.ignite.internal.IgniteVersionUtils.VER_STR;
-import static org.apache.ignite.testframework.GridTestUtils.DFLT_TEST_TIMEOUT;
 
 /** Per-run configuration shared by the upgrade and rollback tests. No live nodes or runners are shared. */
-final class RollingUpgradeConfig {
+class RollingUpgradeConfig {
     /** Additional non-persistent region in a mixed cluster. */
     static final String IN_MEM_REGION = "ru-in-memory";
 
     /** Keep both a primary and a backup available while a server is offline. */
     static final int SERVER_COUNT = 3;
 
-    /** Target build. */
+    /** Enough partitions for every server to own primary and backup data in the small test cluster. */
+    static final int PARTS = 32;
+
+    /** Keep RU nodes away from the default ports used by other compatibility tests. */
+    private static final int CONNECTOR_PORT = ClientConnectorConfiguration.DFLT_PORT + 200;
+
+    /** Discovery port range reserved for the RU scenario. */
+    private static final int DISCOVERY_PORT = TcpDiscoverySpi.DFLT_PORT + 200;
+
+    /** Ignite ver. Y, the version to upgrade to. */
     private final String target = System.getProperty("ru.target.version", VER_STR);
 
-    /** Source build. */
+    /** Ignite ver. X, the initial cluster version. */
     private final String src = resolveSourceVersion(target);
 
     /** Storage layout selected by the test. */
@@ -71,13 +78,13 @@ final class RollingUpgradeConfig {
     private final RebalanceTransferMode transfer;
 
     /** Delay between operations. */
-    private final long operationInterval = Long.getLong("ru.operation.interval.ms", 100L);
+    private final long operationInterval = Long.getLong("ru.operation.interval.ms", 250L);
 
     /** Delay between replacements in timeout mode. */
     private final long upgradeInterval = Long.getLong("ru.upgrade.interval.ms", 2_000L);
 
-    /** Maximum wait for a topology or its workload coverage. */
-    private final long timeout = Long.getLong("ru.topology.timeout.ms", DFLT_TEST_TIMEOUT);
+    /** Timeout in milliseconds for one topology, workload check or remote call. */
+    private final int timeout = Integer.getInteger("ru.topology.timeout.ms", 120_000);
 
     /** Wait for rebalance with the transfer kind chosen by Ignite. */
     RollingUpgradeConfig(Storage storage) {
@@ -96,16 +103,27 @@ final class RollingUpgradeConfig {
         if (!waitForRebalance && operationInterval >= upgradeInterval)
             throw new IllegalArgumentException("Operation interval must be shorter than RU upgrade interval");
 
+        // Leave room for the next scheduled invocation after the minimum delay expires.
+        if (operationInterval >= timeout || !waitForRebalance && upgradeInterval >= timeout - operationInterval) {
+            throw new IllegalArgumentException("RU topology timeout must cover the delay and one operation interval [timeout="
+                + timeout + ", delay=" + (waitForRebalance ? 0 : upgradeInterval) + ", interval=" + operationInterval + ']');
+        }
+
         if (transfer != RebalanceTransferMode.AUTO && (storage == Storage.IN_MEMORY || !waitForRebalance))
             throw new IllegalArgumentException("Explicit rebalance mode requires persistence and rebalance pacing");
     }
 
-    /** @return Target build. */
+    /** @return Whether the load scenario includes SQL queries and schema changes. */
+    boolean sqlEnabled() {
+        return storage == Storage.IN_MEMORY && waitForRebalance;
+    }
+
+    /** @return Ignite ver. Y, the upgrade target. */
     String target() {
         return target;
     }
 
-    /** @return Source build. */
+    /** @return Ignite ver. X, the initial cluster version. */
     String source() {
         return src;
     }
@@ -136,11 +154,11 @@ final class RollingUpgradeConfig {
     }
 
     /** @return Topology and coverage timeout in milliseconds. */
-    long timeout() {
+    int timeout() {
         return timeout;
     }
 
-    /** Use the requested source or the latest listed release eligible for a direct upgrade to the target. */
+    /** Default to the previous minor line, using its branch snapshot until the first release is listed. */
     private static String resolveSourceVersion(String target) {
         String override = System.getProperty("ru.source.version");
         IgniteProductVersion targetVer = IgniteProductVersion.fromString(target);
@@ -159,17 +177,21 @@ final class RollingUpgradeConfig {
         for (IgniteReleasedVersion release : IgniteReleasedVersion.values()) {
             IgniteProductVersion ver = release.version();
 
-            if (compatible(ver, targetVer) && (latest == null || ver.compareToIgnoreTimestamp(latest.version()) > 0))
+            if (ver.minor() == targetVer.minor() - 1 && compatible(ver, targetVer)
+                && (latest == null || ver.compareToIgnoreTimestamp(latest.version()) > 0))
                 latest = release;
         }
 
-        if (latest == null)
-            throw new IllegalStateException("No compatible earlier release is listed for " + target + "; set ru.source.version");
+        if (latest != null)
+            return latest.toString();
 
-        return latest.toString();
+        if (targetVer.major() == 2 && targetVer.minor() > 18)
+            return "2." + (targetVer.minor() - 1) + ".0-SNAPSHOT";
+
+        throw new IllegalStateException("No compatible previous minor version for " + target + "; set ru.source.version");
     }
 
-    /** RU and RD both start at X. Only the rollback sequence changes direction. */
+    /** Apache Ignite 2 version policy for upgrading from Ignite ver. X to Ignite ver. Y and rolling back. */
     private static boolean compatible(IgniteProductVersion src, IgniteProductVersion target) {
         return src.major() == 2 && target.major() == 2 && src.minor() >= 18 && target.minor() - src.minor() <= 1
             && src.compareToIgnoreTimestamp(target) < 0;
@@ -185,7 +207,7 @@ final class RollingUpgradeConfig {
         String[] addrs = new String[SERVER_COUNT];
 
         for (int i = 0; i < addrs.length; i++)
-            addrs[i] = "127.0.0.1:" + (ClientConnectorConfiguration.DFLT_PORT + i + 1);
+            addrs[i] = "127.0.0.1:" + (CONNECTOR_PORT + i + 1);
 
         return addrs;
     }
@@ -195,14 +217,14 @@ final class RollingUpgradeConfig {
         /** Process index. */
         private final int idx;
 
-        /** Whether this node runs the target build. */
+        /** Whether this node runs Ignite ver. Y, the version the cluster is upgrading to. */
         private final boolean target;
 
-        /** Persistent server directory, reused across replacements. */
+        /** Node working directory. */
         private final String workDir;
 
-        /** Additional in-memory region. */
-        private final boolean mixed;
+        /** Server storage mode. */
+        private final Storage storage;
 
         /** Expected transfer mode. */
         private final RebalanceTransferMode transfer;
@@ -211,12 +233,12 @@ final class RollingUpgradeConfig {
         private final boolean bootstrap;
 
         /** */
-        NodeConfiguration(RollingUpgradeConfig cfg, int idx, boolean target, @Nullable String workDir, boolean bootstrap) {
+        NodeConfiguration(RollingUpgradeConfig cfg, int idx, boolean target, String workDir, boolean bootstrap) {
             this.idx = idx;
             this.target = target;
             this.workDir = workDir;
             this.bootstrap = bootstrap;
-            mixed = cfg.storage == Storage.MIXED;
+            storage = cfg.storage;
             transfer = cfg.transfer;
         }
 
@@ -228,36 +250,40 @@ final class RollingUpgradeConfig {
             cfg.setLocalHost("127.0.0.1");
             cfg.setUserAttributes(Map.of("ru.build.role", target ? "target" : "source"));
             cfg.setSqlConfiguration(new SqlConfiguration().setQueryEnginesConfiguration(
-                new IndexingQueryEngineConfiguration(), new CalciteQueryEngineConfiguration().setDefault(true)));
+                new IndexingQueryEngineConfiguration(),
+                new CalciteQueryEngineConfiguration().setDefault(true)
+            ));
             cfg.setIncludeEventTypes(EVT_NODE_JOINED, EVT_NODE_LEFT, EVT_NODE_FAILED, EVT_CONSISTENCY_VIOLATION);
 
             List<String> addrs = new ArrayList<>(SERVER_COUNT);
 
             for (int i = 1; i <= SERVER_COUNT; i++) {
                 if (bootstrap || i != idx)
-                    addrs.add("127.0.0.1:" + (TcpDiscoverySpi.DFLT_PORT + i - 1));
+                    addrs.add("127.0.0.1:" + (DISCOVERY_PORT + i - 1));
             }
 
             cfg.setDiscoverySpi(new TcpDiscoverySpi()
                 .setIpFinder(new TcpDiscoveryVmIpFinder().setAddresses(addrs))
-                .setLocalPort(TcpDiscoverySpi.DFLT_PORT + idx - 1).setLocalPortRange(0));
+                .setLocalPort(DISCOVERY_PORT + idx - 1).setLocalPortRange(0));
+
             cfg.setClientConnectorConfiguration(new ClientConnectorConfiguration()
                 .setThinClientConfiguration(new ThinClientConfiguration().setMaxActiveComputeTasksPerConnection(4))
-                .setPort(ClientConnectorConfiguration.DFLT_PORT + idx).setPortRange(0));
+                .setPort(CONNECTOR_PORT + idx).setPortRange(0));
 
-            DataStorageConfiguration storage = new DataStorageConfiguration().setDefaultDataRegionConfiguration(
-                new DataRegionConfiguration().setInitialSize(64L << 20).setMaxSize(128L << 20)
-                    .setCheckpointPageBufferSize(64L << 20).setPersistenceEnabled(workDir != null));
+            DataRegionConfiguration region = new DataRegionConfiguration().setInitialSize(64L << 20).setMaxSize(128L << 20)
+                .setCheckpointPageBufferSize(64L << 20).setPersistenceEnabled(idx <= SERVER_COUNT && storage != Storage.IN_MEMORY);
 
-            if (mixed) {
-                storage.setDataRegionConfigurations(new DataRegionConfiguration()
+            // Keep WAL enabled, but avoid preallocating hundreds of megabytes on every clean server start.
+            DataStorageConfiguration storageCfg = new DataStorageConfiguration().setDefaultDataRegionConfiguration(region)
+                .setWalSegments(4).setWalSegmentSize(16 << 20);
+
+            if (storage == Storage.MIXED) {
+                storageCfg.setDataRegionConfigurations(new DataRegionConfiguration()
                     .setName(IN_MEM_REGION).setInitialSize(64L << 20).setMaxSize(128L << 20));
             }
 
-            cfg.setDataStorageConfiguration(storage);
-
-            if (workDir != null)
-                cfg.setWorkDirectory(workDir);
+            cfg.setDataStorageConfiguration(storageCfg);
+            cfg.setWorkDirectory(workDir);
 
             if (transfer != RebalanceTransferMode.AUTO) {
                 boolean historical = transfer == RebalanceTransferMode.HISTORICAL;
@@ -266,9 +292,9 @@ final class RollingUpgradeConfig {
 
                 if (historical)
                     System.setProperty(IGNITE_PDS_WAL_REBALANCE_THRESHOLD, "0");
-
-                RollingUpgradeNode.observeRebalance(cfg);
             }
+
+            RollingUpgradeNode.observeTraffic(cfg);
 
             // Override the auto-loaded provider that bypasses discovery validation in ordinary compatibility tests.
             cfg.setPluginProviders(new RealValidationPlugin());
