@@ -80,20 +80,17 @@ public class GridNearGetResponse extends GridCacheIdMessage implements GridCache
      * @param cacheId Cache ID.
      * @param futId Future ID.
      * @param miniId Sub ID.
-     * @param addDepInfo Deployment info.
      */
     public GridNearGetResponse(
         int cacheId,
         IgniteUuid futId,
-        IgniteUuid miniId,
-        boolean addDepInfo
+        IgniteUuid miniId
     ) {
         assert futId != null;
 
         this.cacheId = cacheId;
         this.futId = futId;
         this.miniId = miniId;
-        this.addDepInfo = addDepInfo;
     }
 
     /** @return Future ID. */
@@ -165,7 +162,7 @@ public class GridNearGetResponse extends GridCacheIdMessage implements GridCache
 
     /** {@inheritDoc} */
     @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
+        return false;
     }
 
 
