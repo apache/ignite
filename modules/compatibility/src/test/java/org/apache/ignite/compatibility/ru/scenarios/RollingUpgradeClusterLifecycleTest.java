@@ -36,6 +36,11 @@ import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.
 
 /** Tests cluster activation, deactivation and same-version server restarts during RU/RD. */
 public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeControlUtilityTest {
+    /** Prevents the two clients from changing cluster state concurrently. */
+    @Override protected boolean parallelClientChecks() {
+        return false;
+    }
+
     /** Checks cluster state changes and server restarts on each topology during upgrade or rollback. */
     @Test
     public void testClusterLifecycle() throws Exception {
@@ -43,8 +48,8 @@ public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeCo
     }
 
     /** Restarts one server of each version present after the cluster state checks. */
-    @Override protected void checkCluster() throws Exception {
-        super.checkCluster();
+    @Override protected void checkCluster(long top) throws Exception {
+        super.checkCluster(top);
 
         restartServer(false);
 

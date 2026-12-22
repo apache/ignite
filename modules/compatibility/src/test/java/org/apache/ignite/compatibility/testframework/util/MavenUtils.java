@@ -24,10 +24,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import com.google.common.base.Charsets;
 import com.google.common.io.CharStreams;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.GridTestUtils;
@@ -46,6 +50,9 @@ public class MavenUtils {
 
     /** */
     private static final String MAVEN_DEPENDENCY_PLUGIN = "org.apache.maven.plugins:maven-dependency-plugin:3.2.0";
+
+    /** Successfully resolved classpaths keyed by Ignite version and ordered module list. */
+    private static final Map<T2<String, List<String>>, String> RUNTIME_CLASSPATHS = new HashMap<>();
 
     /**
      * Gets a path to a JAR artifact with the given Maven coordinates.
@@ -128,12 +135,7 @@ public class MavenUtils {
     private static void downloadArtifact(Dependency dep) throws Exception {
         X.println("Downloading artifact... Identifier: " + dep.getManagementKey() + ':' + dep.getVersion());
 
-        Model pom = new Model();
-
-        pom.setModelVersion("4.0.0");
-        pom.setGroupId(dep.getGroupId());
-        pom.setArtifactId(dep.getArtifactId() + "-dependencies");
-        pom.setVersion(dep.getVersion());
+        Model pom = dependencyPom(dep.getGroupId(), dep.getArtifactId() + "-dependencies", dep.getVersion());
         pom.addDependency(dep);
 
         resolve(pom, null);
@@ -141,14 +143,34 @@ public class MavenUtils {
         X.println("Download is finished");
     }
 
-    /** Resolve the third-party runtime dependencies of the given Ignite modules, including transitive dependencies. */
-    public static String runtimeClasspath(String ver, Collection<String> modules) throws Exception {
+    /** Returns the third-party runtime classpath for the given Ignite version and ordered list of modules. */
+    public static synchronized String runtimeClasspath(String ver, Collection<String> modules) throws Exception {
+        T2<String, List<String>> deps = new T2<>(ver, List.copyOf(modules));
+        String cp = RUNTIME_CLASSPATHS.get(deps);
+
+        if (cp == null) {
+            cp = resolveRuntimeClasspath(ver, deps.get2());
+            RUNTIME_CLASSPATHS.put(deps, cp);
+        }
+
+        return cp;
+    }
+
+    /** Creates the Maven project used to resolve dependencies of a child JVM. */
+    private static Model dependencyPom(String groupId, String artifactId, String ver) {
         Model pom = new Model();
 
         pom.setModelVersion("4.0.0");
-        pom.setGroupId("org.apache.ignite");
-        pom.setArtifactId("ignite-node-dependencies");
+        pom.setGroupId(groupId);
+        pom.setArtifactId(artifactId);
         pom.setVersion(ver);
+
+        return pom;
+    }
+
+    /** Resolves the third-party runtime dependencies, including transitive dependencies. */
+    private static String resolveRuntimeClasspath(String ver, List<String> modules) throws Exception {
+        Model pom = dependencyPom("org.apache.ignite", "ignite-node-dependencies", ver);
 
         for (String module : modules) {
             Dependency dep = new Dependency();
@@ -172,7 +194,7 @@ public class MavenUtils {
         }
     }
 
-    /** Resolve the dependencies of a temporary POM and optionally write its third-party classpath. */
+    /** Resolves dependencies of a temporary POM and optionally writes its third-party classpath. */
     private static void resolve(Model pom, @Nullable Path cp) throws Exception {
         Path pomPath = Files.createTempFile("ignite-dependency-", ".pom");
 

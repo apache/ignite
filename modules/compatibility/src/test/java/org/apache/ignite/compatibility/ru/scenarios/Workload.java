@@ -17,8 +17,15 @@
 
 package org.apache.ignite.compatibility.ru.scenarios;
 
+import org.apache.ignite.IgniteCheckedException;
+
 /** Base class for workloads that exercise Ignite APIs at each stage of a rolling upgrade or rollback. */
 abstract class Workload {
+    /** @return Workload name and registration index, which distinguishes workloads of the same class. */
+    final String operationId(int idx) {
+        return getClass().getSimpleName() + ':' + idx;
+    }
+
     /**
      * Verifies that the workload succeeds on the current topology before the next cluster change.
      *
@@ -43,7 +50,7 @@ abstract class Workload {
     }
 
     /** Releases shared resources on the remaining client, which may run in a different JVM than {@link #prepareOnClientX}. */
-    void finish(RollingUpgradeNode ctx) {
+    void finish(RollingUpgradeNode ctx) throws IgniteCheckedException {
         // No-op.
     }
 }

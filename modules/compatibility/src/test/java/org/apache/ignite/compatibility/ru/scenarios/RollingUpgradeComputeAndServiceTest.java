@@ -17,20 +17,30 @@
 
 package org.apache.ignite.compatibility.ru.scenarios;
 
+import java.net.ConnectException;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteServices;
 import org.apache.ignite.client.ClientCompute;
+import org.apache.ignite.client.ClientOperationType;
+import org.apache.ignite.client.ClientRetryPolicy;
 import org.apache.ignite.client.ClientServices;
 import org.apache.ignite.client.IgniteClient;
+import org.apache.ignite.client.events.ConnectionClosedEvent;
+import org.apache.ignite.client.events.ConnectionDescription;
+import org.apache.ignite.client.events.ConnectionEventListener;
+import org.apache.ignite.client.events.RequestStartEvent;
 import org.apache.ignite.cluster.ClusterGroup;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compute.ComputeJob;
 import org.apache.ignite.compute.ComputeJobAdapter;
 import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.compute.ComputeTaskSplitAdapter;
+import org.apache.ignite.configuration.ClientConfiguration;
+import org.apache.ignite.internal.IgniteInterruptedCheckedException;
+import org.apache.ignite.internal.client.thin.ClientOperation;
 import org.apache.ignite.resources.IgniteInstanceResource;
 import org.apache.ignite.services.Service;
 import org.junit.Assert;
@@ -72,14 +82,62 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
 
     /** Compute tasks submitted through both client APIs. */
     private static class ComputeWorkload extends ThinClientWorkload {
+        /** Channel used by the background task. Targeted checks use a separate client without these listeners. */
+        private volatile ConnectionDescription computeConn;
+
+        /** Task channel that closed before the result arrived. */
+        private volatile ConnectionDescription closedConn;
+
+        /** {@inheritDoc} */
+        @Override protected ClientConfiguration clientConfiguration(RollingUpgradeNode ctx) {
+            // The thin client registers a listener for either request or connection events, never both.
+            ConnectionEventListener connLsnr = new ConnectionEventListener() {
+                @Override public void onConnectionClosed(ConnectionClosedEvent evt) {
+                    // A reconnect to the same server has a different channel description.
+                    if (evt.connectionDescription() == computeConn)
+                        closedConn = evt.connectionDescription();
+                }
+            };
+
+            return super.clientConfiguration(ctx).setEventListeners(this, connLsnr);
+        }
+
+        /** {@inheritDoc} */
+        @Override Long attempt(RollingUpgradeNode ctx) throws Exception {
+            try {
+                return super.attempt(ctx);
+            }
+            finally {
+                computeConn = null;
+                closedConn = null;
+            }
+        }
+
+        /** {@inheritDoc} */
+        @Override public void onRequestStart(RequestStartEvent evt) {
+            if (evt.operationCode() == ClientOperation.COMPUTE_TASK_EXECUTE.code())
+                computeConn = evt.connectionDescription();
+        }
+
+        /** Accounts for a lost result notification after the task submission request has already succeeded. */
+        @Override protected boolean interruptedWithoutEndpoint(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
+            ConnectionDescription conn = computeConn;
+
+            return conn != null && conn == closedConn && serverLeft(ctx, conn.serverNodeId());
+        }
+
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws InterruptedException {
             ClusterGroup grp = servers(ctx, target);
 
             UUID executedOn = ctx.node().compute(grp).execute(ProbeTask.class, 41);
 
-            if (target != null)
+            Assert.assertNotNull(executedOn);
+
+            if (target != null) {
+                Assert.assertEquals(target.id(), executedOn);
                 Assert.assertEquals(42, ctx.node().compute(grp).call(() -> 42).intValue());
+            }
 
             try (IgniteClient probe = target == null ? null : connect(target)) {
                 ClientCompute compute = probe == null ? thin.compute() : probe.compute(probe.cluster().forNodeId(target.id()));
@@ -88,10 +146,8 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
 
                 Assert.assertNotNull(thinExecutedOn);
 
-                if (target != null) {
-                    Assert.assertEquals(target.id(), executedOn);
+                if (target != null)
                     Assert.assertEquals(target.id(), thinExecutedOn);
-                }
             }
 
             return true;
@@ -128,6 +184,20 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {
             ctx.node().services(servers(ctx, null)).deployNodeSingleton(SERVICE, new ProbeService());
+        }
+
+        /** Allows the background echo call to reconnect during a planned server stop. */
+        @Override protected ClientConfiguration clientConfiguration(RollingUpgradeNode ctx) {
+            ClientConfiguration cfg = super.clientConfiguration(ctx);
+            ClientRetryPolicy reads = cfg.getRetryPolicy();
+
+            return cfg.setRetryPolicy(retry -> {
+                if (retry.operation() != ClientOperationType.SERVICE_INVOKE)
+                    return reads.shouldRetry(retry);
+
+                // Service topology refresh is asynchronous. A refused connection precedes dispatch and has no request event.
+                return ctx.departingServer() != null && retry.exception().getCause() instanceof ConnectException;
+            });
         }
 
         /** {@inheritDoc} */

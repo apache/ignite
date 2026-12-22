@@ -24,6 +24,7 @@ import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.client.ClientCache;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
 import org.junit.Test;
 
 /** Tests thin client queries during RU/RD. */
@@ -41,13 +42,14 @@ public class RollingUpgradeThinQueryTest extends AbstractRollingUpgradeScanQuery
         /** SQL engine expected on the server handling the thin client request. */
         private final String engine;
 
-        /** @param engine SQL engine configured on all nodes. */
+        /** Creates a workload for the configured SQL engine. */
         private ThinQueryWorkload(String engine) {
             this.engine = engine;
         }
 
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {
+            prepareReadTable(ctx);
             prepareScanCache(ctx);
             prepareTextCache(ctx);
         }
@@ -68,6 +70,10 @@ public class RollingUpgradeThinQueryTest extends AbstractRollingUpgradeScanQuery
                 SqlFieldsQuery qry = new SqlFieldsQuery("SELECT QUERY_ENGINE(), 40 + 2");
 
                 assertEquals(List.of(List.of(engine, 42)), cli.query(qry).getAll());
+
+                // Verify Calcite table reads on each settled topology without ignoring ambiguous server errors.
+                if (target != null || IndexingQueryEngineConfiguration.ENGINE_NAME.equals(engine))
+                    checkReadRows(cli.query(readQuery()).getAll());
 
                 ClientCache<Integer, Integer> scan = cli.cache(SCAN);
                 ClientCache<Integer, String> text = cli.cache(TEXT);

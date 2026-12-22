@@ -91,6 +91,7 @@ public class RollingUpgradeSubscriptionTest extends AbstractRollingUpgradeStorag
             int key = ctx.nextKey(CACHE, target);
             CompletableFuture<Void> fut = new CompletableFuture<>();
 
+            // The event may arrive before put returns. Unique keys keep background and targeted writes separate.
             pending.put(key, fut);
 
             try {

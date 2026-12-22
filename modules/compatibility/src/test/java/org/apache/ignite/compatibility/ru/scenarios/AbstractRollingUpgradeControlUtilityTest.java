@@ -22,8 +22,6 @@ import java.util.Collection;
 import java.util.List;
 import org.apache.ignite.compatibility.testframework.junits.Dependency;
 import org.apache.ignite.internal.commandline.CommandHandler;
-import org.apache.ignite.internal.management.cache.IdleVerifyResult;
-import org.apache.ignite.internal.util.typedef.F;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Assert;
 
@@ -42,22 +40,6 @@ abstract class AbstractRollingUpgradeControlUtilityTest extends AbstractRollingU
         Assert.assertEquals(cmd.toString(), CommandHandler.EXIT_CODE_OK, hnd.execute(cmd));
 
         return hnd.getLastOperationResult();
-    }
-
-    /**
-     * Verifies that partition copies are consistent and that all nodes completed verification.
-     * The command can succeed even if it reports conflicts or skips lost or moving partitions.
-     *
-     * @param res Result of idle verification or a snapshot or dump check.
-     * @throws AssertionError If the result is missing or reports conflicts, node errors, lost or moving partitions.
-     */
-    protected static void checkHashes(IdleVerifyResult res) {
-        Assert.assertNotNull(res);
-        Assert.assertFalse(res.toString(), res.hasConflicts());
-        Assert.assertTrue(res.toString(), F.isEmpty(res.lostPartitions()));
-
-        Assert.assertTrue(String.valueOf(res.exceptions()), F.isEmpty(res.exceptions()));
-        Assert.assertTrue(res.toString(), F.isEmpty(res.movingPartitions()));
     }
 
     /** {@inheritDoc} */

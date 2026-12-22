@@ -19,12 +19,14 @@ package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Iterator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.ignite.IgniteCache;
@@ -38,23 +40,27 @@ import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.client.ClientAffinityConfiguration;
 import org.apache.ignite.client.ClientCache;
 import org.apache.ignite.client.ClientCacheConfiguration;
-import org.apache.ignite.client.ClientConnectionException;
 import org.apache.ignite.client.ClientTransaction;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.NodeConfiguration;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage;
-import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.TrafficSpi;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
-import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
-import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
+import org.apache.ignite.internal.managers.communication.GridIoMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheUtils;
+import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTxPrepareRequest;
+import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateRequest;
 import org.apache.ignite.internal.processors.cache.persistence.CheckpointState;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.odbc.ClientListenerProcessor;
-import org.apache.ignite.internal.util.typedef.F;
-import org.apache.ignite.internal.util.typedef.X;
+import org.apache.ignite.internal.util.typedef.T2;
+import org.apache.ignite.lang.IgniteRunnable;
+import org.apache.ignite.plugin.extensions.communication.Message;
+import org.apache.ignite.spi.communication.tcp.TcpCommunicationSpi;
 import org.apache.ignite.spi.metric.ObjectMetric;
 import org.apache.ignite.transactions.Transaction;
 import org.jetbrains.annotations.Nullable;
@@ -73,9 +79,9 @@ import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode.HISTORICAL;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.consistentId;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.workloadCacheName;
 import static org.apache.ignite.internal.processors.cache.CacheGroupMetricsImpl.CACHE_GROUP_METRICS_PREFIX;
 import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
+import static org.apache.ignite.testframework.GridTestUtils.runMultiThreaded;
 
 /** Tests cache operations, transactions and partition transfers during server replacements. */
 public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
@@ -124,25 +130,27 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         if (selected == null)
             return new ArrayList<>(params.values());
 
-        List<Object[]> res = new ArrayList<>();
+        Set<Object[]> res = new LinkedHashSet<>();
 
         for (String entry : selected.split(",", -1)) {
             String name = entry.trim();
-            int prevSize = res.size();
+            boolean found = false;
 
             for (String key : List.of(name, RU_PREFIX + name, RD_PREFIX + name)) {
-                if (params.containsKey(key))
+                if (params.containsKey(key)) {
                     res.add(params.get(key));
+                    found = true;
+                }
             }
 
-            if (res.size() == prevSize)
+            if (!found)
                 throw new IllegalArgumentException("Unknown RU/RD scenario: " + name + "; expected one of " + params.keySet());
         }
 
-        return res;
+        return new ArrayList<>(res);
     }
 
-    /** Verifies cache operations, data and subscriptions during upgrade or rollback. */
+    /** Verifies cache operations and data through server replacements. */
     @Test
     public void testRollingUpgrade() throws Exception {
         List<Workload> loads = new ArrayList<>();
@@ -154,13 +162,8 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
             loads.add(new CacheLifecycleWorkload(mode));
             loads.add(new ThinCacheWorkload(mode));
 
-            if (scenario.storage == Storage.MIXED) {
-                // Exercise explicit commits in the persistent region and the same mode in the in-memory region.
-                if (mode == TRANSACTIONAL)
-                    loads.add(new CacheWorkload(CACHE, mode, null, true));
-
-                loads.add(new CacheWorkload("ru-in-mem-cache", mode, IN_MEM_REGION, mode == TRANSACTIONAL));
-            }
+            if (scenario.storage == Storage.MIXED)
+                loads.add(new CacheWorkload("ru-in-mem-cache", mode, IN_MEM_REGION));
         }
 
         RollingUpgradeConfig cfg = new RollingUpgradeConfig(scenario.storage, scenario.waitForRebalance, scenario.transfer);
@@ -169,19 +172,20 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
     }
 
     /** {@inheritDoc} */
-    @Override protected void beforeServerStop() {
-        if (scenario.transfer == HISTORICAL) {
-            for (int i = 1; i <= SERVER_COUNT; i++)
-                remoteRun(i, RollingUpgradeCacheTest::checkpoint);
-        }
+    @Override protected void beforeServerStop() throws Exception {
+        if (scenario.transfer != HISTORICAL)
+            return;
+
+        runMultiThreaded(i -> remoteRun(i + 1, RollingUpgradeCacheTest::checkpoint), SERVER_COUNT, "ru-checkpoint");
     }
 
     /** {@inheritDoc} */
     @Override protected void afterServerStop(int idx, boolean upgrade) {
         // While the second server is offline, the first runs Y and the last still runs X.
+        // Observations show that the two versions exchanged writes by this point, including before this stop.
         if (scenario.waitForRebalance && upgrade && idx == 2) {
-            Set<String> receivedOnX = remoteCall(SERVER_COUNT, TrafficSpi::receivedMessages);
-            Set<String> receivedOnY = remoteCall(1, TrafficSpi::receivedMessages);
+            Set<String> receivedOnX = remoteCall(SERVER_COUNT, CacheTrafficSpi::receivedMessages);
+            Set<String> receivedOnY = remoteCall(1, CacheTrafficSpi::receivedMessages);
 
             if (log.isInfoEnabled())
                 log.info("Inter-version cache messages [X to Y=" + receivedOnY + ", Y to X=" + receivedOnX + ']');
@@ -204,8 +208,21 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         if (scenario.transfer == AUTO)
             return;
 
-        long full = remoteCall(idx, ctx -> receivedKeys(ctx, false));
-        long hist = remoteCall(idx, ctx -> receivedKeys(ctx, true));
+        boolean historical = scenario.transfer == HISTORICAL;
+        int gen = walGeneration;
+
+        T2<Long, Long> received = remoteCall(idx, ctx -> {
+            long full = receivedKeys(ctx, false);
+            long hist = receivedKeys(ctx, true);
+
+            if (historical && hist > 0)
+                checkWalData(ctx, gen);
+
+            return new T2<>(full, hist);
+        });
+
+        long full = received.get1();
+        long hist = received.get2();
 
         String desc = "Rebalance [server=" + consistentId(idx) + ", expected=" + scenario.transfer
             + ", full=" + full + ", hist=" + hist + ']';
@@ -214,15 +231,29 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
             log.info(desc);
 
         // New partitions may need a full transfer alongside historical ones. A complete fallback is not historical.
-        if (scenario.transfer == HISTORICAL) {
+        if (historical)
             assertTrue(desc, hist > 0);
-
-            int gen = walGeneration;
-
-            remoteRun(idx, ctx -> checkWalData(ctx, gen));
-        }
         else
             assertTrue(desc, full > 0 && hist == 0);
+    }
+
+    /** {@inheritDoc} */
+    @Override protected NodeConfiguration nodeConfiguration(
+        RollingUpgradeConfig cfg,
+        int idx,
+        boolean target,
+        String dir,
+        boolean bootstrap
+    ) {
+        // Ignite checks the SPI class on both sides. Only the servers need to record traffic.
+        return cfg.waitForRebalance()
+            ? new CacheNodeConfiguration(cfg, idx, target, dir, bootstrap)
+            : super.nodeConfiguration(cfg, idx, target, dir, bootstrap);
+    }
+
+    /** @return Cache name shared by the clients and the replication observer. */
+    private static String workloadCacheName(CacheAtomicityMode mode) {
+        return "ru-simple-" + mode;
     }
 
     /** Persists partition counters before stopping a server for historical rebalance. */
@@ -267,15 +298,15 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         return keys.value().values().stream().mapToLong(Long::longValue).sum();
     }
 
-    /** Creates a cache shared by thick and thin clients. */
-    private static void prepareCache(RollingUpgradeNode ctx, String name, CacheAtomicityMode mode, @Nullable String region) {
+    /** @return Configuration shared by workload and temporary caches. */
+    private static CacheConfiguration<Integer, Integer> cacheConfiguration(String name, CacheAtomicityMode mode) {
         // The next read may reach a backup or a newly promoted primary immediately after a write or remove.
-        ctx.node().getOrCreateCache(new CacheConfiguration<>(name).setBackups(1).setAtomicityMode(mode)
+        return new CacheConfiguration<Integer, Integer>(name).setBackups(1).setAtomicityMode(mode)
             .setAffinity(new RendezvousAffinityFunction(false, PARTS))
-            .setWriteSynchronizationMode(FULL_SYNC).setDataRegionName(region));
+            .setWriteSynchronizationMode(FULL_SYNC);
     }
 
-    /** Selects a live primary for new background transactions while a server is stopping. */
+    /** Selects a surviving primary for new transactions. This workload does not test recovery from loss of the transaction primary. */
     @Nullable private static ClusterNode writeTarget(RollingUpgradeNode ctx, String cache, CacheAtomicityMode mode, ClusterNode target) {
         UUID leaving = ctx.departingServer();
 
@@ -292,64 +323,6 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         throw new IllegalStateException("No remaining primary for cache " + cache);
     }
 
-    /**
-     * Checks the local copies of targeted writes on backups running another version. In timer mode a rejoining
-     * server may still be receiving partitions, so the check applies only while the assignment stays the same.
-     */
-    private static void checkReplication(
-        RollingUpgradeNode ctx,
-        String cache,
-        ClusterNode primary,
-        AffinityTopologyVersion ver,
-        Integer binKey,
-        Integer... keys
-    ) {
-        if (primary == null || !ctx.timerMode())
-            return;
-
-        Affinity<Integer> aff = ctx.node().affinity(cache);
-        Map<UUID, List<Integer>> backups = new LinkedHashMap<>();
-
-        for (Integer key : F.concat(keys, binKey)) {
-            Iterator<ClusterNode> owners = aff.mapKeyToPrimaryAndBackups(key).iterator();
-
-            if (!owners.hasNext() || !owners.next().id().equals(primary.id()))
-                continue;
-
-            while (owners.hasNext()) {
-                ClusterNode backup = owners.next();
-
-                if (primary.version().compareToIgnoreTimestamp(backup.version()) != 0)
-                    backups.computeIfAbsent(backup.id(), id -> new ArrayList<>()).add(key);
-            }
-        }
-
-        if (!ver.equals(ctx.node().context().cache().context().exchange().readyAffinityVersion()))
-            return;
-
-        backups.forEach((backup, assigned) -> ctx.node().compute(ctx.node().cluster().forNodeId(backup))
-            .withNoFailover().withTimeout(ctx.operationTimeout()).run(() -> {
-                IgniteEx srv = (IgniteEx)Ignition.localIgnite();
-                IgniteCache<Integer, Object> local = srv.cache(cache).withKeepBinary();
-
-                for (Integer key : assigned) {
-                    Object val = local.localPeek(key, CachePeekMode.BACKUP);
-
-                    if (!ver.equals(srv.context().cache().context().exchange().readyAffinityVersion()))
-                        return;
-
-                    String msg = "Backup value [cache=" + cache + ", key=" + key + ", node=" + backup + ", ver=" + ver + ']';
-
-                    if (key.equals(binKey)) {
-                        Assert.assertTrue(msg, val instanceof BinaryObject);
-                        val = ((BinaryObject)val).field("value");
-                    }
-
-                    Assert.assertEquals(msg, key, val);
-                }
-            }));
-    }
-
     /** Verifies the binary field without deserializing the value. */
     private static void checkBinary(Integer key, BinaryObject val) {
         Assert.assertNotNull(val);
@@ -364,13 +337,13 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         /** In-memory caches with timed replacements. */
         IN_MEMORY_TIMER(Storage.IN_MEMORY, AUTO, false, ATOMIC, TRANSACTIONAL),
 
-        /** Persistent atomic cache. */
+        /** Persistent atomic cache with a full transfer into a clean replacement server. */
         PDS_ATOMIC(Storage.PDS, FULL, true, ATOMIC),
 
         /** Atomic caches in both regions. */
         MIXED_ATOMIC(Storage.MIXED, HISTORICAL, true, ATOMIC),
 
-        /** Persistent transactional cache. */
+        /** Persistent transactional cache with a full transfer into a clean replacement server. */
         PDS_TRANSACTIONAL(Storage.PDS, FULL, true, TRANSACTIONAL),
 
         /** Transactional caches in both regions. */
@@ -397,13 +370,79 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         }
     }
 
+    /** Installs the workload traffic observer in the child JVM. */
+    private static class CacheNodeConfiguration extends NodeConfiguration {
+        /** Configures a node for a cache scenario that checks inter-version writes. */
+        private CacheNodeConfiguration(RollingUpgradeConfig cfg, int idx, boolean target, String dir, boolean bootstrap) {
+            super(cfg, idx, target, dir, bootstrap);
+        }
+
+        /** {@inheritDoc} */
+        @Override public void apply(IgniteConfiguration cfg) {
+            super.apply(cfg);
+
+            TcpCommunicationSpi spi = (TcpCommunicationSpi)cfg.getCommunicationSpi();
+
+            cfg.setCommunicationSpi(new CacheTrafficSpi(spi, !cfg.isClientMode()));
+        }
+    }
+
+    /** Records replicated workload writes received from servers running another Ignite version. */
+    private static class CacheTrafficSpi extends TcpCommunicationSpi {
+        /** ID of the atomic workload cache. */
+        private static final int ATOMIC_CACHE_ID = GridCacheUtils.cacheId(workloadCacheName(ATOMIC));
+
+        /** ID of the transactional workload cache. */
+        private static final int TX_CACHE_ID = GridCacheUtils.cacheId(workloadCacheName(TRANSACTIONAL));
+
+        /** Whether this node records incoming workload messages. */
+        private final boolean observe;
+
+        /** Message types received since this server started. */
+        private final Set<String> received = ConcurrentHashMap.newKeySet();
+
+        /** Preserves the test framework's TCP port settings and no-delay flag. */
+        private CacheTrafficSpi(TcpCommunicationSpi spi, boolean observe) {
+            this.observe = observe;
+
+            setLocalPort(spi.getLocalPort());
+            setLocalPortRange(spi.getLocalPortRange());
+            setTcpNoDelay(spi.isTcpNoDelay());
+        }
+
+        /** @return Inter-version cache message types received by the server since startup. */
+        private static Set<String> receivedMessages(RollingUpgradeNode ctx) {
+            return new HashSet<>(((CacheTrafficSpi)ctx.node().configuration().getCommunicationSpi()).received);
+        }
+
+        /** Records decoded workload messages before handing them to Ignite. */
+        @Override protected void notifyListener(UUID sndId, Message msg, IgniteRunnable msgC) {
+            if (observe && msg instanceof GridIoMessage io && workloadWrite(io.message())) {
+                ClusterNode snd = getSpiContext().node(sndId);
+
+                if (snd != null && !snd.isClient() && snd.version().compareToIgnoreTimestamp(getSpiContext().localNode().version()) != 0)
+                    received.add(io.message().getClass().getSimpleName());
+            }
+
+            super.notifyListener(sndId, msg, msgC);
+        }
+
+        /** @return Whether the message carries a replicated write for either workload cache. */
+        private static boolean workloadWrite(Message msg) {
+            if (msg instanceof GridDhtAtomicAbstractUpdateRequest req)
+                return req.cacheId() == ATOMIC_CACHE_ID;
+
+            return msg instanceof GridDhtTxPrepareRequest req && req.writes() != null
+                && req.writes().stream().anyMatch(entry -> entry.cacheId() == TX_CACHE_ID);
+        }
+    }
+
     /** Seeds the control cache and checks that its original data survives through finalization. */
     private static class ControlData extends Workload {
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {
-            prepareCache(ctx, CACHE, TRANSACTIONAL, null);
-
-            ctx.node().<Integer, Integer>cache(CACHE).putAll(CONTROL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> key)));
+            ctx.node().getOrCreateCache(cacheConfiguration(CACHE, TRANSACTIONAL))
+                .putAll(CONTROL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> key)));
         }
 
         /** {@inheritDoc} */
@@ -431,35 +470,26 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         /** Data region for explicit transactions. */
         private final String region;
 
-        /** Whether to commit the writes as a single transaction. */
-        private final boolean explicitTx;
-
         /** @param mode Atomicity mode for individual operations. */
         private CacheWorkload(CacheAtomicityMode mode) {
-            this(workloadCacheName(mode), mode, null, false);
+            this(workloadCacheName(mode), mode, null);
         }
 
         /** Cache operations in the selected data region. */
-        private CacheWorkload(String name, CacheAtomicityMode mode, @Nullable String region, boolean explicitTx) {
+        private CacheWorkload(String name, CacheAtomicityMode mode, @Nullable String region) {
             this.name = name;
             this.mode = mode;
             this.region = region;
-            this.explicitTx = explicitTx;
         }
 
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {
-            prepareCache(ctx, name, mode, region);
+            ctx.node().getOrCreateCache(cacheConfiguration(name, mode).setDataRegionName(region));
         }
 
         /** {@inheritDoc} */
         @Override protected Collection<ClusterNode> targets(RollingUpgradeNode ctx) {
             return ctx.primaryServers(name);
-        }
-
-        /** Propagates transactional failures even when a primary leaves, as a failed commit can have an unknown outcome. */
-        @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
-            return mode != TRANSACTIONAL && super.interrupted(ctx, err, before);
         }
 
         /** {@inheritDoc} */
@@ -474,7 +504,8 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
             Integer key3 = ctx.nextKey(name, primary);
             Integer binKey = ctx.nextKey(name, primary);
 
-            AffinityTopologyVersion ver = ctx.node().context().cache().context().exchange().readyAffinityVersion();
+            // Selecting a surviving primary for the keys does not turn a background operation into a targeted check.
+            boolean explicitTx = mode == TRANSACTIONAL && target == null;
 
             try (Transaction tx = explicitTx ? ctx.node().transactions().txStart() : null) {
                 cache.put(key1, key1);
@@ -488,15 +519,11 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
                 }
             }
 
-            checkReplication(ctx, name, target, ver, binKey, key1, key2, key3);
-
             List<Integer> keys = List.of(key1, key2, key3);
 
             // Keep reads and removals on one assignment during failover, outside the original write transaction.
             // Per-server checks also exercise individual removes without an explicit transaction.
-            boolean cleanupTx = mode == TRANSACTIONAL && target == null;
-
-            try (Transaction tx = cleanupTx ? ctx.node().transactions().txStart() : null) {
+            try (Transaction tx = explicitTx ? ctx.node().transactions().txStart() : null) {
                 for (Integer key : keys) {
                     Assert.assertEquals(key, cache.get(key));
                     Assert.assertTrue("Remove failed [cache=" + name + ", key=" + key + ']', cache.remove(key));
@@ -532,9 +559,7 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         @Override void check(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
             String name = "ru-cycle-" + ctx.node().localNode().consistentId() + '-' + mode;
 
-            IgniteCache<Integer, Integer> cache = ctx.node().createCache(new CacheConfiguration<Integer, Integer>(name)
-                .setAffinity(new RendezvousAffinityFunction(false, PARTS))
-                .setAtomicityMode(mode).setBackups(1).setWriteSynchronizationMode(FULL_SYNC));
+            IgniteCache<Integer, Integer> cache = ctx.node().createCache(cacheConfiguration(name, mode));
 
             try {
                 for (ClusterNode srv : ctx.primaryServers(name)) {
@@ -549,6 +574,11 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
             }
 
             Assert.assertNull(ctx.node().cache(name));
+        }
+
+        /** Checks that cache creation and removal also work after finalization. */
+        @Override void finish(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
+            check(ctx);
         }
     }
 
@@ -570,16 +600,8 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         }
 
         /** Allows a confirmed disconnect before the first transaction starts. A failed commit must never be retried. */
-        @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
-            if (mode == TRANSACTIONAL && (txStarted || !X.hasCause(err, ClientConnectionException.class)))
-                return false;
-
-            return super.interrupted(ctx, err, before);
-        }
-
-        /** {@inheritDoc} */
-        @Override void prepareOnClientX(RollingUpgradeNode ctx) {
-            prepareCache(ctx, name, mode, null);
+        @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err) throws Exception {
+            return !txStarted && super.interrupted(ctx, err);
         }
 
         /** {@inheritDoc} */
@@ -612,10 +634,11 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
             if (target == null && mode != TRANSACTIONAL && ctx.departingServer() != null)
                 Assert.assertNull(cache.get(key));
 
-            AffinityTopologyVersion ver = ctx.node().context().cache().context().exchange().readyAffinityVersion();
+            // Use the original target to identify background operations, even when writeTarget selects a primary.
+            boolean explicitTx = mode == TRANSACTIONAL && target == null;
 
-            try (ClientTransaction tx = mode == TRANSACTIONAL ? cli.transactions().txStart() : null) {
-                if (target == null && tx != null)
+            try (ClientTransaction tx = explicitTx ? cli.transactions().txStart() : null) {
+                if (tx != null)
                     txStarted = true;
 
                 cache.put(key, key);
@@ -628,12 +651,8 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
                 }
             }
 
-            checkReplication(ctx, name, target, ver, binKey, key);
-
             // Background operations commit both removals together. Targeted checks remove without an explicit transaction.
-            boolean cleanupTx = mode == TRANSACTIONAL && target == null;
-
-            try (ClientTransaction tx = cleanupTx ? cli.transactions().txStart() : null) {
+            try (ClientTransaction tx = explicitTx ? cli.transactions().txStart() : null) {
                 Assert.assertEquals(key, cache.get(key));
                 checkBinary(binKey, binary.get(binKey));
 

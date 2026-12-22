@@ -45,6 +45,24 @@ public abstract class AbstractRollingUpgradeQueryTest extends AbstractRollingUpg
         return new RollingUpgradeConfig(IN_MEMORY, true, AUTO, h2);
     }
 
+    /** Seeds a distributed table with immutable values for the periodic SQL reads. */
+    protected static void prepareReadTable(RollingUpgradeNode ctx) {
+        ctx.node().context().query().querySqlFields(new SqlFieldsQuery(
+            "CREATE TABLE RuRead (id INT PRIMARY KEY, label VARCHAR) WITH \"backups=1\""), true).getAll();
+        ctx.node().context().query().querySqlFields(new SqlFieldsQuery(
+            "INSERT INTO RuRead (id, label) VALUES (1, 'one'), (2, 'two'), (3, 'three')"), true).getAll();
+    }
+
+    /** @return A parameterized query over the immutable rows shared by both client APIs. */
+    protected static SqlFieldsQuery readQuery() {
+        return new SqlFieldsQuery("SELECT id, label FROM PUBLIC.RuRead WHERE id >= ? ORDER BY id").setArgs(2);
+    }
+
+    /** Checks the expected rows returned by the parameterized read. */
+    protected static void checkReadRows(List<List<?>> rows) {
+        assertEquals(List.of(List.of(2, "two"), List.of(3, "three")), rows);
+    }
+
     /** Verifies the default SQL engine on every server and client, including replacement nodes. */
     @Override protected void onNodeStarted(int idx, RollingUpgradeConfig cfg) {
         String engine = remoteCall(idx, ctx -> {

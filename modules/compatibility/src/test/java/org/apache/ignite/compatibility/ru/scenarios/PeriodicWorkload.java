@@ -20,11 +20,8 @@ package org.apache.ignite.compatibility.ru.scenarios;
 import java.util.Collection;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.cluster.ClusterTopologyException;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
-import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.util.typedef.X;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
 
@@ -32,6 +29,14 @@ import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** Base class for workloads that run periodically while the cluster topology changes. */
 abstract class PeriodicWorkload extends Workload {
+    /** Number of confirmed interruptions of this workload on the local client. */
+    private long interruptions;
+
+    /** @return Confirmed interruptions, excluding successful iterations that crossed a topology change. */
+    long interruptions() {
+        return interruptions;
+    }
+
     /**
      * Runs one iteration of the workload.
      *
@@ -56,8 +61,10 @@ abstract class PeriodicWorkload extends Workload {
                 return null;
         }
         catch (Exception e) {
-            if (!interrupted(ctx, e, before))
+            if (!interrupted(ctx, e))
                 throw e;
+
+            interruptions++;
 
             if (ctx.node().log().isInfoEnabled())
                 ctx.node().log().info("Interrupted " + getClass().getSimpleName() + " on " + before + ": " + e);
@@ -73,29 +80,18 @@ abstract class PeriodicWorkload extends Workload {
      *
      * @param ctx Client running the operation.
      * @param err Failure reported by the operation.
-     * @param before Affinity version before the call.
      * @return {@code true} to require a new successful iteration, {@code false} to propagate the failure.
      */
-    protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
-        return X.hasCause(err, ClusterTopologyException.class, ClusterTopologyCheckedException.class) && serverLeft(ctx, before, null);
+    protected boolean interrupted(RollingUpgradeNode ctx, Throwable err) throws Exception {
+        return false;
     }
 
-    /** @return Whether the planned server left and matches the failed operation's endpoint, if known. */
-    protected boolean serverLeft(RollingUpgradeNode ctx, AffinityTopologyVersion before, @Nullable UUID id)
-        throws IgniteInterruptedCheckedException {
+    /** @return Whether the identified endpoint was the server stopped by the scenario. */
+    protected static boolean serverLeft(RollingUpgradeNode ctx, UUID id) throws IgniteInterruptedCheckedException {
         UUID planned = ctx.departingServer();
 
-        if (planned == null || id != null && !id.equals(planned))
+        if (planned == null || !planned.equals(id))
             return false;
-
-        // A thin client can try to reuse a connection after its server has left the cluster.
-        // If the error does not identify the server, check that the server being stopped was in the cluster when the operation began.
-        if (id == null) {
-            Collection<ClusterNode> nodes = ctx.node().cluster().topology(before.topologyVersion());
-
-            if (nodes == null || nodes.stream().noneMatch(n -> !n.isClient() && planned.equals(n.id())))
-                return false;
-        }
 
         // A persistent server can close its connector before its final checkpoint and discovery notification.
         return waitForCondition(() -> ctx.node().cluster().node(planned) == null, ctx.operationTimeout());

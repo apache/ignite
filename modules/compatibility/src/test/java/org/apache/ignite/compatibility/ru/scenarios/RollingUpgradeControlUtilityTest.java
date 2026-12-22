@@ -25,9 +25,11 @@ import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage;
 import org.apache.ignite.configuration.CacheConfiguration;
+import org.apache.ignite.internal.management.cache.IdleVerifyResult;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotMetadata;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotPartitionsVerifyResult;
+import org.apache.ignite.internal.util.typedef.F;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -65,8 +67,7 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
             IgniteCache<Integer, Integer> cache = ctx.node().createCache(new CacheConfiguration<Integer, Integer>(CACHE)
                 .setAffinity(new RendezvousAffinityFunction(false, PARTS)).setBackups(SERVER_COUNT - 1).setAtomicityMode(TRANSACTIONAL));
 
-            for (int i = 0; i < PARTS; i++)
-                cache.put(i, i);
+            cache.putAll(IntStream.range(0, PARTS).boxed().collect(Collectors.toMap(i -> i, i -> i)));
         }
 
         /** {@inheritDoc} */
@@ -77,6 +78,7 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
 
             String parts = IntStream.range(0, PARTS).mapToObj(Integer::toString).collect(Collectors.joining(","));
 
+            // Checks command execution and its result on consistent data; no replicas are deliberately corrupted.
             String res = control(
                 ctx,
                 "--consistency",
@@ -127,6 +129,16 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
         /** Verifies that no snapshot operation is running. */
         private static void checkSnapshotStatus(RollingUpgradeNode ctx) {
             Assert.assertEquals(List.of(), control(ctx, "--snapshot", "status"));
+        }
+
+        /** Checks the result because a successful command can report conflicts or skip partitions. */
+        private static void checkHashes(IdleVerifyResult res) {
+            Assert.assertNotNull(res);
+            Assert.assertFalse(res.toString(), res.hasConflicts());
+            Assert.assertTrue(res.toString(), F.isEmpty(res.lostPartitions()));
+
+            Assert.assertTrue(String.valueOf(res.exceptions()), F.isEmpty(res.exceptions()));
+            Assert.assertTrue(res.toString(), F.isEmpty(res.movingPartitions()));
         }
 
         /** Checks the snapshot or dump type, cache group and partition hashes on all servers. */

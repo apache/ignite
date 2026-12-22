@@ -32,6 +32,7 @@ import org.junit.runners.Suite;
  * Tests rolling upgrades and rollbacks under load from the previous Ignite minor version to the current build.
  * Requires Ignite 2.19 or later because 2.18 uses an incompatible discovery protocol.
  * Override the defaults with {@code ru.source.version} and {@code ru.target.version}.
+ * The 2.19 to 2.20 pair has no identified new SQL syntax or control command that requires RU finalization.
  * Run from the repository root with unpublished snapshots installed locally:
  * <pre>{@code
  * mvn install -pl modules/compatibility -am -DskipTests

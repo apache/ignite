@@ -56,7 +56,18 @@ import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     /** Stops the child JVM and reports the result through its exit code. */
     static final IgniteThrowableFunction<RollingUpgradeNode, ?> STOP = ctx -> {
-        System.exit(Ignition.stop(ctx.node.name(), false) ? 0 : 1);
+        int exitCode = 1;
+
+        try {
+            if (Ignition.stop(ctx.node.name(), false))
+                exitCode = 0;
+        }
+        catch (Throwable err) {
+            ctx.node.log().error("Failed to stop Ignite node " + ctx.node.name(), err);
+        }
+        finally {
+            System.exit(exitCode);
+        }
 
         return null;
     };
@@ -194,11 +205,6 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         return opTimeout;
     }
 
-    /** @return Whether server replacements are paced by the timer. */
-    boolean timerMode() {
-        return !waitForRebalance;
-    }
-
     /** Identifies the server being stopped without blocking concurrent operations. */
     void departingServer(UUID id) {
         if (id != null)
@@ -233,12 +239,19 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     void stopWorkloads() {
         started = false;
 
-        for (Workload workload : workloads)
+        for (int i = 0; i < workloads.length; i++) {
+            Workload workload = workloads[i];
+
+            if (workload instanceof PeriodicWorkload periodic && node.log().isInfoEnabled())
+                node.log().info("Workload interruptions [operation=" + workload.operationId(i)
+                    + ", confirmed=" + periodic.interruptions() + ']');
+
             workload.stop();
+        }
     }
 
     /** Cleans up shared data on the remaining client. */
-    void finishWorkloads() {
+    void finishWorkloads() throws IgniteCheckedException {
         if (clusterCheck != null)
             clusterCheck.finish(this);
 
@@ -347,7 +360,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         if (exchange == null || !exchange.isDone() || exchange.get().topologyVersion() != top)
             return false;
 
-        // Local preloader futures may still belong to the previous exchange.
+        // A minor exchange can replace the future without changing the discovery version.
         return (!rebalance || exchange.rebalanced()) && exchange == mgr.lastTopologyFuture() && node.cluster().topologyVersion() == top;
     }
 

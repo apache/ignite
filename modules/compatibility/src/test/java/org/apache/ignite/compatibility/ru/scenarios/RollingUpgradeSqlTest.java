@@ -19,11 +19,9 @@ package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.apache.ignite.cache.query.QueryCancelledException;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
-import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.query.calcite.metadata.RemoteException;
 import org.apache.ignite.internal.util.typedef.X;
@@ -36,10 +34,10 @@ public class RollingUpgradeSqlTest extends AbstractRollingUpgradeQueryTest {
         return false;
     }
 
-    /** Exercises system views, table DML and schema changes on each topology. */
+    /** Exercises parameterized reads, table DML and schema changes on each topology. */
     @Test
     public void testSql() throws Exception {
-        runScenario(queryConfig(), null, new SqlWorkload());
+        runScenario(queryConfig(), null, new SqlWorkload(h2));
     }
 
     /** H2 and Calcite row operations and schema changes. */
@@ -47,24 +45,36 @@ public class RollingUpgradeSqlTest extends AbstractRollingUpgradeQueryTest {
         /** Cache backing the table used by targeted queries. */
         private static final String PERSON = "RU_PERSON";
 
+        /** Whether to read the distributed user table during exchanges. */
+        private final boolean h2;
+
+        /** @param h2 Whether the scenario uses H2. */
+        private SqlWorkload(boolean h2) {
+            this.h2 = h2;
+        }
+
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {
+            prepareReadTable(ctx);
+
             SqlFieldsQuery qry = new SqlFieldsQuery("CREATE TABLE RuPerson (id INT PRIMARY KEY, name VARCHAR, age INT) "
                 + "WITH \"backups=1,cache_name=" + PERSON + ",wrap_key=false\"").setSchema("PUBLIC");
 
             ctx.node().context().query().querySqlFields(qry, true).getAll();
         }
 
-        /** Queries membership during exchanges and exercises table DML on each primary once per topology. */
+        /** Runs background SQL reads and checks table DML on each primary. */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
             if (target == null) {
-                // The system view needs no partition reservation during exchanges.
-                ClusterNode loc = ctx.node().localNode();
+                if (h2)
+                    checkTableRead(ctx);
+                else {
+                    // Calcite can reject a distributed scan during an exchange without a distinct error code.
+                    ClusterNode loc = ctx.node().localNode();
 
-                assertEquals(
-                    List.of(List.of(loc.id(), loc.consistentId())),
-                    sql(ctx, "SELECT node_id, consistent_id FROM SYS.NODES WHERE node_id = ?", loc.id())
-                );
+                    assertEquals(List.of(List.of(loc.id(), loc.consistentId())),
+                        sql(ctx, "SELECT node_id, consistent_id FROM SYS.NODES WHERE node_id = ?", loc.id()));
+                }
 
                 return true;
             }
@@ -90,25 +100,28 @@ public class RollingUpgradeSqlTest extends AbstractRollingUpgradeQueryTest {
 
         /** {@inheritDoc} */
         @Override void check(RollingUpgradeNode ctx) throws Exception {
+            checkTableRead(ctx);
+
             ddl(ctx);
 
             super.check(ctx);
         }
 
+        /** Checks the user rows returned by a parameterized SQL query. */
+        private static void checkTableRead(RollingUpgradeNode ctx) {
+            checkReadRows(ctx.node().context().query().querySqlFields(readQuery(), true).getAll());
+        }
+
         /** Determines whether a server departure interrupted the SQL operation. */
-        @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
+        @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err) throws Exception {
             RemoteException remote = X.cause(err, RemoteException.class);
 
             // Calcite also reports partition reservation failures as topology exceptions. Never retry those by inference.
-            if (remote != null)
-                return remote.getCause() instanceof IgniteInterruptedCheckedException && serverLeft(ctx, before, remote.nodeId());
-
-            return super.interrupted(ctx, err, before)
-                || X.hasCause(err, QueryCancelledException.class) && serverLeft(ctx, before, null);
+            return remote != null && remote.getCause() instanceof IgniteInterruptedCheckedException && serverLeft(ctx, remote.nodeId());
         }
 
         /** Exercises schema changes on a separate table for each client. */
-        private void ddl(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
+        private static void ddl(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
             String tbl = "RU_DDL_" + ctx.node().localNode().order();
             String idx = tbl + "_age";
             String cache = QueryUtils.createTableCacheName("PUBLIC", tbl);
