@@ -91,17 +91,23 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
     /** Rollback scenario prefix. */
     private static final String RD_PREFIX = "RD_";
 
-    /** Cache containing control data and WAL updates used to verify rebalance. */
+    /** Cache used to check that a rejoining server retains existing data and receives missed updates. */
     private static final String CACHE = "ru-scenario-cache";
 
     /** Keys whose original values must survive every server replacement. */
     private static final Set<Integer> CONTROL_KEYS = IntStream.range(0, PARTS * 4).boxed().collect(Collectors.toUnmodifiableSet());
 
-    /** Keys updated while a server is offline to verify historical rebalance when it rejoins. */
+    /**
+     * Keys updated while a server is offline to generate WAL history for historical rebalance.
+     * A separate key range keeps the values of {@link #CONTROL_KEYS} unchanged.
+     */
     private static final Set<Integer> WAL_KEYS = CONTROL_KEYS.stream().map(key -> CONTROL_KEYS.size() + key)
         .collect(Collectors.toUnmodifiableSet());
 
-    /** Expected value of the keys updated while a server is offline. */
+    /**
+     * Value written to all {@link #WAL_KEYS} while a server is offline. Each replacement uses a new value
+     * so the test can distinguish the latest updates from stale copies on disk.
+     */
     private int walGeneration;
 
     /** Cache modes and replacement policy for this run. */
@@ -215,6 +221,7 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
             long full = receivedKeys(ctx, false);
             long hist = receivedKeys(ctx, true);
 
+            // The metric confirms that rebalance used WAL history. Check that the server also applied the missed updates.
             if (historical && hist > 0)
                 checkWalData(ctx, gen);
 
@@ -256,19 +263,22 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         return "ru-simple-" + mode;
     }
 
-    /** Persists partition counters before stopping a server for historical rebalance. */
+    /** Persists partition counters before shutdown to establish a starting point for historical rebalance. */
     private static void checkpoint(RollingUpgradeNode ctx) throws IgniteCheckedException {
         GridCacheDatabaseSharedManager db = (GridCacheDatabaseSharedManager)ctx.node().context().cache().context().database();
 
         db.forceCheckpoint("RU historical rebalance").futureFor(CheckpointState.FINISHED).get();
     }
 
-    /** Generates WAL changes while a server is offline. */
+    /** Updates cache entries while a server is offline so it must catch up when it rejoins. */
     private static void updateWalData(RollingUpgradeNode ctx, int gen) {
         ctx.node().<Integer, Integer>cache(CACHE).putAll(WAL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> gen)));
     }
 
-    /** Verifies the rejoining server's primary and backup copies without fetching values from peers. */
+    /**
+     * Verifies that the rejoining server applied the latest updates to its primary and backup partitions.
+     * Uses {@code localPeek} because a read from another server could hide a missing or stale local copy.
+     */
     private static void checkWalData(RollingUpgradeNode ctx, int gen) {
         IgniteCache<Integer, Integer> cache = ctx.node().cache(CACHE);
         Affinity<Integer> aff = ctx.node().affinity(CACHE);
