@@ -27,14 +27,15 @@ fi
 
 if [ ! -z "$EXTERNAL_LIBS" ]; then
   IFS=, LIBS_LIST=("$EXTERNAL_LIBS")
+  LIST_FILE=$(mktemp)
 
   for lib in ${LIBS_LIST[@]}; do
-    echo $lib >> temp
+    echo $lib >> "$LIST_FILE"
   done
 
-  wget -i temp -P $IGNITE_HOME/libs
+  wget -i "$LIST_FILE" -P $IGNITE_HOME/libs
 
-  rm temp
+  rm "$LIST_FILE"
 fi
 
 QUIET=""

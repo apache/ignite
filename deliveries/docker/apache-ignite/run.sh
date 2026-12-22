@@ -49,11 +49,12 @@ fi
 #
 if [ -n "${EXTERNAL_LIBS}" ]; then
   IFS=, LIBS_LIST=("${EXTERNAL_LIBS}")
+  LIST_FILE=$(mktemp)
   for lib in "${LIBS_LIST[@]}"; do
-    echo "${lib}" >> "${IGNITE_HOME}"/work/external_libs
+    echo "${lib}" >> "${LIST_FILE}"
   done
-  wget --content-disposition -i "${IGNITE_HOME}"/work/external_libs -P "${IGNITE_HOME}"/libs/external
-  rm "${IGNITE_HOME}"/work/external_libs
+  wget --content-disposition -i "${LIST_FILE}" -P "${IGNITE_HOME}"/libs/external
+  rm "${LIST_FILE}"
 fi
 
 #
