@@ -44,14 +44,13 @@ import java.util.regex.Pattern;
 import org.apache.commons.io.IOUtils;
 import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.NodeConfiguration;
-import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage;
-import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.TrafficSpi;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeNode.NodeIdentity;
 import org.apache.ignite.compatibility.testframework.junits.Dependency;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtils;
 import org.apache.ignite.internal.IgniteComponentType;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteNodeFeatureSet;
 import org.apache.ignite.internal.util.lang.IgniteThrowableConsumer;
 import org.apache.ignite.internal.util.lang.IgniteThrowableFunction;
 import org.apache.ignite.internal.util.typedef.T2;
@@ -60,6 +59,8 @@ import org.apache.ignite.lang.IgniteProductVersion;
 import org.apache.ignite.testframework.junits.multijvm.IgniteProcessProxy;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 import org.junit.runners.Parameterized.Parameter;
 import org.junit.runners.model.MultipleFailureException;
 
@@ -74,18 +75,16 @@ import static org.apache.ignite.testframework.GridTestUtils.runMultiThreaded;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** Base class for rolling upgrade and rollback integration tests. */
+@RunWith(Parameterized.class)
 public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbstractTest {
     /** Index of the client that joins before RU starts. */
-    private static final int CLIENT_X = SERVER_COUNT + 1;
+    protected static final int CLIENT_X = SERVER_COUNT + 1;
 
     /** Index of the client that joins after RU starts. */
     private static final int CLIENT_Y = SERVER_COUNT + 2;
 
     /** Minimum processor count each node JVM uses to size its thread pools. */
     private static final int MIN_PROC_CNT_PER_NODE = 4;
-
-    /** Processors left out of the node pool size calculation for other applications. */
-    private static final int RESERVED_PROC_CNT = 4;
 
     /** Timeout in milliseconds for flushing atomic update acknowledgements before they delay partition exchanges. */
     private static final int ATOMIC_ACK_TIMEOUT_MS = 10;
@@ -126,6 +125,9 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** The test configuration. */
     private RollingUpgradeConfig cfg;
 
+    /** Features of version X that must remain active until finalization, even after the last X node leaves. */
+    private IgniteNodeFeatureSet srcFeatures;
+
     /** Client operations that run in parallel with RU/RD. */
     private Workload[] workloads;
 
@@ -135,12 +137,9 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** Temporary directory for this scenario, with a separate working directory for each node. */
     private Path workDir;
 
-    /** Expected value of the keys updated while a server is offline. */
-    private int walGeneration;
-
-    /** Server storage type. */
+    /** Whether to roll back after replacing at least half the servers instead of completing the upgrade. */
     @Parameter
-    public Storage storage;
+    public boolean rollback;
 
     /**
      * Runs a rolling upgrade or rollback and verifies the workloads at each step.
@@ -149,11 +148,10 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
      * The departing client stops before finalization. The remaining client runs through finalization.
      *
      * @param cfg Scenario configuration.
-     * @param rollback Whether to roll back.
      * @param chk Optional cluster check at each step.
      * @param workloads Workloads for each active client.
      */
-    protected void runScenario(RollingUpgradeConfig cfg, boolean rollback, @Nullable Workload chk, Workload... workloads) throws Exception {
+    protected void runScenario(RollingUpgradeConfig cfg, @Nullable Workload chk, Workload... workloads) throws Exception {
         this.cfg = cfg;
         this.workloads = workloads;
         clusterCheck = chk;
@@ -178,7 +176,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
         // Resource cleanup also reports worker failures when a local JUnit assertion aborts the scenario.
         try (AutoCloseable report = this::checkFailures) {
-            runUpgrade(rollback);
+            runUpgrade();
 
             remoteRun(nodes.get(rollback ? CLIENT_X : CLIENT_Y), RollingUpgradeNode::finishWorkloads);
         }
@@ -195,7 +193,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     }
 
     /** Replaces the servers under load and finalizes the selected version. */
-    private void runUpgrade(boolean rollback) throws Exception {
+    private void runUpgrade() throws Exception {
         try (ClientLoad cliLoadX = new ClientLoad(CLIENT_X); ClientLoad cliLoadY = new ClientLoad(CLIENT_Y)) {
             cliLoadX.start();
 
@@ -237,9 +235,6 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
             // Finalization changes the active version without changing membership.
             awaitPeriodicOperations(awaitTopology(), System.nanoTime(), remaining);
-
-            if (clusterCheck == null)
-                remoteRun(remaining.node, CacheWorkloads::checkData);
         }
     }
 
@@ -273,8 +268,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
             nodes.put(idx, node);
 
-            if (cfg.sqlEnabled() && clusterCheck == null)
-                assertEquals(consistentId(idx), cfg.engineName(), remoteCall(node, CTRL, QueryWorkloads::sqlEngine));
+            onNodeStarted(idx, cfg);
         }
 
         if (toUpgrade)
@@ -310,11 +304,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
      * it rejoins the cluster.
      */
     private void replaceServer(int idx, boolean upgrade, ClientLoad cliLoadX, ClientLoad cliLoadY) throws Exception {
-        // For historical rebalance, checkpoint all servers before stopping a node.
-        if (cfg.transfer() == RebalanceTransferMode.HISTORICAL) {
-            for (int i = 1; i <= SERVER_COUNT; i++)
-                remoteRun(nodes.get(i), CacheWorkloads::checkpoint);
-        }
+        beforeServerStop();
 
         UUID leaving = nodes.get(idx).getId();
 
@@ -329,19 +319,10 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
         waitForWorkloads(0, cliLoadX, cliLoadY);
 
-        // The first upgraded server may initially own only backups. Check both directions after the next departure.
-        if (cfg.waitForRebalance() && upgrade && idx == 2 && !cliLoadX.operations.isEmpty())
-            checkInterVersionTraffic();
-
         cliLoadX.departingServer(null);
         cliLoadY.departingServer(null);
 
-        int gen = cfg.transfer() == RebalanceTransferMode.HISTORICAL ? ++walGeneration : 0;
-
-        if (cfg.transfer() == RebalanceTransferMode.FULL)
-            assertTrue("Could not clear stopped node storage", U.delete(workDir.resolve(consistentId(idx)).toFile()));
-        else if (cfg.transfer() == RebalanceTransferMode.HISTORICAL)
-            remoteRun(nodes.get(CLIENT_X), ctx -> CacheWorkloads.updateWalData(ctx, gen));
+        afterServerStop(idx, upgrade);
 
         long joinStart = beginTransition();
 
@@ -349,31 +330,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
         checkActivity(joinStart, System.nanoTime(), cliLoadX, cliLoadY);
 
-        if (cfg.transfer() != RebalanceTransferMode.AUTO) {
-            // Cache creation in subsequent checks may replace the last rebalance metrics.
-            awaitExchange(awaitTopology(), true);
-
-            long full = remoteCall(nodes.get(idx), CTRL, ctx -> CacheWorkloads.receivedKeys(ctx, false));
-            long hist = remoteCall(nodes.get(idx), CTRL, ctx -> CacheWorkloads.receivedKeys(ctx, true));
-
-            // New partitions may need a full transfer alongside historical ones. A complete fallback is not historical.
-            boolean valid = cfg.transfer() == RebalanceTransferMode.HISTORICAL ? hist > 0 : full > 0 && hist == 0;
-
-            if (log.isInfoEnabled() || !valid) {
-                String desc = "Rebalance [server=" + consistentId(idx) + ", expected=" + cfg.transfer()
-                    + ", full=" + full + ", hist=" + hist + ']';
-
-                if (valid)
-                    log.info(desc);
-                else
-                    fail(desc);
-            }
-
-            if (cfg.transfer() == RebalanceTransferMode.HISTORICAL)
-                remoteRun(nodes.get(idx), ctx -> CacheWorkloads.checkWalData(ctx, gen));
-        }
-
-        waitForWorkloads(cfg.waitForRebalance() ? 0 : cfg.upgradeInterval(), cliLoadX, cliLoadY);
+        waitForWorkloads(idx, cliLoadX, cliLoadY);
     }
 
     /**
@@ -419,16 +376,29 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         }
     }
 
-    /** Checks that servers X and Y received replicated writes from each other while the second server is offline. */
-    private void checkInterVersionTraffic() {
-        Set<String> receivedOnX = remoteCall(nodes.get(SERVER_COUNT), CTRL, TrafficSpi::receivedMessages);
-        Set<String> receivedOnY = remoteCall(nodes.get(1), CTRL, TrafficSpi::receivedMessages);
+    /** Checks a newly started node before its workloads begin. */
+    protected void onNodeStarted(int idx, RollingUpgradeConfig cfg) {
+        // No-op.
+    }
 
-        if (log.isInfoEnabled())
-            log.info("Inter-version cache messages [X to Y=" + receivedOnY + ", Y to X=" + receivedOnX + ']');
+    /** Prepares the live servers for a replacement. */
+    protected void beforeServerStop() {
+        // No-op.
+    }
 
-        assertFalse("No cache traffic from Ignite ver. X to Ignite ver. Y", receivedOnY.isEmpty());
-        assertFalse("No cache traffic from Ignite ver. Y to Ignite ver. X", receivedOnX.isEmpty());
+    /** Runs after the offline topology is ready and before the replacement joins. */
+    protected void afterServerStop(int idx, boolean upgrade) {
+        // No-op.
+    }
+
+    /** Checks the replacement after rebalance, before client checks can trigger another exchange. */
+    protected void afterRebalance(int idx) {
+        // No-op.
+    }
+
+    /** Removes a stopped server's working directory before its replacement starts. */
+    protected void clearServerStorage(int idx) {
+        assertTrue("Could not clear stopped node storage", U.delete(workDir.resolve(consistentId(idx)).toFile()));
     }
 
     /** Waits for all live servers to agree on affinity and optionally for rebalance to finish. */
@@ -479,21 +449,21 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /**
      * Verifies the current topology and waits for each workload to succeed before the next change.
      *
-     * @param minDuration Minimum time in milliseconds on this topology, including the checks.
+     * @param joinedIdx Index of the replacement server, or zero if this step is not a server join.
      * @param clients Active clients running the workloads.
      */
-    private void waitForWorkloads(long minDuration, ClientLoad... clients) throws Exception {
+    private void waitForWorkloads(int joinedIdx, ClientLoad... clients) throws Exception {
+        long minDuration = joinedIdx != 0 && !cfg.waitForRebalance() ? cfg.upgradeInterval() : 0;
         long notBefore = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(minDuration);
 
         long top = awaitTopology();
 
         awaitExchange(top, cfg.waitForRebalance());
 
-        if (clusterCheck == null)
-            remoteRun(clients[0].node, CacheWorkloads::checkData);
+        if (joinedIdx != 0 && cfg.waitForRebalance())
+            afterRebalance(joinedIdx);
 
-        // DDL triggers a cluster-wide exchange that can invalidate the other client's strict Calcite query.
-        if (clusterCheck == null && clients.length > 1 && !cfg.sqlEnabled()) {
+        if (clients.length > 1 && parallelClientChecks()) {
             List<Callable<?>> checks = new ArrayList<>();
 
             for (ClientLoad client : clients)
@@ -512,6 +482,9 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
         if (clusterCheck != null)
             checkCluster();
+
+        if (srcFeatures != null)
+            checkUpgradeState();
     }
 
     /** Waits until each active client successfully runs each of its periodic operations at least once on the current topology. */
@@ -544,6 +517,21 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         finally {
             onSuccess = null;
         }
+    }
+
+    /** @return Whether the per-topology checks can run concurrently on both clients. */
+    protected boolean parallelClientChecks() {
+        return clusterCheck == null;
+    }
+
+    /** Runs a scenario action on the specified node. */
+    protected void remoteRun(int idx, IgniteThrowableConsumer<RollingUpgradeNode> action) {
+        remoteRun(nodes.get(idx), action);
+    }
+
+    /** Returns the result of a scenario check on the specified node. */
+    protected <T> T remoteCall(int idx, IgniteThrowableFunction<RollingUpgradeNode, T> op) {
+        return remoteCall(nodes.get(idx), CTRL, op);
     }
 
     /** Executes a command on the scenario thread's channel and propagates any remote failure. */
@@ -613,13 +601,27 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
     /** Enables RU through the Ignite ver. X API. */
     private void enableUpgrade() {
+        srcFeatures = remoteCall(1, ctx -> ctx.node().context().localNodeFeatures());
+
         remoteRun(nodes.get(1), ctx -> ctx.node().context().rollingUpgrade().enableVersionUpgrade());
 
-        for (int i = 1; i <= SERVER_COUNT; i++)
-            assertTrue("RU not enabled on " + consistentId(i), remoteCall(nodes.get(i), CTRL, RollingUpgradeNode::upgradeEnabled));
+        checkUpgradeState();
     }
 
-    /** Finalizes RU on the current coordinator and checks that all servers left upgrade mode. */
+    /** Checks that replacement servers and clients still use the source version's features during RU and rollback. */
+    private void checkUpgradeState() {
+        for (int idx : nodes.keySet()) {
+            IgniteNodeFeatureSet active = remoteCall(idx, ctx -> {
+                assertTrue("RU not enabled on " + consistentId(idx), ctx.upgradeEnabled());
+
+                return ctx.node().context().rollingUpgrade().features().activeFeatures();
+            });
+
+            assertEquals("Active features on " + consistentId(idx), srcFeatures, active);
+        }
+    }
+
+    /** Finalizes RU on the current coordinator and checks all servers and the remaining client. */
     private void finishUpgrade() {
         int crd = 1;
 
@@ -630,8 +632,8 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
         remoteRun(nodes.get(crd), ctx -> ctx.node().context().rollingUpgrade().finalizeClusterVersion());
 
-        for (int i = 1; i <= SERVER_COUNT; i++)
-            assertTrue("RU not finalized on " + consistentId(i), remoteCall(nodes.get(i), CTRL, RollingUpgradeNode::finalized));
+        for (int idx : nodes.keySet())
+            assertTrue("RU not finalized on " + consistentId(idx), remoteCall(idx, RollingUpgradeNode::finalized));
     }
 
     /** {@inheritDoc} */
@@ -718,7 +720,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** {@inheritDoc} */
     @Override protected Collection<String> getJvmParams() {
         // Size thread pools for all servers and both clients sharing the same host.
-        int procCnt = Math.max(MIN_PROC_CNT_PER_NODE, (AVAILABLE_PROC_CNT - RESERVED_PROC_CNT) / (SERVER_COUNT + 2));
+        int procCnt = Math.max(MIN_PROC_CNT_PER_NODE, (AVAILABLE_PROC_CNT - 4) / (SERVER_COUNT + 2));
 
         return List.of(
             "-XX:TieredStopAtLevel=1", // Use only the C1 compiler to reduce node startup time.

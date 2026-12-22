@@ -26,37 +26,20 @@ import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
-import org.junit.runners.Parameterized.Parameters;
 
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.cluster.ClusterState.INACTIVE;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.IN_MEMORY;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.PDS;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.serverAddresses;
 
 /** Tests cluster activation, deactivation and same-version server restarts during RU/RD. */
-@RunWith(Parameterized.class)
 public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeControlUtilityTest {
-    /** @return Storage modes for cluster state changes and restarts. */
-    @Parameters(name = "storage={0}")
-    public static List<Storage> parameters() {
-        return List.of(IN_MEMORY, PDS);
-    }
-
-    /** Tests cluster activation and deactivation on each topology during upgrade. */
+    /** Checks cluster state changes and server restarts on each topology during upgrade or rollback. */
     @Test
-    public void testUpgrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(storage), false, new ControlState(), new ClientState(storage));
-    }
-
-    /** Tests cluster activation and deactivation while rolling back to the source version. */
-    @Test
-    public void testRollback() throws Exception {
-        runScenario(new RollingUpgradeConfig(storage), true, new ControlState(), new ClientState(storage));
+    public void testClusterLifecycle() throws Exception {
+        runScenario(new RollingUpgradeConfig(storage), new ControlState(), new ClientState(storage));
     }
 
     /** Restarts one server of each version present after the cluster state checks. */

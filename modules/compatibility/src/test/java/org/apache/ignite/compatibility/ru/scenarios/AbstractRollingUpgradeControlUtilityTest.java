@@ -28,7 +28,7 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.Assert;
 
 /** Base class for rolling upgrade scenarios that use the control utility. */
-abstract class AbstractRollingUpgradeControlUtilityTest extends AbstractRollingUpgradeTest {
+abstract class AbstractRollingUpgradeControlUtilityTest extends AbstractRollingUpgradeStorageTest {
     /** Executes the control utility against a live server and returns the command result. */
     protected static <T> T control(RollingUpgradeNode ctx, String... args) {
         int port = ctx.node().configuration().getClientConnectorConfiguration().getPort();

@@ -30,38 +30,21 @@ import org.apache.ignite.internal.processors.cache.persistence.snapshot.Snapshot
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotPartitionsVerifyResult;
 import org.junit.Assert;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
-import org.junit.runners.Parameterized.Parameters;
 
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.IN_MEMORY;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.PDS;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.CONSISTENCY_VIOLATIONS_FOUND;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.NOTHING_FOUND;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.PROCESSED_PREFIX;
 
 /** Tests control utility operations, such as idle verification and snapshot checks, during RU/RD. */
-@RunWith(Parameterized.class)
 public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeControlUtilityTest {
-    /** @return Storage modes for the control utility checks. */
-    @Parameters(name = "storage={0}")
-    public static List<Storage> parameters() {
-        return List.of(IN_MEMORY, PDS);
-    }
-
-    /** Checks maintenance commands during rolling upgrade. */
+    /** Checks maintenance commands on each topology during upgrade or rollback. */
     @Test
-    public void testUpgrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(storage), false, new ControlWorkload(storage));
-    }
-
-    /** Checks maintenance commands during rollback. */
-    @Test
-    public void testRollback() throws Exception {
-        runScenario(new RollingUpgradeConfig(storage), true, new ControlWorkload(storage));
+    public void testMaintenanceCommands() throws Exception {
+        runScenario(new RollingUpgradeConfig(storage), new ControlWorkload(storage));
     }
 
     /** Maintenance operations on the same immutable cache. */

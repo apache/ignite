@@ -17,9 +17,13 @@
 
 package org.apache.ignite.compatibility.testsuites;
 
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeCacheTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeClusterLifecycleTest;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeComputeAndServiceTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeControlUtilityTest;
-import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeUnderLoadTest;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeScanAndTextQueryTest;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeSqlTest;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeThinQueryTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -32,10 +36,18 @@ import org.junit.runners.Suite;
  * mvn install -pl modules/compatibility -am -DskipTests
  * mvn test -pl modules/compatibility -Dtest=IgniteRollingUpgradeCompatibilityTestSuite -DFORK_COUNT_SET_TO_1
  * }</pre>
+ * {@code ru.scenarios} filters only {@link RollingUpgradeCacheTest}. To run just one cache scenario:
+ * <pre>{@code
+ * mvn test -pl modules/compatibility -Dtest=RollingUpgradeCacheTest "-Dru.scenarios=RU_IN_MEMORY" -DFORK_COUNT_SET_TO_1
+ * }</pre>
  */
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
-    RollingUpgradeUnderLoadTest.class,
+    RollingUpgradeCacheTest.class,
+    RollingUpgradeComputeAndServiceTest.class,
+    RollingUpgradeScanAndTextQueryTest.class,
+    RollingUpgradeSqlTest.class,
+    RollingUpgradeThinQueryTest.class,
     RollingUpgradeClusterLifecycleTest.class,
     RollingUpgradeControlUtilityTest.class
 })

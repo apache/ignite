@@ -24,7 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import org.apache.ignite.Ignition;
+import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.calcite.CalciteQueryEngineConfiguration;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compatibility.IgniteReleasedVersion;
@@ -37,9 +37,8 @@ import org.apache.ignite.configuration.QueryEngineConfiguration;
 import org.apache.ignite.configuration.SqlConfiguration;
 import org.apache.ignite.configuration.ThinClientConfiguration;
 import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
-import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.managers.communication.GridIoMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheUtils;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTxPrepareRequest;
 import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateRequest;
 import org.apache.ignite.lang.IgniteInClosure;
@@ -51,13 +50,11 @@ import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.spi.communication.tcp.TcpCommunicationSpi;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
-import org.junit.Assert;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PDS_WAL_REBALANCE_THRESHOLD;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PREFER_WAL_REBALANCE;
 import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
-import static org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.workloadCacheId;
 import static org.apache.ignite.events.EventType.EVT_CONSISTENCY_VIOLATION;
 import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
@@ -119,7 +116,12 @@ class RollingUpgradeConfig {
 
     /** Waits for rebalance with the transfer kind chosen by Ignite. */
     RollingUpgradeConfig(Storage storage) {
-        this(storage, true, RebalanceTransferMode.AUTO, false);
+        this(storage, true, RebalanceTransferMode.AUTO);
+    }
+
+    /** Configures cache workloads with the default query engine. */
+    RollingUpgradeConfig(Storage storage, boolean waitForRebalance, RebalanceTransferMode transfer) {
+        this(storage, waitForRebalance, transfer, false);
     }
 
     /** Resolves and validates the configuration before starting any processes. */
@@ -145,11 +147,6 @@ class RollingUpgradeConfig {
             throw new IllegalArgumentException("Explicit rebalance mode requires persistence and rebalance pacing");
     }
 
-    /** @return Whether the load scenario includes SQL queries and schema changes. */
-    boolean sqlEnabled() {
-        return storage == Storage.IN_MEMORY && waitForRebalance;
-    }
-
     /** @return SQL engine shared by servers and clients of both versions. */
     String engineName() {
         return h2 ? IndexingQueryEngineConfiguration.ENGINE_NAME : CalciteQueryEngineConfiguration.ENGINE_NAME;
@@ -173,11 +170,6 @@ class RollingUpgradeConfig {
     /** @return Whether to wait for rebalance instead of a fixed delay. */
     boolean waitForRebalance() {
         return waitForRebalance;
-    }
-
-    /** @return Expected rebalance transfer kind. */
-    RebalanceTransferMode transfer() {
-        return transfer;
     }
 
     /** @return Delay between operations in milliseconds. */
@@ -248,6 +240,11 @@ class RollingUpgradeConfig {
             addrs[i] = "127.0.0.1:" + (CONNECTOR_PORT + i + 1);
 
         return addrs;
+    }
+
+    /** @return Cache name shared by the clients and the replication observer. */
+    static String workloadCacheName(CacheAtomicityMode mode) {
+        return "ru-simple-" + mode;
     }
 
     /** Configures a remote node using only the settings it needs for this scenario. */
@@ -344,29 +341,12 @@ class RollingUpgradeConfig {
     }
 
     /**
-     * Observes messages that the client API cannot report directly. All messages pass through unchanged.
-     * <p>
-     * A successful cache write alone does not prove that servers running different versions exchanged data.
-     * Each server records the types of atomic updates and transaction prepares it receives from the other version.
-     * After rebalance the test requires both directions. In timer mode it checks each primary and backup
-     * pair used by targeted writes on the current topology.
+     * Records atomic updates and transaction prepares received from servers of the other version.
+     * The cache test checks traffic in both directions after rebalance.
      */
     static class TrafficSpi extends TcpCommunicationSpi {
         /** Distinct message classes, without retaining payloads. */
         private final Set<String> received = ConcurrentHashMap.newKeySet();
-
-        /** Latest discovery version on which each remote primary replicated a workload write to this server. */
-        private final Map<UUID, Long> lastWrite = new ConcurrentHashMap<>();
-
-        /** Checks that a FULL_SYNC write reached the assigned backup on this topology. */
-        static void checkWrite(RollingUpgradeNode ctx, UUID primary, UUID backup, long top) {
-            IgniteEx node = ctx.node();
-
-            Long receivedOn = node.compute(node.cluster().forNodeId(backup)).withNoFailover().withTimeout(ctx.operationTimeout())
-                .call(() -> ((TrafficSpi)Ignition.localIgnite().configuration().getCommunicationSpi()).lastWrite.get(primary));
-
-            Assert.assertEquals("Missing replication [primary=" + primary + ", backup=" + backup + ']', Long.valueOf(top), receivedOn);
-        }
 
         /** @return Inter-version cache message types received by this server. */
         static Set<String> receivedMessages(RollingUpgradeNode ctx) {
@@ -375,13 +355,11 @@ class RollingUpgradeConfig {
 
         /** Records decoded requests before handing them to Ignite. */
         @Override protected void notifyListener(UUID sndId, Message msg, IgniteRunnable msgC) {
-            if (msg instanceof GridIoMessage io && io.message() instanceof GridCacheMessage req && workloadWrite(req)) {
+            if (msg instanceof GridIoMessage io && workloadWrite(io.message())) {
                 ClusterNode snd = getSpiContext().node(sndId);
 
-                if (snd != null && !snd.isClient() && snd.version().compareToIgnoreTimestamp(getSpiContext().localNode().version()) != 0) {
-                    received.add(req.getClass().getSimpleName());
-                    lastWrite.merge(sndId, req.topologyVersion().topologyVersion(), Math::max);
-                }
+                if (snd != null && !snd.isClient() && snd.version().compareToIgnoreTimestamp(getSpiContext().localNode().version()) != 0)
+                    received.add(io.message().getClass().getSimpleName());
             }
 
             super.notifyListener(sndId, msg, msgC);
@@ -390,10 +368,10 @@ class RollingUpgradeConfig {
         /** @return Whether this request carries an atomic update or transactional writes for a workload cache. */
         private static boolean workloadWrite(Message msg) {
             if (msg instanceof GridDhtAtomicAbstractUpdateRequest req)
-                return req.cacheId() == workloadCacheId(ATOMIC);
+                return req.cacheId() == GridCacheUtils.cacheId(workloadCacheName(ATOMIC));
 
             return msg instanceof GridDhtTxPrepareRequest req && req.writes() != null
-                && req.writes().stream().anyMatch(entry -> entry.cacheId() == workloadCacheId(TRANSACTIONAL));
+                && req.writes().stream().anyMatch(entry -> entry.cacheId() == GridCacheUtils.cacheId(workloadCacheName(TRANSACTIONAL)));
         }
     }
 

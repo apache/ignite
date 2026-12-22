@@ -34,12 +34,20 @@ import org.apache.ignite.compute.ComputeTaskSplitAdapter;
 import org.apache.ignite.resources.IgniteInstanceResource;
 import org.apache.ignite.services.Service;
 import org.junit.Assert;
+import org.junit.Test;
 
 /** Tests compute tasks and Java services during RU/RD. */
-class ComputeAndServiceWorkloads {
-    /** Ctor. */
-    private ComputeAndServiceWorkloads() {
-        // No-op.
+public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeStorageTest {
+    /** Runs continuous compute and service calls alongside per-topology deployment checks. */
+    @Test
+    public void testComputeAndServices() throws Exception {
+        runScenario(
+            new RollingUpgradeConfig(storage),
+            null,
+            new ComputeWorkload(),
+            new ServiceWorkload(),
+            new ServiceLifecycleWorkload()
+        );
     }
 
     /** @return All servers for a background call or the requested server for a targeted check. */
@@ -47,8 +55,23 @@ class ComputeAndServiceWorkloads {
         return target == null ? ctx.node().cluster().forServers() : ctx.node().cluster().forNode(target);
     }
 
+    /** Verifies the returned value and, for a targeted call, the ID of the server that ran the service. */
+    private static void checkService(ProbeServiceApi svc, ClusterNode target) {
+        Assert.assertEquals(42, svc.echo(42));
+
+        if (target != null)
+            Assert.assertEquals(target.id(), svc.nodeId());
+    }
+
+    /** Cancels the service and checks that its descriptor disappears. */
+    private static void cancel(Ignite node, String name) {
+        node.services().cancel(name);
+
+        Assert.assertTrue(name, node.services().serviceDescriptors().stream().noneMatch(desc -> name.equals(desc.name())));
+    }
+
     /** Compute tasks submitted through both client APIs. */
-    static class ComputeWorkload extends ThinClientWorkload {
+    private static class ComputeWorkload extends ThinClientWorkload {
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws InterruptedException {
             ClusterGroup grp = servers(ctx, target);
@@ -98,7 +121,7 @@ class ComputeAndServiceWorkloads {
     }
 
     /** Service invocations through both client APIs. */
-    static class ServiceWorkload extends ThinClientWorkload {
+    private static class ServiceWorkload extends ThinClientWorkload {
         /** Node singleton retained across replacements. */
         private static final String SERVICE = "ru-probe-service";
 
@@ -129,7 +152,7 @@ class ComputeAndServiceWorkloads {
     }
 
     /** One temporary service deployment per client and topology. */
-    static class ServiceLifecycleWorkload extends Workload {
+    private static class ServiceLifecycleWorkload extends Workload {
         /** {@inheritDoc} */
         @Override void check(RollingUpgradeNode ctx) {
             IgniteServices services = ctx.node().services(servers(ctx, null));
@@ -144,21 +167,6 @@ class ComputeAndServiceWorkloads {
                 cancel(ctx.node(), name);
             }
         }
-    }
-
-    /** Verifies the returned value and, for a targeted call, the ID of the server that ran the service. */
-    private static void checkService(ProbeServiceApi svc, ClusterNode target) {
-        Assert.assertEquals(42, svc.echo(42));
-
-        if (target != null)
-            Assert.assertEquals(target.id(), svc.nodeId());
-    }
-
-    /** Cancels the service and checks that its descriptor disappears. */
-    private static void cancel(Ignite node, String name) {
-        node.services().cancel(name);
-
-        Assert.assertTrue(name, node.services().serviceDescriptors().stream().noneMatch(desc -> name.equals(desc.name())));
     }
 
     /** Operations exposed by the service proxy. */

@@ -214,9 +214,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
 
     /** Prepares shared data on the source client. */
     void prepareWorkloads() {
-        if (clusterCheck == null)
-            CacheWorkloads.seedCache(this);
-        else
+        if (clusterCheck != null)
             clusterCheck.prepareOnClientX(this);
 
         for (Workload workload : workloads)
