@@ -80,7 +80,6 @@ import org.apache.ignite.internal.processors.platform.cache.PlatformCacheEntryFi
 import org.apache.ignite.internal.processors.security.SecurityUtils;
 import org.apache.ignite.internal.util.future.GridEmbeddedFuture;
 import org.apache.ignite.internal.util.future.GridFinishedFuture;
-import org.apache.ignite.internal.util.future.GridFutureAdapter;
 import org.apache.ignite.internal.util.lang.GridClosureException;
 import org.apache.ignite.internal.util.lang.GridPlainRunnable;
 import org.apache.ignite.internal.util.typedef.C2;
@@ -98,7 +97,6 @@ import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteUuid;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.plugin.security.SecurityPermission;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
@@ -1658,28 +1656,6 @@ public abstract class GridDhtCacheAdapter<K, V> extends GridDistributedCacheAdap
                     while (partIt.hasNext());
                 }
             };
-        }
-    }
-
-    /**
-     * Multi update future.
-     */
-    private static class MultiUpdateFuture extends GridFutureAdapter<IgniteUuid> {
-        /** Topology version. */
-        private AffinityTopologyVersion topVer;
-
-        /**
-         * @param topVer Topology version.
-         */
-        private MultiUpdateFuture(@NotNull AffinityTopologyVersion topVer) {
-            this.topVer = topVer;
-        }
-
-        /**
-         * @return Topology version.
-         */
-        private AffinityTopologyVersion topologyVersion() {
-            return topVer;
         }
     }
 

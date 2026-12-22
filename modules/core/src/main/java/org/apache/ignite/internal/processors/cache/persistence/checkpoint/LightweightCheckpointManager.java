@@ -34,12 +34,10 @@ import org.apache.ignite.internal.processors.cache.CacheGroupContext;
 import org.apache.ignite.internal.processors.cache.GridCacheProcessor;
 import org.apache.ignite.internal.processors.cache.persistence.DataRegion;
 import org.apache.ignite.internal.processors.cache.persistence.DataStorageMetricsImpl;
-import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryEx;
 import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryImpl;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.failure.FailureProcessor;
 import org.apache.ignite.internal.thread.pool.IgniteStripedExecutor;
-import org.apache.ignite.internal.util.lang.IgniteThrowableFunction;
 import org.apache.ignite.internal.worker.WorkersRegistry;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.jetbrains.annotations.Nullable;
@@ -82,7 +80,6 @@ public class LightweightCheckpointManager {
      * @param workersRegistry Workers registry.
      * @param persistenceCfg Persistence configuration.
      * @param dataRegions Data regions.
-     * @param pageMemoryGroupResolver Page memory resolver.
      * @param throttlingPolicy Throttling policy.
      * @param persStoreMetrics Persistence metrics.
      * @param longJvmPauseDetector Long JVM pause detector.
@@ -96,7 +93,6 @@ public class LightweightCheckpointManager {
         WorkersRegistry workersRegistry,
         DataStorageConfiguration persistenceCfg,
         Supplier<Collection<DataRegion>> dataRegions,
-        IgniteThrowableFunction<Integer, PageMemoryEx> pageMemoryGroupResolver,
         PageMemoryImpl.ThrottlingPolicy throttlingPolicy,
         DataStorageMetricsImpl persStoreMetrics,
         LongJVMPauseDetector longJvmPauseDetector,
@@ -135,8 +131,7 @@ public class LightweightCheckpointManager {
                 pageMemEx.pageManager().write(fullPage.groupId(), fullPage.pageId(), buf, tag, true),
             persStoreMetrics,
             throttlingPolicy,
-            threadBuf,
-            pageMemoryGroupResolver
+            threadBuf
         );
 
         checkpointerProvider = () -> new Checkpointer(
