@@ -19,6 +19,8 @@ package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,9 +41,11 @@ import org.apache.ignite.client.ClientCacheConfiguration;
 import org.apache.ignite.client.ClientTransaction;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.TrafficSpi;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
+import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
 import org.apache.ignite.internal.processors.cache.persistence.CheckpointState;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
@@ -63,10 +67,10 @@ class CacheWorkloads {
     /** Shared cache for rebalance checks, SQL and continuous queries. */
     static final String CACHE = "ru-scenario-cache";
 
-    /** Periodic operations use negative keys so the control values remain unchanged. */
+    /** Keys whose original values must survive every server replacement. */
     private static final Set<Integer> CONTROL_KEYS = IntStream.range(0, PARTS * 4).boxed().collect(Collectors.toUnmodifiableSet());
 
-    /** Update a disjoint range of keys while a server is offline. */
+    /** Keys updated while a server is offline to verify historical rebalance when it rejoins. */
     private static final Set<Integer> WAL_KEYS = CONTROL_KEYS.stream().map(key -> CONTROL_KEYS.size() + key)
         .collect(Collectors.toUnmodifiableSet());
 
@@ -83,14 +87,14 @@ class CacheWorkloads {
         return GridCacheUtils.cacheId(SIMPLE + mode);
     }
 
-    /** Populate the control cache before replacing the first server node. */
+    /** Populates the control cache before replacing the first server node. */
     static void seedCache(RollingUpgradeNode ctx) {
         prepareCache(ctx, CACHE, TRANSACTIONAL, null);
 
         ctx.node().<Integer, Integer>cache(CACHE).putAll(CONTROL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> key)));
     }
 
-    /** Verify every original value, including keys whose primary changed. */
+    /** Verifies every original value, including values whose primary changed. */
     static void checkData(RollingUpgradeNode ctx) {
         Map<Integer, Integer> vals = ctx.node().<Integer, Integer>cache(CACHE).getAll(CONTROL_KEYS);
 
@@ -98,19 +102,19 @@ class CacheWorkloads {
             Assert.assertEquals("Control key " + key, key, vals.get(key));
     }
 
-    /** Persist partition counters before stopping a server for historical rebalance. */
+    /** Persists partition counters before stopping a server for historical rebalance. */
     static void checkpoint(RollingUpgradeNode ctx) throws IgniteCheckedException {
         GridCacheDatabaseSharedManager db = (GridCacheDatabaseSharedManager)ctx.node().context().cache().context().database();
 
         db.forceCheckpoint("RU historical rebalance").futureFor(CheckpointState.FINISHED).get();
     }
 
-    /** Generate WAL changes while a server is offline. */
+    /** Generates WAL changes while a server is offline. */
     static void updateWalData(RollingUpgradeNode ctx, int gen) {
         ctx.node().<Integer, Integer>cache(CACHE).putAll(WAL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> gen)));
     }
 
-    /** Verify the rejoining server's primary and backup copies without fetching values from peers. */
+    /** Verifies the rejoining server's primary and backup copies without fetching values from peers. */
     static void checkWalData(RollingUpgradeNode ctx, int gen) {
         IgniteCache<Integer, Integer> cache = ctx.node().cache(CACHE);
         Affinity<Integer> aff = ctx.node().affinity(CACHE);
@@ -141,7 +145,7 @@ class CacheWorkloads {
     }
 
     /**
-     * Create workloads that read, write, create and destroy caches during RU/RD.
+     * Creates workloads that read, write, create and destroy caches during RU/RD.
      *
      * @param mode Cache atomicity mode.
      * @param mixed Whether to exercise both persistent and in-memory data regions.
@@ -166,7 +170,7 @@ class CacheWorkloads {
         return loads;
     }
 
-    /** Create a cache shared by thick and thin clients. */
+    /** Creates a cache shared by thick and thin clients. */
     private static void prepareCache(RollingUpgradeNode ctx, String name, CacheAtomicityMode mode, @Nullable String region) {
         // The next read may reach a backup or a newly promoted primary immediately after a write or remove.
         ctx.node().getOrCreateCache(new CacheConfiguration<>(name).setBackups(1).setAtomicityMode(mode)
@@ -174,7 +178,45 @@ class CacheWorkloads {
             .setWriteSynchronizationMode(FULL_SYNC).setDataRegionName(region));
     }
 
-    /** Verify the binary field without deserializing the value. */
+    /**
+     * Checks replication to backups running another version in timer mode. A rejoining server may have no primary
+     * partitions yet, so only targeted writes with a stable assignment establish which servers should receive data.
+     */
+    private static void checkReplication(
+        RollingUpgradeNode ctx,
+        String cache,
+        ClusterNode primary,
+        AffinityTopologyVersion ver,
+        Integer... keys
+    ) {
+        if (primary == null || !ctx.timerMode())
+            return;
+
+        Affinity<Integer> aff = ctx.node().affinity(cache);
+        Set<UUID> backups = new HashSet<>();
+
+        for (Integer key : keys) {
+            Iterator<ClusterNode> owners = aff.mapKeyToPrimaryAndBackups(key).iterator();
+
+            if (!owners.hasNext() || !owners.next().id().equals(primary.id()))
+                continue;
+
+            while (owners.hasNext()) {
+                ClusterNode backup = owners.next();
+
+                if (primary.version().compareToIgnoreTimestamp(backup.version()) != 0)
+                    backups.add(backup.id());
+            }
+        }
+
+        if (!ver.equals(ctx.node().context().cache().context().exchange().readyAffinityVersion()))
+            return;
+
+        for (UUID backup : backups)
+            TrafficSpi.checkWrite(ctx, primary.id(), backup, ver.topologyVersion());
+    }
+
+    /** Verifies the binary field without deserializing the value. */
     private static void checkBinary(Integer key, BinaryObject val) {
         Assert.assertNotNull(val);
         Assert.assertEquals(key, val.field("value"));
@@ -227,6 +269,8 @@ class CacheWorkloads {
             Integer key3 = ctx.nextKey(name, target);
             Integer binKey = ctx.nextKey(name, target);
 
+            AffinityTopologyVersion ver = ctx.node().context().cache().context().exchange().readyAffinityVersion();
+
             try (Transaction tx = explicitTx ? ctx.node().transactions().txStart() : null) {
                 cache.put(key1, key1);
                 cache.putAll(Map.of(key2, key2, key3, key3));
@@ -238,6 +282,8 @@ class CacheWorkloads {
                     tx.commit();
                 }
             }
+
+            checkReplication(ctx, name, target, ver, key1, key2, key3, binKey);
 
             List<Integer> keys = List.of(key1, key2, key3);
 
@@ -267,7 +313,7 @@ class CacheWorkloads {
         }
     }
 
-    /** Write and read a key on every primary before destroying each temporary cache. */
+    /** Writes and reads a key on each current primary before destroying the temporary cache. */
     private static class CacheLifecycleWorkload extends Workload {
         /** Cache atomicity mode. */
         private final CacheAtomicityMode mode;
@@ -333,7 +379,7 @@ class CacheWorkloads {
             return run(ctx, target, thin);
         }
 
-        /** Execute one cache cycle on the periodic client or the client for this topology. */
+        /** Executes a cache cycle and returns true after both the ordinary and binary keys have been removed. */
         private boolean run(RollingUpgradeNode ctx, ClusterNode target, IgniteClient cli) throws IgniteInterruptedCheckedException {
             Integer key = ctx.nextKey(name, target);
             Integer binKey = ctx.nextKey(name, target);
@@ -346,6 +392,8 @@ class CacheWorkloads {
             if (target == null && mode != TRANSACTIONAL && ctx.departingServer() != null)
                 Assert.assertNull(cache.get(key));
 
+            AffinityTopologyVersion ver = ctx.node().context().cache().context().exchange().readyAffinityVersion();
+
             try (ClientTransaction tx = mode == TRANSACTIONAL ? cli.transactions().txStart() : null) {
                 cache.put(key, key);
                 binary.put(binKey, cli.binary().builder("RuCacheValue").setField("value", binKey).build());
@@ -356,6 +404,8 @@ class CacheWorkloads {
                     tx.commit();
                 }
             }
+
+            checkReplication(ctx, name, target, ver, key, binKey);
 
             // Background operations commit both removals together. Targeted checks remove without an explicit transaction.
             boolean cleanupTx = mode == TRANSACTIONAL && target == null;

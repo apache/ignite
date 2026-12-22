@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteServices;
-import org.apache.ignite.Ignition;
 import org.apache.ignite.client.ClientCompute;
 import org.apache.ignite.client.ClientServices;
 import org.apache.ignite.client.IgniteClient;
@@ -32,12 +31,9 @@ import org.apache.ignite.compute.ComputeJob;
 import org.apache.ignite.compute.ComputeJobAdapter;
 import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.compute.ComputeTaskSplitAdapter;
-import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.resources.IgniteInstanceResource;
 import org.apache.ignite.services.Service;
 import org.junit.Assert;
-
-import static org.apache.ignite.internal.processors.odbc.ClientListenerProcessor.CLIENT_LISTENER_PORT;
 
 /** Tests compute tasks and Java services during RU/RD. */
 class ComputeAndServiceWorkloads {
@@ -49,13 +45,6 @@ class ComputeAndServiceWorkloads {
     /** @return All servers for a background call or the requested server for a targeted check. */
     private static ClusterGroup servers(RollingUpgradeNode ctx, ClusterNode target) {
         return target == null ? ctx.node().cluster().forServers() : ctx.node().cluster().forNode(target);
-    }
-
-    /** Connect directly to the server under test. The background client may still be reconnecting after a replacement. */
-    private static IgniteClient connect(ClusterNode target) {
-        String addr = "127.0.0.1:" + target.<Integer>attribute(CLIENT_LISTENER_PORT);
-
-        return Ignition.startClient(new ClientConfiguration().setAddresses(addr).setPartitionAwarenessEnabled(false).setRetryPolicy(null));
     }
 
     /** Compute tasks submitted through both client APIs. */
@@ -86,7 +75,7 @@ class ComputeAndServiceWorkloads {
         }
     }
 
-    /** Split on the submitting client, execute on a server and reduce on the client. */
+    /** Runs a job on a server and returns that server's ID to verify task routing. */
     private static class ProbeTask extends ComputeTaskSplitAdapter<Integer, UUID> {
         /** {@inheritDoc} */
         @Override protected Collection<? extends ComputeJob> split(int gridSize, Integer arg) {
@@ -157,7 +146,7 @@ class ComputeAndServiceWorkloads {
         }
     }
 
-    /** Verify the value and the UUID returned by the service through either client API. */
+    /** Verifies the returned value and, for a targeted call, the ID of the server that ran the service. */
     private static void checkService(ProbeServiceApi svc, ClusterNode target) {
         Assert.assertEquals(42, svc.echo(42));
 
@@ -165,7 +154,7 @@ class ComputeAndServiceWorkloads {
             Assert.assertEquals(target.id(), svc.nodeId());
     }
 
-    /** Check descriptor removal after undeployment. */
+    /** Cancels the service and checks that its descriptor disappears. */
     private static void cancel(Ignite node, String name) {
         node.services().cancel(name);
 
@@ -177,7 +166,7 @@ class ComputeAndServiceWorkloads {
         /** @return Actual service host. */
         UUID nodeId();
 
-        /** Echo a value. */
+        /** @return The input value, used to verify the service response. */
         int echo(int val);
     }
 

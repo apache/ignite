@@ -29,7 +29,7 @@ import org.junit.Assert;
 
 /** Base class for rolling upgrade scenarios that use the control utility. */
 abstract class AbstractRollingUpgradeControlUtilityTest extends AbstractRollingUpgradeTest {
-    /** Execute the control utility against a live server and inspect its typed result. */
+    /** Executes the control utility against a live server and returns the command result. */
     protected static <T> T control(RollingUpgradeNode ctx, String... args) {
         int port = ctx.node().configuration().getClientConnectorConfiguration().getPort();
 
@@ -44,7 +44,13 @@ abstract class AbstractRollingUpgradeControlUtilityTest extends AbstractRollingU
         return hnd.getLastOperationResult();
     }
 
-    /** A successful command exit alone does not rule out conflicts or incomplete verification. */
+    /**
+     * Verifies that partition copies are consistent and that all nodes completed verification.
+     * The command can succeed even if it reports conflicts or skips lost or moving partitions.
+     *
+     * @param res Result of idle verification or a snapshot or dump check.
+     * @throws AssertionError If the result is missing or reports conflicts, node errors, lost or moving partitions.
+     */
     protected static void checkHashes(IdleVerifyResult res) {
         Assert.assertNotNull(res);
         Assert.assertFalse(res.toString(), res.hasConflicts());

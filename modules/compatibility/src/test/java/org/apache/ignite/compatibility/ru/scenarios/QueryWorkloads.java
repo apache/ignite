@@ -36,16 +36,12 @@ import org.apache.ignite.cache.query.ScanQuery;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.cache.query.TextQuery;
 import org.apache.ignite.client.ClientCache;
+import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.cluster.ClusterTopologyException;
-import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.TrafficSpi;
 import org.apache.ignite.configuration.CacheConfiguration;
-import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
 import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
-import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTopologyFuture;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.query.calcite.metadata.RemoteException;
 import org.apache.ignite.internal.util.typedef.X;
@@ -86,26 +82,6 @@ class QueryWorkloads {
         return (String)ctx.node().context().query().querySqlFields(qry, true).getAll().get(0).get(0);
     }
 
-    /** @return Whether Calcite cannot reserve partitions for this fragment on the server's current topology. */
-    static boolean invalidMapping(IgniteEx node, AffinityTopologyVersion ver) {
-        GridCacheAdapter<?, ?> cache = node.context().cache().internalCache(PERSON);
-
-        if (cache == null)
-            return false;
-
-        GridDhtTopologyFuture fut = cache.context().topology().topologyVersionFuture();
-
-        if (!fut.isDone())
-            return true;
-
-        if (fut.error() != null)
-            return false;
-
-        AffinityTopologyVersion changed = cache.context().shared().exchange().lastAffinityChangedTopologyVersion(fut.initialVersion());
-
-        return ver.compareTo(fut.topologyVersion()) > 0 || ver.compareTo(changed) < 0;
-    }
-
     /** H2 and Calcite row operations and schema changes. */
     static class SqlWorkload extends PeriodicWorkload {
         /** {@inheritDoc} */
@@ -114,8 +90,23 @@ class QueryWorkloads {
                 + "WITH \"backups=1,cache_name=" + PERSON + ",wrap_key=false\"");
         }
 
-        /** Use a fresh key so concurrent clients never update each other's rows. */
+        /**
+         * Queries the cluster membership during exchanges and exercises table DML on each primary once per topology.
+         * The system view needs no partition reservation. Calcite cannot reliably distinguish a stale mapping from
+         * a reservation failure, so the targeted table queries must succeed without retries.
+         */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
+            if (target == null) {
+                ClusterNode loc = ctx.node().localNode();
+
+                Assert.assertEquals(
+                    List.of(List.of(loc.id(), loc.consistentId())),
+                    sql(ctx, "SELECT node_id, consistent_id FROM SYS.NODES WHERE node_id = ?", loc.id())
+                );
+
+                return true;
+            }
+
             int id = ctx.nextKey(PERSON, target);
 
             String select = "SELECT name, age FROM RuPerson WHERE id = ?";
@@ -144,37 +135,23 @@ class QueryWorkloads {
         }
 
         /**
-         * Determine whether a topology change interrupted the SQL operation.
+         * Determines whether a server departure interrupted the SQL operation.
          *
          * @return {@code true} to require a new successful iteration, {@code false} to report the SQL failure.
          */
         @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
             RemoteException remote = X.cause(err, RemoteException.class);
 
-            if (remote != null) {
-                if (remote.getCause() instanceof IgniteInterruptedCheckedException)
-                    return serverLeft(ctx, before, remote.nodeId());
-
-                // A reservation failure wrapped in a topology exception is not a reason to retry.
-                if (!(remote.getCause() instanceof ClusterTopologyException cause) || cause.getCause() != null)
-                    return false;
-
-                try {
-                    return TrafficSpi.fragmentInterrupted(ctx, remote);
-                }
-                catch (Exception e) {
-                    err.addSuppressed(e);
-
-                    return false;
-                }
-            }
+            // Calcite also reports partition reservation failures as topology exceptions. Never retry those by inference.
+            if (remote != null)
+                return remote.getCause() instanceof IgniteInterruptedCheckedException && serverLeft(ctx, before, remote.nodeId());
 
             // Query cancellation alone does not establish that the cluster changed.
             return super.interrupted(ctx, err, before)
                 || X.hasCause(err, QueryCancelledException.class) && serverLeft(ctx, before, null);
         }
 
-        /** Use a separate table for each client while periodic DML is running. */
+        /** Exercises schema changes on a separate table for each client. */
         private void ddl(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
             String tbl = "RU_DDL_" + ctx.node().localNode().order();
             String idx = tbl + "_age";
@@ -213,14 +190,14 @@ class QueryWorkloads {
             Assert.assertNull(cache, ctx.node().cache(cache));
         }
 
-        /** Execute the statement using the node's configured engine. */
+        /** Executes the statement using the node's configured engine. */
         private static List<List<?>> sql(RollingUpgradeNode ctx, String stmt, Object... args) {
             return ctx.node().cache(CacheWorkloads.CACHE).query(new SqlFieldsQuery(stmt).setSchema("PUBLIC").setArgs(args)).getAll();
         }
     }
 
     /**
-     * Get the cache for a distributed query.
+     * Gets the cache for a distributed query.
      *
      * @param ctx Client running the query.
      * @param name Cache name.
@@ -256,14 +233,14 @@ class QueryWorkloads {
         return ctx.node().cache(name);
     }
 
-    /** Read all rows through the primary index. */
+    /** Reads all rows through the primary index. */
     private static boolean indexQuery(RollingUpgradeNode ctx, boolean strict) throws IgniteInterruptedCheckedException {
         IgniteCache<Integer, String> cache = queryCache(ctx, TEXT, MATCHES + 1, strict);
 
         return checkRows(ctx, TEXT, MATCHES + 1, () -> cache.query(new IndexQuery<>(String.class)), INDEX_VALUE);
     }
 
-    /** Check every immutable entry exactly once. */
+    /** Checks every immutable entry exactly once. */
     private static boolean scanQuery(RollingUpgradeNode ctx, boolean strict) throws IgniteInterruptedCheckedException {
         IgniteCache<Integer, Integer> cache = queryCache(ctx, SCAN, SIZE, strict);
 
@@ -271,7 +248,7 @@ class QueryWorkloads {
     }
 
     /**
-     * Verify that each expected key occurs exactly once with the correct value.
+     * Verifies that each expected key occurs exactly once with the correct value.
      *
      * @param ctx Client running the query.
      * @param cache Queried cache.
@@ -322,7 +299,7 @@ class QueryWorkloads {
         return complete;
     }
 
-    /** Check the exact set of matching text rows. */
+    /** Checks the exact set of matching text rows. */
     private static boolean textQuery(RollingUpgradeNode ctx, boolean strict) throws IgniteInterruptedCheckedException {
         IgniteCache<Integer, String> cache = queryCache(ctx, TEXT, MATCHES, strict);
 
@@ -395,20 +372,18 @@ class QueryWorkloads {
 
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
-            SqlFieldsQuery qry = new SqlFieldsQuery("SELECT QUERY_ENGINE(), 40 + 2");
+            try (IgniteClient probe = target == null ? null : connect(target)) {
+                IgniteClient cli = probe == null ? thin : probe;
+                SqlFieldsQuery qry = new SqlFieldsQuery("SELECT QUERY_ENGINE(), 40 + 2");
 
-            Assert.assertEquals(List.of(List.of(engine, 42)), thin.query(qry).getAll());
+                Assert.assertEquals(List.of(List.of(engine, 42)), cli.query(qry).getAll());
 
-            ClientCache<Integer, Integer> scan = thin.cache(SCAN);
-            ClientCache<Integer, String> text = thin.cache(TEXT);
+                ClientCache<Integer, Integer> scan = cli.cache(SCAN);
+                ClientCache<Integer, String> text = cli.cache(TEXT);
 
-            return checkRows(ctx, SCAN, SIZE, () -> scan.query(new ScanQuery<>()), key -> key)
-                && checkRows(ctx, TEXT, MATCHES + 1, () -> text.query(new IndexQuery<>(String.class)), INDEX_VALUE);
-        }
-
-        /** One distributed check per topology. */
-        @Override void check(RollingUpgradeNode ctx) {
-            Assert.assertTrue("Incomplete thin client query results", run(ctx, null));
+                return checkRows(ctx, SCAN, SIZE, () -> scan.query(new ScanQuery<>()), key -> key)
+                    && checkRows(ctx, TEXT, MATCHES + 1, () -> text.query(new IndexQuery<>(String.class)), INDEX_VALUE);
+            }
         }
     }
 }

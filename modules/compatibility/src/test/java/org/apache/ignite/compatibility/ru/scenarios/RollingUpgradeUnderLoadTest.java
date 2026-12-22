@@ -52,11 +52,11 @@ public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
     @Parameter(1)
     public RebalanceTransferMode transfer;
 
-    /** Wait for rebalance between replacements instead of using a fixed interval. */
+    /** Whether to wait for rebalance between server replacements instead of using a fixed interval. */
     @Parameter(2)
     public boolean waitForRebalance;
 
-    /** Roll back after replacing half the servers. */
+    /** Whether to roll back after replacing at least half the servers. */
     @Parameter(3)
     public boolean rollback;
 
@@ -64,20 +64,18 @@ public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
     @Parameter(4)
     public List<CacheAtomicityMode> modes;
 
-    /** Use Calcite instead of H2 on all nodes. */
+    /** Whether all nodes use H2 instead of the default Calcite engine. */
     @Parameter(5)
-    public boolean calcite;
+    public boolean h2;
 
     /**
-     * Persistent cache creation and removal on every topology can exceed the standard test timeout.
-     * Run PDS and MIXED separately for each cache mode to shorten each test while retaining the full RU or RD sequence.
-     * In-memory tests share one cluster for both modes to avoid extra restarts.
-     * {@code RU_IN_MEMORY} and {@code RD_IN_MEMORY} run once per SQL engine. Append {@code _H2} or {@code _CALCITE}
-     * to select one engine, e.g. {@code -Dru.scenarios=RU_IN_MEMORY_H2,RD_PDS_ATOMIC}.
+     * Builds the workload matrix. Persistent tests run separately for each cache mode to stay within the test timeout.
+     * {@code -Dru.scenarios=IN_MEMORY} selects both directions and both engines. Use {@code RU_} or {@code RD_}
+     * to select one direction, e.g. {@code -Dru.scenarios=RU_IN_MEMORY_H2,RD_PDS_ATOMIC}.
      *
      * @return Supported combinations of storage, rebalance, direction and cache modes.
      */
-    @Parameters(name = "storage={0}, transfer={1}, waitForRebalance={2}, rollback={3}, modes={4}, calcite={5}")
+    @Parameters(name = "storage={0}, transfer={1}, waitForRebalance={2}, rollback={3}, modes={4}, h2={5}")
     public static List<Object[]> parameters() {
         Map<String, Object[]> params = new LinkedHashMap<>();
         List<CacheAtomicityMode> modes = List.of(ATOMIC, TRANSACTIONAL);
@@ -85,8 +83,8 @@ public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
         for (boolean rollback : List.of(false, true)) {
             String prefix = rollback ? "RD_" : "RU_";
 
-            params.put(prefix + "IN_MEMORY_H2", new Object[] {IN_MEMORY, AUTO, true, rollback, modes, false});
-            params.put(prefix + "IN_MEMORY_CALCITE", new Object[] {IN_MEMORY, AUTO, true, rollback, modes, true});
+            params.put(prefix + "IN_MEMORY_CALCITE", new Object[] {IN_MEMORY, AUTO, true, rollback, modes, false});
+            params.put(prefix + "IN_MEMORY_H2", new Object[] {IN_MEMORY, AUTO, true, rollback, modes, true});
             params.put(prefix + "IN_MEMORY_TIMER", new Object[] {IN_MEMORY, AUTO, false, rollback, modes, false});
 
             for (CacheAtomicityMode mode : modes) {
@@ -104,26 +102,25 @@ public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
 
         for (String entry : selected.split(",", -1)) {
             String name = entry.trim();
+            int prevSize = res.size();
 
-            if (name.equals("RU_IN_MEMORY") || name.equals("RD_IN_MEMORY")) {
-                res.add(params.get(name + "_H2"));
-                res.add(params.get(name + "_CALCITE"));
-
-                continue;
+            for (String key : List.of(name, "RU_" + name, "RD_" + name)) {
+                if (key.equals("RU_IN_MEMORY") || key.equals("RD_IN_MEMORY")) {
+                    res.add(params.get(key + "_CALCITE"));
+                    res.add(params.get(key + "_H2"));
+                }
+                else if (params.containsKey(key))
+                    res.add(params.get(key));
             }
 
-            Object[] scenario = params.get(name);
-
-            if (scenario == null)
+            if (res.size() == prevSize)
                 throw new IllegalArgumentException("Unknown RU/RD scenario: " + name + "; expected one of " + params.keySet());
-
-            res.add(scenario);
         }
 
         return res;
     }
 
-    /** Verify the selected workloads throughout the upgrade or rollback. */
+    /** Verifies the selected workloads throughout the upgrade or rollback. */
     @Test
     public void testRollingUpgrade() throws Exception {
         List<Workload> loads = new ArrayList<>(SubscriptionWorkloads.create());
@@ -131,7 +128,7 @@ public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
         for (CacheAtomicityMode mode : modes)
             loads.addAll(CacheWorkloads.create(mode, storage == MIXED));
 
-        RollingUpgradeConfig cfg = new RollingUpgradeConfig(storage, waitForRebalance, transfer, calcite);
+        RollingUpgradeConfig cfg = new RollingUpgradeConfig(storage, waitForRebalance, transfer, h2);
 
         if (cfg.sqlEnabled()) {
             loads.add(new ComputeWorkload());

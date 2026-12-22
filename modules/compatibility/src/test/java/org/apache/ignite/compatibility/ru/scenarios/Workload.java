@@ -20,29 +20,29 @@ package org.apache.ignite.compatibility.ru.scenarios;
 /** Base class for workloads that exercise Ignite APIs at each stage of a rolling upgrade or rollback. */
 abstract class Workload {
     /**
-     * Verify that the workload can complete on the current topology before advancing to the next step.
+     * Verifies that the workload succeeds on the current topology before the next cluster change.
      *
      * @param ctx Node executing this step.
      * @throws Exception If the operation cannot complete.
      */
     abstract void check(RollingUpgradeNode ctx) throws Exception;
 
-    /** Initialize shared resources once on the Ignite ver. X client before RU starts. */
+    /** Initializes shared resources once on the source client before RU starts. */
     void prepareOnClientX(RollingUpgradeNode ctx) {
         // No-op.
     }
 
-    /** Initialize the workload on each client when it joins the cluster. */
+    /** Initializes the workload on each client when it joins the cluster. */
     void start(RollingUpgradeNode ctx) {
         // No-op.
     }
 
-    /** Release client-local resources before the client leaves the cluster. */
+    /** Releases client-local resources before the client leaves the cluster. */
     void stop() {
         // No-op.
     }
 
-    /** Release shared resources on the remaining client, which may run in a different JVM than {@link #prepareOnClientX}. */
+    /** Releases shared resources on the remaining client, which may run in a different JVM than {@link #prepareOnClientX}. */
     void finish(RollingUpgradeNode ctx) {
         // No-op.
     }

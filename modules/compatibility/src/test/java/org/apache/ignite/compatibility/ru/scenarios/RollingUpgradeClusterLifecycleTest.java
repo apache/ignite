@@ -47,19 +47,19 @@ public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeCo
         return List.of(IN_MEMORY, PDS);
     }
 
-    /** Exercise the state API on every controlled topology during upgrade. */
+    /** Tests cluster activation and deactivation on each topology during upgrade. */
     @Test
     public void testUpgrade() throws Exception {
         runScenario(new RollingUpgradeConfig(storage), false, new ControlState(), new ClientState(storage));
     }
 
-    /** Exercise the same operations while returning to the source build. */
+    /** Tests cluster activation and deactivation while rolling back to the source version. */
     @Test
     public void testRollback() throws Exception {
         runScenario(new RollingUpgradeConfig(storage), true, new ControlState(), new ClientState(storage));
     }
 
-    /** Restart one server of each build present after the state checks have completed. */
+    /** Restarts one server of each version present after the cluster state checks. */
     @Override protected void checkCluster() throws Exception {
         super.checkCluster();
 
@@ -121,14 +121,14 @@ public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeCo
                 thin.close();
         }
 
-        /** Verify the last restarts and version finalization. */
+        /** Verifies that persistent data survived the server restarts and version finalization. */
         @Override void finish(RollingUpgradeNode ctx) {
             if (storage == PDS)
                 assertEquals(Integer.valueOf(42), ctx.node().<Integer, Integer>cache(CACHE).get(1));
         }
     }
 
-    /** Run the control command once per step and verify actual state independently of CLI output. */
+    /** Changes the cluster state with the control utility and verifies it through the node API. */
     private static class ControlState extends Workload {
         /** {@inheritDoc} */
         @Override void check(RollingUpgradeNode ctx) {

@@ -32,6 +32,7 @@ import org.apache.ignite.client.events.ConnectionEventListener;
 import org.apache.ignite.client.events.RequestEventListener;
 import org.apache.ignite.client.events.RequestFailEvent;
 import org.apache.ignite.client.events.RequestStartEvent;
+import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.client.thin.ClientOperation;
 import org.apache.ignite.internal.client.thin.ClientServerError;
@@ -39,6 +40,7 @@ import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.util.typedef.X;
 
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.serverAddresses;
+import static org.apache.ignite.internal.processors.odbc.ClientListenerProcessor.CLIENT_LISTENER_PORT;
 
 /**
  * Base class for periodic thin client workloads during RU/RD.
@@ -59,6 +61,13 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
 
     /** Server endpoints for failed requests, including asynchronous compute calls. */
     private Map<ClientConnectionException, UUID> failures;
+
+    /** @return A new client connected directly to the target server while the background client may be reconnecting. */
+    protected static IgniteClient connect(ClusterNode target) {
+        String addr = "127.0.0.1:" + target.<Integer>attribute(CLIENT_LISTENER_PORT);
+
+        return Ignition.startClient(new ClientConfiguration().setAddresses(addr).setPartitionAwarenessEnabled(false).setRetryPolicy(null));
+    }
 
     /** {@inheritDoc} */
     @Override void start(RollingUpgradeNode ctx) {
@@ -107,7 +116,7 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
     }
 
     /**
-     * Determine whether a server departure interrupted a thin client operation.
+     * Determines whether a server departure interrupted a thin client operation.
      *
      * @return {@code true} to require a new successful iteration, {@code false} to report the client failure.
      */

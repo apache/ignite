@@ -33,7 +33,7 @@ import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 /** Base class for workloads that run periodically while the cluster topology changes. */
 abstract class PeriodicWorkload extends Workload {
     /**
-     * Run one iteration of the workload.
+     * Runs one iteration of the workload.
      *
      * @param ctx Client running the workload.
      * @param target Server to exercise, or {@code null} for a background iteration.
@@ -42,7 +42,7 @@ abstract class PeriodicWorkload extends Workload {
     abstract boolean run(RollingUpgradeNode ctx, ClusterNode target) throws Exception;
 
     /**
-     * Run through topology changes. An iteration counts only if it finishes on the same discovery version.
+     * Runs a background iteration and counts it only if the discovery version stays the same throughout.
      *
      * @return Covered topology version, or {@code null} if another iteration is required.
      */
@@ -69,7 +69,7 @@ abstract class PeriodicWorkload extends Workload {
     }
 
     /**
-     * Decide whether a topology change interrupted a background operation.
+     * Determines whether a topology change interrupted a background operation.
      *
      * @param ctx Client running the operation.
      * @param err Failure reported by the operation.
@@ -80,7 +80,7 @@ abstract class PeriodicWorkload extends Workload {
         return X.hasCause(err, ClusterTopologyException.class, ClusterTopologyCheckedException.class) && serverLeft(ctx, before, null);
     }
 
-    /** Confirm the departure of a particular server, or any participant if the protocol does not identify it. */
+    /** @return Whether the planned server left and matches the failed operation's endpoint, if known. */
     protected boolean serverLeft(RollingUpgradeNode ctx, AffinityTopologyVersion before, @Nullable UUID id)
         throws IgniteInterruptedCheckedException {
         UUID planned = ctx.departingServer();
@@ -106,7 +106,7 @@ abstract class PeriodicWorkload extends Workload {
         return ctx.node().cluster().forServers().nodes();
     }
 
-    /** Exercise each target explicitly, regardless of the routing of background operations. */
+    /** Checks the workload on each target regardless of how background operations were routed. */
     @Override void check(RollingUpgradeNode ctx) throws Exception {
         for (ClusterNode srv : targets(ctx))
             Assert.assertTrue(getClass().getSimpleName() + " on " + srv.id(), run(ctx, srv));

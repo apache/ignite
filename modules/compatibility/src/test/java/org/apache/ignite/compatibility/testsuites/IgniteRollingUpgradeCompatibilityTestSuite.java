@@ -24,21 +24,10 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
 /**
- * Tests {@link RollingUpgradeUnderLoadTest client workloads}, {@link RollingUpgradeClusterLifecycleTest cluster lifecycle}
- * and {@link RollingUpgradeControlUtilityTest control utility commands} during rolling upgrades and rollbacks.
- * <p>
- * By default, the suite compares the previous Ignite minor release line with the current checkout.
- * Override the versions with {@code ru.source.version} and {@code ru.target.version}.
- * Concurrent runs on one host need separate build directories and distinct {@code ru.port.offset} values
- * at least five ports apart (default: 200).
- * <p>
- * This suite supports RU/RD from Ignite 2.19.0. Ignite 2.18 uses an incompatible TCP discovery protocol.
- * <p>
- * For 2.19 to 2.20, neither SQL engine introduces a statement gated by RU finalization, and the control
- * utility registers no new command. The negative checks for such operations do not apply to this pair.
- * The snapshot status check verifies the result format of an existing command.
- * <p>
- * Install unpublished snapshots locally, then run from the repository root:
+ * Tests rolling upgrades and rollbacks under load from the previous Ignite minor version to the current build.
+ * Requires Ignite 2.19 or later because 2.18 uses an incompatible discovery protocol.
+ * Override the defaults with {@code ru.source.version} and {@code ru.target.version}.
+ * Run from the repository root with unpublished snapshots installed locally:
  * <pre>{@code
  * mvn install -pl modules/compatibility -am -DskipTests
  * mvn test -pl modules/compatibility -Dtest=IgniteRollingUpgradeCompatibilityTestSuite -DFORK_COUNT_SET_TO_1

@@ -110,7 +110,7 @@ class SubscriptionWorkloads {
         }
     }
 
-    /** Check each discovery generation since registration, including revisited compositions on rollback. */
+    /** Checks discovery events for every topology version since registration, including those reached during rollback. */
     private static class EventListenerWorkload extends Workload {
         /** Client-local event source. */
         private IgniteEvents evts;
@@ -118,7 +118,7 @@ class SubscriptionWorkloads {
         /** Subscription to remove before leaving the cluster. */
         private IgnitePredicate<DiscoveryEvent> listener;
 
-        /** Delivered topology versions. */
+        /** Topology versions reported by the discovery listener, used to detect missing events. */
         private Set<Long> observed;
 
         /** Last verified topology version. */

@@ -52,13 +52,13 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
         return List.of(IN_MEMORY, PDS);
     }
 
-    /** Run maintenance commands during rolling upgrade. */
+    /** Checks maintenance commands during rolling upgrade. */
     @Test
     public void testUpgrade() throws Exception {
         runScenario(new RollingUpgradeConfig(storage), false, new ControlWorkload(storage));
     }
 
-    /** Run maintenance commands during rollback. */
+    /** Checks maintenance commands during rollback. */
     @Test
     public void testRollback() throws Exception {
         runScenario(new RollingUpgradeConfig(storage), true, new ControlWorkload(storage));
@@ -66,7 +66,7 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
 
     /** Maintenance operations on the same immutable cache. */
     private static class ControlWorkload extends Workload {
-        /** Keep all partitions on every server so repair cannot race eviction of a former backup. */
+        /** Cache replicated to every server to avoid partition eviction during repair. */
         private static final String CACHE = "ru-consistency";
 
         /** Server storage mode. */
@@ -136,17 +136,17 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
             checkSnapshot(ctx, dump, true);
         }
 
-        /** Verify the command result after finalizing either the upgrade or the rollback. */
+        /** Verifies the snapshot status after finalizing the upgrade or rollback. */
         @Override void finish(RollingUpgradeNode ctx) {
             checkSnapshotStatus(ctx);
         }
 
-        /** Verify that no snapshot operation is running. */
+        /** Verifies that no snapshot operation is running. */
         private static void checkSnapshotStatus(RollingUpgradeNode ctx) {
             Assert.assertEquals(List.of(), control(ctx, "--snapshot", "status"));
         }
 
-        /** Validate the artifact type and cache group as well as the distributed partition hashes. */
+        /** Checks the snapshot or dump type, cache group and partition hashes on all servers. */
         private static void checkSnapshot(RollingUpgradeNode ctx, String name, boolean dump) {
             SnapshotPartitionsVerifyResult res = control(ctx, "--snapshot", "check", name);
 
