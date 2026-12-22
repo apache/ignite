@@ -23,55 +23,62 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotMetadata;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotPartitionsVerifyResult;
 import org.junit.Assert;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
+import org.junit.runners.Parameterized.Parameters;
 
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
+import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.IN_MEMORY;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.PDS;
+import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.CONSISTENCY_VIOLATIONS_FOUND;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.NOTHING_FOUND;
+import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.PROCESSED_PREFIX;
 
-/** Verify replicas, snapshots and dumps on an idle cluster during RU/RD. */
+/** Tests control utility operations, such as idle verification and snapshot checks, during RU/RD. */
+@RunWith(Parameterized.class)
 public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeControlUtilityTest {
-    /** Verify replicas without concurrent writes during upgrade. */
-    @Test
-    public void testIdleVerifyAndReadRepairDuringUpgrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(IN_MEMORY), false, new ConsistencyWorkload());
+    /** @return Storage modes for the control utility checks. */
+    @Parameters(name = "storage={0}")
+    public static List<Storage> parameters() {
+        return List.of(IN_MEMORY, PDS);
     }
 
-    /** Verify replicas without concurrent writes during rollback. */
+    /** Run maintenance commands during rolling upgrade. */
     @Test
-    public void testIdleVerifyAndReadRepairDuringDowngrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(IN_MEMORY), true, new ConsistencyWorkload());
+    public void testUpgrade() throws Exception {
+        runScenario(new RollingUpgradeConfig(storage), false, new ControlWorkload(storage));
     }
 
-    /** Create and validate snapshots and dumps during upgrade. */
+    /** Run maintenance commands during rollback. */
     @Test
-    public void testSnapshotAndDumpDuringUpgrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(PDS), false, new SnapshotWorkload());
+    public void testRollback() throws Exception {
+        runScenario(new RollingUpgradeConfig(storage), true, new ControlWorkload(storage));
     }
 
-    /** Create and validate snapshots and dumps during rollback. */
-    @Test
-    public void testSnapshotAndDumpDuringDowngrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(PDS), true, new SnapshotWorkload());
-    }
-
-    /** Seed once and run the versioned control utility after the cluster is idle. */
-    private static class ConsistencyWorkload extends Workload {
+    /** Maintenance operations on the same immutable cache. */
+    private static class ControlWorkload extends Workload {
         /** Keep all partitions on every server so repair cannot race eviction of a former backup. */
         private static final String CACHE = "ru-consistency";
 
-        /** One entry per partition, checked by the command below. */
-        private static final int PARTS = 32;
+        /** Server storage mode. */
+        private final Storage storage;
+
+        /** @param storage Server storage mode. */
+        private ControlWorkload(Storage storage) {
+            this.storage = storage;
+        }
 
         /** {@inheritDoc} */
-        @Override void prepare(RollingUpgradeNode ctx) {
+        @Override void prepareOnClientX(RollingUpgradeNode ctx) {
             IgniteCache<Integer, Integer> cache = ctx.node().createCache(new CacheConfiguration<Integer, Integer>(CACHE)
                 .setAffinity(new RendezvousAffinityFunction(false, PARTS)).setBackups(SERVER_COUNT - 1).setAtomicityMode(TRANSACTIONAL));
 
@@ -84,34 +91,45 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
             checkHashes(control(ctx, "--cache", "idle_verify", CACHE));
 
             String parts = IntStream.range(0, PARTS).mapToObj(Integer::toString).collect(Collectors.joining(","));
-            String res = control(ctx, "--consistency", "repair", "--cache", CACHE, "--partitions", parts,
-                "--strategy", "PRIMARY", "--enable-experimental");
 
+            String res = control(
+                ctx,
+                "--consistency",
+                "repair",
+                "--cache",
+                CACHE,
+                "--partitions",
+                parts,
+                "--strategy",
+                "PRIMARY",
+                "--enable-experimental"
+            );
+
+            // The command combines reports from several servers, including repeated partitions.
+            Assert.assertFalse(res, res.contains(CONSISTENCY_VIOLATIONS_FOUND));
             Assert.assertTrue(res, res.contains(NOTHING_FOUND));
-            Assert.assertFalse(res, res.contains("[found="));
 
-            for (int i = 0; i < PARTS; i++)
-                Assert.assertTrue(res, res.contains("Partition " + i + " [processed=1]"));
-        }
-    }
+            for (int i = 0; i < PARTS; i++) {
+                String prefix = "Partition " + i + ' ' + PROCESSED_PREFIX + '1';
 
-    /** Full snapshots require persistence and fresh names on each step. */
-    private static class SnapshotWorkload extends Workload {
-        /** {@inheritDoc} */
-        @Override void prepare(RollingUpgradeNode ctx) {
-            ctx.seedCache();
-        }
+                // A delimiter distinguishes one processed entry from 10 or 11 and permits extra report fields.
+                Assert.assertTrue(res, res.contains(prefix + ']') || res.contains(prefix + ','));
+            }
 
-        /** {@inheritDoc} */
-        @Override void check(RollingUpgradeNode ctx) {
             String id = UUID.randomUUID().toString().replace("-", "");
-            String snp = "ru_snapshot_" + id;
+
+            if (storage == PDS) {
+                String snp = "ru_snapshot_" + id;
+
+                control(ctx, "--snapshot", "create", snp, "--sync");
+
+                checkSnapshot(ctx, snp, false);
+            }
+
             String dump = "ru_dump_" + id;
 
-            control(ctx, "--snapshot", "create", snp, "--sync");
-            checkSnapshot(ctx, snp, false);
+            ctx.node().snapshot().createDump(dump, List.of(CACHE)).get();
 
-            ctx.node().snapshot().createDump(dump, List.of(RollingUpgradeNode.CACHE)).get();
             checkSnapshot(ctx, dump, true);
         }
 
@@ -128,7 +146,7 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
                 for (SnapshotMetadata meta : metas) {
                     Assert.assertEquals(name, meta.snapshotName());
                     Assert.assertEquals(name, dump, meta.dump());
-                    Assert.assertTrue(name, meta.cacheGroupIds().contains(GridCacheUtils.cacheId(RollingUpgradeNode.CACHE)));
+                    Assert.assertTrue(name, meta.cacheGroupIds().contains(GridCacheUtils.cacheId(CACHE)));
                 }
             }
         }

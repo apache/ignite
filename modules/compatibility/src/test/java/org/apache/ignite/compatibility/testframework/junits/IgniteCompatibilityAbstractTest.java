@@ -45,6 +45,7 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.Rule;
 
 import static org.apache.ignite.compatibility.testframework.junits.Dependency.APACHE_IGNITE_GROUP_ID;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
  * Super class for all compatibility tests.
@@ -152,6 +153,16 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
 
         final ListeningTestLogger listeningLog = new ListeningTestLogger(log);
 
+        // Register before the proxy starts the child, which may close Ignite in its startup closure.
+        if (cfg.getNodeId() == null)
+            cfg.setNodeId(UUID.randomUUID());
+
+        UUID nodeId = cfg.getNodeId();
+        LogListener lsnr = LogListener.matches(SYNCHRONIZATION_LOG_MESSAGE + nodeId).build();
+
+        if (locJvmInstance == null)
+            listeningLog.registerListener(lsnr);
+
         IgniteProcessProxy ignite = new IgniteProcessProxy(cfg, listeningLog, locJvmInstance == null ? null : () -> locJvmInstance, true) {
             @Override protected IgniteLogger logger(IgniteLogger log, Object ctgr) {
                 return listeningLog.getLogger(ctgr + "#" + ver.replaceAll("\\.", "_"));
@@ -175,16 +186,15 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
         };
 
         if (locJvmInstance == null) {
-            UUID nodeId = ignite.getId();
+            Process proc = ignite.getProcess().getProcess();
+            long joinTimeout = getNodeJoinTimeout();
 
-            LogListener lsnr = LogListener.matches(SYNCHRONIZATION_LOG_MESSAGE + nodeId).build();
+            // On a normal exit the stdout reader may still be delivering the final synchronization line.
+            assertTrue("Node startup timed out [id=" + nodeId + ", timeout=" + joinTimeout + ']',
+                waitForCondition(() -> lsnr.check() || !proc.isAlive() && proc.exitValue() != 0, joinTimeout, 50));
 
-            listeningLog.registerListener(lsnr);
-
-            final long joinTimeout = getNodeJoinTimeout();
-
-            assertTrue("Node has not joined [id=" + nodeId + "]/" +
-                "or does not completed its startup during timeout: " + joinTimeout + " ms.", lsnr.check(joinTimeout));
+            if (!lsnr.check())
+                fail("Node exited before joining [id=" + nodeId + ", exitCode=" + proc.exitValue() + ']');
 
             listeningLog.clearListeners();
         }
@@ -248,9 +258,24 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
                 paths.add(new File(url.toURI()).getPath());
         }
 
-        paths.removeIf(path -> excluded.stream().anyMatch(path.replace('\\', '/')::contains));
+        paths.removeIf(path -> {
+            String normalized = path.replace('\\', '/');
+
+            return excluded.stream().anyMatch(normalized::contains) || rollingUpgradeProvider(normalized);
+        });
 
         return paths;
+    }
+
+    /**
+     * RU adds Calcite, the control utility and their Spring dependency to the test classpath.
+     * Keep current-build providers out of older JVMs.
+     * Match module outputs and artifact names, not arbitrary parent directories containing a module name.
+     */
+    private static boolean rollingUpgradeProvider(String path) {
+        return path.endsWith("/modules/calcite/target/classes") || path.endsWith("/modules/control-utility/target/classes")
+            || path.endsWith("/modules/spring/target/classes")
+            || new File(path).getName().matches("ignite-(calcite|control-utility|spring)(-[0-9].*)?\\.jar");
     }
 
     /** @return Maven artifact path, using the requested Ignite version for unversioned dependencies. */
@@ -305,10 +330,6 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
 
         // Do not load providers built against the current core in an older child JVM.
         excluded.add("indexing");
-
-        // RU tests add Calcite and the control utility to the parent classpath. Exclude both module directories and JARs
-        // so their current-build classes cannot shadow the versions resolved for the child JVM or link against an older core.
-        excluded.addAll(Set.of("modules/calcite/", "ignite-calcite", "modules/control-utility/", "ignite-control-utility"));
 
         // Exclude all modules necessary to compile the current version of core module to avoid conflicts with previous versions.
         // When building with TeamCity, JAR files named according to their artifact IDs are added to the classpath.

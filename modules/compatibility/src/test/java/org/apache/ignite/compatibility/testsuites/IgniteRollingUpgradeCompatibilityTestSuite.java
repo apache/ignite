@@ -17,45 +17,36 @@
 
 package org.apache.ignite.compatibility.testsuites;
 
+import org.apache.ignite.compatibility.ru.scenarios.AbstractRollingUpgradeTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeClusterLifecycleTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeControlUtilityTest;
-import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeScenarioTest;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeUnderLoadTest;
+import org.junit.BeforeClass;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
 /**
- * Rolling upgrade (RU) and rollback (RD) integration tests. Each node runs in a separate JVM.
- * <ul>
- *     <li>{@link RollingUpgradeScenarioTest} runs cache, query, subscription, compute and service workloads
- *         while servers are replaced in in-memory, persistent and mixed clusters.</li>
- *     <li>{@link RollingUpgradeClusterLifecycleTest} activates and deactivates the cluster through client nodes,
- *         thin clients and the control utility, then restarts servers without changing their versions.</li>
- *     <li>{@link RollingUpgradeControlUtilityTest} checks replica consistency, read repair, snapshots and dumps
- *         on an idle cluster.</li>
- * </ul>
- * Run the suite from the Ignite repository root (PowerShell):
+ * Tests {@link RollingUpgradeUnderLoadTest client workloads}, {@link RollingUpgradeClusterLifecycleTest cluster lifecycle}
+ * and {@link RollingUpgradeControlUtilityTest control utility commands} during rolling upgrades and rollbacks.
+ * <p>
+ * By default, the suite compares the previous Ignite minor release line with the current checkout.
+ * Override the versions with {@code ru.source.version} and {@code ru.target.version}.
+ * <p>
+ * Install unpublished snapshots locally, then run from the repository root:
  * <pre>{@code
- * mvn test -pl modules/compatibility -am '-Dtest=IgniteRollingUpgradeCompatibilityTestSuite' `
- *     '-Dru.source.version=2.19.0-SNAPSHOT' '-Dru.target.version=2.20.0-SNAPSHOT' `
- *     '-Dsurefire.failIfNoSpecifiedTests=false' '-DFORK_COUNT_SET_TO_1'
+ * mvn install -pl modules/compatibility -am -DskipTests
+ * mvn test -pl modules/compatibility -Dtest=IgniteRollingUpgradeCompatibilityTestSuite -DFORK_COUNT_SET_TO_1
  * }</pre>
- * To run one class, replace the suite name in {@code -Dtest} with its simple name, e.g. {@code RollingUpgradeScenarioTest}.
- * <p>
- * Set {@code ru.source.version} to the initial version X and {@code ru.target.version} to the upgrade target Y.
- * Use the same pair for RU and RD: RU completes the upgrade to Y, while RD switches back to X after upgrading
- * two of the three servers. Both versions must be Ignite 2 releases with {@code 2.18.0 <= X < Y} in the same
- * or adjacent minor release lines.
- * <p>
- * Y defaults to the checkout version. If X is omitted, the suite selects the latest compatible earlier release
- * listed in {@code IgniteReleasedVersion}. Specify X explicitly when no such release is listed.
- * Versions other than the checkout must be resolvable by Maven. For an unpublished snapshot, run
- * {@code mvn install -pl modules/calcite,modules/indexing,modules/spring,modules/control-utility -am -DskipTests} in its checkout first.
  */
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
-    RollingUpgradeScenarioTest.class,
+    RollingUpgradeUnderLoadTest.class,
     RollingUpgradeClusterLifecycleTest.class,
     RollingUpgradeControlUtilityTest.class
 })
 public class IgniteRollingUpgradeCompatibilityTestSuite {
+    /** The Ignite 2.18 adapter is a test resource, so the normal Maven compiler does not check it. */
+    @BeforeClass public static void checkLegacyAdapter() throws Exception {
+        AbstractRollingUpgradeTest.checkLegacyAdapter();
+    }
 }

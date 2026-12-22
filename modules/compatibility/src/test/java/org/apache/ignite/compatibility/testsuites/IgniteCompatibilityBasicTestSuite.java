@@ -58,8 +58,7 @@ import org.junit.runners.Suite;
     SnapshotCompatibilityTest.class,
     CheckpointMapSnapshotCompatibilityTest.class,
     CdcEventSerializationCompatibilityTest.class,
-    TcpDiscoveryDifferentClusterVersionsTest.class,
-    IgniteRollingUpgradeCompatibilityTestSuite.class
+    TcpDiscoveryDifferentClusterVersionsTest.class
 })
 public class IgniteCompatibilityBasicTestSuite {
 }

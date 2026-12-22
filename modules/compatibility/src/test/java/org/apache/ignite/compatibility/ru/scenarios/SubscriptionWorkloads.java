@@ -17,6 +17,7 @@
 
 package org.apache.ignite.compatibility.ru.scenarios;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -38,25 +39,25 @@ import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
 import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
-/** Long-lived client subscriptions across server replacements and version finalization. */
-final class SubscriptionWorkloads {
+/** Tests discovery listeners and continuous queries during RU/RD. */
+class SubscriptionWorkloads {
     /** */
     private SubscriptionWorkloads() {
         // No-op.
     }
 
-    /** One subscription per client, shared by background and targeted probes. */
-    static class ContinuousQueryWorkload extends Workload.Periodic {
-        /** Outstanding deliveries keyed by the unique probe key. */
+    /** @return Subscriptions active for the lifetime of each client. */
+    static List<Workload> create() {
+        return List.of(new EventListenerWorkload(), new ContinuousQueryWorkload());
+    }
+
+    /** One continuous query per client, shared by periodic and per-topology checks. */
+    private static class ContinuousQueryWorkload extends PeriodicWorkload {
+        /** Futures awaiting continuous query events for each cache key. */
         private Map<Integer, CompletableFuture<Void>> pending;
 
         /** Subscription retained until the client stops. */
         private QueryCursor<?> cursor;
-
-        /** {@inheritDoc} */
-        @Override void prepare(RollingUpgradeNode ctx) {
-            ctx.seedCache();
-        }
 
         /** {@inheritDoc} */
         @Override void start(RollingUpgradeNode ctx) {
@@ -85,7 +86,9 @@ final class SubscriptionWorkloads {
 
             try {
                 ctx.node().cache(CACHE).put(key, key);
-                fut.get(10, TimeUnit.SECONDS);
+
+                // Backup notifications may be delivered only after discovery detects the primary's departure.
+                fut.get(ctx.operationTimeout(), TimeUnit.MILLISECONDS);
 
                 return true;
             }
@@ -102,7 +105,7 @@ final class SubscriptionWorkloads {
     }
 
     /** Check each discovery generation since registration, including revisited compositions on rollback. */
-    static class EventListenerWorkload extends Workload {
+    private static class EventListenerWorkload extends Workload {
         /** Client-local event source. */
         private IgniteEvents evts;
 
@@ -136,7 +139,8 @@ final class SubscriptionWorkloads {
             while (checkedVer < cur) {
                 long expected = checkedVer + 1;
 
-                Assert.assertTrue("Missing discovery event " + expected, waitForCondition(() -> observed.contains(expected), 10_000));
+                Assert.assertTrue("Missing discovery event " + expected,
+                    waitForCondition(() -> observed.contains(expected), ctx.operationTimeout()));
                 checkedVer = expected;
             }
         }

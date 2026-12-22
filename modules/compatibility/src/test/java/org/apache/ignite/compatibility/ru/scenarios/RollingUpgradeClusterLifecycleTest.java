@@ -19,41 +19,78 @@ package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.List;
 import org.apache.ignite.Ignition;
+import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage;
+import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
+import org.junit.runners.Parameterized.Parameters;
 
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.cluster.ClusterState.INACTIVE;
+import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
+import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.IN_MEMORY;
+import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.PDS;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.serverAddresses;
 
-/** Deactivation stops caches, so run state changes and restarts without concurrent cache operations. */
+/** Tests cluster activation, deactivation and same-version server restarts during RU/RD. */
+@RunWith(Parameterized.class)
 public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeControlUtilityTest {
+    /** @return Storage modes for cluster state changes and restarts. */
+    @Parameters(name = "storage={0}")
+    public static List<Storage> parameters() {
+        return List.of(IN_MEMORY, PDS);
+    }
+
     /** Exercise the state API on every controlled topology during upgrade. */
     @Test
     public void testUpgrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(IN_MEMORY), false, new ControlState(), new ClientState());
+        runScenario(new RollingUpgradeConfig(storage), false, new ControlState(), new ClientState(storage));
     }
 
     /** Exercise the same operations while returning to the source build. */
     @Test
     public void testRollback() throws Exception {
-        runScenario(new RollingUpgradeConfig(IN_MEMORY), true, new ControlState(), new ClientState());
+        runScenario(new RollingUpgradeConfig(storage), true, new ControlState(), new ClientState(storage));
     }
 
     /** Restart one server of each build present after the state checks have completed. */
     @Override protected void checkCluster() throws Exception {
         super.checkCluster();
+
         restartServer(false);
+
         restartServer(true);
     }
 
     /** Each live client changes state through both interfaces, observing the result through the other. */
     private static class ClientState extends Workload {
+        /** Persistent cache for state changes and restarts. */
+        private static final String CACHE = "ru-state";
+
+        /** Server storage mode. */
+        private final Storage storage;
+
         /** Thin client on the same classpath as the client node. */
         private IgniteClient thin;
+
+        /** @param storage Server storage mode. */
+        private ClientState(Storage storage) {
+            this.storage = storage;
+        }
+
+        /** In-memory caches do not survive deactivation. */
+        @Override void prepareOnClientX(RollingUpgradeNode ctx) {
+            if (storage == PDS) {
+                ctx.node().createCache(new CacheConfiguration<Integer, Integer>(CACHE)
+                    .setAffinity(new RendezvousAffinityFunction(false, PARTS)).setBackups(SERVER_COUNT - 1)).put(1, 42);
+            }
+        }
 
         /** {@inheritDoc} */
         @Override void start(RollingUpgradeNode ctx) {
@@ -73,12 +110,21 @@ public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeCo
                 thin.cluster().state(state);
                 assertEquals(state, ctx.node().cluster().state());
             }
+
+            if (storage == PDS)
+                assertEquals(Integer.valueOf(42), ctx.node().<Integer, Integer>cache(CACHE).get(1));
         }
 
         /** {@inheritDoc} */
         @Override void stop() {
             if (thin != null)
                 thin.close();
+        }
+
+        /** Verify the last restarts and version finalization. */
+        @Override void finish(RollingUpgradeNode ctx) {
+            if (storage == PDS)
+                assertEquals(Integer.valueOf(42), ctx.node().<Integer, Integer>cache(CACHE).get(1));
         }
     }
 
@@ -87,8 +133,11 @@ public class RollingUpgradeClusterLifecycleTest extends AbstractRollingUpgradeCo
         /** {@inheritDoc} */
         @Override void check(RollingUpgradeNode ctx) {
             control(ctx, "--set-state", "INACTIVE", "--force");
+
             assertEquals(INACTIVE, ctx.node().cluster().state());
+
             control(ctx, "--set-state", "ACTIVE");
+
             assertEquals(ACTIVE, ctx.node().cluster().state());
         }
     }

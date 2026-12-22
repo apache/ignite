@@ -32,9 +32,9 @@ import org.apache.ignite.resources.IgniteInstanceResource;
 import org.apache.ignite.services.Service;
 import org.junit.Assert;
 
-/** Compute tasks and Java services during RU/RD. */
-final class ComputeAndServiceWorkloads {
-    /** */
+/** Tests compute tasks and Java services during RU/RD. */
+class ComputeAndServiceWorkloads {
+    /** Ctor. */
     private ComputeAndServiceWorkloads() {
         // No-op.
     }
@@ -44,10 +44,10 @@ final class ComputeAndServiceWorkloads {
         return target == null ? ctx.node().cluster().forServers() : ctx.node().cluster().forNode(target);
     }
 
-    /** Confirm the task ran on the requested server. */
-    static class ComputeWorkload extends Workload.Periodic {
+    /** Compute tasks submitted through both client APIs. */
+    static class ComputeWorkload extends ThinClientWorkload {
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
+        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws InterruptedException {
             ClusterGroup grp = servers(ctx, target);
 
             UUID executedOn = ctx.node().compute(grp).execute(ProbeTask.class, 41);
@@ -55,12 +55,14 @@ final class ComputeAndServiceWorkloads {
             if (target != null)
                 Assert.assertEquals(42, ctx.node().compute(grp).call(() -> 42).intValue());
 
+            Assert.assertNotNull(thin.compute().withTimeout(ctx.operationTimeout()).execute(ProbeTask.class.getName(), 41));
+
             return target == null || target.id().equals(executedOn);
         }
     }
 
     /** Split on the submitting client, execute on a server and reduce on the client. */
-    static class ProbeTask extends ComputeTaskSplitAdapter<Integer, UUID> {
+    private static class ProbeTask extends ComputeTaskSplitAdapter<Integer, UUID> {
         /** {@inheritDoc} */
         @Override protected Collection<? extends ComputeJob> split(int gridSize, Integer arg) {
             return List.of(new ComputeJobAdapter(arg) {
@@ -81,19 +83,21 @@ final class ComputeAndServiceWorkloads {
         }
     }
 
-    /** Invoke a long-lived singleton throughout server replacements. */
-    static class ServiceWorkload extends Workload.Periodic {
+    /** Service invocations through both client APIs. */
+    static class ServiceWorkload extends ThinClientWorkload {
         /** Node singleton retained across replacements. */
-        static final String SERVICE = "ru-probe-service";
+        private static final String SERVICE = "ru-probe-service";
 
         /** {@inheritDoc} */
-        @Override void prepare(RollingUpgradeNode ctx) {
+        @Override void prepareOnClientX(RollingUpgradeNode ctx) {
             ctx.node().services(servers(ctx, null)).deployNodeSingleton(SERVICE, new ProbeService());
         }
 
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
-            invoke(ctx.node().services(servers(ctx, target)), SERVICE, target);
+            invoke(ctx.node().services(servers(ctx, target)), SERVICE, target, ctx.operationTimeout());
+
+            Assert.assertEquals(42, thin.services().serviceProxy(SERVICE, ProbeServiceApi.class, ctx.operationTimeout()).echo(42));
 
             return true;
         }
@@ -104,18 +108,17 @@ final class ComputeAndServiceWorkloads {
         }
     }
 
-    /** Deploy, invoke and cancel temporary services alongside calls to the long-lived service. */
-    static class ServiceLifecycleWorkload extends Workload.Periodic {
+    /** One temporary service deployment per client and topology. */
+    static class ServiceLifecycleWorkload extends Workload {
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
-            IgniteServices services = ctx.node().services(servers(ctx, target));
+        @Override void check(RollingUpgradeNode ctx) {
+            IgniteServices services = ctx.node().services(servers(ctx, null));
             String name = "ru-cycle-" + UUID.randomUUID();
 
             try {
                 services.deployClusterSingleton(name, new ProbeService());
-                invoke(services, name, target);
 
-                return true;
+                invoke(services, name, null, ctx.operationTimeout());
             }
             finally {
                 cancel(ctx.node(), name);
@@ -124,8 +127,8 @@ final class ComputeAndServiceWorkloads {
     }
 
     /** Check the response and actual service host. */
-    private static void invoke(IgniteServices services, String name, ClusterNode target) {
-        ProbeServiceApi svc = services.serviceProxy(name, ProbeServiceApi.class, false, 10_000);
+    private static void invoke(IgniteServices services, String name, ClusterNode target, long timeout) {
+        ProbeServiceApi svc = services.serviceProxy(name, ProbeServiceApi.class, false, timeout);
 
         Assert.assertEquals(42, svc.echo(42));
 
@@ -136,11 +139,12 @@ final class ComputeAndServiceWorkloads {
     /** Check descriptor removal after undeployment. */
     private static void cancel(Ignite node, String name) {
         node.services().cancel(name);
+
         Assert.assertTrue(name, node.services().serviceDescriptors().stream().noneMatch(desc -> name.equals(desc.name())));
     }
 
     /** Operations exposed by the service proxy. */
-    interface ProbeServiceApi {
+    private interface ProbeServiceApi {
         /** @return Actual service host. */
         UUID nodeId();
 

@@ -17,52 +17,33 @@
 
 package org.apache.ignite.compatibility.ru.scenarios;
 
-import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.cluster.ClusterTopologyException;
-import org.apache.ignite.internal.cluster.ClusterTopologyCheckedException;
-import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.util.typedef.X;
-import org.junit.Assert;
-
-/** The compatibility runner copies workloads into each versioned child JVM. */
+/** Base class for workloads that exercise Ignite APIs at each stage of a rolling upgrade or rollback. */
 abstract class Workload {
-    /** Check the workload on the current topology. */
+    /**
+     * Verify that the workload can complete on the current topology before advancing to the next step.
+     *
+     * @param ctx Node executing this step.
+     * @throws Exception If the operation cannot complete.
+     */
     abstract void check(RollingUpgradeNode ctx) throws Exception;
 
-    /** @return Whether a topology failure coincided with a server leaving during this attempt. */
-    boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
-        return X.hasCause(err, ClusterTopologyException.class, ClusterTopologyCheckedException.class) && ctx.serverLeft(before);
-    }
-
-    /** Prepare shared data or services once on client X before upgrade. */
-    void prepare(RollingUpgradeNode ctx) {
+    /** Initialize shared resources once on the Ignite ver. X client before RU starts. */
+    void prepareOnClientX(RollingUpgradeNode ctx) {
         // No-op.
     }
 
-    /** Subscribe when the client joins. */
+    /** Initialize the workload on each client when it joins the cluster. */
     void start(RollingUpgradeNode ctx) {
         // No-op.
     }
 
-    /** Unsubscribe before the client leaves. */
+    /** Release client-local resources before the client leaves the cluster. */
     void stop() {
         // No-op.
     }
 
-    /** Release shared resources on the last client after background operations drain. */
+    /** Release shared resources on the remaining client, which may run in a different JVM than {@link #prepareOnClientX}. */
     void finish(RollingUpgradeNode ctx) {
         // No-op.
-    }
-
-    /** Periodic operations also require explicit probes on each server. */
-    abstract static class Periodic extends Workload {
-        /** A null target lets Ignite choose the server for a periodic call. */
-        abstract boolean run(RollingUpgradeNode ctx, ClusterNode target) throws Exception;
-
-        /** {@inheritDoc} */
-        @Override void check(RollingUpgradeNode ctx) throws Exception {
-            for (ClusterNode srv : ctx.node().cluster().forServers().nodes())
-                Assert.assertTrue(getClass().getSimpleName() + " on " + srv.id(), run(ctx, srv));
-        }
     }
 }
