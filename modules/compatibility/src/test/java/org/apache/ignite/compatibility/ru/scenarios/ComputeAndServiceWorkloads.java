@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteServices;
+import org.apache.ignite.client.ClientCompute;
+import org.apache.ignite.client.ClientServices;
 import org.apache.ignite.cluster.ClusterGroup;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compute.ComputeJob;
@@ -55,9 +57,18 @@ class ComputeAndServiceWorkloads {
             if (target != null)
                 Assert.assertEquals(42, ctx.node().compute(grp).call(() -> 42).intValue());
 
-            Assert.assertNotNull(thin.compute().withTimeout(ctx.operationTimeout()).execute(ProbeTask.class.getName(), 41));
+            ClientCompute compute = target == null ? thin.compute() : thin.compute(thin.cluster().forNodeId(target.id()));
 
-            return target == null || target.id().equals(executedOn);
+            UUID thinExecutedOn = compute.withTimeout(ctx.operationTimeout()).execute(ProbeTask.class.getName(), 41);
+
+            Assert.assertNotNull(thinExecutedOn);
+
+            if (target != null) {
+                Assert.assertEquals(target.id(), executedOn);
+                Assert.assertEquals(target.id(), thinExecutedOn);
+            }
+
+            return true;
         }
     }
 
@@ -95,9 +106,13 @@ class ComputeAndServiceWorkloads {
 
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
-            invoke(ctx.node().services(servers(ctx, target)), SERVICE, target, ctx.operationTimeout());
+            IgniteServices services = ctx.node().services(servers(ctx, target));
 
-            Assert.assertEquals(42, thin.services().serviceProxy(SERVICE, ProbeServiceApi.class, ctx.operationTimeout()).echo(42));
+            checkService(services.serviceProxy(SERVICE, ProbeServiceApi.class, false, ctx.operationTimeout()), target);
+
+            ClientServices thinServices = target == null ? thin.services() : thin.services(thin.cluster().forNodeId(target.id()));
+
+            checkService(thinServices.serviceProxy(SERVICE, ProbeServiceApi.class, ctx.operationTimeout()), target);
 
             return true;
         }
@@ -118,7 +133,7 @@ class ComputeAndServiceWorkloads {
             try {
                 services.deployClusterSingleton(name, new ProbeService());
 
-                invoke(services, name, null, ctx.operationTimeout());
+                checkService(services.serviceProxy(name, ProbeServiceApi.class, false, ctx.operationTimeout()), null);
             }
             finally {
                 cancel(ctx.node(), name);
@@ -126,10 +141,8 @@ class ComputeAndServiceWorkloads {
         }
     }
 
-    /** Check the response and actual service host. */
-    private static void invoke(IgniteServices services, String name, ClusterNode target, long timeout) {
-        ProbeServiceApi svc = services.serviceProxy(name, ProbeServiceApi.class, false, timeout);
-
+    /** Verify the value and the UUID returned by the service through either client API. */
+    private static void checkService(ProbeServiceApi svc, ClusterNode target) {
         Assert.assertEquals(42, svc.echo(42));
 
         if (target != null)

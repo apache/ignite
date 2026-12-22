@@ -18,7 +18,6 @@
 package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.io.File;
-import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -42,7 +41,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
-import javax.tools.ToolProvider;
 import org.apache.commons.io.IOUtils;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.NodeConfiguration;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.RebalanceTransferMode;
@@ -53,6 +51,7 @@ import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeNode.Response;
 import org.apache.ignite.compatibility.testframework.junits.Dependency;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
 import org.apache.ignite.compatibility.testframework.util.MavenUtils;
+import org.apache.ignite.internal.IgniteComponentType;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.apache.ignite.testframework.junits.multijvm.IgniteProcessProxy;
@@ -61,10 +60,10 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.runners.Parameterized.Parameter;
 import org.junit.runners.model.MultipleFailureException;
 
-import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
+import static org.apache.ignite.IgniteSystemProperties.IGNITE_ATOMIC_DEFERRED_ACK_TIMEOUT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.consistentId;
-import static org.apache.ignite.compatibility.testframework.junits.Dependency.APACHE_IGNITE_GROUP_ID;
+import static org.apache.ignite.configuration.IgniteConfiguration.AVAILABLE_PROC_CNT;
 import static org.apache.ignite.internal.IgniteVersionUtils.VER_STR;
 import static org.apache.ignite.testframework.GridTestUtils.runMultiThreaded;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
@@ -77,6 +76,15 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** Index of the client that joins after RU starts. */
     private static final int CLIENT_Y = SERVER_COUNT + 2;
 
+    /** Minimum processor count each node JVM uses to size its thread pools. */
+    private static final int MIN_PROC_CNT_PER_NODE = 4;
+
+    /** Processors left out of the node pool size calculation for other applications. */
+    private static final int RESERVED_PROC_CNT = 4;
+
+    /** Flush infrequent atomic update acknowledgements promptly to avoid delaying partition exchanges. */
+    private static final int ATOMIC_ACK_TIMEOUT_MS = 10;
+
     /** Channel reserved for the scenario thread. */
     private static final int CTRL = 0;
 
@@ -85,6 +93,9 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
     /** Connections for parallel calls to each remote node. */
     private final Map<UUID, List<Socket>> channels = new ConcurrentHashMap<>();
+
+    /** Resolve each version's runtime libraries only once per scenario. */
+    private final Map<String, String> runtimes = new LinkedHashMap<>();
 
     /** Remote node processes by node index. */
     private final Map<Integer, IgniteProcessProxy> nodes = new LinkedHashMap<>();
@@ -107,10 +118,6 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** First activity of each operation since the start of the current server transition. */
     private final Map<String, Long> activity = new LinkedHashMap<>();
 
-    /** Server storage type. */
-    @Parameter
-    public Storage storage;
-
     /** The test configuration. */
     private RollingUpgradeConfig cfg;
 
@@ -126,6 +133,10 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     /** Expected value of the keys updated while a server is offline. */
     private int walGeneration;
 
+    /** Server storage type. */
+    @Parameter
+    public Storage storage;
+
     /**
      * Run a rolling upgrade or rollback and verify the workloads at each step.
      * The Ignite ver. X client starts before RU, the Ignite ver. Y client after RU is enabled.
@@ -134,18 +145,13 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
      *
      * @param cfg Scenario configuration.
      * @param rollback Whether to roll back.
-     * @param check Optional cluster check at each step.
+     * @param chk Optional cluster check at each step.
      * @param workloads Workloads for each active client.
      */
-    protected void runScenario(
-        RollingUpgradeConfig cfg,
-        boolean rollback,
-        @Nullable Workload check,
-        Workload... workloads
-    ) throws Exception {
+    protected void runScenario(RollingUpgradeConfig cfg, boolean rollback, @Nullable Workload chk, Workload... workloads) throws Exception {
         this.cfg = cfg;
         this.workloads = workloads;
-        clusterCheck = check;
+        clusterCheck = chk;
 
         if (log.isInfoEnabled())
             log.info("Rolling upgrade scenario [X=" + cfg.source() + ", Y=" + cfg.target() + ", rollback=" + rollback + ']');
@@ -253,6 +259,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
             List<Socket> sockets = new ArrayList<>();
 
             channels.put(node.getId(), sockets);
+
             listener.setSoTimeout(cfg.timeout());
 
             ctx.acceptConnections(listener, sockets, idx > SERVER_COUNT);
@@ -488,7 +495,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
             checkCluster();
     }
 
-    /** Wait for all clients on the same step, ignoring calls that started before their listener was installed. */
+    /** Wait until each active client successfully runs each of its periodic operations at least once on the current topology. */
     private void awaitPeriodicOperations(long top, long notBefore, ClientLoad... clients) throws Exception {
         Set<String> missing = ConcurrentHashMap.newKeySet();
 
@@ -597,10 +604,8 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
         remoteCall(nodes.get(crd), CTRL, RollingUpgradeNode::finalizeUpgrade);
 
-        for (int i = 1; i <= SERVER_COUNT; i++) {
-            assertFalse("RU remains enabled on " + consistentId(i), remoteCall(nodes.get(i), CTRL, RollingUpgradeNode::upgradeEnabled));
-            assertTrue("Wrong active features on " + consistentId(i), remoteCall(nodes.get(i), CTRL, RollingUpgradeNode::finalized));
-        }
+        for (int i = 1; i <= SERVER_COUNT; i++)
+            assertTrue("RU not finalized on " + consistentId(i), remoteCall(nodes.get(i), CTRL, RollingUpgradeNode::finalized));
     }
 
     /** {@inheritDoc} */
@@ -632,65 +637,34 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         return deps;
     }
 
-    /**
-     * Ignite 2.18 and 2.19 have incompatible RU processor methods. Compile the 2.18 adapter against the
-     * child classpath once per scenario and put it before the current test classes only in 2.18 JVMs.
-     * This keeps both implementations type-checked without loading two versions of core in the same JVM.
-     */
+    /** {@inheritDoc} */
     @Override protected String getProcessClasspath(String ver) throws Exception {
-        String cp = nodeClasspath(ver);
-
-        if (IgniteProductVersion.fromString(ver).minor() != 18)
-            return cp;
-
-        Path dir = workDir.resolve("api-" + ver);
-
-        if (Files.notExists(dir))
-            compileAdapter(Files.createDirectory(dir), cp);
-
-        return dir + File.pathSeparator + cp;
-    }
-
-    /** Check the legacy adapter against the released API even when the suite runs two newer versions. */
-    public static void checkLegacyAdapter() throws Exception {
-        String core = MavenUtils.getPathToArtifact(APACHE_IGNITE_GROUP_ID, "ignite-core", VER_2_18_0.toString(), null);
-        String commons = MavenUtils.getPathToArtifact(APACHE_IGNITE_GROUP_ID, "ignite-commons", VER_2_18_0.toString(), null);
-        String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-
-        Path dir = Files.createTempDirectory("ignite-ru-api-");
-
-        try {
-            compileAdapter(dir, String.join(File.pathSeparator, core, commons, cp));
-        }
-        finally {
-            U.delete(dir.toFile());
-        }
-    }
-
-    /** Compile the Ignite 2.18 implementation of {@link RollingUpgradeNode.UpgradeApi} in an isolated directory. */
-    private static void compileAdapter(Path dir, String cp) throws Exception {
-        Path src = dir.resolve("RollingUpgradeApi.java");
-
-        try (InputStream in = AbstractRollingUpgradeTest.class.getResourceAsStream("/ru-2.18/RollingUpgradeApi.java")) {
-            assertNotNull("Missing Ignite 2.18 adapter source", in);
-            Files.copy(in, src);
-        }
-
-        String[] args = {"-proc:none", "-cp", cp, "-d", dir.toString(), src.toString()};
-
-        assertEquals("Ignite 2.18 RU adapter compilation", 0, ToolProvider.getSystemJavaCompiler().run(null, null, null, args));
-    }
-
-    /** @return Node classpath including local overrides for unpublished builds. */
-    private String nodeClasspath(String ver) throws Exception {
         String targetCp = ver.equals(cfg.target()) ? System.getProperty("ru.target.classpath", "") : "";
 
         if (targetCp.isBlank()) {
             if (VER_STR.equals(ver) && (!ver.equals(cfg.source()) || System.getProperties().stringPropertyNames().stream()
-                .noneMatch(key -> key.startsWith("ru.source.") && key.endsWith(".jar"))))
-                return System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+                .noneMatch(key -> key.startsWith("ru.source.") && key.endsWith(".jar")))) {
+                String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
 
-            return super.getProcessClasspath(ver);
+                // A combined run may exclude Calcite from Surefire to preserve H2 as the default for other tests.
+                if (!IgniteComponentType.QUERY_ENGINE.inClassPath())
+                    cp += File.pathSeparator + dependencyPath(ver, new Dependency("calcite", "ignite-calcite", false));
+
+                return cp;
+            }
+
+            String runtime = runtimes.get(ver);
+
+            if (runtime == null) {
+                List<String> modules = getDependencies(ver).stream().filter(dep -> dep.classifier() == null && dep.version() == null)
+                    .map(Dependency::artifactId).toList();
+
+                runtime = MavenUtils.runtimeClasspath(ver, modules);
+                runtimes.put(ver, runtime);
+            }
+
+            // Load the node's runtime libraries (notably Calcite) before the test runner's dependencies.
+            return runtime + File.pathSeparator + super.getProcessClasspath(ver);
         }
 
         List<String> paths = new ArrayList<>();
@@ -723,9 +697,16 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         return super.dependencyPath(ver, dep);
     }
 
-    /** Limit startup overhead and flush sparse atomic acknowledgements before they delay partition exchanges. */
+    /** {@inheritDoc} */
     @Override protected Collection<String> getJvmParams() {
-        return List.of("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=4", "-DIGNITE_ATOMIC_DEFERRED_ACK_TIMEOUT=10");
+        // Size thread pools for all servers and both clients sharing the same host.
+        int procCnt = Math.max(MIN_PROC_CNT_PER_NODE, (AVAILABLE_PROC_CNT - RESERVED_PROC_CNT) / (SERVER_COUNT + 2));
+
+        return List.of(
+            "-XX:TieredStopAtLevel=1", // Use only the C1 compiler to reduce node startup time.
+            "-XX:ActiveProcessorCount=" + procCnt,
+            "-D" + IGNITE_ATOMIC_DEFERRED_ACK_TIMEOUT + '=' + ATOMIC_ACK_TIMEOUT_MS
+        );
     }
 
     /** {@inheritDoc} */

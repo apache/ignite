@@ -23,6 +23,7 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collection;
 import java.util.concurrent.TimeUnit;
 import com.google.common.base.Charsets;
 import com.google.common.io.CharStreams;
@@ -135,6 +136,44 @@ public class MavenUtils {
         pom.setVersion(dep.getVersion());
         pom.addDependency(dep);
 
+        resolve(pom, null);
+
+        X.println("Download is finished");
+    }
+
+    /** Resolve the third-party runtime dependencies of the given Ignite modules, including transitive dependencies. */
+    public static String runtimeClasspath(String ver, Collection<String> modules) throws Exception {
+        Model pom = new Model();
+
+        pom.setModelVersion("4.0.0");
+        pom.setGroupId("org.apache.ignite");
+        pom.setArtifactId("ignite-node-dependencies");
+        pom.setVersion(ver);
+
+        for (String module : modules) {
+            Dependency dep = new Dependency();
+
+            dep.setGroupId(pom.getGroupId());
+            dep.setArtifactId(module);
+            dep.setVersion(ver);
+
+            pom.addDependency(dep);
+        }
+
+        Path cp = Files.createTempFile("ignite-runtime-", ".classpath");
+
+        try {
+            resolve(pom, cp);
+
+            return Files.readString(cp).trim();
+        }
+        finally {
+            Files.deleteIfExists(cp);
+        }
+    }
+
+    /** Resolve the dependencies of a temporary POM and optionally write its third-party classpath. */
+    private static void resolve(Model pom, @Nullable Path cp) throws Exception {
         Path pomPath = Files.createTempFile("ignite-dependency-", ".pom");
 
         try {
@@ -142,13 +181,14 @@ public class MavenUtils {
                 new MavenXpp3Writer().write(writer, pom);
             }
 
-            exec(buildMvnCommand() + " -f \"" + pomPath + "\" " + MAVEN_DEPENDENCY_PLUGIN + ":resolve");
+            String goal = cp == null ? ":resolve" : ":build-classpath -DincludeScope=runtime -DexcludeGroupIds=org.apache.ignite"
+                + " -Dmdep.outputFile=\"" + cp + "\"";
+
+            exec(buildMvnCommand() + " -f \"" + pomPath + "\" " + MAVEN_DEPENDENCY_PLUGIN + goal);
         }
         finally {
             Files.deleteIfExists(pomPath);
         }
-
-        X.println("Download is finished");
     }
 
     /**

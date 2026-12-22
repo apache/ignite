@@ -34,9 +34,6 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
-import org.apache.ignite.internal.client.thin.ClientOperation;
-import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
 import org.apache.ignite.internal.processors.odbc.ClientListenerProcessor;
 import org.apache.ignite.transactions.Transaction;
@@ -228,15 +225,6 @@ class CacheWorkloads {
         /** Name of the cache exercised by the thin client. */
         private final String name;
 
-        /** Keys involved in the background transaction commit. */
-        private int[] txKeys;
-
-        /** Key of the current background request. Targeted checks run on a different thread. */
-        private int reqKey;
-
-        /** Affinity when the current background transaction started. */
-        private AffinityTopologyVersion txVer;
-
         /** */
         private ThinCacheWorkload(CacheAtomicityMode mode) {
             this.mode = mode;
@@ -271,38 +259,17 @@ class CacheWorkloads {
 
             // Discovery on the hosting node can advance before the thin client sees the new partition map.
             // Refresh it with a retryable read before routing an atomic write to a potentially stale primary.
-            if (target == null && mode != TRANSACTIONAL && ctx.departingServer() != null) {
-                reqKey = key;
-
+            if (target == null && mode != TRANSACTIONAL && ctx.departingServer() != null)
                 Assert.assertNull(cache.get(key));
-            }
-
-            if (target == null && mode == TRANSACTIONAL) {
-                txKeys = new int[] {key, binKey};
-                txVer = ctx.node().context().cache().context().exchange().readyAffinityVersion();
-            }
 
             try (ClientTransaction tx = mode == TRANSACTIONAL ? cli.transactions().txStart() : null) {
-                if (target == null)
-                    reqKey = key;
-
                 cache.put(key, key);
-
-                if (target == null)
-                    reqKey = binKey;
-
                 binary.put(binKey, cli.binary().builder("RuCacheValue").setField("value", binKey).build());
-
-                if (target == null)
-                    reqKey = key;
 
                 if (tx != null) {
                     Assert.assertEquals(key, cache.get(key));
 
                     tx.commit();
-
-                    if (target == null)
-                        txVer = null;
                 }
             }
 
@@ -310,36 +277,11 @@ class CacheWorkloads {
             Assert.assertTrue(cache.remove(key));
             Assert.assertNull(cache.get(key));
 
-            if (target == null)
-                reqKey = binKey;
-
             checkBinary(binKey, binary.get(binKey));
             Assert.assertTrue(binary.remove(binKey));
             Assert.assertNull(binary.get(binKey));
 
             return true;
-        }
-
-        /** A transaction can lose a primary other than the server hosting its thin connection. */
-        @Override protected boolean participantLeft(RollingUpgradeNode ctx, ClientOperation op, AffinityTopologyVersion before)
-            throws IgniteInterruptedCheckedException {
-            GridCacheAffinityManager aff = ctx.node().cachex(name).context().affinity();
-
-            // Only the current transaction can pin an assignment. Its commit ends that association.
-            if (txVer != null)
-                before = txVer;
-
-            if (op == ClientOperation.TX_END && txVer == null)
-                return false;
-
-            for (int key : op == ClientOperation.TX_END ? txKeys : new int[] {reqKey}) {
-                ClusterNode primary = aff.primaryByKey(key, before);
-
-                if (primary != null && primary.id().equals(ctx.departingServer()))
-                    return serverLeft(ctx, before, null);
-            }
-
-            return false;
         }
 
         /** {@inheritDoc} */

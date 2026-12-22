@@ -17,11 +17,9 @@
 
 package org.apache.ignite.compatibility.testsuites;
 
-import org.apache.ignite.compatibility.ru.scenarios.AbstractRollingUpgradeTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeClusterLifecycleTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeControlUtilityTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeUnderLoadTest;
-import org.junit.BeforeClass;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -45,8 +43,5 @@ import org.junit.runners.Suite;
     RollingUpgradeControlUtilityTest.class
 })
 public class IgniteRollingUpgradeCompatibilityTestSuite {
-    /** The Ignite 2.18 adapter is a test resource, so the normal Maven compiler does not check it. */
-    @BeforeClass public static void checkLegacyAdapter() throws Exception {
-        AbstractRollingUpgradeTest.checkLegacyAdapter();
-    }
+    // No-op.
 }

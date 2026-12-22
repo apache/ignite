@@ -36,8 +36,6 @@ import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.client.thin.ClientOperation;
 import org.apache.ignite.internal.client.thin.ClientServerError;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.GridCachePartitionExchangeManager;
-import org.apache.ignite.internal.processors.platform.client.ClientStatus;
 import org.apache.ignite.internal.util.typedef.X;
 
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.serverAddresses;
@@ -50,12 +48,6 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
     /** Client with the same version as the hosting client node. */
     protected IgniteClient thin;
 
-    /** Local affinity view used at request submission. */
-    private GridCachePartitionExchangeManager<?, ?> exchange;
-
-    /** Assignment at the start of the background cache request or cursor, independent of earlier calls. */
-    private AffinityTopologyVersion reqVer;
-
     /** Thread submitting the current background operation. */
     private volatile Thread worker;
 
@@ -65,13 +57,11 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
     /** Connection closed while the current compute task was awaiting its result. */
     private volatile ConnectionDescription closedConn;
 
-    /** Failed requests by exception, including asynchronous compute calls. */
-    private Map<Throwable, FailedRequest> failures;
+    /** Server endpoints for failed requests, including asynchronous compute calls. */
+    private Map<ClientConnectionException, UUID> failures;
 
     /** {@inheritDoc} */
     @Override void start(RollingUpgradeNode ctx) {
-        exchange = ctx.node().context().cache().context().exchange();
-
         // A successful read retry leaves no exception for the caller to consume.
         failures = Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -97,7 +87,6 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
         }
         finally {
             worker = null;
-            reqVer = null;
             computeConn = null;
             closedConn = null;
         }
@@ -105,33 +94,16 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
 
     /** {@inheritDoc} */
     @Override public void onRequestStart(RequestStartEvent evt) {
-        if (Thread.currentThread() != worker)
-            return;
-
-        ClientOperation op = ClientOperation.fromCode(evt.operationCode());
-
-        if (op == ClientOperation.COMPUTE_TASK_EXECUTE)
+        if (Thread.currentThread() == worker && ClientOperation.fromCode(evt.operationCode()) == ClientOperation.COMPUTE_TASK_EXECUTE)
             computeConn = evt.connectionDescription();
-        else if (op == ClientOperation.QUERY_SCAN || op == ClientOperation.QUERY_INDEX || op == ClientOperation.CACHE_PUT
-            || op == ClientOperation.CACHE_GET || op == ClientOperation.CACHE_REMOVE_KEY || op == ClientOperation.TX_END) {
-            // Cursor page requests still belong to the assignment on which the cursor was opened.
-            reqVer = exchange.readyAffinityVersion();
-        }
     }
 
     /** {@inheritDoc} */
     @Override public void onRequestFail(RequestFailEvent evt) {
-        ClientServerError srvErr = X.cause(evt.throwable(), ClientServerError.class);
+        ClientConnectionException cause = X.cause(evt.throwable(), ClientConnectionException.class);
 
-        Throwable cause = srvErr != null ? srvErr : X.cause(evt.throwable(), ClientConnectionException.class);
-
-        if (cause != null) {
-            // Transaction cleanup can issue another request before the workload sees the original exception.
-            AffinityTopologyVersion ver = Thread.currentThread() == worker ? reqVer : null;
-            ClientOperation op = ClientOperation.fromCode(evt.operationCode());
-
-            failures.put(cause, new FailedRequest(op, evt.connectionDescription().serverNodeId(), ver));
-        }
+        if (cause != null)
+            failures.put(cause, evt.connectionDescription().serverNodeId());
     }
 
     /**
@@ -140,37 +112,19 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
      * @return {@code true} to require a new successful iteration, {@code false} to report the client failure.
      */
     @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
-        ClientServerError srvErr = X.cause(err, ClientServerError.class);
-
-        if (srvErr != null) {
-            // Compute callbacks can run on another thread. Match by the exception shared with the caller.
-            FailedRequest req = failures.remove(srvErr);
-
-            // FAILED carries no typed server cause. Require a known operation and an actual departure.
-            if (srvErr.getCode() != ClientStatus.FAILED || req == null || req.op() == null || ctx.departingServer() == null)
-                return false;
-
-            return switch (req.op()) {
-                // A server shutting down can reject a task before dispatch. Confirm that this exact endpoint left.
-                case COMPUTE_TASK_EXECUTE, SERVICE_INVOKE -> req.srvId() != null && serverLeft(ctx, before, req.srvId());
-
-                // The receiving server can survive while a query participant or transaction primary leaves.
-                case QUERY_SCAN, QUERY_SCAN_CURSOR_GET_PAGE, QUERY_INDEX, QUERY_INDEX_CURSOR_GET_PAGE,
-                    CACHE_PUT, CACHE_GET, CACHE_REMOVE_KEY, TX_END -> req.ver() != null && participantLeft(ctx, req.op(), req.ver());
-
-                default -> false;
-            };
-        }
+        // A server error response does not prove a disconnect, even during a planned shutdown.
+        if (X.hasCause(err, ClientServerError.class))
+            return false;
 
         ClientConnectionException cause = X.cause(err, ClientConnectionException.class);
 
         if (cause == null)
             return super.interrupted(ctx, err, before);
 
-        FailedRequest req = failures.remove(cause);
+        UUID srvId = failures.remove(cause);
 
-        if (req != null)
-            return req.srvId() != null && serverLeft(ctx, before, req.srvId());
+        if (srvId != null)
+            return serverLeft(ctx, before, srvId);
 
         // Refused connections have no request event. A previous disconnect cannot identify the endpoint.
         if (X.hasCause(cause, ConnectException.class))
@@ -182,17 +136,9 @@ abstract class ThinClientWorkload extends PeriodicWorkload implements RequestEve
         return conn != null && conn == closedConn && conn.serverNodeId() != null && serverLeft(ctx, before, conn.serverNodeId());
     }
 
-    /** @return Whether the planned departure affects a primary involved in this request. */
-    protected boolean participantLeft(RollingUpgradeNode ctx, ClientOperation op, AffinityTopologyVersion before) throws Exception {
-        return false;
-    }
-
     /** {@inheritDoc} */
     @Override void stop() {
         if (thin != null)
             thin.close();
     }
-
-    /** Failed operation, its endpoint and the affinity version at submission. */
-    private record FailedRequest(ClientOperation op, UUID srvId, AffinityTopologyVersion ver) { }
 }

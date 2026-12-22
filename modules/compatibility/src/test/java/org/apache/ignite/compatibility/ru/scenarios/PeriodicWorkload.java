@@ -48,6 +48,7 @@ abstract class PeriodicWorkload extends Workload {
      */
     @Nullable Long attempt(RollingUpgradeNode ctx) throws Exception {
         long top = ctx.node().cluster().topologyVersion();
+
         AffinityTopologyVersion before = ctx.node().context().cache().context().exchange().readyAffinityVersion();
 
         try {
@@ -87,8 +88,8 @@ abstract class PeriodicWorkload extends Workload {
         if (planned == null || id != null && !id.equals(planned))
             return false;
 
-        // A thin client can still address a closed connection after discovery has advanced. Its endpoint UUID
-        // identifies the exact server verified by the driver before shutdown. Otherwise require the original membership.
+        // A thin client can try to reuse a connection after its server has left the cluster.
+        // If the error does not identify the server, check that the server being stopped was in the cluster when the operation began.
         if (id == null) {
             Collection<ClusterNode> nodes = ctx.node().cluster().topology(before.topologyVersion());
 

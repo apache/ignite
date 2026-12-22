@@ -129,6 +129,6 @@ public class RollingUpgradeUnderLoadTest extends AbstractRollingUpgradeTest {
             loads.add(new ThinQueryWorkload());
         }
 
-        runScenario(cfg, rollback, /*clusterCheck*/null, loads.toArray(new Workload[0]));
+        runScenario(cfg, rollback, null, loads.toArray(new Workload[0]));
     }
 }

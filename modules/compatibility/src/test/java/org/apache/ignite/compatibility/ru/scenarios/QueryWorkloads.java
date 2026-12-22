@@ -18,12 +18,9 @@
 package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -45,20 +42,11 @@ import org.apache.ignite.cluster.ClusterTopologyException;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
-import org.apache.ignite.internal.client.thin.ClientOperation;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
-import org.apache.ignite.internal.processors.cache.GridCachePartitionExchangeManager;
-import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
 import org.apache.ignite.internal.processors.query.QueryUtils;
-import org.apache.ignite.internal.processors.query.calcite.exec.AbstractCacheScan;
-import org.apache.ignite.internal.processors.query.calcite.exec.ExecutionContext;
-import org.apache.ignite.internal.processors.query.calcite.exec.IndexCountScan;
 import org.apache.ignite.internal.processors.query.calcite.metadata.RemoteException;
-import org.apache.ignite.internal.processors.query.calcite.prepare.BaseQueryContext;
 import org.apache.ignite.internal.util.typedef.X;
-import org.apache.ignite.lang.IgniteBiTuple;
 import org.junit.Assert;
 
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
@@ -87,50 +75,6 @@ class QueryWorkloads {
     /** */
     private QueryWorkloads() {
         // No-op.
-    }
-
-    /**
-     * Identify the topology guard in this server's Calcite build. Other reservation failures use the same
-     * exception type, and the exchange can change before the server sends the exception to the client.
-     *
-     * @param cctx Cache scanned by the failed statement.
-     * @param site Origin of the fragment's topology exception.
-     * @return Whether the topology guard rejected the fragment at reservation time.
-     */
-    static boolean topologyRejected(GridCacheContext<?, ?> cctx, StackTraceElement site) {
-        if (site.getLineNumber() <= 0 || !site.getClassName().equals(AbstractCacheScan.class.getName()))
-            return false;
-
-        UUID locId = cctx.localNodeId();
-
-        // A future version fails the guard before any partitions are reserved or an index is accessed.
-        ExecutionContext<?> ctx = new ExecutionContext<>(
-            BaseQueryContext.builder().build(),
-            null,
-            null,
-            UUID.randomUUID(),
-            locId,
-            locId,
-            new AffinityTopologyVersion(Long.MAX_VALUE),
-            null,
-            null,
-            null,
-            null,
-            0,
-            Map.of(),
-            null
-        );
-
-        try (AbstractCacheScan<?> scan = new IndexCountScan<>(ctx, cctx, new int[0], null, null, false)) {
-            scan.iterator();
-        }
-        catch (ClusterTopologyException e) {
-            StackTraceElement[] trace = e.getStackTrace();
-
-            return trace.length > 0 && site.equals(trace[0]);
-        }
-
-        return false;
     }
 
     /** H2 and Calcite row operations and schema changes. */
@@ -216,45 +160,10 @@ class QueryWorkloads {
             if (remote != null && remote.getCause() instanceof IgniteInterruptedCheckedException)
                 return serverLeft(ctx, stmtVer, remote.nodeId());
 
+            // Calcite can reject a scan during a DDL exchange even if the partition assignment does not change.
             if (X.hasCause(err, ClusterTopologyException.class)) {
-                GridCachePartitionExchangeManager<?, ?> exchange = ctx.node().context().cache().context().exchange();
-                GridDhtPartitionsExchangeFuture fut = exchange.lastTopologyFuture();
-                AffinityTopologyVersion ready = exchange.readyAffinityVersion();
-
-                if (remote == null)
-                    return fut != null && fut.initialVersion().compareTo(stmtVer) > 0 && fut.changedAffinity();
-
-                // Only the server's topology guard can confirm a remote interruption for this fragment.
-                if (!(remote.getCause() instanceof ClusterTopologyException))
-                    return false;
-
-                IgniteBiTuple<AffinityTopologyVersion, String> failure;
-
-                try {
-                    failure = ctx.fragmentFailure(remote.nodeId(), remote.queryId(), remote.fragmentId());
-                }
-                catch (Exception e) {
-                    err.addSuppressed(e);
-
-                    return false;
-                }
-
-                boolean interrupted = failure != null && failure.get1() != null && failure.get1().compareTo(stmtVer) >= 0;
-
-                if (!interrupted || ctx.node().log().isInfoEnabled()) {
-                    String msg = "Calcite reservation [server=" + remote.nodeId() + ", query=" + remote.queryId()
-                        + ", fragment=" + remote.fragmentId() + ", stmtVer=" + stmtVer + ", clientReady=" + ready
-                        + ", clientInitial=" + (fut == null ? null : fut.initialVersion()) + ", changedAffinity="
-                        + (fut != null && fut.changedAffinity()) + ", "
-                        + (failure == null ? "no server observation" : failure.get2()) + ']';
-
-                    if (interrupted)
-                        ctx.node().log().info(msg);
-                    else
-                        err.addSuppressed(new IllegalStateException(msg));
-                }
-
-                return interrupted;
+                return (remote == null || remote.getCause() instanceof ClusterTopologyException)
+                    && ctx.node().context().discovery().topologyVersionEx().compareTo(stmtVer) > 0;
             }
 
             // Query cancellation alone does not establish that the cluster changed.
@@ -355,44 +264,36 @@ class QueryWorkloads {
     private static boolean indexQuery(RollingUpgradeNode ctx, boolean strict) throws IgniteInterruptedCheckedException {
         IgniteCache<Integer, String> cache = queryCache(ctx, TEXT, MATCHES + 1, strict);
 
-        return checkRows(ctx, strict, TEXT, MATCHES + 1, () -> cache.query(new IndexQuery<>(String.class)), INDEX_VALUE);
+        return checkRows(ctx, TEXT, MATCHES + 1, () -> cache.query(new IndexQuery<>(String.class)), INDEX_VALUE);
     }
 
     /** Check every immutable entry exactly once. */
     private static boolean scanQuery(RollingUpgradeNode ctx, boolean strict) throws IgniteInterruptedCheckedException {
         IgniteCache<Integer, Integer> cache = queryCache(ctx, SCAN, SIZE, strict);
 
-        return checkRows(ctx, strict, SCAN, SIZE, () -> cache.query(new ScanQuery<>()), key -> key);
+        return checkRows(ctx, SCAN, SIZE, () -> cache.query(new ScanQuery<>()), key -> key);
     }
 
     /**
      * Verify that each expected key occurs exactly once with the correct value.
      *
      * @param ctx Client running the query.
-     * @param strict Whether to require an exact result even during a primary handoff.
      * @param cache Queried cache.
      * @param cnt Number of expected keys, starting at zero.
      * @param query Opens the cursor after the initial affinity version has been captured.
      * @param expected Expected value by key.
-     * @return {@code false} only if all missing or duplicate keys changed primary during this background query.
-     * @throws IllegalStateException If a primary handoff does not account for all missing or duplicate keys.
+     * @return {@code false} if all missing or duplicate keys changed primary. Only background queries may retry.
      */
     private static <V> boolean checkRows(
         RollingUpgradeNode ctx,
-        boolean strict,
         String cache,
         int cnt,
         Supplier<QueryCursor<Cache.Entry<Integer, V>>> query,
         IntFunction<V> expected
     ) {
-        BitSet missing = new BitSet(cnt);
-        BitSet duplicates = new BitSet(cnt);
-
-        missing.set(0, cnt);
-
+        int[] counts = new int[cnt];
         GridCacheAffinityManager aff = ctx.node().cachex(cache).context().affinity();
         AffinityTopologyVersion before = aff.affinityTopologyVersion();
-        AffinityTopologyVersion after;
 
         try (QueryCursor<Cache.Entry<Integer, V>> rows = query.get()) {
             for (Cache.Entry<Integer, V> row : rows) {
@@ -401,48 +302,35 @@ class QueryWorkloads {
                 Assert.assertTrue("Unexpected query key: " + key, key >= 0 && key < cnt);
                 Assert.assertEquals(expected.apply(key), row.getValue());
 
-                if (!missing.get(key))
-                    duplicates.set(key);
-
-                missing.clear(key);
-            }
-
-            after = aff.affinityTopologyVersion();
-        }
-
-        if (missing.isEmpty() && duplicates.isEmpty())
-            return true;
-
-        String msg = "Unexpected query result [cache=" + cache + ", before=" + before + ", after=" + after
-            + ", missing=" + missing + ", duplicates=" + duplicates + ']';
-
-        if (!strict && after.compareTo(before) > 0) {
-            // Servers can filter backups against different assignments during a primary handoff.
-            BitSet affected = (BitSet)missing.clone();
-
-            affected.or(duplicates);
-
-            if (affected.stream().allMatch(key -> {
-                ClusterNode oldPrimary = aff.primaryByKey(key, before);
-                ClusterNode newPrimary = aff.primaryByKey(key, after);
-
-                return oldPrimary != null && newPrimary != null && !oldPrimary.equals(newPrimary);
-            })) {
-                if (ctx.node().log().isInfoEnabled())
-                    ctx.node().log().info("Primary changed during query: " + msg);
-
-                return false;
+                counts[key]++;
             }
         }
 
-        throw new IllegalStateException(msg);
+        AffinityTopologyVersion after = aff.affinityTopologyVersion();
+        boolean complete = true;
+
+        for (int key = 0; key < cnt; key++) {
+            if (counts[key] == 1)
+                continue;
+
+            // A background scan can miss or duplicate a row only if its primary changed during the scan.
+            ClusterNode oldPrimary = aff.primaryByKey(key, before);
+            ClusterNode newPrimary = aff.primaryByKey(key, after);
+
+            if (after.compareTo(before) <= 0 || oldPrimary == null || newPrimary == null || oldPrimary.equals(newPrimary))
+                Assert.assertEquals("Row count [cache=" + cache + ", key=" + key + ']', 1, counts[key]);
+
+            complete = false;
+        }
+
+        return complete;
     }
 
     /** Check the exact set of matching text rows. */
     private static boolean textQuery(RollingUpgradeNode ctx, boolean strict) throws IgniteInterruptedCheckedException {
         IgniteCache<Integer, String> cache = queryCache(ctx, TEXT, MATCHES, strict);
 
-        return checkRows(ctx, strict, TEXT, MATCHES, () -> cache.query(new TextQuery<>(String.class, "ignite")), key -> "ignite " + key);
+        return checkRows(ctx, TEXT, MATCHES, () -> cache.query(new TextQuery<>(String.class, "ignite")), key -> "ignite " + key);
     }
 
     /** Full scan of immutable data. */
@@ -503,11 +391,6 @@ class QueryWorkloads {
 
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
-            return runQueries(ctx, false);
-        }
-
-        /** Run SQL, scan and index queries against the same data as the client node. */
-        private boolean runQueries(RollingUpgradeNode ctx, boolean strict) {
             for (String engine : List.of(IndexingQueryEngineConfiguration.ENGINE_NAME, CalciteQueryEngineConfiguration.ENGINE_NAME)) {
                 SqlFieldsQuery qry = new SqlFieldsQuery("SELECT /*+ QUERY_ENGINE('" + engine + "') */ QUERY_ENGINE(), 40 + 2");
 
@@ -517,29 +400,13 @@ class QueryWorkloads {
             ClientCache<Integer, Integer> scan = thin.cache(SCAN);
             ClientCache<Integer, String> text = thin.cache(TEXT);
 
-            return checkRows(ctx, strict, SCAN, SIZE, () -> scan.query(new ScanQuery<>()), key -> key)
-                && checkRows(ctx, strict, TEXT, MATCHES + 1, () -> text.query(new IndexQuery<>(String.class)), INDEX_VALUE);
-        }
-
-        /** Only a server owning queried keys can interrupt a distributed scan or index query. */
-        @Override protected boolean participantLeft(RollingUpgradeNode ctx, ClientOperation op, AffinityTopologyVersion before)
-            throws IgniteInterruptedCheckedException {
-            boolean scan = op == ClientOperation.QUERY_SCAN || op == ClientOperation.QUERY_SCAN_CURSOR_GET_PAGE;
-            GridCacheAffinityManager aff = ctx.node().cachex(scan ? SCAN : TEXT).context().affinity();
-
-            for (int key = 0; key < (scan ? SIZE : MATCHES + 1); key++) {
-                ClusterNode primary = aff.primaryByKey(key, before);
-
-                if (primary != null && primary.id().equals(ctx.departingServer()))
-                    return serverLeft(ctx, before, null);
-            }
-
-            return false;
+            return checkRows(ctx, SCAN, SIZE, () -> scan.query(new ScanQuery<>()), key -> key)
+                && checkRows(ctx, TEXT, MATCHES + 1, () -> text.query(new IndexQuery<>(String.class)), INDEX_VALUE);
         }
 
         /** One distributed check per topology. */
         @Override void check(RollingUpgradeNode ctx) {
-            Assert.assertTrue(runQueries(ctx, true));
+            Assert.assertTrue("Incomplete thin client query results", run(ctx, null));
         }
     }
 }

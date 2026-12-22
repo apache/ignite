@@ -28,6 +28,7 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotMetadata;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotPartitionsVerifyResult;
+import org.apache.ignite.lang.IgniteProductVersion;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -55,13 +56,17 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
     /** Run maintenance commands during rolling upgrade. */
     @Test
     public void testUpgrade() throws Exception {
-        runScenario(new RollingUpgradeConfig(storage), false, new ControlWorkload(storage));
+        RollingUpgradeConfig cfg = new RollingUpgradeConfig(storage);
+
+        runScenario(cfg, false, new ControlWorkload(cfg));
     }
 
     /** Run maintenance commands during rollback. */
     @Test
     public void testRollback() throws Exception {
-        runScenario(new RollingUpgradeConfig(storage), true, new ControlWorkload(storage));
+        RollingUpgradeConfig cfg = new RollingUpgradeConfig(storage);
+
+        runScenario(cfg, true, new ControlWorkload(cfg));
     }
 
     /** Maintenance operations on the same immutable cache. */
@@ -72,9 +77,13 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
         /** Server storage mode. */
         private final Storage storage;
 
-        /** @param storage Server storage mode. */
-        private ControlWorkload(Storage storage) {
-            this.storage = storage;
+        /** Version whose command results must remain readable until RU is finalized. */
+        private final IgniteProductVersion srcVer;
+
+        /** @param cfg Scenario configuration. */
+        private ControlWorkload(RollingUpgradeConfig cfg) {
+            storage = cfg.storage();
+            srcVer = IgniteProductVersion.fromString(cfg.source());
         }
 
         /** {@inheritDoc} */
@@ -88,6 +97,8 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
 
         /** {@inheritDoc} */
         @Override void check(RollingUpgradeNode ctx) {
+            checkSnapshotStatus(ctx, srcVer);
+
             checkHashes(control(ctx, "--cache", "idle_verify", CACHE));
 
             String parts = IntStream.range(0, PARTS).mapToObj(Integer::toString).collect(Collectors.joining(","));
@@ -128,9 +139,25 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
 
             String dump = "ru_dump_" + id;
 
+            // The control utility can verify a dump but cannot create one.
             ctx.node().snapshot().createDump(dump, List.of(CACHE)).get();
 
             checkSnapshot(ctx, dump, true);
+        }
+
+        /** Verify the command result after finalizing either the upgrade or the rollback. */
+        @Override void finish(RollingUpgradeNode ctx) {
+            checkSnapshotStatus(ctx, ctx.node().localNode().version());
+        }
+
+        /** Since Ignite 2.19 the idle cluster returns an empty collection instead of null for snapshot status. */
+        private static void checkSnapshotStatus(RollingUpgradeNode ctx, IgniteProductVersion activeVer) {
+            Object status = control(ctx, "--snapshot", "status");
+
+            if (activeVer.minor() < 19)
+                Assert.assertNull(status);
+            else
+                Assert.assertEquals(List.of(), status);
         }
 
         /** Validate the artifact type and cache group as well as the distributed partition hashes. */

@@ -41,35 +41,25 @@ import java.util.stream.IntStream;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
-import org.apache.ignite.IgniteException;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.cluster.ClusterState;
-import org.apache.ignite.cluster.ClusterTopologyException;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.managers.communication.GridIoMessage;
-import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.CacheGroupContext;
-import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
-import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTopologyFuture;
+import org.apache.ignite.internal.processors.cache.GridCachePartitionExchangeManager;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTxPrepareRequest;
 import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateRequest;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
 import org.apache.ignite.internal.processors.cache.persistence.CheckpointState;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
-import org.apache.ignite.internal.processors.query.calcite.message.CalciteErrorMessage;
-import org.apache.ignite.internal.processors.query.calcite.message.QueryStartRequest;
 import org.apache.ignite.internal.processors.rollingupgrade.RollingUpgradeProcessor;
-import org.apache.ignite.internal.util.GridBoundedConcurrentLinkedHashMap;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.apache.ignite.lang.IgniteRunnable;
@@ -101,9 +91,6 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
 
     /** Shared cache used for rebalance observation, SQL and continuous queries. */
     static final String CACHE = "ru-scenario-cache";
-
-    /** Implementation selected by the child JVM classpath. */
-    private static final UpgradeApi API = new RollingUpgradeApi();
 
     /** Immutable control keys. Workloads use negative keys and WAL updates use a separate range. */
     private static final Set<Integer> CONTROL_KEYS = IntStream.range(0, PARTS * 4).boxed().collect(Collectors.toUnmodifiableSet());
@@ -176,24 +163,6 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     /** @return Inter-version cache message types received by this server. */
     Set<String> receivedMessages() {
         return new HashSet<>(((TrafficSpi)node.configuration().getCommunicationSpi()).received);
-    }
-
-    /** Verify the original throw site against the Calcite build that executed this fragment. */
-    IgniteBiTuple<AffinityTopologyVersion, String> fragmentFailure(UUID srvId, UUID qryId, long fragmentId) {
-        return node.compute(node.cluster().forNodeId(srvId)).withNoFailover().withTimeout(opTimeout).call(() -> {
-            IgniteEx srv = (IgniteEx)Ignition.localIgnite();
-            TrafficSpi spi = (TrafficSpi)srv.configuration().getCommunicationSpi();
-            FragmentFailure failure = spi.failures.remove(new Fragment(qryId, fragmentId));
-
-            if (failure == null)
-                return null;
-
-            // Run the probe on a compute thread, outside the communication SPI and the failed query.
-            GridCacheAdapter<?, ?> cache = srv.context().cache().internalCache(QueryWorkloads.PERSON);
-            boolean rejected = cache != null && QueryWorkloads.topologyRejected(cache.context(), failure.site());
-
-            return new IgniteBiTuple<>(rejected ? failure.ver() : null, failure.details());
-        });
     }
 
     /** Track decoded inter-version cache traffic. */
@@ -427,32 +396,47 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         return U.isLocalNodeCoordinator(node.context().discovery());
     }
 
-    /** Enable RU before the Ignite ver. Y client joins. */
+    /** Enable RU before the target client joins. Only Ignite 2.18 requires an explicit target version. */
     Void enableUpgrade(String target) throws IgniteCheckedException {
-        API.enable(node.context().rollingUpgrade(), target);
+        RollingUpgradeProcessor proc = node.context().rollingUpgrade();
+
+        if (legacyUpgradeApi())
+            U.invoke(null, proc, "enable", IgniteProductVersion.fromString(target), false);
+        else
+            proc.enableVersionUpgrade();
 
         return null;
     }
 
     /** Finalize the cluster version after upgrade or rollback. */
     Void finalizeUpgrade() throws IgniteCheckedException {
-        API.finish(node.context().rollingUpgrade());
+        RollingUpgradeProcessor proc = node.context().rollingUpgrade();
+
+        if (legacyUpgradeApi())
+            U.invoke(null, proc, "disable");
+        else
+            proc.finalizeClusterVersion();
 
         return null;
     }
 
     /** @return Whether this node is in upgrade mode. */
-    boolean upgradeEnabled() {
-        return API.enabled(node.context().rollingUpgrade());
+    boolean upgradeEnabled() throws IgniteCheckedException {
+        RollingUpgradeProcessor proc = node.context().rollingUpgrade();
+
+        return legacyUpgradeApi() ? U.invoke(null, proc, "enabled") : proc.isVersionUpgradeEnabled();
     }
 
-    /** @return Whether the cluster has activated the complete feature set of the remaining build. */
-    boolean finalized() {
-        // Ignite 2.18 has no feature manager. Discovery membership verifies the version on every node.
-        if (node.localNode().version().minor() == 18)
-            return !upgradeEnabled();
+    /** @return Whether RU has ended and all features of the remaining version are active. */
+    boolean finalized() throws IgniteCheckedException {
+        // Ignite 2.18 has no feature manager.
+        return !upgradeEnabled() && (legacyUpgradeApi()
+            || node.context().localNodeFeatures().equals(node.context().rollingUpgrade().features().activeFeatures()));
+    }
 
-        return node.context().localNodeFeatures().equals(node.context().rollingUpgrade().features().activeFeatures());
+    /** Ignite 2.19 removed enable, disable and enabled, so only 2.18 nodes resolve these methods at runtime. */
+    private boolean legacyUpgradeApi() {
+        return node.localNode().version().minor() == 18;
     }
 
     /** Persist the current partition counters before historical rebalance. */
@@ -515,62 +499,26 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         return ver == generation() && expected.equals(actual) ? ver : null;
     }
 
-    /** Check partition exchange and, when requested, local rebalance completion. */
+    /** Check that the latest exchange covers the requested topology and, if required, the whole cluster is rebalanced. */
     boolean ready(long top, boolean rebalance) throws IgniteCheckedException {
-        GridDhtPartitionsExchangeFuture exchange = node.context().cache().context().exchange().lastTopologyFuture();
+        GridCachePartitionExchangeManager<?, ?> mgr = node.context().cache().context().exchange();
+        GridDhtPartitionsExchangeFuture exchange = mgr.lastTopologyFuture();
 
-        if (generation() != top || exchange == null || !exchange.isDone() || exchange.topologyVersion().topologyVersion() < top)
+        if (exchange == null || !exchange.isDone() || exchange.get().topologyVersion() != top)
             return false;
 
-        exchange.get();
-
-        if (!rebalance)
-            return true;
-
-        for (CacheGroupContext grp : node.context().cache().cacheGroups()) {
-            IgniteInternalFuture<Boolean> fut = grp.preloader().rebalanceFuture();
-
-            if (!fut.isDone() || !Boolean.TRUE.equals(fut.get()))
-                return false;
-        }
-
-        return true;
+        // Local preloader futures may still belong to the previous exchange.
+        return (!rebalance || exchange.rebalanced()) && exchange == mgr.lastTopologyFuture() && generation() == top;
     }
 
-    /** Common compile-time contract for both versions of the RU processor adapter. */
-    interface UpgradeApi {
-        /** Enable RU towards Ignite ver. Y. Only Ignite 2.18 requires an explicit target version. */
-        void enable(RollingUpgradeProcessor proc, String target) throws IgniteCheckedException;
-
-        /** Leave RU mode after upgrade or rollback. */
-        void finish(RollingUpgradeProcessor proc) throws IgniteCheckedException;
-
-        /** @return Whether RU is enabled. */
-        boolean enabled(RollingUpgradeProcessor proc);
-    }
-
-    /** A query can have several fragments on the same server. */
-    private record Fragment(UUID queryId, long fragmentId) { }
-
-    /** The original exception identifies the failed check. Exchange state at send time is diagnostic only. */
-    private record FragmentFailure(AffinityTopologyVersion ver, StackTraceElement site, String details) { }
-
-    /** Observe replicated workload writes and the topology of remote Calcite fragments. */
+    /** Observe replicated workload writes between servers running different versions. */
     private static class TrafficSpi extends TcpCommunicationSpi {
         /** Distinct message classes, without retaining payloads. */
         private final Set<String> received = ConcurrentHashMap.newKeySet();
 
-        /** Successful fragments have no error response. Bound the history and retain only their versions. */
-        private final Map<Fragment, AffinityTopologyVersion> fragments = new GridBoundedConcurrentLinkedHashMap<>(256);
-
-        /** Fragment version and server exchange details captured before returning a reservation error. */
-        private final Map<Fragment, FragmentFailure> failures = new GridBoundedConcurrentLinkedHashMap<>(32);
-
         /** Record decoded requests before handing them to Ignite. */
         @Override protected void notifyListener(UUID sndId, Message msg, IgniteRunnable msgC) {
-            if (msg instanceof GridIoMessage io && io.message() instanceof QueryStartRequest req)
-                fragments.put(new Fragment(req.queryId(), req.fragmentId()), req.topologyVersion());
-            else if (msg instanceof GridIoMessage io && workloadWrite(io.message())) {
+            if (msg instanceof GridIoMessage io && workloadWrite(io.message())) {
                 ClusterNode snd = getSpiContext().node(sndId);
 
                 if (snd != null && !snd.isClient()
@@ -579,29 +527,6 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
             }
 
             super.notifyListener(sndId, msg, msgC);
-        }
-
-        /** Associate the original topology exception with the exact request before it crosses the wire. */
-        @Override public void sendMessage(ClusterNode node, Message msg, IgniteInClosure<IgniteException> ackC) {
-            if (msg instanceof GridIoMessage io && io.message() instanceof CalciteErrorMessage err
-                && err.error() instanceof ClusterTopologyException cause) {
-                Fragment id = new Fragment(err.queryId(), err.fragmentId());
-                AffinityTopologyVersion ver = fragments.remove(id);
-                StackTraceElement[] trace = cause.getStackTrace();
-                GridCacheAdapter<?, ?> cache = ignite.context().cache().internalCache(QueryWorkloads.PERSON);
-
-                if (ver != null && cache != null && trace.length > 0) {
-                    GridDhtTopologyFuture fut = cache.context().topology().topologyVersionFuture();
-                    AffinityTopologyVersion ready = fut.isDone() && fut.error() == null ? fut.topologyVersion() : null;
-                    AffinityTopologyVersion changed = ignite.context().cache().context().exchange()
-                        .lastAffinityChangedTopologyVersion(fut.initialVersion());
-
-                    failures.put(id, new FragmentFailure(ver, trace[0], "fragmentVer=" + ver + ", site=" + trace[0]
-                        + ", serverInitial=" + fut.initialVersion() + ", serverReady=" + ready + ", lastAffinityChange=" + changed));
-                }
-            }
-
-            super.sendMessage(node, msg, ackC);
         }
 
         /** @return Whether this request carries an atomic update or transactional writes for a workload cache. */
