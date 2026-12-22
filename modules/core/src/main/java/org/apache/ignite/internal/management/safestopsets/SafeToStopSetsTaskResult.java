@@ -45,7 +45,10 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(1)
     long topVer;
 
-    /** Safe-to-stop sets of server node ids: an exact partition of {@link #nodes}, every node in exactly one set. */
+    /**
+     * Safe-to-stop sets of server node ids: an exact partition of {@link #nodes}, every node in exactly one set.
+     * A node that is the only owner of a partition stays alone in its set and is listed in {@link #soleOwnerNodeIds}.
+     */
     @Order(2)
     List<List<UUID>> safeToStopSets;
 
@@ -86,6 +89,14 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     Map<String, String> warnings;
 
     /**
+     * IDs of the server nodes that are the only owner of a partition: stopping such a node loses the partition, so
+     * the node cannot be stopped at all. These nodes stay alone in {@link #safeToStopSets}; empty when the partition
+     * owners were not read or no partition has a single owner.
+     */
+    @Order(10)
+    List<UUID> soleOwnerNodeIds;
+
+    /**
      * For externalization only.
      */
     public SafeToStopSetsTaskResult() {
@@ -113,6 +124,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param excludedCacheGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
      *      warning text.
+     * @param soleOwnerNodeIds IDs of the server nodes that are the only owner of a partition.
      */
     public SafeToStopSetsTaskResult(
         List<NodeInfo> nodes,
@@ -124,7 +136,8 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         String strategyClass,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedCacheGroups,
-        Map<String, String> warnings
+        Map<String, String> warnings,
+        List<UUID> soleOwnerNodeIds
     ) {
         this.nodes = nodes;
         this.topVer = topVer;
@@ -136,6 +149,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.gracefulShutdownNodeIds = gracefulShutdownNodeIds;
         this.excludedCacheGroups = excludedCacheGroups;
         this.warnings = warnings;
+        this.soleOwnerNodeIds = soleOwnerNodeIds;
     }
 
     /** @return Server nodes of the snapshot, ordered by consistent id. */
@@ -189,6 +203,14 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      */
     public Map<String, String> warnings() {
         return warnings;
+    }
+
+    /**
+     * @return IDs of the server nodes that are the only owner of a partition, in snapshot node order; empty when
+     *      the partition owners were not read or no partition has a single owner.
+     */
+    public List<UUID> soleOwnerNodeIds() {
+        return soleOwnerNodeIds;
     }
 
     /** {@inheritDoc} */

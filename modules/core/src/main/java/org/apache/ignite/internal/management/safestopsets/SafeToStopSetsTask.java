@@ -218,6 +218,10 @@ public class SafeToStopSetsTask
                 .map(SafeToStopSetsTask::nodeInfo)
                 .collect(Collectors.toList());
 
+            // The list is built from the owners that the verification already read: a configuration-only
+            // answer never reads the partition distribution.
+            List<UUID> soleOwnerNodeIds = SafeToStopSetsSupport.soleOwnerNodeIds(ctx);
+
             return new SafeToStopSetsTaskResult(
                 nodes,
                 ctx.affinityTopologyVersion().topologyVersion(),
@@ -228,7 +232,8 @@ public class SafeToStopSetsTask
                 strategy.getClass().getSimpleName(),
                 ctx.gracefulShutdownNodeIds(),
                 ctx.excludedCacheGroups(),
-                ctx.warnings()
+                ctx.warnings(),
+                soleOwnerNodeIds
             );
         }
 

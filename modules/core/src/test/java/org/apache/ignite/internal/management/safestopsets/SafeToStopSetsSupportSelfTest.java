@@ -446,8 +446,10 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * A singleton that fully contains the owners of a partition is not a data safety violation: singletons
-     * are not stop candidates, they are printed as "cannot be stopped together with any other node". The
-     * all-singletons result is rejected by the task as "no safe-to-stop set" instead.
+     * are not stop candidates, and the node that is the only owner of a partition stays alone in an accepted
+     * split. The task reports such a node as a node that cannot be stopped without data loss, see
+     * {@link SafeToStopSetsSupport#soleOwnerNodeIds(SafeToStopSetsContext)}. The all-singletons result is
+     * rejected by the task as "no safe-to-stop set" instead.
      *
      * @throws Exception If failed.
      */
@@ -526,6 +528,107 @@ public class SafeToStopSetsSupportSelfTest {
                 "Set #0 " + nodeNames(ctx) + " fully contains all owners of partitions of the following cache "
                     + "groups: Orders (12 partitions), Payments (8), Quotes (5), Extra1 (1), Extra2 (1) and 2 more"),
             ver.violations());
+    }
+
+    // ---------------------------------------------------------------------
+    // Sole owner nodes
+    // ---------------------------------------------------------------------
+
+    /**
+     * The list of the nodes that cannot be stopped is built from the owners that the verification has already
+     * read: the method itself never reads the partition owners, so a configuration-only answer stays
+     * configuration-only and carries no node.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSoleOwnerNodeIdsDoesNotReadOwners() throws Exception {
+        List<UUID> nodes = ids(3);
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}, {1, 2}}));
+
+        assertFalse("The owners must not be read yet", ctx.ownersRead());
+        assertTrue("The list must be empty while the owners are not read, got: "
+            + SafeToStopSetsSupport.soleOwnerNodeIds(ctx),
+            SafeToStopSetsSupport.soleOwnerNodeIds(ctx).isEmpty());
+        assertFalse("The method must not read the owners", ctx.ownersRead());
+    }
+
+    /**
+     * A node that is the only owner of a partition is listed once, whatever the number of such partitions is,
+     * and the list follows the snapshot node order, not the order the owners were read in. The other nodes are
+     * not listed. The verification accepts the split with the only owner alone.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSoleOwnerNodeIdsListsSingleOwners() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        // Partitions: {A,B}, {B,C}, {B}, {C}, {B} again. The only owners are B and C.
+        TestSafeToStopSetsContext ctx = ctx(nodes,
+            ownersFor(nodes, new int[][] {{0, 1}, {1, 2}, {1}, {2}, {1}}));
+
+        ctx.partitionOwners();
+
+        assertEquals(Arrays.asList(nodes.get(1), nodes.get(2)), SafeToStopSetsSupport.soleOwnerNodeIds(ctx));
+
+        assertOutcome(
+            Arrays.asList(
+                Arrays.asList(nodes.get(0), nodes.get(3)),
+                Collections.singletonList(nodes.get(1)),
+                Collections.singletonList(nodes.get(2))), ctx,
+            SafeToStopSetsVerification.Outcome.OWNERSHIP);
+    }
+
+    /**
+     * The order of the list is the order of the snapshot nodes: a snapshot with the same nodes in the reverse
+     * order lists the same nodes in the reverse order.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSoleOwnerNodeIdsFollowSnapshotOrder() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        List<PartitionOwners> owners = Arrays.asList(
+            new PartitionOwners(GRP, 0, Collections.singletonList(nodes.get(1))),
+            new PartitionOwners(GRP, 1, Collections.singletonList(nodes.get(2))),
+            new PartitionOwners(GRP, 2, Arrays.asList(nodes.get(0), nodes.get(3))));
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, owners);
+
+        ctx.partitionOwners();
+
+        assertEquals(Arrays.asList(nodes.get(1), nodes.get(2)), SafeToStopSetsSupport.soleOwnerNodeIds(ctx));
+
+        List<UUID> reversed = new ArrayList<>(nodes);
+
+        Collections.reverse(reversed);
+
+        TestSafeToStopSetsContext reversedCtx = ctx(reversed, owners);
+
+        reversedCtx.partitionOwners();
+
+        assertEquals(Arrays.asList(nodes.get(2), nodes.get(1)),
+            SafeToStopSetsSupport.soleOwnerNodeIds(reversedCtx));
+    }
+
+    /**
+     * When every partition has at least two owners, no node is the only owner and the list is empty.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSoleOwnerNodeIdsEmptyWhenEveryPartitionHasCopies() throws Exception {
+        List<UUID> nodes = ids(3);
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 2}, {0, 2}}));
+
+        ctx.partitionOwners();
+
+        assertTrue("No node is the only owner, got: " + SafeToStopSetsSupport.soleOwnerNodeIds(ctx),
+            SafeToStopSetsSupport.soleOwnerNodeIds(ctx).isEmpty());
     }
 
     // ---------------------------------------------------------------------

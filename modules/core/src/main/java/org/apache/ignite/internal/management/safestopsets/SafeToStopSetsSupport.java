@@ -348,8 +348,9 @@ public final class SafeToStopSetsSupport {
      * the topology changed during the verification.
      *
      * @param nodeSets Candidate split of the snapshot nodes: a set of more than one node is a stop candidate; a
-     *      singleton is not a stop candidate and only says that the node cannot be stopped together with any other
-     *      node.
+     *      singleton is not a stop candidate and the data safety level does not check it. A node that is the only
+     *      owner of a partition stays alone in an accepted split and is reported by
+     *      {@link #soleOwnerNodeIds(SafeToStopSetsContext)}.
      * @param ctx Snapshot of the cluster state.
      * @return Verification result; {@link SafeToStopSetsVerification#failed()} is {@code true} when the command must
      *      fail instead of printing the sets. The outcome names and the reason why a split was refused are described
@@ -574,8 +575,10 @@ public final class SafeToStopSetsSupport {
 
     /**
      * The data safety level: no set of more than one node may contain every owner of a partition. A singleton is
-     * not a stop candidate and is not checked. A set that breaks the level gets one reason, which names the cache
-     * groups whose partitions it covers completely and the number of such partitions in each group.
+     * not a stop candidate and is not checked: the node that is the only owner of a partition stays alone in an
+     * accepted split and is reported by {@link #soleOwnerNodeIds(SafeToStopSetsContext)}. A set that breaks the
+     * level gets one reason, which names the cache groups whose partitions it covers completely and the number of
+     * such partitions in each group.
      */
     private static List<String> dataSafetyViolations(
         List<List<UUID>> nodeSets,
@@ -860,6 +863,45 @@ public final class SafeToStopSetsSupport {
         }
 
         return false;
+    }
+
+    /**
+     * Returns the nodes that are the only owner of a partition: stopping such a node loses the partition, so the
+     * node cannot be stopped at all. A node that is not in the list can be stopped alone, because no partition
+     * keeps its only copy on that node.
+     * <p>
+     * The list is built from the partition owners only when they were already read in this run: the method never
+     * reads the owners itself. A printed configuration-only answer always holds a set of more than one node, so
+     * every partition of that answer has at least three copies and the empty list is correct.
+     *
+     * @param ctx Snapshot of the cluster state.
+     * @return Node IDs that are the only owner of a partition, in snapshot node order; empty when the partition
+     *      owners were not read or no partition has a single owner.
+     */
+    public static List<UUID> soleOwnerNodeIds(SafeToStopSetsContext ctx) {
+        if (!ctx.ownersRead())
+            return Collections.emptyList();
+
+        Set<UUID> soleOwners = new HashSet<>();
+
+        for (PartitionOwners owners : ctx.partitionOwners()) {
+            List<UUID> nodeIds = owners.nodeIds();
+
+            if (nodeIds.size() == 1)
+                soleOwners.add(nodeIds.get(0));
+        }
+
+        if (soleOwners.isEmpty())
+            return Collections.emptyList();
+
+        List<UUID> res = new ArrayList<>(soleOwners.size());
+
+        for (ClusterNode node : ctx.nodes()) {
+            if (soleOwners.contains(node.id()))
+                res.add(node.id());
+        }
+
+        return res;
     }
 
     /**

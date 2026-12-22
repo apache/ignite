@@ -91,6 +91,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         assertFalse("The result must contain at least one set of size > 1", res.safeToStopSets().isEmpty());
         assertEquals(BackupsCountStrategy.NAME, res.strategyName());
         assertEquals(BackupsCountStrategy.class.getSimpleName(), res.strategyClass());
+        assertTrue("A healthy cluster has no node that cannot be stopped, got: " + res.soleOwnerNodeIds(),
+            res.soleOwnerNodeIds().isEmpty());
 
         for (List<UUID> grp : res.safeToStopSets())
             assertTrue("Sets must not exceed the bound: " + grp, grp.size() <= 2);

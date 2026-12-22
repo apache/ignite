@@ -466,8 +466,8 @@ control.bat --enable-experimental --safe-to-stop-sets
 ----
 --
 
-The output contains the topology version the answer is valid for, the safe-to-stop sets, and,
-if some node cannot be paired with any other node, the list of such nodes:
+The output contains the topology version the answer is valid for, the safe-to-stop sets, and, if some node cannot be
+stopped without data loss, the list of such nodes:
 
 [source, shell]
 ----
@@ -480,13 +480,19 @@ Verified: actual partition owners
 Safe-to-stop sets (stop the nodes of one set at a time):
   [1] node1, node3
   [2] node2, node4
-Singletons (cannot be stopped together with any other node without data loss):
-  node5
+  [3] node5
+Nodes that cannot be stopped without data loss:
+  node6
 --------------------------------------------------------------------------------
 Command [SAFE_TO_STOP_SETS] finished with code: 0
 Control utility has completed execution at: 2019-12-24T16:53:08.392865
 Execution time: 412 ms
 ----
+
+A node is listed in the `Nodes that cannot be stopped without data loss` block when the node is the only owner of a
+partition: stopping the node loses the partition. The answer is verified against the partition owners, so the block
+appears only with the `Verified: actual partition owners` line. A one-node set of any other node stays in the list of
+the safe-to-stop sets.
 
 Parameters:
 
@@ -581,7 +587,7 @@ the cluster state does not allow the computation or the answer violates the data
 | `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
 | `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
 | `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner or no copy that holds the whole data (the copies are still loading or are already being cleared), the cluster is not active, or a cache group is not started on the node that runs the command (its node filter excludes that node). The message carries the reasons, the affected cache groups, the lost partitions, and the state of every copy of such a partition.
-| `4`| `No safe-to-stop set of more than one node exists`| No cache group allows two nodes to be stopped together: every node is listed as a singleton, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
+| `4`| `No safe-to-stop set of more than one node exists`| No cache group allows two nodes to be stopped together: the message lists every node, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
 | `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, the configuration does not
 guarantee a safe answer, or the split does not cover the snapshot nodes exactly: the reasons are printed instead of the
 sets. The message names the strategy, prints `Reasons:` and puts every reason on its own line after two spaces and `- `.

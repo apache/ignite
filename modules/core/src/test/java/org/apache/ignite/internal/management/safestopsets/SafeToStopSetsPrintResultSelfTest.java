@@ -32,9 +32,9 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Tests the user-facing output of {@link SafeToStopSetsCommand#printResult}: the diagnostics header (topology
- * version, strategy identity, the basis of the verification), the group listing with singletons
- * separated and the graceful-shutdown block, the sections printed only when the result declares them, and
- * the order of the groups and of the named sections.
+ * version, strategy identity, the basis of the verification), the set listing with the node that cannot be
+ * stopped without data loss separated and the graceful-shutdown block, the sections printed only when the
+ * result declares them, and the order of the groups and of the named sections.
  */
 public class SafeToStopSetsPrintResultSelfTest {
     /** Shape of a result whose section is not declared: a test that declares nothing must not carry a header. */
@@ -44,9 +44,10 @@ public class SafeToStopSetsPrintResultSelfTest {
     private final SafeToStopSetsCommand cmd = new SafeToStopSetsCommand();
 
     /**
-     * An {@code ownership} result prints the topology version, the strategy identity, the groups in a
-     * stable order and the singletons in a separate block. A section the result does not declare — the
-     * graceful shutdown, the exclusions, the warnings — carries no header at all.
+     * An {@code ownership} result prints the topology version, the strategy identity and the sets in a
+     * stable order: a one-node set of a node that is not the only owner of a partition stays in the same list
+     * and takes the next number. A section the result does not declare — the graceful shutdown, the exclusions,
+     * the warnings — carries no header at all.
      *
      * @throws Exception If failed.
      */
@@ -65,12 +66,44 @@ public class SafeToStopSetsPrintResultSelfTest {
         assertTrue(out.toString(), out.contains("Verified: actual partition owners"));
         assertTrue(out.toString(), out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
-        assertTrue(out.toString(), out.contains("Singletons (cannot be stopped together with any other node without data loss):"));
-        assertTrue(out.toString(), out.contains("  c"));
+        assertTrue(out.toString(), out.contains("  [2] c"));
+        assertFalse("No node cannot be stopped, output: " + out,
+            out.contains("Nodes that cannot be stopped without data loss"));
 
         for (String hdr : Arrays.asList("Excluded caches or cache groups", "Partition distribution warnings",
             "stopped gracefully"))
             assertFalse(hdr + " must not be printed: " + out, out.stream().anyMatch(line -> line.contains(hdr)));
+    }
+
+    /**
+     * A node that is the only owner of a partition is printed in a separate block after the sets, and its
+     * set does not take a number. The sets keep their order and their numbering without the node.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPrintResultSoleOwnerNodeIsSeparate() {
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(singleton("a"), Arrays.asList("b", "c"), singleton("d")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS,
+            Collections.singletonList("a"));
+
+        List<String> out = print(res);
+
+        String text = out.toString();
+
+        int sets = out.indexOf("Safe-to-stop sets (stop the nodes of one set at a time):");
+        int unsafe = out.indexOf("Nodes that cannot be stopped without data loss:");
+
+        assertTrue(text, sets >= 0 && unsafe > sets);
+        assertTrue(text, out.contains("  [1] b, c"));
+        assertTrue(text, out.contains("  [2] d"));
+        assertFalse("The unsafe node must not be numbered as a set: " + text, out.contains("[1] a"));
+        assertTrue("The unsafe node must be printed after its block header: " + text,
+            out.subList(unsafe, out.size()).contains("  a"));
+        assertFalse("The unsafe node must be absent from the plain lines of the sets: " + text,
+            out.subList(sets, unsafe).contains("  a"));
     }
 
     /**
@@ -217,7 +250,8 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * Builds a result: the node of each group gets its consistent ID from the group contents in order.
+     * Builds a result without the nodes that cannot be stopped: the node of each group gets its consistent ID
+     * from the group contents in order.
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
@@ -236,8 +270,35 @@ public class SafeToStopSetsPrintResultSelfTest {
         Map<String, String> excludedGroups,
         Map<String, String> warnings
     ) {
+        return result(groups, outcome, configOnlySafeReasons, gracefulShutdownNodeIds, excludedGroups, warnings,
+            Collections.emptyList());
+    }
+
+    /**
+     * Builds a result: the node of each group gets its consistent ID from the group contents in order.
+     *
+     * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
+     * @param outcome Name of the verification outcome.
+     * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
+     * @param gracefulShutdownNodeIds Kill set.
+     * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
+     * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
+     *      warning text.
+     * @param soleOwnerIds Consistent IDs of the nodes that are the only owner of a partition.
+     * @return The result.
+     */
+    private static SafeToStopSetsTaskResult result(
+        List<List<String>> groups,
+        String outcome,
+        List<String> configOnlySafeReasons,
+        List<UUID> gracefulShutdownNodeIds,
+        Map<String, String> excludedGroups,
+        Map<String, String> warnings,
+        List<String> soleOwnerIds
+    ) {
         List<NodeInfo> nodes = new ArrayList<>();
         List<List<UUID>> nodeGrps = new ArrayList<>();
+        List<UUID> soleOwners = new ArrayList<>();
 
         for (List<String> grp : groups) {
             List<UUID> ids = new ArrayList<>(grp.size());
@@ -247,6 +308,9 @@ public class SafeToStopSetsPrintResultSelfTest {
 
                 ids.add(nodeId);
                 nodes.add(new NodeInfo(nodeId, id, "127.0.0.1"));
+
+                if (soleOwnerIds.contains(id))
+                    soleOwners.add(nodeId);
             }
 
             nodeGrps.add(ids);
@@ -262,7 +326,8 @@ public class SafeToStopSetsPrintResultSelfTest {
             BackupsCountStrategy.class.getSimpleName(),
             gracefulShutdownNodeIds,
             excludedGroups,
-            warnings
+            warnings,
+            soleOwners
         );
     }
 }

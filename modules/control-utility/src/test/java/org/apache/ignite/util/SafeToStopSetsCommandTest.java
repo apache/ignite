@@ -136,7 +136,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         }
 
         assertEquals("Expected two sets of two nodes, output:\n" + out, 2, setLines);
-        assertFalse("Singletons must be absent, output:\n" + out, out.contains("Singletons"));
+        assertFalse("No node cannot be stopped, output:\n" + out,
+            out.contains("Nodes that cannot be stopped without data loss"));
 
         SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
 

@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -105,21 +107,26 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
 
         grps.sort(Comparator.comparing(grp -> consistentId.get(grp.get(0))));
 
+        Set<UUID> soleOwners = new HashSet<>(res.soleOwnerNodeIds());
+
         List<String> grpLines = new ArrayList<>();
-        List<String> singletons = new ArrayList<>();
+        List<String> unsafeNodes = new ArrayList<>();
 
         for (List<UUID> grp : grps) {
-            if (grp.size() == 1) {
-                singletons.add(consistentId.get(grp.get(0)));
-            }
-            else {
-                List<String> ids = new ArrayList<>(grp.size());
+            // A node that is the only owner of a partition loses that partition when it stops: the node
+            // is not a stop candidate and is printed in the separate block.
+            if (grp.size() == 1 && soleOwners.contains(grp.get(0))) {
+                unsafeNodes.add(consistentId.get(grp.get(0)));
 
-                for (UUID id : grp)
-                    ids.add(consistentId.get(id));
-
-                grpLines.add(CommandUtils.INDENT + "[" + (grpLines.size() + 1) + "] " + String.join(", ", ids));
+                continue;
             }
+
+            List<String> ids = new ArrayList<>(grp.size());
+
+            for (UUID id : grp)
+                ids.add(consistentId.get(id));
+
+            grpLines.add(CommandUtils.INDENT + "[" + (grpLines.size() + 1) + "] " + String.join(", ", ids));
         }
 
         if (!grpLines.isEmpty()) {
@@ -127,9 +134,9 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
             grpLines.forEach(printer);
         }
 
-        if (!singletons.isEmpty()) {
-            printer.accept("Singletons (cannot be stopped together with any other node without data loss):");
-            singletons.forEach(id -> printer.accept(CommandUtils.INDENT + id));
+        if (!unsafeNodes.isEmpty()) {
+            printer.accept("Nodes that cannot be stopped without data loss:");
+            unsafeNodes.forEach(id -> printer.accept(CommandUtils.INDENT + id));
         }
 
         if (!res.gracefulShutdownNodeIds().isEmpty()) {
