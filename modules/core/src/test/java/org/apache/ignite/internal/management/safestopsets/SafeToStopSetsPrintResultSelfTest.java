@@ -107,6 +107,59 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
+     * An all-singletons result of a cluster whose nodes are not the only owners of a partition is printed as
+     * numbered sets: a node from such a set is stopped without data loss, so the block of the sets keeps its
+     * header and numbers.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPrintResultAllSingletonsAreSets() {
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(singleton("a"), singleton("b")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
+
+        List<String> out = print(res);
+
+        String text = out.toString();
+
+        assertTrue(text, out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
+        assertTrue(text, out.contains("  [1] a"));
+        assertTrue(text, out.contains("  [2] b"));
+        assertFalse("No node cannot be stopped, output: " + text,
+            text.contains("Nodes that cannot be stopped without data loss"));
+    }
+
+    /**
+     * When every set is a node that is the only owner of a partition, the command prints no set list at all: the
+     * header of the sets is omitted and every node is named in the block of the nodes that cannot be stopped
+     * without data loss.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testPrintResultAllSingletonsAreUnsafeNodes() {
+        SafeToStopSetsTaskResult res = result(
+            Arrays.asList(singleton("a"), singleton("b")),
+            SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
+            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS,
+            Arrays.asList("a", "b"));
+
+        List<String> out = print(res);
+
+        String text = out.toString();
+
+        assertFalse("The sets header must be omitted: " + text, text.contains("Safe-to-stop sets"));
+
+        int unsafe = out.indexOf("Nodes that cannot be stopped without data loss:");
+
+        assertTrue(text, unsafe >= 0);
+        assertTrue(text, out.subList(unsafe, out.size()).contains("  a"));
+        assertTrue(text, out.subList(unsafe, out.size()).contains("  b"));
+    }
+
+    /**
      * A {@code configuration-only} result prints the basis of the answer, names the affinity placement and prints
      * no reason, even when the result carries the reasons why the answer is safe.
      *

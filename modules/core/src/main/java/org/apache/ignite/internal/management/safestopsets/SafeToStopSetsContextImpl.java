@@ -79,6 +79,10 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     static final String NOT_STARTED_HERE_REASON = "Cache group is not started on the node that runs the command, "
         + "so its partition distribution cannot be read";
 
+    /** Reason why a cache group with a single copy of a partition blocks the configuration-only answer. */
+    static final String SINGLE_COPY_REASON = "the copy count is 1, so a partition may exist in a single copy and "
+        + "the configuration does not prove that a single node is safe to stop";
+
     /** Warning of a cache group whose partition distribution lists the affinity plan, not the actual copies. */
     static final String REBALANCE_NONE_WARNING = "rebalance: none - the cache group does not rebalance on start, "
         + "so the partition distribution lists every primary and backup, although they hold no data";
@@ -616,7 +620,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
         // the exclusions made by strategies. Each excluded group is shown in the output with the exclusion reason.
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
-        Map<String, String> cfgOnlyBlockers = new LinkedHashMap<>();
+        Map<String, String> cfgOnlyBlockers = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -698,7 +702,15 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
                 affs.put(grp.groupId(), aff);
                 affNodes.put(grpName, aff.nodes().size());
-                minCopiesByGrp.put(grpName, minCopies(aff, killSet));
+
+                int copies = minCopies(aff, killSet);
+
+                minCopiesByGrp.put(grpName, copies);
+
+                // A single surviving copy blocks the configuration-only answer: a singleton set is not safe for
+                // such a group, and only the actual partition owners tell whether a node holds the only copy.
+                if (copies <= 1)
+                    cfgOnlyBlockers.putIfAbsent(grpName, SINGLE_COPY_REASON);
             }
             catch (IllegalStateException e) {
                 snap.reasons.add("Affinity is not initialized for the topology version [cacheGroup=" + grpName +

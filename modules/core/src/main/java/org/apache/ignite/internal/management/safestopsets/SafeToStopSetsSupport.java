@@ -189,6 +189,9 @@ public final class SafeToStopSetsSupport {
     /**
      * The largest set size that the configuration of the snapshot guarantees to be safe: every partition keeps at
      * least one copy outside a set of this size. The value is the smallest copy count of the snapshot minus one.
+     * A smallest copy count of 1 gives {@code 1} only because a set cannot be empty: such a snapshot blocks the
+     * configuration path and does not treat a singleton as safe, see
+     * {@link SafeToStopSetsContext#configOnlyBlockers()}.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe-to-stop set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
@@ -341,8 +344,9 @@ public final class SafeToStopSetsSupport {
      * then rests on the actual partition distribution.
      * <p>
      * Otherwise the split follows from the configuration only and the owners are not read. The check then uses
-     * the copy bound: no cache group may need the actual partition owners to count its copies, the partition
-     * distribution must be final, and every set must fit into {@link #maxSafeSetSize(SafeToStopSetsContext)}.
+     * the copy bound: no cache group may need the actual partition owners to count its copies or to tell whether
+     * a single node is safe, the partition distribution must be final, and every set must fit into
+     * {@link #maxSafeSetSize(SafeToStopSetsContext)}.
      * An accepted split is safe by construction, not verified against the actual owners. A split that fails any
      * of these conditions is rejected, and no split is accepted when the partition owners are not available or
      * the topology changed during the verification.

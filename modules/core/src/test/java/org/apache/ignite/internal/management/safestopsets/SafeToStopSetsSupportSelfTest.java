@@ -448,8 +448,7 @@ public class SafeToStopSetsSupportSelfTest {
      * A singleton that fully contains the owners of a partition is not a data safety violation: singletons
      * are not stop candidates, and the node that is the only owner of a partition stays alone in an accepted
      * split. The task reports such a node as a node that cannot be stopped without data loss, see
-     * {@link SafeToStopSetsSupport#soleOwnerNodeIds(SafeToStopSetsContext)}. The all-singletons result is
-     * rejected by the task as "no safe-to-stop set" instead.
+     * {@link SafeToStopSetsSupport#soleOwnerNodeIds(SafeToStopSetsContext)}.
      *
      * @throws Exception If failed.
      */

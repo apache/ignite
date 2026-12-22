@@ -99,42 +99,37 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * A 2-node cluster with backups = 1 has no safe set of size > 1: the job fails with an
-     * {@link IgniteException} (exit code 4) listing every node as a singleton, and the cause chain contains no
-     * {@link IllegalArgumentException} (exit code 1).
+     * A 2-node cluster with backups = 1 has no safe set of size > 1: a set of two stops both copies of every
+     * partition, and a singleton is the largest set the configuration allows. The task answers with the two
+     * singletons and the configuration-only outcome, and no node is the only owner of a partition.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testNoSafeSet() throws Exception {
+    public void testTwoNodesWithOneBackupAnswerAsSingletons() throws Exception {
         startGridsMultiThreaded(2);
 
         createCache(1);
 
         awaitPartitionMapExchange();
 
-        try {
-            executeTask();
+        SafeToStopSetsTaskResult res = executeTask();
 
-            fail("Expected an internal error");
-        }
-        catch (Exception e) {
-            assertTrue("The rejection must be an unexpected error: " + e,
-                X.hasCause(e, IgniteException.class));
-            assertFalse("The rejection must not be a usage error: " + e,
-                X.hasCause(e, IllegalArgumentException.class));
+        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(), res.outcome());
+        assertEquals("Two copies of every partition bound a set to one node", 2, res.safeToStopSets().size());
 
-            String msg = causeChain(e);
+        for (List<UUID> grp : res.safeToStopSets())
+            assertEquals("Every set holds one node: " + res.safeToStopSets(), 1, grp.size());
 
-            assertTrue("Message must identify the no-safe-set case: " + msg,
-                msg.contains("No safe-to-stop set of more than one node"));
-        }
+        assertTrue("Every partition has two owners: " + res.soleOwnerNodeIds(), res.soleOwnerNodeIds().isEmpty());
     }
 
     /**
-     * A cache group without backups forbids every set of more than one node, so without {@code --no-backup} the
-     * job fails with an {@link IgniteException} (exit code 4). With the flag caches with zero backups are filtered
-     * out, and the algorithm is able to produce a usable split.
+     * A cache group without backups has a single copy of every partition, so no set of more than one node is
+     * safe and the configuration alone does not prove that a single node is safe. Without {@code --no-backup} the
+     * task reads the actual partition owners and answers with singletons: the node that keeps the only copy of a
+     * partition cannot be stopped without data loss. With the flag caches with zero backups are filtered out,
+     * and the algorithm is able to produce a usable split.
      *
      * @throws Exception If failed.
      */
@@ -152,21 +147,16 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         awaitPartitionMapExchange();
 
-        try {
-            executeTask();
+        SafeToStopSetsTaskResult all = executeTask();
 
-            fail("A cache without backups must forbid every set of more than one node");
-        }
-        catch (Exception e) {
-            assertTrue("The rejection must be an unexpected error: " + e,
-                X.hasCause(e, IgniteException.class));
-            assertFalse("The rejection must not be a usage error: " + e,
-                X.hasCause(e, IllegalArgumentException.class));
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), all.outcome());
+        assertEquals("A single copy of a partition bounds a set to one node", 4, all.safeToStopSets().size());
 
-            String msg = causeChain(e);
+        for (List<UUID> grp : all.safeToStopSets())
+            assertEquals("Every set holds one node: " + all.safeToStopSets(), 1, grp.size());
 
-            assertTrue(msg, msg.contains("No safe-to-stop set"));
-        }
+        assertFalse("A node that keeps the only copy of a partition cannot be stopped: " + all.soleOwnerNodeIds(),
+            all.soleOwnerNodeIds().isEmpty());
 
         SafeToStopSetsCommandArg arg = new SafeToStopSetsCommandArg();
 
@@ -177,6 +167,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         assertEquals(Collections.singleton(NO_BACKUP_CACHE_NAME), res.excludedCacheGroups().keySet());
         assertEquals(Collections.singleton(SafeToStopSetsContextImpl.NO_BACKUP_REASON),
             new HashSet<>(res.excludedCacheGroups().values()));
+        assertEquals("The remaining configuration allows the configuration-only answer",
+            SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(), res.outcome());
         assertTrue("The remaining sets allow a pair: " + res.safeToStopSets(),
             res.safeToStopSets().stream().anyMatch(grp -> grp.size() > 1));
 

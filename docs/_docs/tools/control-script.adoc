@@ -501,7 +501,7 @@ Parameters:
 | Parameter | Description
 | `--strategy`| Name of the strategy that computes the safe-to-stop sets. The default is `backups-count`.
 | `--strategy-options`| Comma-separated options of the strategy, each one a `name` or a `name=value` pair. The command verifies the syntax of the options and that the strategy supports the given names. The `backups-count` strategy supports no options.
-| `--no-backup`| Excludes the cache groups that have no backups from the computation and reports them with the reason. By default, a cache group that exists in a single copy allows no node to be stopped together with another node.
+| `--no-backup`| Excludes the cache groups that have no backups from the computation and reports them with the reason. By default, a cache group without backups leaves no stop candidate: the command reads the actual partition owners and lists every node that holds the only copy of a partition under `Nodes that cannot be stopped without data loss`.
 |===
 
 The excluded caches and cache groups are listed, so the operator sees which data the answer does not cover:
@@ -523,7 +523,7 @@ Once the safe-to-stop sets are computed, they are verified against the cluster s
 |===
 | Value | Description
 | `actual partition owners`| The sets were verified against the actual partition owners: the owners of every partition, read from the cluster at the topology version printed above. A cache group can weaken this verification, and then the answer carries a warning, see below.
-| `partition affinity placement`| The actual partition owners were not read: the answer is derived from the partition affinity placement, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution is final, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
+| `partition affinity placement`| The actual partition owners were not read: the answer is derived from the partition affinity placement, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution is final, every cache group keeps at least two copies of every partition, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
 |===
 
 The line prints the basis of the answer and no other explanation.
@@ -564,7 +564,9 @@ computation)`.
 
 A node that leaves the cluster without a change of the baseline topology keeps its place in the baseline, so the
 partitions it held keep fewer copies than the configuration asks for. The safe size bound falls with the number of
-copies, and the command can return exit code `4` until the node is back in the cluster or the baseline is changed.
+copies: once a partition has a single surviving copy, the command reads the actual partition owners and lists the node
+that holds the copy under `Nodes that cannot be stopped without data loss`, until the node is back in the cluster or the
+baseline is changed.
 
 [NOTE]
 ====
@@ -587,7 +589,6 @@ the cluster state does not allow the computation or the answer violates the data
 | `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
 | `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
 | `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner or no copy that holds the whole data (the copies are still loading or are already being cleared), the cluster is not active, or a cache group is not started on the node that runs the command (its node filter excludes that node). The message carries the reasons, the affected cache groups, the lost partitions, and the state of every copy of such a partition.
-| `4`| `No safe-to-stop set of more than one node exists`| No cache group allows two nodes to be stopped together: the message lists every node, with `the cluster has a single server node` or `no cache group allows more than one node to be stopped together` as the reason.
 | `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, the configuration does not
 guarantee a safe answer, or the split does not cover the snapshot nodes exactly: the reasons are printed instead of the
 sets. The message names the strategy, prints `Reasons:` and puts every reason on its own line after two spaces and `- `.

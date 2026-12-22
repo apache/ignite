@@ -45,12 +45,15 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
      * @param ctx Snapshot of the cluster state.
      * @return Partition of the snapshot nodes into sets of no more than one copy less than the smallest
      *      cache group's copy bound, or singletons if no two nodes may be stopped together. When the copy count
-     *      cannot be derived from the configuration, the sets are built from the actual partition owners.
+     *      cannot be derived from the configuration, the sets are built from the actual partition owners. A group
+     *      whose smallest copy count is 1 also blocks the configuration path: the configuration alone does not
+     *      prove that a single node is safe for such a group, so the owners are read and the node that holds the
+     *      only copy of a partition stays alone in its set.
      */
     @Override public List<List<UUID>> split(SafeToStopSetsContext ctx) {
         // The copy count follows from the configuration only when the distribution is final and no group blocks
         // the configuration path. In every other state the owners are read and the hypergraph decides, so a copy
-        // filter or a custom affinity narrows the answer instead of failing the command.
+        // filter, a custom affinity or a single copy of a partition narrows the answer instead of failing it.
         if (!ctx.configOnlyBlockers().isEmpty() || !ctx.ownershipStable())
             return splitByOwners(ctx);
 

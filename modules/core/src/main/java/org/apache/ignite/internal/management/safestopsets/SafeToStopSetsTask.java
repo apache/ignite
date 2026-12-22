@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.management.safestopsets;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -211,9 +210,6 @@ public class SafeToStopSetsTask
             if (verification.failed())
                 throw SafeToStopSetsTask.verificationFailed(strategy, verification);
 
-            if (grps.stream().noneMatch(grp -> grp.size() > 1))
-                throw noSafeSet(ctx);
-
             List<NodeInfo> nodes = ctx.nodes().stream()
                 .map(SafeToStopSetsTask::nodeInfo)
                 .collect(Collectors.toList());
@@ -266,30 +262,6 @@ public class SafeToStopSetsTask
          */
         private static IgniteException notReady(SafeToStopSetsContextImpl ctx) {
             return new IgniteException("not-ready: " + String.join("; ", ctx.notReadyReasons()));
-        }
-
-        /**
-         * Internal error for the case when no two nodes may be stopped together: the message carries every
-         * node as a singleton and the reason. The topology is what makes the answer impossible, the command line
-         * is not at fault, so the command handler must not blame the arguments and reports an unexpected error
-         * instead.
-         *
-         * @param ctx Snapshot whose nodes cannot be stopped together.
-         * @return The internal error, exit code 4.
-         */
-        private static IgniteException noSafeSet(SafeToStopSetsContextImpl ctx) {
-            List<String> singletons = new ArrayList<>(ctx.nodes().size());
-
-            for (ClusterNode node : ctx.nodes())
-                singletons.add(String.valueOf(node.consistentId()));
-
-            String reason = ctx.nodes().size() == 1
-                ? "the cluster has a single server node"
-                : "no cache group allows more than one node to be stopped together";
-
-            return new IgniteException("No safe-to-stop set of more than one node exists: " + singletons + " ("
-                + reason + "). The command does not check whether a single node can be stopped without data "
-                + "loss.");
         }
 
         /**

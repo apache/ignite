@@ -104,11 +104,11 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      * A 4-node cluster with a partitioned cache (backups = 2): the command completes with code 0 and
      * prints two sets of two nodes (any pair can be stopped together with backups = 2). A client node lives in
      * the topology alongside the servers: it holds no partitions, so it is absent from the topology snapshot
-     * and from every set. A cache group without backups forbids every set of more than one node, so any split
-     * is rejected with exit code 4 and the message "No safe-to-stop set of more than one node"; with
-     * {@code --no-backup} the command exits with code 0, prints the remaining sets and lists the excluded
-     * cache group with its reason, and {@link SafeToStopSetsTaskResult#excludedCacheGroups()} returns that
-     * group name.
+     * and from every set. A cache group without backups leaves no set at all: the command reads the actual
+     * partition owners, exits with code 0 and names every node as a node that cannot be stopped without data
+     * loss; with {@code --no-backup} the command exits with code 0, prints the remaining sets and lists the
+     * excluded cache group with its reason, and {@link SafeToStopSetsTaskResult#excludedCacheGroups()} returns
+     * that group name.
      *
      * @throws Exception If failed.
      */
@@ -151,11 +151,14 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         createCache(NO_BACKUP_CACHE_NAME, 0);
 
-        String rejected = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
+        String single = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, rejected, "No safe-to-stop set of more than one node");
-        assertFalse("The command line must not be blamed, output:\n" + rejected,
-            rejected.contains("Check arguments."));
+        GridTestUtils.assertContains(log, single, "Verified: actual partition owners");
+        GridTestUtils.assertContains(log, single, "Nodes that cannot be stopped without data loss:");
+        assertFalse("No set exists when every node cannot be stopped, output:\n" + single,
+            single.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
+        assertFalse("The command line must not be blamed, output:\n" + single,
+            single.contains("Check arguments."));
 
         String excluded = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS, "--no-backup");
 
@@ -170,28 +173,62 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     }
 
     /**
-     * Two nodes with a cache of {@code backups = 0} (no copies at all) and then a second cache of
-     * {@code backups = 1}: in both cases no set of more than one node can be stopped together, the
-     * command rejects with an unexpected error (exit code 4) and lists every node.
+     * Two nodes with a cache of {@code backups = 0}: every partition exists in a single copy, so no set of more
+     * than one node may be stopped and the configuration alone does not prove that a single node is safe. The
+     * command reads the actual partition owners and exits with code 0: the output has no set list and names every
+     * node as a node that cannot be stopped without data loss.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testNoSafeSet() throws Exception {
+    public void testNoBackupCacheBlocksEveryNode() throws Exception {
         startGrids(2);
 
         createCache(CACHE_NAME, 0);
 
-        checkNoSafeSet();
+        String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        createCache(CACHE_NAME + "-backups-1", 1);
-
-        checkNoSafeSet();
+        GridTestUtils.assertContains(log, out, "Verified: actual partition owners");
+        GridTestUtils.assertContains(log, out, "Nodes that cannot be stopped without data loss:");
+        assertFalse("No set exists, output:\n" + out,
+            out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
+        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**
-     * A single-node cluster: the only node cannot be stopped together with any other node, the command
-     * rejects with an unexpected error (exit code 4) naming the reason.
+     * Two nodes with a cache of {@code backups = 1}: every partition has two copies, so the two nodes may be
+     * stopped one at a time and no node holds the only copy of a partition. The command exits with code 0 and
+     * prints both nodes as sets of one node, the answer rests on the affinity placement.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testTwoNodesWithOneBackupAreSetsOfOneNode() throws Exception {
+        startGrids(2);
+
+        createCache(CACHE_NAME, 1, null, PartitionLossPolicy.READ_WRITE_SAFE);
+
+        fillCache(CACHE_NAME);
+
+        awaitPartitionMapExchange();
+
+        waitForDistributionFinal();
+
+        String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
+
+        GridTestUtils.assertContains(log, out, "Verified: partition affinity placement");
+        GridTestUtils.assertContains(log, out, "Safe-to-stop sets (stop the nodes of one set at a time):");
+        GridTestUtils.assertContains(log, out, "  [1] ");
+        GridTestUtils.assertContains(log, out, "  [2] ");
+        assertFalse("No node cannot be stopped, output:\n" + out,
+            out.contains("Nodes that cannot be stopped without data loss"));
+        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
+    }
+
+    /**
+     * A single-node cluster: the only node holds the only copy of every partition, so it cannot be stopped
+     * without data loss. The command reads the actual partition owners and exits with code 0: the output has no
+     * set list and names the node in the block of the nodes that cannot be stopped without data loss.
      *
      * @throws Exception If failed.
      */
@@ -201,10 +238,12 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         createCache(CACHE_NAME, 1);
 
-        String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
+        String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "No safe-to-stop set of more than one node");
-        GridTestUtils.assertContains(log, out, "the cluster has a single server node");
+        GridTestUtils.assertContains(log, out, "Verified: actual partition owners");
+        GridTestUtils.assertContains(log, out, "Nodes that cannot be stopped without data loss:");
+        assertFalse("No set exists, output:\n" + out,
+            out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
@@ -410,21 +449,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         }
 
         return String.join("\n", lines.subList(from, to));
-    }
-
-    /**
-     * Executes the command and checks the no-safe-set rejection: exit code 4 and the message that lists every
-     * node as a singleton.
-     *
-     * @throws Exception If failed.
-     */
-    private void checkNoSafeSet() throws Exception {
-        String out = exec(EXIT_CODE_UNEXPECTED_ERROR, SAFE_TO_STOP_SETS);
-
-        GridTestUtils.assertContains(log, out, "No safe-to-stop set of more than one node");
-        GridTestUtils.assertContains(log, out,
-            "The command does not check whether a single node can be stopped without data loss");
-        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**

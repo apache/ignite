@@ -61,8 +61,9 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
     /**
      * With one backup a partition has two copies, so no two nodes may be stopped together: the answer is all
-     * singletons and the partition owners are not read. Without backups a partition has a single copy, so the
-     * answer is all singletons as well and the partition owners are still not read.
+     * singletons and the partition owners are not read. Without backups a partition has a single copy: the real
+     * snapshot blocks the configuration path for such a group, so this stub context checks only the guard of the
+     * configuration path and the answer stays all singletons.
      *
      * @throws Exception If failed.
      */

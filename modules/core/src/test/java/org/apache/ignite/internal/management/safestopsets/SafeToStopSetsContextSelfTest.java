@@ -322,6 +322,56 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
     }
 
     /**
+     * A cache group whose smallest copy count is 1 blocks the configuration-only answer: the configuration
+     * alone does not prove that a single node is safe for such a group. The default strategy reads the actual
+     * partition owners then, and the answer rests on them: a group without backups leaves singletons because the
+     * configuration ceiling is a singleton, and the nodes that hold the only copy of a partition are reported as
+     * nodes that cannot be stopped without data loss. The blockers keep the group name order together with the
+     * blocker of another cause.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSingleCopyBlocksConfigOnly() throws Exception {
+        startGridsMultiThreaded(3);
+
+        createCache(partitionedCache(NO_BACKUP_CACHE_NAME, 0));
+
+        createCache(new CacheConfiguration<>(NO_BACKUP_BLOCKED_CACHE_NAME)
+            .setCacheMode(CacheMode.PARTITIONED)
+            .setBackups(1)
+            .setPartitionLossPolicy(PartitionLossPolicy.READ_WRITE_SAFE)
+            .setAffinity(new CustomAffinityFunction(false, PARTS)));
+
+        awaitPartitionMapExchange();
+
+        SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
+
+        assertEquals("Both groups block the configuration-only answer",
+            Arrays.asList(NO_BACKUP_BLOCKED_CACHE_NAME, NO_BACKUP_CACHE_NAME),
+            new ArrayList<>(ctx.configOnlyBlockers().keySet()));
+        assertEquals("A single copy of a partition blocks the configuration-only answer",
+            SafeToStopSetsContextImpl.SINGLE_COPY_REASON, ctx.configOnlyBlockers().get(NO_BACKUP_CACHE_NAME));
+        assertFalse("The blockers must not read the partition owners", ctx.ownersRead());
+
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+
+        assertTrue("A blocked configuration must read the partition owners", ctx.ownersRead());
+        assertEquals("The ceiling of a group with a single copy is a singleton",
+            ids(ctx.nodes()), new HashSet<>(singletons(res)));
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+
+        List<UUID> soleOwners = SafeToStopSetsSupport.soleOwnerNodeIds(ctx);
+
+        assertFalse("A group without backups has nodes that hold the only copy of a partition", soleOwners.isEmpty());
+
+        Set<UUID> nodeIds = ids(ctx.nodes());
+
+        for (UUID owner : soleOwners)
+            assertTrue("The owner is not a snapshot node: " + owner, nodeIds.contains(owner));
+    }
+
+    /**
      * A cache group without backups leaves the snapshot entirely when the exclusion is requested: it is absent
      * from the group configuration, from the affinity view, from the configuration-level blockers and from the
      * partition owners; its name is reported so the user can be told what the answer does not cover. The

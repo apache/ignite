@@ -110,11 +110,12 @@ public interface SafeToStopSetsContext {
 
     /**
      * Per-group reasons why {@code |H| = backups + 1} cannot be derived from the configuration: an affinity class
-     * other than {@code RendezvousAffinityFunction}, or copy filters without {@code excludeNeighbors}. The core
-     * uses the map to reject a {@code configuration-only} answer, not only the strategy to refuse. One call per
-     * group, no partition data is read.
+     * other than {@code RendezvousAffinityFunction}, copy filters without {@code excludeNeighbors}, or a smallest
+     * copy count of 1, because the configuration alone does not then prove that a single node is safe to stop. The
+     * core uses the map to reject a {@code configuration-only} answer, not only the strategy to refuse. One call
+     * per group, no partition data is read.
      *
-     * @return Group name to reason mapping; empty if every group allows the configuration path.
+     * @return Group name to reason mapping, ordered by group name; empty if every group allows the configuration path.
      */
     Map<String, String> configOnlyBlockers();
 
