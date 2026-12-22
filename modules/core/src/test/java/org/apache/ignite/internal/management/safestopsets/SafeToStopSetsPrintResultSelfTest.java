@@ -32,7 +32,7 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Tests the user-facing output of {@link SafeToStopSetsCommand#printResult}: the diagnostics header (topology
- * version, strategy identity, verification outcome with its reasons), the group listing with singletons
+ * version, strategy identity, the basis of the verification), the group listing with singletons
  * separated and the graceful-shutdown block, the sections printed only when the result declares them, and
  * the order of the groups and of the named sections.
  */
@@ -62,7 +62,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         assertTrue(out.toString(), out.contains("Topology version: 7"));
         assertTrue(out.toString(), out.contains(
             "Strategy: backups-count [class=" + BackupsCountStrategy.class.getSimpleName() + "]"));
-        assertTrue(out.toString(), out.contains("Verified: partition distribution"));
+        assertTrue(out.toString(), out.contains("Verified: actual partition owners"));
         assertTrue(out.toString(), out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
         assertTrue(out.toString(), out.contains("Singletons (cannot be stopped together with any other node without data loss):"));
@@ -74,7 +74,8 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * A {@code configuration-only} result prints its outcome and every reason on its own line.
+     * A {@code configuration-only} result prints the basis of the answer, names the affinity placement and prints
+     * no reason, even when the result carries the reasons why the answer is safe.
      *
      * @throws Exception If failed.
      */
@@ -88,9 +89,10 @@ public class SafeToStopSetsPrintResultSelfTest {
 
         List<String> out = print(res);
 
-        assertTrue(out.toString(), out.contains("Verified: configuration-only"));
-        assertTrue(out.toString(), out.contains("  Reason: The partition distribution was not read"));
-        assertTrue(out.toString(), out.contains("  Reason: The partition distribution does not match"));
+        assertTrue(out.toString(), out.contains("Verified: partition affinity placement"));
+        assertFalse("No reason line must be printed: " + out, out.stream().anyMatch(line -> line.contains("Reason:")));
+        assertFalse("The owners header must not be printed: " + out,
+            out.stream().anyMatch(line -> line.contains("Verified: actual partition owners")));
     }
 
     /**

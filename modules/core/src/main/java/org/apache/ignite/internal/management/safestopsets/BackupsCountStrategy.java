@@ -27,7 +27,8 @@ import org.apache.ignite.cluster.ClusterNode;
  * bounded by {@code min(backups + 1, |affinityNodes|)}, so a set of no more than one copy less cannot hold all copies
  * of any partition at once. The partition owners are read when the partition distribution is not final or when a
  * cache group blocks the configuration path, and the answer is then built from and verified against those owners; in
- * the other state the answer is derived from the configuration only and marked {@code configuration-only}.
+ * the other state the answer is derived from the configuration only and printed as {@code Verified: partition
+ * affinity placement}.
  */
 public class BackupsCountStrategy implements SafeToStopSetsStrategy {
     /** Strategy name, the value of the {@code --strategy} command line option. */

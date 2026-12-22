@@ -227,8 +227,8 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /**
      * A stable cluster: the partition distribution is final, so the default strategy does not read
-     * the partition owners and the answer is derived from the configuration only. The verification is marked
-     * configuration-only with the reason, exit code 0. The cache uses a non-{@code IGNORE} loss policy: with the
+     * the partition owners and the answer is derived from the affinity placement. The verification names the
+     * affinity placement and prints no reason, exit code 0. The cache uses a non-{@code IGNORE} loss policy: with the
      * default policy the topology does not track partition loss and the configuration-only proof is not safe.
      *
      * @throws Exception If failed.
@@ -247,18 +247,18 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Verified: configuration-only");
-        GridTestUtils.assertContains(log, out, "Reason: The actual partition distribution was not read");
+        GridTestUtils.assertContains(log, out, "Verified: partition affinity placement");
         GridTestUtils.assertContains(log, out,
             "Safe-to-stop sets (stop the nodes of one set at a time):");
-        assertFalse("partition distribution must be absent, output:\n" + out,
-            out.contains("Verified: partition distribution"));
+        assertFalse("The reason line must be absent, output:\n" + out, out.contains("Reason:"));
+        assertFalse("The owners header must be absent, output:\n" + out,
+            out.contains("Verified: actual partition owners"));
     }
 
     /**
      * When a cache has rebalance disabled one cannot make sure that the partition distribution is final.
      * As a result, the default strategy reads the actual partition owners
-     * and the answer is verified against them: partition distribution, exit code 0.
+     * and the answer is verified against them, exit code 0.
      * Command output warns the user that the stop needs his own check.
      *
      * @throws Exception If failed.
@@ -271,12 +271,13 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         String out = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS);
 
-        GridTestUtils.assertContains(log, out, "Verified: partition distribution");
+        GridTestUtils.assertContains(log, out, "Verified: actual partition owners");
         GridTestUtils.assertContains(log, out,
             "Safe-to-stop sets (stop the nodes of one set at a time):");
         GridTestUtils.assertContains(log, out, "Partition distribution warnings:");
         GridTestUtils.assertContains(log, out, "  " + CACHE_NAME + " - rebalance: none - ");
-        assertFalse("configuration-only must be absent, output:\n" + out, out.contains("Verified: configuration-only"));
+        assertFalse("The affinity placement header must be absent, output:\n" + out,
+            out.contains("Verified: partition affinity placement"));
     }
 
     /**

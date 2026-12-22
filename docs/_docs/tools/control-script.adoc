@@ -476,7 +476,7 @@ Arguments: --enable-experimental --safe-to-stop-sets
 --------------------------------------------------------------------------------
 Topology version: 8
 Strategy: backups-count [class=BackupsCountStrategy]
-Verified: partition distribution
+Verified: actual partition owners
 Safe-to-stop sets (stop the nodes of one set at a time):
   [1] node1, node3
   [2] node2, node4
@@ -493,7 +493,7 @@ Parameters:
 [cols="1,3",opts="header"]
 |===
 | Parameter | Description
-| `--strategy`| Name of the strategy that computes the safe-to-stop sets. The only strategy included in the distribution is `backups-count`, which is used by default.
+| `--strategy`| Name of the strategy that computes the safe-to-stop sets. The default is `backups-count`.
 | `--strategy-options`| Comma-separated options of the strategy, each one a `name` or a `name=value` pair. The command verifies the syntax of the options and that the strategy supports the given names. The `backups-count` strategy supports no options.
 | `--no-backup`| Excludes the cache groups that have no backups from the computation and reports them with the reason. By default, a cache group that exists in a single copy allows no node to be stopped together with another node.
 |===
@@ -516,28 +516,30 @@ Once the safe-to-stop sets are computed, they are verified against the cluster s
 [cols="1,3",opts="header"]
 |===
 | Value | Description
-| `partition distribution`| The sets were verified against the partition distribution: the actual owners of every partition, read from the cluster. A cache group can weaken this verification, and then the answer carries a warning, see below.
-| `configuration-only`| The actual partition distribution was not read: the answer is derived from the configuration only, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution is final, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
+| `actual partition owners`| The sets were verified against the actual partition owners: the owners of every partition, read from the cluster at the topology version printed above. A cache group can weaken this verification, and then the answer carries a warning, see below.
+| `partition affinity placement`| The actual partition owners were not read: the answer is derived from the partition affinity placement, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution is final, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
 |===
 
-A configuration-only answer takes the number of copies from the affinity assignment, not from the partition states: a
-copy that is being removed on a node that is still an affinity node of its partition is counted as a full copy.
+The line prints the basis of the answer and no other explanation.
+
+An answer verified against the partition affinity placement takes the number of copies from the affinity of the cache
+group, not from the partition states: a copy that is being removed on a node that is still an affinity node of its
+partition is counted as a full copy.
 
 An owner is a copy in the `OWNING` state: a copy that is still loading or is already being cleared holds a part of the data or none at all, so the command never counts it as a survivor.
 
-A configuration-only answer is safe by construction, so it carries no warning: the configuration of every cache group
-in scope proves the sets. A warning appears only when the partition distribution of a cache group does not describe the
-actual copies, which only an answer verified against the cluster can report:
+An answer verified against the partition affinity placement is safe by construction, so it carries no warning: the
+configuration of every cache group in scope proves the sets. A warning appears only when the partition distribution of a
+cache group does not describe the actual copies, which only an answer verified against the cluster can report:
 
 [source, text]
 ----
-Verified: configuration-only
-  Reason: The actual partition distribution was not read from the cluster: the answer is derived from the configuration only (rendezvous affinity without filters in effect, the partition distribution is final, every safe-to-stop set within the safe size bound)
+Verified: partition affinity placement
 ----
 
 [source, text]
 ----
-Verified: partition distribution
+Verified: actual partition owners
 Partition distribution warnings:
   accounts - rebalance: none - the cache group does not rebalance on start, so the partition distribution lists every primary and backup, although they hold no data
   audit - loss-policy: ignore - the cache group does not track the loss of a partition, so the partition distribution still looks complete after a partition is lost

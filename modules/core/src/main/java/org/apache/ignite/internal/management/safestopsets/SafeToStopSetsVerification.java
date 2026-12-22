@@ -41,8 +41,8 @@ public final class SafeToStopSetsVerification {
      */
     public enum Outcome {
         /**
-         * The split was verified against the partition distribution: the actual owners of every partition, read from
-         * the cluster.
+         * The split was verified against the actual partition owners: the owners of every partition, read from the
+         * cluster.
          */
         OWNERSHIP,
         /**

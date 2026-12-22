@@ -78,13 +78,9 @@ public class SafeToStopSetsCommand implements ComputeCommand<SafeToStopSetsComma
         printer.accept("Strategy: " + res.strategyName() + " [class=" + res.strategyClass() + "]");
 
         if (SafeToStopSetsVerification.Outcome.OWNERSHIP.name().equals(res.outcome()))
-            printer.accept("Verified: partition distribution");
-        else {
-            printer.accept("Verified: configuration-only");
-
-            for (String reason : res.configOnlySafeReasons())
-                printer.accept(CommandUtils.INDENT + "Reason: " + reason);
-        }
+            printer.accept("Verified: actual partition owners");
+        else
+            printer.accept("Verified: partition affinity placement");
 
         if (!res.warnings().isEmpty()) {
             printer.accept("Partition distribution warnings:");
