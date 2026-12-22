@@ -227,7 +227,8 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
             Collection<UUID> pending = extended ? snpMgr.pendingNodeIds(req.requestId()) : null;
 
             // An in-memory coordinator can be waiting for replies even though it has no local snapshot progress.
-            boolean includeProgress = CU.isPersistenceEnabled(ignite.context().config()) || (req != null && req.dump());
+            boolean persistent = CU.isPersistenceEnabled(ignite.context().config());
+            boolean includeProgress = persistent || (req != null && req.dump());
 
             if (!includeProgress && F.isEmpty(pending))
                 return null;
@@ -296,7 +297,8 @@ public class SnapshotStatusTask extends VisorMultiNodeTask<NoArg, Serializable, 
                 snpOpStatuses.add(status);
             }
 
-            if (!includeProgress)
+            // Only persistent nodes report checks, even when a dump is being created concurrently.
+            if (!persistent)
                 return snpOpStatuses;
 
             for (ReadOnlyMetricRegistry snpCheckMReg : ignite.context().metric()) {

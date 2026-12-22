@@ -91,20 +91,24 @@ control.bat --system-view NODE_METRICS --node-id a1b77663-b37f-4ddf-87a6-1e2d684
 
 == DISTRIBUTED_PROCESS_PENDING_NODES
 
-The coordinator exposes one row for each node whose result it is still waiting for.
-For example, if a cache dump is waiting for a client to acknowledge completion, the view
-shows an `END_SNAPSHOT` row with the client's node ID. Use the process ID to find the
-corresponding messages in the coordinator and client logs.
+The coordinator exposes one row for each node whose result is pending.
+For example, an `END_SNAPSHOT` row with a client's node ID means the coordinator
+has yet to process that client's reply during cache dump finalization.
+Use the process ID to find the corresponding messages in the coordinator and client logs.
 
 [source,shell]
 ----
 control.sh --system-view DISTRIBUTED_PROCESS_PENDING_NODES --all-nodes
 ----
 
-The row disappears when the coordinator receives the result or learns that the node left.
-During a rolling upgrade, the view reports pending nodes for processes whose coordinator has been upgraded.
+The reply may already be queued on the coordinator.
+The row disappears when the coordinator processes the reply or learns that the node left.
 The coordinator logs the pending nodes after one minute and at five-minute intervals
 from the start of the process.
+
+During a rolling upgrade from 2.19 to 2.20, use the 2.19 control script with `--all-nodes`
+while any 2.19 nodes remain. The 2.20 script can fail when it targets a 2.19 node.
+Only upgraded coordinators report pending results. Nodes without this view contribute no rows.
 
 [{table_opts}]
 |===

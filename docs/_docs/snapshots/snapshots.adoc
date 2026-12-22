@@ -376,7 +376,7 @@ If the metadata isn't found or cannot be read, snapshot isn't deleted.
 == Getting Snapshot Operation Status
 
 Use the control script to check the progress of snapshot creation, restoration, and verification.
-The command also reports active cache dumps, including dumps on clusters without persistence.
+On clusters without persistence, the command reports cache dump creation but omits dump verification.
 
 [tabs]
 --
@@ -395,7 +395,7 @@ control.bat --snapshot status
 ----
 --
 
-Servers can finish writing data before the coordinator receives all replies.
+Servers can finish writing data before the coordinator processes all replies.
 For a cache dump, the command prints `Dump name` and the progress table shows `unknown` for byte counts and percentages.
 During snapshot creation or a dump, the command lists any pending replies below the table.
 The coordinator can be waiting for a client even though only servers appear in the table.

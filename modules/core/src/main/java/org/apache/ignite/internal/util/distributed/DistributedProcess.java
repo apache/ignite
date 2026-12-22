@@ -74,7 +74,7 @@ import static org.apache.ignite.internal.managers.communication.GridIoPolicy.SYS
  * @see FullMessage
  */
 public class DistributedProcess<I extends Message, R extends Message> {
-    /** System view of nodes that have yet to send their results. */
+    /** System view of nodes whose results are pending on the coordinator. */
     public static final String PENDING_NODES_VIEW = "distributed.process.pending.nodes";
 
     /** Delay before logging the first pending results, in milliseconds. */

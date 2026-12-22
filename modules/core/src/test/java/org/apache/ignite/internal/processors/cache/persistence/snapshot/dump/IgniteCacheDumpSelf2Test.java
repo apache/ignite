@@ -67,6 +67,7 @@ import org.apache.ignite.dump.DumpEntry;
 import org.apache.ignite.dump.DumpReader;
 import org.apache.ignite.dump.DumpReaderConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.management.SystemViewCommandArg;
 import org.apache.ignite.internal.management.SystemViewTask;
@@ -112,6 +113,7 @@ import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.apache.ignite.lang.IgniteFuture;
+import org.apache.ignite.metric.MetricRegistry;
 import org.apache.ignite.platform.model.User;
 import org.apache.ignite.plugin.AbstractCachePluginProvider;
 import org.apache.ignite.plugin.AbstractTestPluginProvider;
@@ -141,6 +143,7 @@ import static org.apache.ignite.internal.encryption.AbstractEncryptionTest.MASTE
 import static org.apache.ignite.internal.processors.cache.persistence.filename.SnapshotFileTree.dumpPartFileName;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.AbstractSnapshotSelfTest.doSnapshotCancellationTest;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager.SNAPSHOT_TRANSFER_RATE_DMS_KEY;
+import static org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotCheckProcess.SNAPSHOT_CHECK_METRIC;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.CACHE_0;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.DMP_NAME;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.GRP;
@@ -150,6 +153,8 @@ import static org.apache.ignite.internal.processors.cache.persistence.snapshot.d
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.invokeCheckCommand;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.DumpEntrySerializer.HEADER_SZ;
+import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_METAS;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.START_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
@@ -175,6 +180,79 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
     @Test
     public void testDumpFinalizationStatus() throws Exception {
         checkPendingNode(true);
+    }
+
+    /** Creating another dump must not make an in-memory dump check appear in the status. */
+    @Test
+    public void testInMemoryCheckStatusDuringDump() throws Exception {
+        IgniteEx crd = startGrid(snapshotStatusConfiguration(0, false));
+        IgniteEx srv = startGrid(snapshotStatusConfiguration(1, false));
+
+        crd.getOrCreateCache(new CacheConfiguration<Integer, Integer>(DEFAULT_CACHE_NAME)
+            .setAffinity(new RendezvousAffinityFunction(false, 8))).put(1, 1);
+
+        crd.snapshot().createDump(DMP_NAME, null).get(getTestTimeout());
+
+        TestRecordingCommunicationSpi spi = TestRecordingCommunicationSpi.spi(srv);
+
+        spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> single &&
+            (single.type() == CHECK_SNAPSHOT_METAS.ordinal() || single.type() == END_SNAPSHOT.ordinal()));
+
+        IgniteInternalFuture<SnapshotPartitionsVerifyResult> check =
+            crd.context().cache().context().snapshotMgr().checkSnapshot(DMP_NAME, null);
+
+        try {
+            assertTrue(spi.waitForBlocked(1, getTestTimeout()));
+
+            UUID checkId = ((SingleNodeMessage<?>)spi.blockedMessages().get(0).ioMessage().message()).processId();
+
+            checkInMemoryStatus(srv, checkId, null);
+
+            String otherDump = DMP_NAME + "2";
+            IgniteFuture<Void> dump = crd.snapshot().createDump(otherDump, null);
+
+            assertTrue(spi.waitForBlocked(2, getTestTimeout()));
+
+            checkInMemoryStatus(srv, checkId, otherDump);
+
+            spi.stopBlock(true, msg -> msg.ioMessage().message() instanceof SingleNodeMessage<?> single &&
+                single.type() == END_SNAPSHOT.ordinal());
+
+            dump.get(getTestTimeout());
+
+            assertTrue(waitForCondition(
+                () -> !srv.context().cache().context().snapshotMgr().isSnapshotCreating(),
+                getTestTimeout()
+            ));
+
+            checkInMemoryStatus(srv, checkId, null);
+        }
+        finally {
+            spi.stopBlock();
+        }
+
+        assertTrue(check.get(getTestTimeout()).exceptions().isEmpty());
+    }
+
+    /** Verifies that the same check is still running and only the active dump is reported. */
+    private void checkInMemoryStatus(IgniteEx srv, UUID checkId, @Nullable String dumpName) throws Exception {
+        MetricRegistry metrics = srv.context().metric().registry(metricName(SNAPSHOT_CHECK_METRIC, DMP_NAME));
+
+        assertEquals(checkId.toString(), metrics.findMetric("requestId").getAsString());
+
+        VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(srv.localNode().id(), new NoArg(), false);
+        Collection<?> statuses = (Collection<?>)srv.compute().execute(SnapshotStatusTask.class, arg).result();
+
+        if (dumpName == null)
+            assertTrue(statuses.isEmpty());
+        else {
+            assertEquals(1, statuses.size());
+
+            SnapshotOperationStatus status = (SnapshotOperationStatus)statuses.iterator().next();
+
+            assertTrue(status.dump());
+            assertEquals(dumpName, status.name());
+        }
     }
 
     /** Checks the dump status after all start replies arrive and before finalization begins. */

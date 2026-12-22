@@ -39,7 +39,7 @@ public class DistributedProcessPendingNodeView {
     /** Process age when the row was collected, in milliseconds. */
     private final long elapsed;
 
-    /** Node which has yet to reply. */
+    /** Node whose result is pending. */
     private final ClusterNode node;
 
     /**
