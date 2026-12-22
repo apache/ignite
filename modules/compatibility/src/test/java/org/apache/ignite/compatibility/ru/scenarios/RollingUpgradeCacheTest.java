@@ -25,23 +25,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import javax.cache.event.CacheEntryEvent;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
-import org.apache.ignite.IgniteEvents;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
-import org.apache.ignite.cache.query.ContinuousQuery;
-import org.apache.ignite.cache.query.QueryCursor;
 import org.apache.ignite.client.ClientAffinityConfiguration;
 import org.apache.ignite.client.ClientCache;
 import org.apache.ignite.client.ClientCacheConfiguration;
@@ -54,7 +47,6 @@ import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.TrafficSpi;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
-import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
@@ -63,7 +55,6 @@ import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabase
 import org.apache.ignite.internal.processors.odbc.ClientListenerProcessor;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.X;
-import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.spi.metric.ObjectMetric;
 import org.apache.ignite.transactions.Transaction;
 import org.jetbrains.annotations.Nullable;
@@ -83,14 +74,10 @@ import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.consistentId;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.workloadCacheName;
-import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
-import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
-import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
 import static org.apache.ignite.internal.processors.cache.CacheGroupMetricsImpl.CACHE_GROUP_METRICS_PREFIX;
 import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
-import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
-/** Tests cache operations, transactions and subscriptions during RU/RD. */
+/** Tests cache operations, transactions and partition transfers during server replacements. */
 public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
     /** Upgrade scenario prefix. */
     private static final String RU_PREFIX = "RU_";
@@ -98,7 +85,7 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
     /** Rollback scenario prefix. */
     private static final String RD_PREFIX = "RD_";
 
-    /** Shared cache for rebalance checks and continuous queries. */
+    /** Cache containing control data and WAL updates used to verify rebalance. */
     private static final String CACHE = "ru-scenario-cache";
 
     /** Keys whose original values must survive every server replacement. */
@@ -161,8 +148,6 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         List<Workload> loads = new ArrayList<>();
 
         loads.add(new ControlData());
-        loads.add(new EventListenerWorkload());
-        loads.add(new ContinuousQueryWorkload());
 
         for (CacheAtomicityMode mode : scenario.modes) {
             loads.add(new CacheWorkload(mode));
@@ -412,114 +397,7 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         }
     }
 
-    /** One continuous query per client, shared by periodic and per-topology checks. */
-    private static class ContinuousQueryWorkload extends PeriodicWorkload {
-        /** Futures awaiting continuous query events for each cache key. */
-        private Map<Integer, CompletableFuture<Void>> pending;
-
-        /** Subscription retained until the client stops. */
-        private QueryCursor<?> cursor;
-
-        /** {@inheritDoc} */
-        @Override void start(RollingUpgradeNode ctx) {
-            pending = new ConcurrentHashMap<>();
-
-            ContinuousQuery<Integer, Integer> qry = new ContinuousQuery<>();
-
-            qry.setLocalListener(evts -> {
-                for (CacheEntryEvent<? extends Integer, ? extends Integer> evt : evts) {
-                    CompletableFuture<Void> fut = pending.get(evt.getKey());
-
-                    if (fut != null && evt.getKey().equals(evt.getValue()))
-                        fut.complete(null);
-                }
-            });
-
-            cursor = ctx.node().<Integer, Integer>cache(CACHE).query(qry);
-        }
-
-        /** {@inheritDoc} */
-        @Override protected Collection<ClusterNode> targets(RollingUpgradeNode ctx) {
-            return ctx.primaryServers(CACHE);
-        }
-
-        /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws Exception {
-            int key = ctx.nextKey(CACHE, target);
-            CompletableFuture<Void> fut = new CompletableFuture<>();
-
-            pending.put(key, fut);
-
-            try {
-                ctx.node().cache(CACHE).put(key, key);
-
-                // Backup notifications may be delivered only after discovery detects the primary's departure.
-                fut.get(ctx.operationTimeout(), TimeUnit.MILLISECONDS);
-
-                return true;
-            }
-            finally {
-                pending.remove(key);
-            }
-        }
-
-        /** {@inheritDoc} */
-        @Override void stop() {
-            if (cursor != null)
-                cursor.close();
-        }
-    }
-
-    /** Checks discovery events for every topology version since registration, including those reached during rollback. */
-    private static class EventListenerWorkload extends Workload {
-        /** Client-local event source. */
-        private IgniteEvents evts;
-
-        /** Subscription to remove before leaving the cluster. */
-        private IgnitePredicate<DiscoveryEvent> listener;
-
-        /** Topology versions reported by the discovery listener, used to detect missing events. */
-        private Set<Long> observed;
-
-        /** Last verified topology version. */
-        private long checkedVer;
-
-        /** {@inheritDoc} */
-        @Override void start(RollingUpgradeNode ctx) {
-            observed = ConcurrentHashMap.newKeySet();
-            checkedVer = ctx.node().cluster().topologyVersion();
-            evts = ctx.node().events();
-            listener = evt -> {
-                observed.add(evt.topologyVersion());
-
-                return true;
-            };
-
-            evts.localListen(listener, EVT_NODE_JOINED, EVT_NODE_LEFT, EVT_NODE_FAILED);
-        }
-
-        /** {@inheritDoc} */
-        @Override void check(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
-            long cur = ctx.node().cluster().topologyVersion();
-
-            while (checkedVer < cur) {
-                long expected = checkedVer + 1;
-
-                assertTrue("Missing discovery event " + expected,
-                    waitForCondition(() -> observed.contains(expected), ctx.operationTimeout()));
-
-                checkedVer = expected;
-            }
-        }
-
-        /** {@inheritDoc} */
-        @Override void stop() {
-            if (evts != null)
-                evts.stopLocalListen(listener, EVT_NODE_JOINED, EVT_NODE_LEFT, EVT_NODE_FAILED);
-        }
-    }
-
-    /** Seeds the shared cache before subscriptions start and checks the original data through finalization. */
+    /** Seeds the control cache and checks that its original data survives through finalization. */
     private static class ControlData extends Workload {
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {

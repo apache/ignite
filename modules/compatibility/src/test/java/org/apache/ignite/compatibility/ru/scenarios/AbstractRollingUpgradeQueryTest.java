@@ -28,7 +28,7 @@ import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.consistentId;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 
-/** Runs each query workload on an in-memory cluster with both SQL engines and both upgrade directions. */
+/** Runs each query workload on an in-memory cluster with both SQL engines. */
 public abstract class AbstractRollingUpgradeQueryTest extends AbstractRollingUpgradeTest {
     /** Whether to use H2 instead of Calcite. */
     @Parameter(1)

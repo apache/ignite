@@ -97,6 +97,7 @@ public abstract class AbstractRollingUpgradeScanQueryTest extends AbstractRollin
         boolean complete = true;
 
         for (int key = 0; key < cnt; key++) {
+            // A row seen exactly once has already passed the value check; only missing or duplicate rows need an affinity check.
             if (counts[key] == 1)
                 continue;
 

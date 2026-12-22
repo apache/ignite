@@ -23,6 +23,7 @@ import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeComputeAndServ
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeControlUtilityTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeScanAndTextQueryTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeSqlTest;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeSubscriptionTest;
 import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeThinQueryTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
@@ -48,6 +49,7 @@ import org.junit.runners.Suite;
     RollingUpgradeScanAndTextQueryTest.class,
     RollingUpgradeSqlTest.class,
     RollingUpgradeThinQueryTest.class,
+    RollingUpgradeSubscriptionTest.class,
     RollingUpgradeClusterLifecycleTest.class,
     RollingUpgradeControlUtilityTest.class
 })

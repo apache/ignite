@@ -759,7 +759,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         }
     }
 
-    /** Manages workloads for a single client during rolling upgrade or rollback. */
+    /** Holds the client node's process proxy and schedules workload commands in its JVM. */
     private class ClientLoad implements AutoCloseable {
         /** Index of the client node running the workloads. */
         private final int idx;
@@ -860,7 +860,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
             }
         }
 
-        /** Publishes the planned server departure to the client JVM. */
+        /** Tells the client which server is about to stop so it can identify interruptions caused by that stop. */
         private void departingServer(@Nullable UUID id) {
             if (!operations.isEmpty())
                 remoteRun(node, ctx -> ctx.departingServer(id));
