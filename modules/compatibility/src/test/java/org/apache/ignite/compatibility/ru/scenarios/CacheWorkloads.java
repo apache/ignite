@@ -18,12 +18,20 @@
 package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.apache.ignite.IgniteCache;
+import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.binary.BinaryObject;
 import org.apache.ignite.cache.CacheAtomicityMode;
+import org.apache.ignite.cache.CachePeekMode;
+import org.apache.ignite.cache.affinity.Affinity;
 import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.client.ClientAffinityConfiguration;
 import org.apache.ignite.client.ClientCache;
@@ -35,7 +43,10 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.cache.GridCacheUtils;
+import org.apache.ignite.internal.processors.cache.persistence.CheckpointState;
+import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.odbc.ClientListenerProcessor;
+import org.apache.ignite.spi.metric.ObjectMetric;
 import org.apache.ignite.transactions.Transaction;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
@@ -44,10 +55,21 @@ import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
 import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.IN_MEM_REGION;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeNode.CACHE;
+import static org.apache.ignite.internal.processors.cache.CacheGroupMetricsImpl.CACHE_GROUP_METRICS_PREFIX;
+import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
 
 /** Tests cache operations and transactions during RU/RD. */
 class CacheWorkloads {
+    /** Shared cache for rebalance checks, SQL and continuous queries. */
+    static final String CACHE = "ru-scenario-cache";
+
+    /** Periodic operations use negative keys so the control values remain unchanged. */
+    private static final Set<Integer> CONTROL_KEYS = IntStream.range(0, PARTS * 4).boxed().collect(Collectors.toUnmodifiableSet());
+
+    /** Update a disjoint range of keys while a server is offline. */
+    private static final Set<Integer> WAL_KEYS = CONTROL_KEYS.stream().map(key -> CONTROL_KEYS.size() + key)
+        .collect(Collectors.toUnmodifiableSet());
+
     /** Cache name shared by both client APIs. */
     private static final String SIMPLE = "ru-simple-";
 
@@ -59,6 +81,63 @@ class CacheWorkloads {
     /** @return ID of the cache used by periodic writes in the given mode. */
     static int workloadCacheId(CacheAtomicityMode mode) {
         return GridCacheUtils.cacheId(SIMPLE + mode);
+    }
+
+    /** Populate the control cache before replacing the first server node. */
+    static void seedCache(RollingUpgradeNode ctx) {
+        prepareCache(ctx, CACHE, TRANSACTIONAL, null);
+
+        ctx.node().<Integer, Integer>cache(CACHE).putAll(CONTROL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> key)));
+    }
+
+    /** Verify every original value, including keys whose primary changed. */
+    static void checkData(RollingUpgradeNode ctx) {
+        Map<Integer, Integer> vals = ctx.node().<Integer, Integer>cache(CACHE).getAll(CONTROL_KEYS);
+
+        for (Integer key : CONTROL_KEYS)
+            Assert.assertEquals("Control key " + key, key, vals.get(key));
+    }
+
+    /** Persist partition counters before stopping a server for historical rebalance. */
+    static void checkpoint(RollingUpgradeNode ctx) throws IgniteCheckedException {
+        GridCacheDatabaseSharedManager db = (GridCacheDatabaseSharedManager)ctx.node().context().cache().context().database();
+
+        db.forceCheckpoint("RU historical rebalance").futureFor(CheckpointState.FINISHED).get();
+    }
+
+    /** Generate WAL changes while a server is offline. */
+    static void updateWalData(RollingUpgradeNode ctx, int gen) {
+        ctx.node().<Integer, Integer>cache(CACHE).putAll(WAL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> gen)));
+    }
+
+    /** Verify the rejoining server's primary and backup copies without fetching values from peers. */
+    static void checkWalData(RollingUpgradeNode ctx, int gen) {
+        IgniteCache<Integer, Integer> cache = ctx.node().cache(CACHE);
+        Affinity<Integer> aff = ctx.node().affinity(CACHE);
+        ClusterNode loc = ctx.node().localNode();
+
+        int checked = 0;
+
+        for (Integer key : WAL_KEYS) {
+            if (!aff.isPrimaryOrBackup(loc, key))
+                continue;
+
+            Assert.assertEquals("WAL key " + key + " on " + loc.id(), Integer.valueOf(gen), cache.localPeek(key, CachePeekMode.ALL));
+
+            checked++;
+        }
+
+        Assert.assertTrue("No local WAL keys on " + loc.id(), checked > 0);
+    }
+
+    /** @return Keys received by the rejoining server, summed across suppliers. */
+    static long receivedKeys(RollingUpgradeNode ctx, boolean historical) {
+        String metric = historical ? "RebalancingHistReceivedKeys" : "RebalancingFullReceivedKeys";
+
+        ObjectMetric<Map<UUID, Long>> keys = ctx.node().context().metric().registry(metricName(CACHE_GROUP_METRICS_PREFIX, CACHE))
+            .findMetric(metric);
+
+        return keys.value().values().stream().mapToLong(Long::longValue).sum();
     }
 
     /**
@@ -134,6 +213,11 @@ class CacheWorkloads {
         }
 
         /** {@inheritDoc} */
+        @Override protected Collection<ClusterNode> targets(RollingUpgradeNode ctx) {
+            return ctx.primaryServers(name);
+        }
+
+        /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
             IgniteCache<Integer, Integer> cache = ctx.node().cache(name);
             IgniteCache<Integer, BinaryObject> binary = cache.withKeepBinary();
@@ -202,7 +286,7 @@ class CacheWorkloads {
                 .setAtomicityMode(mode).setBackups(1).setWriteSynchronizationMode(FULL_SYNC));
 
             try {
-                for (ClusterNode srv : ctx.node().cluster().forServers().nodes()) {
+                for (ClusterNode srv : ctx.primaryServers(name)) {
                     int key = ctx.nextKey(name, srv);
 
                     cache.put(key, 42);
@@ -273,12 +357,21 @@ class CacheWorkloads {
                 }
             }
 
-            Assert.assertEquals(key, cache.get(key));
-            Assert.assertTrue(cache.remove(key));
-            Assert.assertNull(cache.get(key));
+            // Background operations commit both removals together. Targeted checks remove without an explicit transaction.
+            boolean cleanupTx = mode == TRANSACTIONAL && target == null;
 
-            checkBinary(binKey, binary.get(binKey));
-            Assert.assertTrue(binary.remove(binKey));
+            try (ClientTransaction tx = cleanupTx ? cli.transactions().txStart() : null) {
+                Assert.assertEquals(key, cache.get(key));
+                checkBinary(binKey, binary.get(binKey));
+
+                Assert.assertTrue(cache.remove(key));
+                Assert.assertTrue(binary.remove(binKey));
+
+                if (tx != null)
+                    tx.commit();
+            }
+
+            Assert.assertNull(cache.get(key));
             Assert.assertNull(binary.get(binKey));
 
             return true;
@@ -295,11 +388,8 @@ class CacheWorkloads {
             // Do not pay the TCP connect timeout for an offline server on each topology check.
             try (IgniteClient cli = Ignition.startClient(new ClientConfiguration().setAddresses(addrs).setRetryPolicy(null))) {
                 ClientCacheConfiguration cfg = new ClientCacheConfiguration().setName(name).setAtomicityMode(mode)
-                    .setBackups(1).setWriteSynchronizationMode(FULL_SYNC);
-
-                // Ignite 2.18 does not support configuring affinity over the thin protocol.
-                if (ctx.node().cluster().nodes().stream().allMatch(n -> n.version().minor() >= 19))
-                    cfg.setAffinityConfiguration(new ClientAffinityConfiguration().setPartitions(PARTS));
+                    .setBackups(1).setWriteSynchronizationMode(FULL_SYNC)
+                    .setAffinityConfiguration(new ClientAffinityConfiguration().setPartitions(PARTS));
 
                 ClientCache<Integer, Integer> cache = cli.createCache(cfg);
 
@@ -313,7 +403,7 @@ class CacheWorkloads {
 
                 Assert.assertFalse(cli.cacheNames().contains(name));
 
-                for (ClusterNode srv : ctx.node().cluster().forServers().nodes())
+                for (ClusterNode srv : ctx.primaryServers(this.name))
                     Assert.assertTrue(run(ctx, srv, cli));
             }
         }

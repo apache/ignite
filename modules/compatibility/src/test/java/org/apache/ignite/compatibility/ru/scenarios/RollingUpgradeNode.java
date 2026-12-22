@@ -27,183 +27,100 @@ import java.io.Serializable;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import org.apache.ignite.Ignite;
-import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.Ignition;
-import org.apache.ignite.cache.CachePeekMode;
 import org.apache.ignite.cache.affinity.Affinity;
-import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.cluster.ClusterState;
-import org.apache.ignite.configuration.CacheConfiguration;
-import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
-import org.apache.ignite.internal.managers.communication.GridIoMessage;
 import org.apache.ignite.internal.processors.cache.GridCachePartitionExchangeManager;
-import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTxPrepareRequest;
-import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateRequest;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GridDhtPartitionsExchangeFuture;
-import org.apache.ignite.internal.processors.cache.persistence.CheckpointState;
-import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
-import org.apache.ignite.internal.processors.rollingupgrade.RollingUpgradeProcessor;
+import org.apache.ignite.internal.util.lang.IgniteThrowableFunction;
+import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.lang.IgniteProductVersion;
-import org.apache.ignite.lang.IgniteRunnable;
-import org.apache.ignite.plugin.extensions.communication.Message;
-import org.apache.ignite.spi.communication.tcp.TcpCommunicationSpi;
-import org.apache.ignite.spi.metric.ObjectMetric;
 import org.junit.Assert;
 
-import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
-import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
-import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
-import static org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.workloadCacheId;
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
-import static org.apache.ignite.internal.processors.cache.CacheGroupMetricsImpl.CACHE_GROUP_METRICS_PREFIX;
-import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
-/**
- * Runs in the remote node's JVM. Receives commands from the test process, executes them on the node
- * and sends back the result or an error.
- */
+/** Executes scenario commands and workloads in a remote Ignite node's JVM. */
 class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     /** Stop the child JVM and report the result through its exit code. */
-    static final NodeCall<Void> STOP = ctx -> {
+    static final IgniteThrowableFunction<RollingUpgradeNode, ?> STOP = ctx -> {
         System.exit(Ignition.stop(ctx.node.name(), false) ? 0 : 1);
 
         return null;
     };
 
-    /** Shared cache used for rebalance observation, SQL and continuous queries. */
-    static final String CACHE = "ru-scenario-cache";
-
-    /** Immutable control keys. Workloads use negative keys and WAL updates use a separate range. */
-    private static final Set<Integer> CONTROL_KEYS = IntStream.range(0, PARTS * 4).boxed().collect(Collectors.toUnmodifiableSet());
-
-    /** Keys updated for historical rebalance, disjoint from the immutable control data. */
-    private static final Set<Integer> WAL_KEYS = CONTROL_KEYS.stream().map(key -> CONTROL_KEYS.size() + key)
-        .collect(Collectors.toUnmodifiableSet());
-
-    /** Publication barrier between client initialization and background threads. */
-    private volatile boolean started;
-
-    /** Server being stopped by the driver, or {@code null} outside the departure phase. */
-    private volatile UUID departingSrv;
-
     /** Local instance supplied by the compatibility framework. */
     private transient IgniteEx node;
 
-    /** Next key in the separate ranges reserved for Ignite ver. X and Ignite ver. Y clients. */
-    private final AtomicInteger keys;
-
-    /** Independent local copies of the test's operations, in registration order. */
+    /** Independent copies of the client's workloads in registration order. */
     private final Workload[] workloads;
 
-    /** Optional cluster-wide check, executed on one server. */
+    /** Optional cluster-wide check executed on one server. */
     private final Workload clusterCheck;
 
-    /** Loopback listener open only during node startup. */
-    private final int port;
+    /** Publish completed workload initialization to the worker threads. */
+    private volatile boolean started;
 
-    /** Timeout for one operation in the child JVM, in milliseconds. */
+    /** Server being stopped by the scenario thread. */
+    private volatile UUID departingSrv;
+
+    /** Clients X and Y use separate ranges of negative keys. */
+    private final AtomicInteger keys;
+
+    /** Whether to wait for primary assignments on every server. */
+    private final boolean waitForRebalance;
+
+    /** Timeout for one operation, in milliseconds. */
     private final int opTimeout;
 
-    /** Token for verifying connections between this node and the test driver. */
+    /** Port of the test process's loopback listener. */
+    private final int port;
+
+    /** One connection for the scenario thread and one per periodic client workload. */
+    private final int channelCnt;
+
+    /** Token for verifying connections between this node and the test process. */
     private final UUID token = UUID.randomUUID();
 
-    /** Copy client workloads and the cluster check into this JVM. */
-    RollingUpgradeNode(Workload[] workloads, Workload clusterCheck, boolean target, int port, int timeout) {
+    /** Copy the settings needed by this node into the startup closure. */
+    RollingUpgradeNode(Workload[] workloads, Workload clusterCheck, boolean target, int port, RollingUpgradeConfig cfg) {
         this.workloads = workloads;
         this.clusterCheck = clusterCheck;
         this.port = port;
-        opTimeout = Math.max(1, timeout / 2);
+
+        channelCnt = 1 + (int)Arrays.stream(workloads).filter(PeriodicWorkload.class::isInstance).count();
+        opTimeout = Math.max(1, cfg.timeout() / 2);
+        waitForRebalance = cfg.waitForRebalance();
         keys = new AtomicInteger(target ? Integer.MIN_VALUE / 2 : Integer.MIN_VALUE);
-    }
-
-    /** @return Operation timeout, leaving the rest of the RPC deadline for failover and the response. */
-    int operationTimeout() {
-        return opTimeout;
-    }
-
-    /** @return Local Ignite instance used by the workloads. */
-    IgniteEx node() {
-        return node;
-    }
-
-    /** Set the expected departure before stopping a server and clear it after the offline checks. */
-    Void departingServer(UUID id) {
-        if (id != null)
-            Assert.assertNotNull("Server missing before replacement: " + id, node.cluster().forServers().node(id));
-
-        departingSrv = id;
-
-        return null;
-    }
-
-    /** @return Server being stopped by the driver. */
-    UUID departingServer() {
-        return departingSrv;
-    }
-
-    /** @return Inter-version cache message types received by this server. */
-    Set<String> receivedMessages() {
-        return new HashSet<>(((TrafficSpi)node.configuration().getCommunicationSpi()).received);
-    }
-
-    /** Track decoded inter-version cache traffic. */
-    static void observeTraffic(IgniteConfiguration cfg) {
-        cfg.setCommunicationSpi(new TrafficSpi());
     }
 
     /** {@inheritDoc} */
     @Override public void apply(Ignite ignite) {
         node = (IgniteEx)ignite;
 
-        int channels = channelCount(node.configuration().isClientMode());
-
-        for (int i = 0; i < channels; i++) {
+        for (int i = 0; i < channelCnt; i++) {
             Thread thread = new Thread(this::serve, "ru-command-" + i);
 
             thread.setDaemon(true);
-
             thread.start();
         }
     }
 
-    /** Reserve one channel for the scenario thread even when all periodic operations are blocked. */
-    private int channelCount(boolean client) {
-        int cnt = 1;
-
-        if (client) {
-            for (Workload workload : workloads) {
-                if (workload instanceof PeriodicWorkload)
-                    cnt++;
-            }
-        }
-
-        return cnt;
-    }
-
-    /** Accept this node's connections on the test driver. */
-    void acceptConnections(ServerSocket listener, List<Socket> sockets, boolean client) throws IOException {
-        int cnt = channelCount(client);
-
-        for (int i = 0; i < cnt; i++) {
+    /** Accept this node's connections in the test process. */
+    void acceptConnections(ServerSocket listener, List<Socket> sockets) throws IOException {
+        for (int i = 0; i < channelCnt; i++) {
             Socket sock = listener.accept();
 
             sockets.add(sock);
@@ -217,7 +134,8 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         }
     }
 
-    /** Execute calls from the test driver and return their results. */
+    /** Execute commands in order and return the result or the original failure, including failed assertions. */
+    @SuppressWarnings("unchecked")
     private void serve() {
         try (Socket sock = new Socket(InetAddress.getLoopbackAddress(), port)) {
             sock.setTcpNoDelay(true);
@@ -228,20 +146,17 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
                 throw new IOException("Unexpected RU driver");
 
             while (true) {
-                NodeCall<?> op = (NodeCall<?>)new ObjectInputStream(sock.getInputStream()).readObject();
-
-                // Run inline to preserve channel ordering. FutureTask captures both exceptions and JUnit assertion
-                // failures so the driver receives the original cause instead of an unexpected end of stream.
-                FutureTask<?> call = new FutureTask<>(() -> op.apply(this));
-
-                call.run();
+                Object cmd = new ObjectInputStream(sock.getInputStream()).readObject();
+                T2<Object, Throwable> res;
 
                 try {
-                    send(sock, new Response<>(call.get(), null));
+                    res = new T2<>(((IgniteThrowableFunction<RollingUpgradeNode, ?>)cmd).apply(this), null);
                 }
-                catch (ExecutionException e) {
-                    send(sock, new Response<>(null, e.getCause()));
+                catch (Throwable err) {
+                    res = new T2<>(null, err);
                 }
+
+                send(sock, res);
             }
         }
         catch (Exception e) {
@@ -249,7 +164,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         }
     }
 
-    /** Start a fresh serialization stream per message so previous workloads and results are not retained. */
+    /** Start a fresh stream per message so previous workloads and results are not retained. */
     private static void send(Socket sock, Serializable msg) throws IOException {
         ObjectOutputStream out = new ObjectOutputStream(new BufferedOutputStream(sock.getOutputStream()));
 
@@ -259,219 +174,128 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
 
     /** Send a callback and read its result or failure from the same channel. */
     @SuppressWarnings("unchecked")
-    static <T> Response<T> call(Socket sock, NodeCall<T> op) throws Exception {
+    static <T> T2<T, Throwable> call(Socket sock, IgniteThrowableFunction<RollingUpgradeNode, T> op) throws Exception {
         send(sock, op);
 
         // For STOP the process exit code is the response.
         if (op == STOP)
-            return new Response<>(null, null);
+            return new T2<>();
 
-        return (Response<T>)new ObjectInputStream(sock.getInputStream()).readObject();
+        return (T2<T, Throwable>)new ObjectInputStream(sock.getInputStream()).readObject();
     }
 
-    /** Run the cluster-wide check on the selected server. */
-    Void checkCluster() throws Exception {
-        clusterCheck.check(this);
-
-        return null;
+    /** @return Local Ignite instance used by the workloads. */
+    IgniteEx node() {
+        return node;
     }
 
-    /** Return the discovery generation only if the operation succeeded entirely within that generation. */
-    Long attempt(int idx) throws Exception {
-        Assert.assertTrue("Workloads have not started", started);
-
-        return ((PeriodicWorkload)workloads[idx]).attempt(this);
+    /** @return Operation timeout, leaving time for the remote response. */
+    int operationTimeout() {
+        return opTimeout;
     }
 
-    /** Write the control data once before the first replacement. */
-    private void seedCache() {
-        IgniteCache<Integer, Integer> cache = node.createCache(new CacheConfiguration<Integer, Integer>(CACHE)
-            .setAffinity(new RendezvousAffinityFunction(false, PARTS))
-            .setBackups(1).setAtomicityMode(TRANSACTIONAL).setWriteSynchronizationMode(FULL_SYNC));
+    /** Identify the server being stopped without blocking concurrent operations. */
+    void departingServer(UUID id) {
+        if (id != null)
+            Assert.assertNotNull("Server missing before replacement: " + id, node.cluster().forServers().node(id));
 
-        cache.putAll(CONTROL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> key)));
+        departingSrv = id;
     }
 
-    /** Generate WAL changes while a server is offline without overwriting control keys. */
-    Void updateWalData(int gen) {
-        IgniteCache<Integer, Integer> cache = node.cache(CACHE);
-
-        cache.putAll(WAL_KEYS.stream().collect(Collectors.toMap(key -> key, key -> gen)));
-
-        return null;
-    }
-
-    /** Verify the restored primary and backup copies without fetching a value from another server. */
-    Void checkWalData(int gen) {
-        IgniteCache<Integer, Integer> cache = node.cache(CACHE);
-        Affinity<Integer> aff = node.affinity(CACHE);
-        ClusterNode loc = node.localNode();
-
-        int checked = 0;
-
-        for (Integer key : WAL_KEYS) {
-            if (!aff.isPrimaryOrBackup(loc, key))
-                continue;
-
-            Assert.assertEquals("WAL key " + key + " on " + loc.id(), Integer.valueOf(gen), cache.localPeek(key, CachePeekMode.ALL));
-
-            checked++;
-        }
-
-        Assert.assertTrue("No local WAL keys on " + loc.id(), checked > 0);
-
-        return null;
-    }
-
-    /** Verify every original value, including keys whose primary changed. */
-    Void checkData() {
-        Map<Integer, Integer> vals = node.<Integer, Integer>cache(CACHE).getAll(CONTROL_KEYS);
-
-        for (Integer key : CONTROL_KEYS)
-            Assert.assertEquals("Control key " + key, key, vals.get(key));
-
-        return null;
-    }
-
-    /** Activate a persistent cluster before preparing workloads. */
-    Void activate() {
-        node.cluster().state(ClusterState.ACTIVE);
-
-        return null;
+    /** @return Server being stopped by the scenario thread. */
+    UUID departingServer() {
+        return departingSrv;
     }
 
     /** Prepare shared data on the source client. */
-    Void prepareWorkloads() {
-        if (clusterCheck != null)
-            clusterCheck.prepareOnClientX(this);
+    void prepareWorkloads() {
+        if (clusterCheck == null)
+            CacheWorkloads.seedCache(this);
         else
-            seedCache();
+            clusterCheck.prepareOnClientX(this);
 
         for (Workload workload : workloads)
             workload.prepareOnClientX(this);
-
-        return null;
     }
 
     /** Initialize workloads on this client. */
-    Void startWorkloads() {
+    void startWorkloads() {
         for (Workload workload : workloads)
             workload.start(this);
 
         started = true;
-
-        return null;
     }
 
-    /** Release client-local workload resources. */
-    Void stopWorkloads() {
+    /** Release client-local resources before shutdown. */
+    void stopWorkloads() {
         started = false;
 
         for (Workload workload : workloads)
             workload.stop();
-
-        return null;
     }
 
     /** Clean up shared data on the remaining client. */
-    Void finishWorkloads() {
+    void finishWorkloads() {
         if (clusterCheck != null)
             clusterCheck.finish(this);
 
         for (Workload workload : workloads)
             workload.finish(this);
-
-        return null;
     }
 
-    /** Run a single workload's explicit probes on this client. */
-    Void checkWorkload(int idx) throws Exception {
-        workloads[idx].check(this);
+    /** @return Topology version covered by a successful iteration, or null if another iteration is required. */
+    Long attempt(int idx) throws IgniteCheckedException {
+        Assert.assertTrue("Workloads have not started", started);
 
-        return null;
+        try {
+            return ((PeriodicWorkload)workloads[idx]).attempt(this);
+        }
+        catch (Exception e) {
+            throw U.cast(e);
+        }
     }
 
-    /** @return Whether this server coordinates discovery. */
-    boolean coordinator() {
-        return U.isLocalNodeCoordinator(node.context().discovery());
+    /** Run the cluster-wide check on a server or the client checks in registration order. */
+    void checkWorkloads() throws IgniteCheckedException {
+        try {
+            if (!node.localNode().isClient())
+                clusterCheck.check(this);
+            else {
+                for (Workload workload : workloads)
+                    workload.check(this);
+            }
+        }
+        catch (Exception e) {
+            throw U.cast(e);
+        }
     }
 
-    /** Enable RU before the target client joins. Only Ignite 2.18 requires an explicit target version. */
-    Void enableUpgrade(String target) throws IgniteCheckedException {
-        RollingUpgradeProcessor proc = node.context().rollingUpgrade();
+    /** In timer mode a rejoining server may not own any primaries until the next affinity change. */
+    Collection<ClusterNode> primaryServers(String cache) {
+        Collection<ClusterNode> srvs = node.cluster().forServers().nodes();
 
-        if (legacyUpgradeApi())
-            U.invoke(null, proc, "enable", IgniteProductVersion.fromString(target), false);
-        else
-            proc.enableVersionUpgrade();
+        if (waitForRebalance)
+            return srvs;
 
-        return null;
+        Affinity<Integer> aff = node.affinity(cache);
+        List<ClusterNode> owners = srvs.stream().filter(srv -> aff.primaryPartitions(srv).length > 0).toList();
+
+        Assert.assertFalse("No primary owners for cache " + cache, owners.isEmpty());
+
+        return owners;
     }
 
-    /** Finalize the cluster version after upgrade or rollback. */
-    Void finalizeUpgrade() throws IgniteCheckedException {
-        RollingUpgradeProcessor proc = node.context().rollingUpgrade();
-
-        if (legacyUpgradeApi())
-            U.invoke(null, proc, "disable");
-        else
-            proc.finalizeClusterVersion();
-
-        return null;
-    }
-
-    /** @return Whether this node is in upgrade mode. */
-    boolean upgradeEnabled() throws IgniteCheckedException {
-        RollingUpgradeProcessor proc = node.context().rollingUpgrade();
-
-        return legacyUpgradeApi() ? U.invoke(null, proc, "enabled") : proc.isVersionUpgradeEnabled();
-    }
-
-    /** @return Whether RU has ended and all features of the remaining version are active. */
-    boolean finalized() throws IgniteCheckedException {
-        // Ignite 2.18 has no feature manager.
-        return !upgradeEnabled() && (legacyUpgradeApi()
-            || node.context().localNodeFeatures().equals(node.context().rollingUpgrade().features().activeFeatures()));
-    }
-
-    /** Ignite 2.19 removed enable, disable and enabled, so only 2.18 nodes resolve these methods at runtime. */
-    private boolean legacyUpgradeApi() {
-        return node.localNode().version().minor() == 18;
-    }
-
-    /** Persist the current partition counters before historical rebalance. */
-    Void checkpoint() throws IgniteCheckedException {
-        GridCacheDatabaseSharedManager db = (GridCacheDatabaseSharedManager)node.context().cache().context().database();
-
-        db.forceCheckpoint("RU historical rebalance").futureFor(CheckpointState.FINISHED).get();
-
-        return null;
-    }
-
-    /** @return Keys actually received by the rejoining server, summed across suppliers. */
-    long receivedKeys(boolean historical) {
-        String metric = historical ? "RebalancingHistReceivedKeys" : "RebalancingFullReceivedKeys";
-        ObjectMetric<Map<UUID, Long>> keys = node.context().metric().registry(metricName(CACHE_GROUP_METRICS_PREFIX, CACHE))
-            .findMetric(metric);
-
-        return keys.value().values().stream().mapToLong(Long::longValue).sum();
-    }
-
-    /** @return Current discovery generation. */
-    private long generation() {
-        return node.cluster().topologyVersion();
-    }
-
-    /** Never use an arbitrary key as a fallback for missing coverage. */
+    /** Generate a unique key, optionally targeting a particular primary. */
     int nextKey(String cache, ClusterNode target) throws IgniteInterruptedCheckedException {
         if (target == null)
             return keys.getAndIncrement();
 
         Affinity<Integer> aff = node.affinity(cache);
 
-        // The client can see a rejoining server before its local affinity assigns any primaries to it.
-        Assert.assertTrue("No primary partitions [cache=" + cache + ", server=" + target.id() + ']',
-            waitForCondition(() -> aff.primaryPartitions(target).length > 0, opTimeout));
+        if (waitForRebalance) {
+            Assert.assertTrue("No primary partitions [cache=" + cache + ", server=" + target.id() + ']',
+                waitForCondition(() -> aff.primaryPartitions(target).length > 0, opTimeout));
+        }
 
         for (int i = 0; i < 10_000; i++) {
             int key = keys.getAndIncrement();
@@ -483,23 +307,32 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
         throw new IllegalStateException("No primary key [cache=" + cache + ", server=" + target.id() + ']');
     }
 
-    /** Identify a node by process, consistent ID, client mode, version and build role. */
-    static NodeIdentity identity(UUID id, Object consistentId, boolean client, IgniteProductVersion ver, String role) {
-        return new NodeIdentity(id, consistentId, client, ver.major(), ver.minor(), ver.maintenance(), role);
+    /** @return Whether this node is in upgrade mode. */
+    boolean upgradeEnabled() {
+        return node.context().rollingUpgrade().isVersionUpgradeEnabled();
+    }
+
+    /** @return Whether RU has ended and all features of the remaining version are active. */
+    boolean finalized() {
+        return !upgradeEnabled() && node.context().localNodeFeatures().equals(node.context().rollingUpgrade().features().activeFeatures());
     }
 
     /** Return the topology version only if the expected members were visible throughout the check. */
     Long topologyVersion(Set<NodeIdentity> expected) {
-        long ver = generation();
+        long ver = node.cluster().topologyVersion();
         Set<NodeIdentity> actual = new HashSet<>();
 
-        for (ClusterNode n : node.cluster().nodes())
-            actual.add(identity(n.id(), n.consistentId(), n.isClient(), n.version(), n.attribute("ru.build.role")));
+        for (ClusterNode n : node.cluster().nodes()) {
+            IgniteProductVersion v = n.version();
 
-        return ver == generation() && expected.equals(actual) ? ver : null;
+            actual.add(new NodeIdentity(n.id(), n.consistentId(), n.isClient(), v.major(), v.minor(), v.maintenance(),
+                n.attribute("ru.build.role")));
+        }
+
+        return ver == node.cluster().topologyVersion() && expected.equals(actual) ? ver : null;
     }
 
-    /** Check that the latest exchange covers the requested topology and, if required, the whole cluster is rebalanced. */
+    /** Check the latest exchange and, if requested, cluster-wide rebalance completion. */
     boolean ready(long top, boolean rebalance) throws IgniteCheckedException {
         GridCachePartitionExchangeManager<?, ?> mgr = node.context().cache().context().exchange();
         GridDhtPartitionsExchangeFuture exchange = mgr.lastTopologyFuture();
@@ -508,48 +341,10 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
             return false;
 
         // Local preloader futures may still belong to the previous exchange.
-        return (!rebalance || exchange.rebalanced()) && exchange == mgr.lastTopologyFuture() && generation() == top;
-    }
-
-    /** Observe replicated workload writes between servers running different versions. */
-    private static class TrafficSpi extends TcpCommunicationSpi {
-        /** Distinct message classes, without retaining payloads. */
-        private final Set<String> received = ConcurrentHashMap.newKeySet();
-
-        /** Record decoded requests before handing them to Ignite. */
-        @Override protected void notifyListener(UUID sndId, Message msg, IgniteRunnable msgC) {
-            if (msg instanceof GridIoMessage io && workloadWrite(io.message())) {
-                ClusterNode snd = getSpiContext().node(sndId);
-
-                if (snd != null && !snd.isClient()
-                    && snd.version().compareToIgnoreTimestamp(getSpiContext().localNode().version()) != 0)
-                    received.add(io.message().getClass().getSimpleName());
-            }
-
-            super.notifyListener(sndId, msg, msgC);
-        }
-
-        /** @return Whether this request carries an atomic update or transactional writes for a workload cache. */
-        private static boolean workloadWrite(Message msg) {
-            if (msg instanceof GridDhtAtomicAbstractUpdateRequest req)
-                return req.cacheId() == workloadCacheId(ATOMIC);
-
-            return msg instanceof GridDhtTxPrepareRequest req && req.writes() != null
-                && req.writes().stream().anyMatch(entry -> entry.cacheId() == workloadCacheId(TRANSACTIONAL));
-        }
+        return (!rebalance || exchange.rebalanced()) && exchange == mgr.lastTopologyFuture() && node.cluster().topologyVersion() == top;
     }
 
     /** Compare release numbers independently of build timestamps and revision hashes. */
     record NodeIdentity(UUID id, Object consistentId, boolean client, int major, int minor, int patch, String role)
         implements Serializable { }
-
-    /** Remote operation with a typed result, or {@link Void} for operations without a result. */
-    @FunctionalInterface
-    interface NodeCall<T> extends Serializable {
-        /** Execute on the remote node. */
-        T apply(RollingUpgradeNode ctx) throws Exception;
-    }
-
-    /** Result or original failure of a single remote call. */
-    record Response<T>(T result, Throwable error) implements Serializable { }
 }

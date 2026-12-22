@@ -30,6 +30,7 @@ import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.configuration.WALMode;
+import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.jetbrains.annotations.NotNull;
@@ -43,6 +44,9 @@ public abstract class IndexAbstractCompatibilityTest extends IgnitePersistenceCo
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
         cfg.setPeerClassLoadingEnabled(false);
+
+        // Keep H2 as the default engine for index tests even when Calcite is on the classpath.
+        cfg.getSqlConfiguration().setQueryEnginesConfiguration(new IndexingQueryEngineConfiguration());
 
         cfg.setDataStorageConfiguration(
             new DataStorageConfiguration()

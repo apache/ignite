@@ -101,9 +101,14 @@ abstract class PeriodicWorkload extends Workload {
         return waitForCondition(() -> ctx.node().cluster().node(planned) == null, ctx.operationTimeout());
     }
 
-    /** Exercise each server explicitly, regardless of the routing of background operations. */
+    /** @return Servers to exercise explicitly on the current topology. */
+    protected Collection<ClusterNode> targets(RollingUpgradeNode ctx) {
+        return ctx.node().cluster().forServers().nodes();
+    }
+
+    /** Exercise each target explicitly, regardless of the routing of background operations. */
     @Override void check(RollingUpgradeNode ctx) throws Exception {
-        for (ClusterNode srv : ctx.node().cluster().forServers().nodes())
+        for (ClusterNode srv : targets(ctx))
             Assert.assertTrue(getClass().getSimpleName() + " on " + srv.id(), run(ctx, srv));
     }
 }

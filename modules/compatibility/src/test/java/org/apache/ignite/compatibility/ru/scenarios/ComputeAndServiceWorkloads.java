@@ -22,17 +22,22 @@ import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteServices;
+import org.apache.ignite.Ignition;
 import org.apache.ignite.client.ClientCompute;
 import org.apache.ignite.client.ClientServices;
+import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterGroup;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compute.ComputeJob;
 import org.apache.ignite.compute.ComputeJobAdapter;
 import org.apache.ignite.compute.ComputeJobResult;
 import org.apache.ignite.compute.ComputeTaskSplitAdapter;
+import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.resources.IgniteInstanceResource;
 import org.apache.ignite.services.Service;
 import org.junit.Assert;
+
+import static org.apache.ignite.internal.processors.odbc.ClientListenerProcessor.CLIENT_LISTENER_PORT;
 
 /** Tests compute tasks and Java services during RU/RD. */
 class ComputeAndServiceWorkloads {
@@ -46,6 +51,13 @@ class ComputeAndServiceWorkloads {
         return target == null ? ctx.node().cluster().forServers() : ctx.node().cluster().forNode(target);
     }
 
+    /** Connect directly to the server under test. The background client may still be reconnecting after a replacement. */
+    private static IgniteClient connect(ClusterNode target) {
+        String addr = "127.0.0.1:" + target.<Integer>attribute(CLIENT_LISTENER_PORT);
+
+        return Ignition.startClient(new ClientConfiguration().setAddresses(addr).setPartitionAwarenessEnabled(false).setRetryPolicy(null));
+    }
+
     /** Compute tasks submitted through both client APIs. */
     static class ComputeWorkload extends ThinClientWorkload {
         /** {@inheritDoc} */
@@ -57,15 +69,17 @@ class ComputeAndServiceWorkloads {
             if (target != null)
                 Assert.assertEquals(42, ctx.node().compute(grp).call(() -> 42).intValue());
 
-            ClientCompute compute = target == null ? thin.compute() : thin.compute(thin.cluster().forNodeId(target.id()));
+            try (IgniteClient probe = target == null ? null : connect(target)) {
+                ClientCompute compute = probe == null ? thin.compute() : probe.compute(probe.cluster().forNodeId(target.id()));
 
-            UUID thinExecutedOn = compute.withTimeout(ctx.operationTimeout()).execute(ProbeTask.class.getName(), 41);
+                UUID thinExecutedOn = compute.withTimeout(ctx.operationTimeout()).execute(ProbeTask.class.getName(), 41);
 
-            Assert.assertNotNull(thinExecutedOn);
+                Assert.assertNotNull(thinExecutedOn);
 
-            if (target != null) {
-                Assert.assertEquals(target.id(), executedOn);
-                Assert.assertEquals(target.id(), thinExecutedOn);
+                if (target != null) {
+                    Assert.assertEquals(target.id(), executedOn);
+                    Assert.assertEquals(target.id(), thinExecutedOn);
+                }
             }
 
             return true;
@@ -110,9 +124,11 @@ class ComputeAndServiceWorkloads {
 
             checkService(services.serviceProxy(SERVICE, ProbeServiceApi.class, false, ctx.operationTimeout()), target);
 
-            ClientServices thinServices = target == null ? thin.services() : thin.services(thin.cluster().forNodeId(target.id()));
+            try (IgniteClient probe = target == null ? null : connect(target)) {
+                ClientServices thinServices = probe == null ? thin.services() : probe.services(probe.cluster().forNodeId(target.id()));
 
-            checkService(thinServices.serviceProxy(SERVICE, ProbeServiceApi.class, ctx.operationTimeout()), target);
+                checkService(thinServices.serviceProxy(SERVICE, ProbeServiceApi.class, ctx.operationTimeout()), target);
+            }
 
             return true;
         }

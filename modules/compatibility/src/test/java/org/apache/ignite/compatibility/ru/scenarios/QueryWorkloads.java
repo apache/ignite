@@ -35,15 +35,17 @@ import org.apache.ignite.cache.query.QueryCursor;
 import org.apache.ignite.cache.query.ScanQuery;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.cache.query.TextQuery;
-import org.apache.ignite.calcite.CalciteQueryEngineConfiguration;
 import org.apache.ignite.client.ClientCache;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.cluster.ClusterTopologyException;
+import org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.TrafficSpi;
 import org.apache.ignite.configuration.CacheConfiguration;
-import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
+import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
+import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
 import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
+import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTopologyFuture;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.query.calcite.metadata.RemoteException;
 import org.apache.ignite.internal.util.typedef.X;
@@ -55,7 +57,7 @@ import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 /** Tests distributed queries, such as scan and SQL queries, during RU/RD. */
 class QueryWorkloads {
     /** Cache scanned by the periodic SQL statements. */
-    static final String PERSON = "RU_PERSON";
+    private static final String PERSON = "RU_PERSON";
 
     /** Number of immutable scan entries. */
     private static final int SIZE = PARTS * 2;
@@ -77,61 +79,61 @@ class QueryWorkloads {
         // No-op.
     }
 
+    /** @return The engine that executes an unhinted SQL query on this node. */
+    static String sqlEngine(RollingUpgradeNode ctx) {
+        SqlFieldsQuery qry = new SqlFieldsQuery("SELECT QUERY_ENGINE()").setLocal(!ctx.node().localNode().isClient());
+
+        return (String)ctx.node().context().query().querySqlFields(qry, true).getAll().get(0).get(0);
+    }
+
+    /** @return Whether Calcite cannot reserve partitions for this fragment on the server's current topology. */
+    static boolean invalidMapping(IgniteEx node, AffinityTopologyVersion ver) {
+        GridCacheAdapter<?, ?> cache = node.context().cache().internalCache(PERSON);
+
+        if (cache == null)
+            return false;
+
+        GridDhtTopologyFuture fut = cache.context().topology().topologyVersionFuture();
+
+        if (!fut.isDone())
+            return true;
+
+        if (fut.error() != null)
+            return false;
+
+        AffinityTopologyVersion changed = cache.context().shared().exchange().lastAffinityChangedTopologyVersion(fut.initialVersion());
+
+        return ver.compareTo(fut.topologyVersion()) > 0 || ver.compareTo(changed) < 0;
+    }
+
     /** H2 and Calcite row operations and schema changes. */
     static class SqlWorkload extends PeriodicWorkload {
-        /** Whether to use H2 instead of the default Calcite engine. */
-        private final boolean h2;
-
-        /** Ready affinity version at the start of the current background statement. */
-        private AffinityTopologyVersion stmtVer;
-
-        /** @param h2 {@code true} for H2, {@code false} for Calcite. */
-        SqlWorkload(boolean h2) {
-            this.h2 = h2;
-        }
-
         /** {@inheritDoc} */
         @Override void prepareOnClientX(RollingUpgradeNode ctx) {
-            if (ctx.node().cache(PERSON) == null) {
-                sql(ctx, true, "CREATE TABLE RuPerson (id INT PRIMARY KEY, name VARCHAR, age INT) "
-                    + "WITH \"backups=1,cache_name=" + PERSON + ",wrap_key=false\"");
-            }
+            sql(ctx, "CREATE TABLE RuPerson (id INT PRIMARY KEY, name VARCHAR, age INT) "
+                + "WITH \"backups=1,cache_name=" + PERSON + ",wrap_key=false\"");
         }
 
-        /** Use a fresh key so concurrent clients and engines never update each other's rows. */
+        /** Use a fresh key so concurrent clients never update each other's rows. */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
-            if (target == null)
-                stmtVer = null;
-
             int id = ctx.nextKey(PERSON, target);
 
             String select = "SELECT name, age FROM RuPerson WHERE id = ?";
 
-            String merge = h2
-                ? "MERGE INTO RuPerson (id, name, age) KEY(id) VALUES (?, 'Bob', 32)"
-                : "MERGE INTO RuPerson p USING (VALUES (CAST(? AS INT))) AS s(id) ON p.id = s.id "
-                    + "WHEN MATCHED THEN UPDATE SET name = 'Bob', age = 32";
+            String update = "UPDATE RuPerson SET name = 'Bob', age = 32 WHERE id = ? AND age = 31";
 
             List<List<Long>> one = List.of(List.of(1L));
 
-            Assert.assertEquals("INSERT", one, execute(ctx, target, "INSERT INTO RuPerson (id, name, age) VALUES (?, 'Alice', 30)", id));
-            Assert.assertEquals(List.of(List.of("Alice", 30)), execute(ctx, target, select, id));
-            Assert.assertEquals("UPDATE", one, execute(ctx, target, "UPDATE RuPerson SET age = 31 WHERE id = ?", id));
-            Assert.assertEquals(List.of(List.of("Alice", 31)), execute(ctx, target, select, id));
-            Assert.assertEquals("MERGE", one, execute(ctx, target, merge, id));
-            Assert.assertEquals(List.of(List.of("Bob", 32)), execute(ctx, target, select, id));
-            Assert.assertEquals("DELETE", one, execute(ctx, target, "DELETE FROM RuPerson WHERE id = ?", id));
-            Assert.assertEquals(List.of(), execute(ctx, target, select, id));
+            Assert.assertEquals("INSERT", one, sql(ctx, "INSERT INTO RuPerson (id, name, age) VALUES (?, 'Alice', 30)", id));
+            Assert.assertEquals(List.of(List.of("Alice", 30)), sql(ctx, select, id));
+            Assert.assertEquals("UPDATE", one, sql(ctx, "UPDATE RuPerson SET age = 31 WHERE id = ?", id));
+            Assert.assertEquals(List.of(List.of("Alice", 31)), sql(ctx, select, id));
+            Assert.assertEquals("Conditional update", one, sql(ctx, update, id));
+            Assert.assertEquals(List.of(List.of("Bob", 32)), sql(ctx, select, id));
+            Assert.assertEquals("DELETE", one, sql(ctx, "DELETE FROM RuPerson WHERE id = ?", id));
+            Assert.assertEquals(List.of(), sql(ctx, select, id));
 
             return true;
-        }
-
-        /** Capture each statement separately. Targeted checks run concurrently on the control channel. */
-        private List<List<?>> execute(RollingUpgradeNode ctx, ClusterNode target, String stmt, int id) {
-            if (target == null)
-                stmtVer = ctx.node().context().cache().context().exchange().readyAffinityVersion();
-
-            return sql(ctx, h2, stmt, id);
         }
 
         /** {@inheritDoc} */
@@ -147,79 +149,73 @@ class QueryWorkloads {
          * @return {@code true} to require a new successful iteration, {@code false} to report the SQL failure.
          */
         @Override protected boolean interrupted(RollingUpgradeNode ctx, Throwable err, AffinityTopologyVersion before) throws Exception {
-            if (stmtVer == null)
-                return super.interrupted(ctx, err, before);
-
-            // Only Calcite reports fragment failures through RemoteException.
-            if (h2)
-                return super.interrupted(ctx, err, stmtVer);
-
             RemoteException remote = X.cause(err, RemoteException.class);
 
-            // An interrupted worker on a server that is still running is unexpected.
-            if (remote != null && remote.getCause() instanceof IgniteInterruptedCheckedException)
-                return serverLeft(ctx, stmtVer, remote.nodeId());
+            if (remote != null) {
+                if (remote.getCause() instanceof IgniteInterruptedCheckedException)
+                    return serverLeft(ctx, before, remote.nodeId());
 
-            // Calcite can reject a scan during a DDL exchange even if the partition assignment does not change.
-            if (X.hasCause(err, ClusterTopologyException.class)) {
-                return (remote == null || remote.getCause() instanceof ClusterTopologyException)
-                    && ctx.node().context().discovery().topologyVersionEx().compareTo(stmtVer) > 0;
+                // A reservation failure wrapped in a topology exception is not a reason to retry.
+                if (!(remote.getCause() instanceof ClusterTopologyException cause) || cause.getCause() != null)
+                    return false;
+
+                try {
+                    return TrafficSpi.fragmentInterrupted(ctx, remote);
+                }
+                catch (Exception e) {
+                    err.addSuppressed(e);
+
+                    return false;
+                }
             }
 
             // Query cancellation alone does not establish that the cluster changed.
-            return super.interrupted(ctx, err, stmtVer)
-                || X.hasCause(err, QueryCancelledException.class) && serverLeft(ctx, stmtVer, null);
+            return super.interrupted(ctx, err, before)
+                || X.hasCause(err, QueryCancelledException.class) && serverLeft(ctx, before, null);
         }
 
-        /** Use a separate table for each engine and client while periodic DML is running. */
+        /** Use a separate table for each client while periodic DML is running. */
         private void ddl(RollingUpgradeNode ctx) throws IgniteInterruptedCheckedException {
-            String engine = h2 ? IndexingQueryEngineConfiguration.ENGINE_NAME : CalciteQueryEngineConfiguration.ENGINE_NAME;
-
-            Assert.assertEquals(List.of(List.of(engine)), sql(ctx, h2, "SELECT QUERY_ENGINE()"));
-
-            String tbl = (h2 ? "RU_DDL_H2_" : "RU_DDL_CALCITE_") + ctx.node().localNode().order();
+            String tbl = "RU_DDL_" + ctx.node().localNode().order();
             String idx = tbl + "_age";
             String cache = QueryUtils.createTableCacheName("PUBLIC", tbl);
 
-            sql(ctx, h2, "CREATE TABLE " + tbl + " (id INT PRIMARY KEY, name VARCHAR)");
+            sql(ctx, "CREATE TABLE " + tbl + " (id INT PRIMARY KEY, name VARCHAR)");
 
             try {
-                sql(ctx, h2, "ALTER TABLE " + tbl + " ADD COLUMN age INT");
+                sql(ctx, "ALTER TABLE " + tbl + " ADD COLUMN age INT");
 
                 List<Integer> ids = new ArrayList<>();
 
                 for (ClusterNode srv : ctx.node().cluster().forServers().nodes()) {
                     int id = ctx.nextKey(cache, srv);
 
-                    sql(ctx, h2, "INSERT INTO " + tbl + " (id, name, age) VALUES (?, 'Alice', 30)", id);
+                    sql(ctx, "INSERT INTO " + tbl + " (id, name, age) VALUES (?, 'Alice', 30)", id);
                     ids.add(id);
                 }
 
                 List<List<Integer>> expected = ids.stream().sorted().map(List::of).toList();
 
-                sql(ctx, h2, "CREATE INDEX " + idx + " ON " + tbl + " (age)");
+                sql(ctx, "CREATE INDEX " + idx + " ON " + tbl + " (age)");
 
-                Assert.assertEquals(expected, sql(ctx, h2, "SELECT id FROM " + tbl + " WHERE age = 30 ORDER BY id"));
+                Assert.assertEquals(expected, sql(ctx, "SELECT id FROM " + tbl + " WHERE age = 30 ORDER BY id"));
 
-                sql(ctx, h2, "DROP INDEX " + idx);
+                sql(ctx, "DROP INDEX " + idx);
 
-                sql(ctx, h2, "ALTER TABLE " + tbl + " DROP COLUMN age");
+                sql(ctx, "ALTER TABLE " + tbl + " DROP COLUMN age");
 
-                Assert.assertEquals(expected, sql(ctx, h2, "SELECT id FROM " + tbl + " WHERE name = 'Alice' ORDER BY id"));
+                Assert.assertEquals(expected, sql(ctx, "SELECT id FROM " + tbl + " WHERE name = 'Alice' ORDER BY id"));
             }
             finally {
-                sql(ctx, h2, "DROP TABLE " + tbl);
+                sql(ctx, "DROP TABLE " + tbl);
             }
 
             Assert.assertNull(cache, ctx.node().cache(cache));
         }
 
-        /** Calcite is the default: its DDL grammar rejects trailing hints. */
-        private static List<List<?>> sql(RollingUpgradeNode ctx, boolean h2, String stmt, Object... args) {
-            if (h2)
-                stmt += " /*+ QUERY_ENGINE('" + IndexingQueryEngineConfiguration.ENGINE_NAME + "') */";
-
-            return ctx.node().cache(RollingUpgradeNode.CACHE).query(new SqlFieldsQuery(stmt).setSchema("PUBLIC").setArgs(args)).getAll();
+        /** Execute the statement using the node's configured engine. */
+        private static List<List<?>> sql(RollingUpgradeNode ctx, String stmt, Object... args) {
+            return ctx.node().cache(CacheWorkloads.CACHE).query(new SqlFieldsQuery(stmt).setSchema("PUBLIC").setArgs(args)).getAll();
         }
     }
 
@@ -380,6 +376,14 @@ class QueryWorkloads {
 
     /** Distributed queries through the thin client. */
     static class ThinQueryWorkload extends ThinClientWorkload {
+        /** SQL engine expected on the server handling the thin client request. */
+        private final String engine;
+
+        /** @param engine SQL engine configured on all nodes. */
+        ThinQueryWorkload(String engine) {
+            this.engine = engine;
+        }
+
         /** {@inheritDoc} */
         @Override void start(RollingUpgradeNode ctx) {
             // The thin client does not initialize the local affinity managers used to check its results.
@@ -391,11 +395,9 @@ class QueryWorkloads {
 
         /** {@inheritDoc} */
         @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
-            for (String engine : List.of(IndexingQueryEngineConfiguration.ENGINE_NAME, CalciteQueryEngineConfiguration.ENGINE_NAME)) {
-                SqlFieldsQuery qry = new SqlFieldsQuery("SELECT /*+ QUERY_ENGINE('" + engine + "') */ QUERY_ENGINE(), 40 + 2");
+            SqlFieldsQuery qry = new SqlFieldsQuery("SELECT QUERY_ENGINE(), 40 + 2");
 
-                Assert.assertEquals(List.of(List.of(engine, 42)), thin.query(qry).getAll());
-            }
+            Assert.assertEquals(List.of(List.of(engine, 42)), thin.query(qry).getAll());
 
             ClientCache<Integer, Integer> scan = thin.cache(SCAN);
             ClientCache<Integer, String> text = thin.cache(TEXT);

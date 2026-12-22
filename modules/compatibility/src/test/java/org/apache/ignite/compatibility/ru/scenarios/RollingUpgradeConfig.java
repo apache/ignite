@@ -18,27 +18,51 @@
 package org.apache.ignite.compatibility.ru.scenarios;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.apache.ignite.IgniteException;
+import org.apache.ignite.Ignition;
 import org.apache.ignite.calcite.CalciteQueryEngineConfiguration;
+import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.cluster.ClusterTopologyException;
 import org.apache.ignite.compatibility.IgniteReleasedVersion;
 import org.apache.ignite.compatibility.testframework.plugins.TestCompatibilityPluginProvider;
 import org.apache.ignite.configuration.ClientConnectorConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.configuration.QueryEngineConfiguration;
 import org.apache.ignite.configuration.SqlConfiguration;
 import org.apache.ignite.configuration.ThinClientConfiguration;
 import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
+import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.managers.communication.GridIoMessage;
+import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
+import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtTxPrepareRequest;
+import org.apache.ignite.internal.processors.cache.distributed.dht.atomic.GridDhtAtomicAbstractUpdateRequest;
+import org.apache.ignite.internal.processors.query.calcite.message.CalciteErrorMessage;
+import org.apache.ignite.internal.processors.query.calcite.message.QueryStartRequest;
+import org.apache.ignite.internal.processors.query.calcite.metadata.RemoteException;
+import org.apache.ignite.internal.util.GridBoundedConcurrentLinkedHashMap;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.lang.IgniteProductVersion;
+import org.apache.ignite.lang.IgniteRunnable;
 import org.apache.ignite.logger.java.JavaLogger;
 import org.apache.ignite.plugin.PluginContext;
+import org.apache.ignite.plugin.extensions.communication.Message;
+import org.apache.ignite.spi.communication.tcp.TcpCommunicationSpi;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PDS_WAL_REBALANCE_THRESHOLD;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PREFER_WAL_REBALANCE;
+import static org.apache.ignite.cache.CacheAtomicityMode.ATOMIC;
+import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
+import static org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.workloadCacheId;
 import static org.apache.ignite.events.EventType.EVT_CONSISTENCY_VIOLATION;
 import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
@@ -47,6 +71,9 @@ import static org.apache.ignite.internal.IgniteVersionUtils.VER_STR;
 
 /** Per-run configuration shared by the upgrade and rollback tests. No live nodes or runners are shared. */
 class RollingUpgradeConfig {
+    /** RU/RD tests start at Ignite 2.19 because 2.18 uses an incompatible TCP discovery protocol. */
+    private static final int MIN_SOURCE_MINOR = 19;
+
     /** Additional non-persistent region in a mixed cluster. */
     static final String IN_MEM_REGION = "ru-in-memory";
 
@@ -56,11 +83,14 @@ class RollingUpgradeConfig {
     /** Enough partitions for every server to own primary and backup data in the small test cluster. */
     static final int PARTS = 32;
 
+    /** Use distinct offsets for concurrent runs on the same host. */
+    static final int PORT_OFFSET = Integer.getInteger("ru.port.offset", 200);
+
     /** Keep RU nodes away from the default ports used by other compatibility tests. */
-    private static final int CONNECTOR_PORT = ClientConnectorConfiguration.DFLT_PORT + 200;
+    private static final int CONNECTOR_PORT = ClientConnectorConfiguration.DFLT_PORT + PORT_OFFSET;
 
     /** Discovery port range reserved for the RU scenario. */
-    private static final int DISCOVERY_PORT = TcpDiscoverySpi.DFLT_PORT + 200;
+    private static final int DISCOVERY_PORT = TcpDiscoverySpi.DFLT_PORT + PORT_OFFSET;
 
     /** Ignite ver. Y, the version to upgrade to. */
     private final String target = System.getProperty("ru.target.version", VER_STR);
@@ -70,6 +100,9 @@ class RollingUpgradeConfig {
 
     /** Storage layout selected by the test. */
     private final Storage storage;
+
+    /** Use Calcite instead of H2 on every server and client. */
+    private final boolean calcite;
 
     /** Replacement policy. */
     private final boolean waitForRebalance;
@@ -88,12 +121,13 @@ class RollingUpgradeConfig {
 
     /** Wait for rebalance with the transfer kind chosen by Ignite. */
     RollingUpgradeConfig(Storage storage) {
-        this(storage, true, RebalanceTransferMode.AUTO);
+        this(storage, true, RebalanceTransferMode.AUTO, false);
     }
 
     /** Resolve and validate the configuration before starting any processes. */
-    RollingUpgradeConfig(Storage storage, boolean waitForRebalance, RebalanceTransferMode transfer) {
+    RollingUpgradeConfig(Storage storage, boolean waitForRebalance, RebalanceTransferMode transfer, boolean calcite) {
         this.storage = storage;
+        this.calcite = calcite;
         this.waitForRebalance = waitForRebalance;
         this.transfer = transfer;
 
@@ -116,6 +150,11 @@ class RollingUpgradeConfig {
     /** @return Whether the load scenario includes SQL queries and schema changes. */
     boolean sqlEnabled() {
         return storage == Storage.IN_MEMORY && waitForRebalance;
+    }
+
+    /** @return SQL engine shared by servers and clients of both versions. */
+    String engineName() {
+        return calcite ? CalciteQueryEngineConfiguration.ENGINE_NAME : IndexingQueryEngineConfiguration.ENGINE_NAME;
     }
 
     /** @return Ignite ver. Y, the upgrade target. */
@@ -165,8 +204,8 @@ class RollingUpgradeConfig {
 
         if (override != null && !override.isBlank()) {
             if (!compatible(IgniteProductVersion.fromString(override), targetVer)) {
-                throw new IllegalArgumentException("Expected 2.18.0 <= X < Y within the same or adjacent Ignite 2 minor versions " +
-                    "[ru.source.version=" + override + ", ru.target.version=" + target + ']');
+                throw new IllegalArgumentException("Expected 2." + MIN_SOURCE_MINOR + ".0 <= X < Y within the same or adjacent "
+                    + "Ignite 2 minor versions [ru.source.version=" + override + ", ru.target.version=" + target + ']');
             }
 
             return override;
@@ -185,16 +224,17 @@ class RollingUpgradeConfig {
         if (latest != null)
             return latest.toString();
 
-        if (targetVer.major() == 2 && targetVer.minor() > 18)
+        if (targetVer.major() == 2 && targetVer.minor() > MIN_SOURCE_MINOR)
             return "2." + (targetVer.minor() - 1) + ".0-SNAPSHOT";
 
-        throw new IllegalStateException("No compatible previous minor version for " + target + "; set ru.source.version");
+        throw new IllegalArgumentException("No supported previous minor version for " + target
+            + "; RU scenarios require ru.source.version >= 2." + MIN_SOURCE_MINOR + ".0 and a newer ru.target.version");
     }
 
-    /** Apache Ignite 2 version policy for upgrading from Ignite ver. X to Ignite ver. Y and rolling back. */
+    /** @return Whether these scenarios support the requested source and target versions. */
     private static boolean compatible(IgniteProductVersion src, IgniteProductVersion target) {
-        return src.major() == 2 && target.major() == 2 && src.minor() >= 18 && target.minor() - src.minor() <= 1
-            && src.compareToIgnoreTimestamp(target) < 0;
+        return src.major() == 2 && target.major() == 2 && src.minor() >= MIN_SOURCE_MINOR
+            && target.minor() - src.minor() <= 1 && src.compareToIgnoreTimestamp(target) < 0;
     }
 
     /** @return Stable identity, independent of the build running at this index. */
@@ -229,6 +269,9 @@ class RollingUpgradeConfig {
         /** Expected transfer mode. */
         private final RebalanceTransferMode transfer;
 
+        /** Use Calcite instead of H2. */
+        private final boolean calcite;
+
         /** Only the first server may bootstrap the cluster. */
         private final boolean bootstrap;
 
@@ -240,6 +283,7 @@ class RollingUpgradeConfig {
             this.bootstrap = bootstrap;
             storage = cfg.storage;
             transfer = cfg.transfer;
+            calcite = cfg.calcite;
         }
 
         /** {@inheritDoc} */
@@ -249,11 +293,11 @@ class RollingUpgradeConfig {
             cfg.setClientMode(idx > SERVER_COUNT);
             cfg.setLocalHost("127.0.0.1");
             cfg.setUserAttributes(Map.of("ru.build.role", target ? "target" : "source"));
-            cfg.setSqlConfiguration(new SqlConfiguration().setQueryEnginesConfiguration(
-                new IndexingQueryEngineConfiguration(),
-                new CalciteQueryEngineConfiguration().setDefault(true)
-            ));
             cfg.setIncludeEventTypes(EVT_NODE_JOINED, EVT_NODE_LEFT, EVT_NODE_FAILED, EVT_CONSISTENCY_VIOLATION);
+
+            QueryEngineConfiguration engine = calcite ? new CalciteQueryEngineConfiguration() : new IndexingQueryEngineConfiguration();
+
+            cfg.setSqlConfiguration(new SqlConfiguration().setQueryEnginesConfiguration(engine.setDefault(true)));
 
             List<String> addrs = new ArrayList<>(SERVER_COUNT);
 
@@ -294,11 +338,92 @@ class RollingUpgradeConfig {
                     System.setProperty(IGNITE_PDS_WAL_REBALANCE_THRESHOLD, "0");
             }
 
-            RollingUpgradeNode.observeTraffic(cfg);
+            cfg.setCommunicationSpi(new TrafficSpi());
 
             // Override the auto-loaded provider that bypasses discovery validation in ordinary compatibility tests.
             cfg.setPluginProviders(new RealValidationPlugin());
         }
+    }
+
+    /**
+     * Observe messages that the client API cannot report directly. All messages pass through unchanged.
+     * <p>
+     * A successful cache write alone does not prove that servers running different versions exchanged data.
+     * Each server records the types of atomic updates and transaction prepares it receives from the other version.
+     * The test checks both directions while the cluster contains servers of both versions.
+     * <p>
+     * Calcite can report the same topology exception for a stale partition assignment and a reservation failure.
+     * For each incoming query fragment, remember its topology version. When sending an error, check whether that
+     * assignment is still valid on this server. The client uses the query and fragment IDs to look up this observation
+     * so a later topology change cannot turn an unrelated failure into a retry.
+     */
+    static class TrafficSpi extends TcpCommunicationSpi {
+        /** Distinct message classes, without retaining payloads. */
+        private final Set<String> received = ConcurrentHashMap.newKeySet();
+
+        /** Calcite does not send a completion message for every successful fragment. Bound the history. */
+        private final Map<Fragment, AffinityTopologyVersion> fragments = new GridBoundedConcurrentLinkedHashMap<>(256);
+
+        /** Failed fragments whose partition assignment was invalid when the server sent the error. */
+        private final Map<Fragment, AffinityTopologyVersion> interrupted = new GridBoundedConcurrentLinkedHashMap<>(32);
+
+        /** @return Inter-version cache message types received by this server. */
+        static Set<String> receivedMessages(RollingUpgradeNode ctx) {
+            return new HashSet<>(((TrafficSpi)ctx.node().configuration().getCommunicationSpi()).received);
+        }
+
+        /** Read the observation recorded by the failing server before it sent this fragment's error. */
+        static boolean fragmentInterrupted(RollingUpgradeNode ctx, RemoteException err) {
+            IgniteEx node = ctx.node();
+            UUID qryId = err.queryId();
+            long fragmentId = err.fragmentId();
+
+            return node.compute(node.cluster().forNodeId(err.nodeId())).withNoFailover().withTimeout(ctx.operationTimeout()).call(() -> {
+                TrafficSpi spi = (TrafficSpi)Ignition.localIgnite().configuration().getCommunicationSpi();
+
+                return spi.interrupted.remove(new Fragment(qryId, fragmentId)) != null;
+            });
+        }
+
+        /** Record decoded requests before handing them to Ignite. */
+        @Override protected void notifyListener(UUID sndId, Message msg, IgniteRunnable msgC) {
+            if (msg instanceof GridIoMessage io && io.message() instanceof QueryStartRequest req)
+                fragments.put(new Fragment(req.queryId(), req.fragmentId()), req.topologyVersion());
+            else if (msg instanceof GridIoMessage io && workloadWrite(io.message())) {
+                ClusterNode snd = getSpiContext().node(sndId);
+
+                if (snd != null && !snd.isClient() && snd.version().compareToIgnoreTimestamp(getSpiContext().localNode().version()) != 0)
+                    received.add(io.message().getClass().getSimpleName());
+            }
+
+            super.notifyListener(sndId, msg, msgC);
+        }
+
+        /** Compare the statement mapping with the server's partition topology before returning an error. */
+        @Override public void sendMessage(ClusterNode node, Message msg, IgniteInClosure<IgniteException> ackC) {
+            if (msg instanceof GridIoMessage io && io.message() instanceof CalciteErrorMessage err
+                && err.error() instanceof ClusterTopologyException cause && cause.getCause() == null) {
+                Fragment fragment = new Fragment(err.queryId(), err.fragmentId());
+                AffinityTopologyVersion ver = fragments.remove(fragment);
+
+                if (ver != null && QueryWorkloads.invalidMapping(ignite, ver))
+                    interrupted.put(fragment, ver);
+            }
+
+            super.sendMessage(node, msg, ackC);
+        }
+
+        /** @return Whether this request carries an atomic update or transactional writes for a workload cache. */
+        private static boolean workloadWrite(Message msg) {
+            if (msg instanceof GridDhtAtomicAbstractUpdateRequest req)
+                return req.cacheId() == workloadCacheId(ATOMIC);
+
+            return msg instanceof GridDhtTxPrepareRequest req && req.writes() != null
+                && req.writes().stream().anyMatch(entry -> entry.cacheId() == workloadCacheId(TRANSACTIONAL));
+        }
+
+        /** Identifies one fragment of one SQL statement on this server. */
+        private record Fragment(UUID queryId, long fragmentId) { }
     }
 
     /** Let Ignite create the real validation and rolling upgrade processors. */

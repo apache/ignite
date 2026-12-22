@@ -17,6 +17,7 @@
 
 package org.apache.ignite.compatibility.ru.scenarios;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -33,7 +34,7 @@ import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.junit.Assert;
 
-import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeNode.CACHE;
+import static org.apache.ignite.compatibility.ru.scenarios.CacheWorkloads.CACHE;
 import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
 import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
@@ -75,6 +76,11 @@ class SubscriptionWorkloads {
             });
 
             cursor = ctx.node().<Integer, Integer>cache(CACHE).query(qry);
+        }
+
+        /** {@inheritDoc} */
+        @Override protected Collection<ClusterNode> targets(RollingUpgradeNode ctx) {
+            return ctx.primaryServers(CACHE);
         }
 
         /** {@inheritDoc} */
