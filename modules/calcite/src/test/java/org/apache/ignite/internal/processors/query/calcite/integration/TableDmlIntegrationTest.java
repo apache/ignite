@@ -238,7 +238,7 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
     }
 
     /**
-     * Test insert without a column list into tables that have only primary key columns.
+     * Test DML on tables that have only primary key columns.
      */
     @Test
     public void testInsertIntoPkOnlyTable() {
@@ -247,8 +247,13 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
 
         executeSql("INSERT INTO t VALUES (1)");
         executeSql("INSERT INTO t2 VALUES (1, 2)");
+        executeSql("MERGE INTO t USING (SELECT 2 AS a) s ON t.id = s.a WHEN NOT MATCHED THEN INSERT VALUES (s.a)");
 
-        assertQuery("SELECT * FROM t").returns(1).check();
+        // Only key columns, so there is nothing to update.
+        assertThrows("UPDATE t SET id = 3 WHERE id = 1", IgniteSQLException.class, "Cannot update field \"ID\".");
+        assertThrows("UPDATE t2 SET id2 = 3 WHERE id = 1", IgniteSQLException.class, "Cannot update field \"ID2\".");
+
+        assertQuery("SELECT * FROM t").returns(1).returns(2).check();
         assertQuery("SELECT * FROM t2").returns(1, 2).check();
     }
 
