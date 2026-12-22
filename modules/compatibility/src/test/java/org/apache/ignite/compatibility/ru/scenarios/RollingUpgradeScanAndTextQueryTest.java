@@ -26,6 +26,7 @@ import org.apache.ignite.cache.query.ScanQuery;
 import org.apache.ignite.cache.query.TextQuery;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
@@ -64,7 +65,7 @@ public class RollingUpgradeScanAndTextQueryTest extends AbstractRollingUpgradeSc
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) {
             IgniteCache<Integer, Integer> cache = ctx.node().cache(SCAN);
 
             return checkRows(ctx, SCAN, SIZE, () -> cache.query(new ScanQuery<>()), key -> key);
@@ -86,7 +87,7 @@ public class RollingUpgradeScanAndTextQueryTest extends AbstractRollingUpgradeSc
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) {
             IgniteCache<Integer, String> cache = ctx.node().cache(TEXT);
 
             return checkRows(ctx, TEXT, MATCHES, () -> cache.query(new TextQuery<>(String.class, "ignite")), INDEX_VALUE)

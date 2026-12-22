@@ -25,6 +25,7 @@ import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.query.calcite.metadata.RemoteException;
 import org.apache.ignite.internal.util.typedef.X;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 /** Tests SQL operations from client nodes during RU/RD. */
@@ -64,7 +65,7 @@ public class RollingUpgradeSqlTest extends AbstractRollingUpgradeQueryTest {
         }
 
         /** Runs background SQL reads and checks table DML on each primary. */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) throws IgniteInterruptedCheckedException {
             if (target == null) {
                 if (h2)
                     checkTableRead(ctx);

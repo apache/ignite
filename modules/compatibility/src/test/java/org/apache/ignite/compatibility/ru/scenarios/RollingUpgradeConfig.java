@@ -37,6 +37,7 @@ import org.apache.ignite.logger.java.JavaLogger;
 import org.apache.ignite.plugin.PluginContext;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
+import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PDS_WAL_REBALANCE_THRESHOLD;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_PREFER_WAL_REBALANCE;
@@ -322,7 +323,8 @@ class RollingUpgradeConfig {
     /** Lets Ignite create the real validation and rolling upgrade processors. */
     private static class RealValidationPlugin extends TestCompatibilityPluginProvider {
         /** {@inheritDoc} */
-        @Override public Object createComponent(PluginContext ctx, Class cls) {
+        @Override
+        public @Nullable Object createComponent(PluginContext ctx, Class cls) {
             return null;
         }
     }

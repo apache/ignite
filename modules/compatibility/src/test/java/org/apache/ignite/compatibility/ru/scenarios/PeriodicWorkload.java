@@ -44,7 +44,7 @@ abstract class PeriodicWorkload extends Workload {
      * @param target Server to exercise, or {@code null} for a background iteration.
      * @return {@code true} on success, {@code false} for an interrupted iteration. Invalid results must fail the test.
      */
-    abstract boolean run(RollingUpgradeNode ctx, ClusterNode target) throws Exception;
+    abstract boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) throws Exception;
 
     /**
      * Runs a background iteration and counts it only if the discovery version stays the same throughout.
@@ -87,7 +87,7 @@ abstract class PeriodicWorkload extends Workload {
     }
 
     /** @return Whether the identified endpoint was the server stopped by the scenario. */
-    protected static boolean serverLeft(RollingUpgradeNode ctx, UUID id) throws IgniteInterruptedCheckedException {
+    protected static boolean serverLeft(RollingUpgradeNode ctx, @Nullable UUID id) throws IgniteInterruptedCheckedException {
         UUID planned = ctx.departingServer();
 
         if (planned == null || !planned.equals(id))

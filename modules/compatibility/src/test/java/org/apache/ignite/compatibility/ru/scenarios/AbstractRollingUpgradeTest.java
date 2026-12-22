@@ -522,13 +522,13 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         });
     }
 
-    /** Returns the result of a scenario check on the specified node. */
-    protected <T> T remoteCall(int idx, IgniteThrowableFunction<RollingUpgradeNode, T> op) {
+    /** @return Result of the scenario check on the specified node, or {@code null} if the callback has no result. */
+    protected <T> @Nullable T remoteCall(int idx, IgniteThrowableFunction<RollingUpgradeNode, T> op) {
         return remoteCall(nodes.get(idx), CTRL, op);
     }
 
     /** Executes a callback on the remote node and returns its result. */
-    private <T> T remoteCall(IgniteProcessProxy node, int channel, IgniteThrowableFunction<RollingUpgradeNode, T> op) {
+    private <T> @Nullable T remoteCall(IgniteProcessProxy node, int channel, IgniteThrowableFunction<RollingUpgradeNode, T> op) {
         Socket sock = channels.get(node.getId()).get(channel);
 
         T2<T, Throwable> res;

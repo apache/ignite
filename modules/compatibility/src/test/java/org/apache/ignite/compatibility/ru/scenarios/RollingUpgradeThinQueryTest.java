@@ -25,6 +25,7 @@ import org.apache.ignite.client.ClientCache;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 /** Tests thin client queries during RU/RD. */
@@ -64,7 +65,7 @@ public class RollingUpgradeThinQueryTest extends AbstractRollingUpgradeScanQuery
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) {
             try (IgniteClient probe = target == null ? null : connect(target)) {
                 IgniteClient cli = probe == null ? thin : probe;
                 SqlFieldsQuery qry = new SqlFieldsQuery("SELECT QUERY_ENGINE(), 40 + 2");

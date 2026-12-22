@@ -23,12 +23,13 @@ import java.util.List;
 import org.apache.ignite.compatibility.testframework.junits.Dependency;
 import org.apache.ignite.internal.commandline.CommandHandler;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
 
 /** Base class for rolling upgrade scenarios that use the control utility. */
 abstract class AbstractRollingUpgradeControlUtilityTest extends AbstractRollingUpgradeStorageTest {
-    /** Executes the control utility against a live server and returns the command result. */
-    protected static <T> T control(RollingUpgradeNode ctx, String... args) {
+    /** @return Result of the control utility command, or {@code null} if the command has no result. */
+    protected static <T> @Nullable T control(RollingUpgradeNode ctx, String... args) {
         int port = ctx.node().configuration().getClientConnectorConfiguration().getPort();
 
         List<String> cmd = new ArrayList<>(List.of(args));

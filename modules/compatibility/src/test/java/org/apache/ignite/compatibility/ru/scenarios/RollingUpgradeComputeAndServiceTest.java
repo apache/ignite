@@ -43,6 +43,7 @@ import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.internal.client.thin.ClientOperation;
 import org.apache.ignite.resources.IgniteInstanceResource;
 import org.apache.ignite.services.Service;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -61,12 +62,12 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
     }
 
     /** @return All servers for a background call or the requested server for a targeted check. */
-    private static ClusterGroup servers(RollingUpgradeNode ctx, ClusterNode target) {
+    private static ClusterGroup servers(RollingUpgradeNode ctx, @Nullable ClusterNode target) {
         return target == null ? ctx.node().cluster().forServers() : ctx.node().cluster().forNode(target);
     }
 
     /** Verifies the returned value and, for a targeted call, the ID of the server that ran the service. */
-    private static void checkService(ProbeServiceApi svc, ClusterNode target) {
+    private static void checkService(ProbeServiceApi svc, @Nullable ClusterNode target) {
         Assert.assertEquals(42, svc.echo(42));
 
         if (target != null)
@@ -103,7 +104,7 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
         }
 
         /** {@inheritDoc} */
-        @Override Long attempt(RollingUpgradeNode ctx) throws Exception {
+        @Override @Nullable Long attempt(RollingUpgradeNode ctx) throws Exception {
             try {
                 return super.attempt(ctx);
             }
@@ -127,7 +128,7 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws InterruptedException {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) throws InterruptedException {
             ClusterGroup grp = servers(ctx, target);
 
             UUID executedOn = ctx.node().compute(grp).execute(ProbeTask.class, 41);
@@ -201,7 +202,7 @@ public class RollingUpgradeComputeAndServiceTest extends AbstractRollingUpgradeS
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) {
             IgniteServices services = ctx.node().services(servers(ctx, target));
 
             checkService(services.serviceProxy(SERVICE, ProbeServiceApi.class, false, ctx.operationTimeout()), target);

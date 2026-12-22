@@ -32,6 +32,7 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.internal.IgniteInterruptedCheckedException;
 import org.apache.ignite.lang.IgnitePredicate;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
@@ -87,7 +88,7 @@ public class RollingUpgradeSubscriptionTest extends AbstractRollingUpgradeStorag
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws Exception {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) throws Exception {
             int key = ctx.nextKey(CACHE, target);
             CompletableFuture<Void> fut = new CompletableFuture<>();
 
@@ -131,8 +132,11 @@ public class RollingUpgradeSubscriptionTest extends AbstractRollingUpgradeStorag
         /** {@inheritDoc} */
         @Override void start(RollingUpgradeNode ctx) {
             observed = ConcurrentHashMap.newKeySet();
+
             checkedVer = ctx.node().cluster().topologyVersion();
+
             evts = ctx.node().events();
+
             listener = evt -> {
                 observed.add(evt.topologyVersion());
 

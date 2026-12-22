@@ -48,6 +48,7 @@ import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.lang.IgniteProductVersion;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Assert;
 
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
@@ -106,7 +107,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     private final UUID token = UUID.randomUUID();
 
     /** Copies the settings needed by this node into the startup closure. */
-    RollingUpgradeNode(Workload[] workloads, Workload clusterCheck, boolean target, int port, RollingUpgradeConfig cfg) {
+    RollingUpgradeNode(Workload[] workloads, @Nullable Workload clusterCheck, boolean target, int port, RollingUpgradeConfig cfg) {
         this.workloads = workloads;
         this.clusterCheck = clusterCheck;
         this.port = port;
@@ -206,7 +207,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     }
 
     /** Identifies the server being stopped without blocking concurrent operations. */
-    void departingServer(UUID id) {
+    void departingServer(@Nullable UUID id) {
         if (id != null)
             Assert.assertNotNull("Server missing before replacement: " + id, node.cluster().forServers().node(id));
 
@@ -214,7 +215,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     }
 
     /** @return Server being stopped by the scenario thread. */
-    UUID departingServer() {
+    @Nullable UUID departingServer() {
         return departingSrv;
     }
 
@@ -260,7 +261,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     }
 
     /** @return Topology version covered by a successful iteration, or null if another iteration is required. */
-    Long attempt(int idx) throws IgniteCheckedException {
+    @Nullable Long attempt(int idx) throws IgniteCheckedException {
         Assert.assertTrue("Workloads have not started", started);
 
         try {
@@ -306,7 +307,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     }
 
     /** @return A unique key whose primary is the requested server, or any unique key for a background operation. */
-    int nextKey(String cache, ClusterNode target) throws IgniteInterruptedCheckedException {
+    int nextKey(String cache, @Nullable ClusterNode target) throws IgniteInterruptedCheckedException {
         if (target == null)
             return keys.getAndIncrement();
 
@@ -338,7 +339,7 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     }
 
     /** Returns the topology version only if the expected members were visible throughout the check. */
-    Long topologyVersion(Set<NodeIdentity> expected) {
+    @Nullable Long topologyVersion(Set<NodeIdentity> expected) {
         long ver = node.cluster().topologyVersion();
         Set<NodeIdentity> actual = new HashSet<>();
 
@@ -365,6 +366,6 @@ class RollingUpgradeNode implements IgniteInClosure<Ignite> {
     }
 
     /** Compares release numbers independently of build timestamps and revision hashes. */
-    record NodeIdentity(UUID id, Object consistentId, boolean client, int major, int minor, int patch, String role)
+    record NodeIdentity(UUID id, Object consistentId, boolean client, int major, int minor, int patch, @Nullable String role)
         implements Serializable { }
 }

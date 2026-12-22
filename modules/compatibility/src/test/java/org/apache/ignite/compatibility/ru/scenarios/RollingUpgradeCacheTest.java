@@ -307,7 +307,12 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
     }
 
     /** Selects a surviving primary for new transactions. This workload does not test recovery from loss of the transaction primary. */
-    @Nullable private static ClusterNode writeTarget(RollingUpgradeNode ctx, String cache, CacheAtomicityMode mode, ClusterNode target) {
+    private static @Nullable ClusterNode writeTarget(
+        RollingUpgradeNode ctx,
+        String cache,
+        CacheAtomicityMode mode,
+        @Nullable ClusterNode target
+    ) {
         UUID leaving = ctx.departingServer();
 
         if (target != null || mode != TRANSACTIONAL || leaving == null)
@@ -493,7 +498,7 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) throws IgniteInterruptedCheckedException {
             IgniteCache<Integer, Integer> cache = ctx.node().cache(name);
             IgniteCache<Integer, BinaryObject> binary = cache.withKeepBinary();
 
@@ -613,14 +618,18 @@ public class RollingUpgradeCacheTest extends AbstractRollingUpgradeTest {
         }
 
         /** {@inheritDoc} */
-        @Override boolean run(RollingUpgradeNode ctx, ClusterNode target) throws IgniteInterruptedCheckedException {
+        @Override boolean run(RollingUpgradeNode ctx, @Nullable ClusterNode target) throws IgniteInterruptedCheckedException {
             txStarted = false;
 
             return run(ctx, target, thin);
         }
 
         /** Executes a cache cycle and returns true after both the ordinary and binary keys have been removed. */
-        private boolean run(RollingUpgradeNode ctx, ClusterNode target, IgniteClient cli) throws IgniteInterruptedCheckedException {
+        private boolean run(
+            RollingUpgradeNode ctx,
+            @Nullable ClusterNode target,
+            IgniteClient cli
+        ) throws IgniteInterruptedCheckedException {
             ClusterNode primary = writeTarget(ctx, name, mode, target);
 
             Integer key = ctx.nextKey(name, primary);

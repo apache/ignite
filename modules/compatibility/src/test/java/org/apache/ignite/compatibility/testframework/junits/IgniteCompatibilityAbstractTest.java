@@ -118,12 +118,12 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
      * @param idx Index of the grid to start.
      * @param ver Ignite version.
      * @param cfgClo IgniteInClosure for post-configuration.
-     * @param clo IgniteInClosure for actions on started Ignite.
+     * @param clo Optional closure for actions on started Ignite.
      * @return Started grid.
      * @throws Exception In case of an error.
      */
     protected IgniteEx startGrid(int idx, final String ver,
-        IgniteInClosure<IgniteConfiguration> cfgClo, IgniteInClosure<Ignite> clo) throws Exception {
+        IgniteInClosure<IgniteConfiguration> cfgClo, @Nullable IgniteInClosure<Ignite> clo) throws Exception {
         return startGrid(getTestIgniteInstanceName(idx), ver, cfgClo, clo);
     }
 
@@ -136,12 +136,12 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
      * @param igniteInstanceName Instance name.
      * @param ver Ignite version. Dots separated, 3-digit version.
      * @param cfgClo IgniteInClosure for post-configuration.
-     * @param clo IgniteInClosure for actions on started Ignite.
+     * @param clo Optional closure for actions on started Ignite.
      * @return Started grid.
      * @throws Exception In case of an error.
      */
     protected IgniteEx startGrid(final String igniteInstanceName, final String ver,
-        IgniteInClosure<IgniteConfiguration> cfgClo, IgniteInClosure<Ignite> clo) throws Exception {
+        IgniteInClosure<IgniteConfiguration> cfgClo, @Nullable IgniteInClosure<Ignite> clo) throws Exception {
         assert isMultiJvm() : "MultiJvm mode must be switched on for the node stop properly.";
 
         assert !igniteInstanceName.equals(getTestIgniteInstanceName(0)) : "Use default instance name for local nodes only.";
