@@ -123,7 +123,7 @@ public class GridAffinityAssignmentCache {
     private volatile IdealAffinityAssignment idealAssignment;
 
     /** */
-    private volatile IdealAffinityAssignment baselineAssignment;
+    private volatile List<List<ClusterNode>> baselineAssignment;
 
     /** */
     private BaselineTopology baselineTopology;
@@ -455,15 +455,13 @@ public class GridAffinityAssignmentCache {
     ) {
         List<ClusterNode> baselineAffNodes = blt.createBaselineView(sorted, nodeFilter);
 
-        List<List<ClusterNode>> calculated = aff.assignPartitions(new GridAffinityFunctionContextImpl(
+        baselineAssignment = aff.assignPartitions(new GridAffinityFunctionContextImpl(
             baselineAffNodes,
             prevAssignment != null ? prevAssignment.assignment() : null,
             events != null ? events.lastEvent() : null,
             topVer,
             backups
         ));
-
-        baselineAssignment = new IdealAffinityAssignment(topVer, calculated);
     }
 
     /**
@@ -476,7 +474,7 @@ public class GridAffinityAssignmentCache {
         for (ClusterNode node : disco.serverNodes())
             alives.put(node.consistentId(), node);
 
-        List<List<ClusterNode>> assignment = baselineAssignment.assignment();
+        List<List<ClusterNode>> assignment = baselineAssignment;
 
         List<List<ClusterNode>> result = new ArrayList<>(assignment.size());
 

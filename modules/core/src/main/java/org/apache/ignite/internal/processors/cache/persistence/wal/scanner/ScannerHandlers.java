@@ -19,7 +19,6 @@ package org.apache.ignite.internal.processors.cache.persistence.wal.scanner;
 
 import java.io.File;
 import org.apache.ignite.IgniteLogger;
-import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 
 /**
  * Holder of {@link ScannerHandlers}.
@@ -41,15 +40,6 @@ public class ScannerHandlers {
      * @return Handler which write record to file.
      */
     public static ScannerHandler printToFile(File file) {
-        return new PrintToFileHandler(file, null);
-    }
-
-    /**
-     * @param file File to write.
-     * @param ioFactory IO factory.
-     * @return Handler which write record to file.
-     */
-    public static ScannerHandler printToFile(File file, FileIOFactory ioFactory) {
-        return new PrintToFileHandler(file, ioFactory);
+        return new PrintToFileHandler(file);
     }
 }

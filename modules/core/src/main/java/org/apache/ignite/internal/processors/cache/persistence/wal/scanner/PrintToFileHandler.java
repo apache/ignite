@@ -39,7 +39,7 @@ import static org.apache.ignite.internal.processors.cache.persistence.wal.scanne
  */
 class PrintToFileHandler implements ScannerHandler {
     /** */
-    private final FileIOFactory ioFactory;
+    private final FileIOFactory ioFactory = new DataStorageConfiguration().getFileIOFactory();
 
     /** Target file. */
     private final File file;
@@ -49,11 +49,9 @@ class PrintToFileHandler implements ScannerHandler {
 
     /**
      * @param file File to write.
-     * @param ioFactory File IO factory.
      */
-    public PrintToFileHandler(File file, FileIOFactory ioFactory) {
+    public PrintToFileHandler(File file) {
         this.file = file;
-        this.ioFactory = ioFactory != null ? ioFactory : new DataStorageConfiguration().getFileIOFactory();
     }
 
     /** {@inheritDoc} */
@@ -67,7 +65,7 @@ class PrintToFileHandler implements ScannerHandler {
      * @param record WAL record with its pointer.
      * @return Bytes repersentation of data to be written in dump file.
      */
-    protected byte[] getBytes(IgniteBiTuple<WALPointer, WALRecord> record) {
+    private byte[] getBytes(IgniteBiTuple<WALPointer, WALRecord> record) {
         return (DEFAULT_WAL_RECORD_PREFIX + toStringRecord(record.get2()) + System.lineSeparator()).getBytes(UTF_8);
     }
 
