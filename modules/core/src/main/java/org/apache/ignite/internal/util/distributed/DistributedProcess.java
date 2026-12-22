@@ -443,8 +443,9 @@ public class DistributedProcess<I extends Message, R extends Message> {
      * @param reportAt Process age in milliseconds at the next report.
      */
     private void scheduleWaitingReport(Process p, long reportAt) {
+        // Replies use the system pool and synchronous commands can occupy the management pool.
         p.report = ctx.timeout().schedule(
-            () -> ctx.pools().getSystemExecutorService().execute(() -> reportWaiting(p, reportAt)),
+            () -> ctx.pools().getDistributedProcessReportExecutor().execute(() -> reportWaiting(p, reportAt)),
             Math.max(0, reportAt - U.millisSinceNanos(p.startNanos)),
             -1
         );

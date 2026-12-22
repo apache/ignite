@@ -47,6 +47,7 @@ import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridJobExecuteRequest;
 import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
 import org.apache.ignite.internal.management.SystemViewCommandArg;
 import org.apache.ignite.internal.management.SystemViewTask;
 import org.apache.ignite.internal.management.SystemViewTaskResult;
@@ -250,23 +251,27 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
             int crdIdx = 1 - idx;
 
-            spi(grid(idx)).blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm &&
+            TestRecordingCommunicationSpi spi = spi(grid(idx));
+
+            spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm &&
                 snm.type() == END_SNAPSHOT.ordinal());
 
             IgniteFuture<Void> create = snp(crdIdx).createSnapshot(SNP_NAME + idx);
 
             try {
-                assertTrue(spi(grid(idx)).waitForBlocked(1, getTestTimeout()));
+                assertTrue(spi.waitForBlocked(1, getTestTimeout()));
                 assertTrue(isFeatureActive(grid(idx), SNAPSHOT_CHECK_STATUS_FEATURE));
                 assertFalse(isFeatureActive(grid(idx), SNAPSHOT_PENDING_NODES_FEATURE));
 
-                checkStatus(snapshotStatusTaskWithClient(VER_2_19, nodeId(crdIdx)), null, null);
+                UUID reqId = ((SingleNodeMessage<?>)spi.blockedMessages().get(0).ioMessage().message()).processId();
+
+                checkStatus(snapshotStatusTaskWithClient(VER_2_19, nodeId(crdIdx)), reqId, null, null);
 
                 if (idx == 0)
-                    checkActivationDuringStatus(idx, crdIdx);
+                    checkActivationDuringStatus(idx, crdIdx, reqId);
             }
             finally {
-                spi(grid(idx)).stopBlock();
+                spi.stopBlock();
             }
 
             create.get(getTestTimeout());
@@ -274,7 +279,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
     }
 
     /** Delays the coordinator's job while the cluster activates the new feature. */
-    private void checkActivationDuringStatus(int idx, int crdIdx) throws Exception {
+    private void checkActivationDuringStatus(int idx, int crdIdx, UUID reqId) throws Exception {
         VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(nodeId(idx), new NoArg(), false);
 
         spi(grid(idx)).blockMessages(GridJobExecuteRequest.class, grid(crdIdx).name());
@@ -294,13 +299,17 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
         spi(grid(idx)).stopBlock(true, msg -> msg.ioMessage().message() instanceof GridJobExecuteRequest);
 
-        checkStatus(status.get(getTestTimeout()).result(), null, null);
-        checkStatus(snapshotStatusTaskWithClient(MASTER_VER_REF, nodeId(crdIdx)), nodeId(crdIdx), nodeId(idx));
-        checkStatus(grid(idx).compute().execute(CoordinatorLastTask.class, arg).result(), nodeId(crdIdx), nodeId(idx));
+        UUID crdId = nodeId(crdIdx);
+        UUID pendingId = nodeId(idx);
+
+        checkStatus(status.get(getTestTimeout()).result(), reqId, null, null);
+        checkStatus(snapshotStatusTaskWithClient(VER_2_19, crdId), reqId, null, null);
+        checkStatus(snapshotStatusTaskWithClient(MASTER_VER_REF, crdId), reqId, crdId, pendingId);
+        checkStatus(grid(idx).compute().execute(CoordinatorLastTask.class, arg).result(), reqId, crdId, pendingId);
     }
 
     /** */
-    private void checkStatus(Object res, @Nullable UUID crdId, @Nullable UUID pendingId) {
+    private void checkStatus(Object res, UUID reqId, @Nullable UUID crdId, @Nullable UUID pendingId) {
         assertTrue(res instanceof Collection<?>);
 
         Collection<?> statuses = (Collection<?>)res;
@@ -311,6 +320,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
         assertEquals(crdId == null ? SnapshotOperationStatus.class : SnapshotPendingStatus.class, status.getClass());
         assertEquals(SnapshotOperation.CREATE, status.operation());
+        assertEquals(reqId.toString(), status.requestId());
         assertEquals(2, status.progress().size());
         assertEquals(crdId, status.coordinatorId());
 

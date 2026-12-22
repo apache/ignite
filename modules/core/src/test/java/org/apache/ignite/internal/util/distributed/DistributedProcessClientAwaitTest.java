@@ -29,6 +29,7 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.thread.pool.IgniteThreadPoolExecutor;
 import org.apache.ignite.internal.util.future.GridFinishedFuture;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.plugin.extensions.communication.Message;
@@ -149,13 +150,6 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         assertNull(crd.pendingNodeIds(id));
 
-        LogListener waiting = LogListener.matches(s ->
-            s.contains("Still waiting") && s.contains("type=TEST_PROCESS") &&
-            s.contains(id.toString()) && s.contains(clientId.toString())
-        ).build();
-
-        crdLog.registerListener(waiting);
-
         crd.start(id, null);
 
         clnCommSpi.waitForBlocked();
@@ -168,7 +162,8 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
 
         assertEquals(List.of(clientId), pending);
         assertThrows(UnsupportedOperationException.class, pending::clear);
-        assertTrue(waiting.check(getTestTimeout()));
+
+        checkWaitingLogWithBlockedPools(id, clientId);
         checkBadConsistentId(crd, clientId);
 
         stopGrid(NODES_CNT);
@@ -179,6 +174,46 @@ public class DistributedProcessClientAwaitTest extends GridCommonAbstractTest {
         assertEquals(List.of(clientId), pending);
 
         assertNull(failRef.get());
+    }
+
+    /** Verifies that a pending client is reported while both coordinator pools are occupied. */
+    private void checkWaitingLogWithBlockedPools(UUID id, UUID clientId) throws InterruptedException {
+        List<IgniteThreadPoolExecutor> pools = List.of(
+            grid(0).context().pools().getSystemExecutorService(),
+            grid(0).context().pools().getManagementExecutorService()
+        );
+        int threadCnt = pools.stream().mapToInt(IgniteThreadPoolExecutor::getMaximumPoolSize).sum();
+
+        CountDownLatch blocked = new CountDownLatch(threadCnt);
+        CountDownLatch release = new CountDownLatch(1);
+
+        LogListener waiting = LogListener.matches(s ->
+            s.contains("Still waiting") && s.contains("type=TEST_PROCESS") &&
+            s.contains(id.toString()) && s.contains(clientId.toString())
+        ).build();
+
+        try {
+            Runnable occupyThread = () -> {
+                blocked.countDown();
+
+                U.awaitQuiet(release);
+            };
+
+            for (IgniteThreadPoolExecutor pool : pools) {
+                for (int i = 0; i < pool.getMaximumPoolSize(); i++)
+                    pool.execute(occupyThread);
+            }
+
+            assertTrue("Failed to block both coordinator pools", blocked.await(10_000, MILLISECONDS));
+
+            crdLog.registerListener(waiting);
+
+            assertTrue("Missing waiting log while both pools are blocked", waiting.check(10_000));
+        }
+        finally {
+            release.countDown();
+            crdLog.unregisterListener(waiting);
+        }
     }
 
     /** */

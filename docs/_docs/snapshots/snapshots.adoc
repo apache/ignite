@@ -396,7 +396,7 @@ control.bat --snapshot status
 --
 
 Servers can finish writing data before the coordinator receives all replies.
-For a cache dump, the progress table shows `unknown` for byte counts and percentages.
+For a cache dump, the command prints `Dump name` and the progress table shows `unknown` for byte counts and percentages.
 During snapshot creation or a dump, the command lists any pending replies below the table.
 The coordinator can be waiting for a client even though only servers appear in the table.
 
@@ -406,7 +406,10 @@ Coordinator: 8a7f62d0-24d2-4066-b013-1d3d1888f36e
 Waiting for responses from: 74bca618-041d-4c45-ae53-9cdb67dd431e
 ----
 
-The list is omitted if the control script does not support it or the cluster has not yet activated the feature.
+The list appears only while the coordinator is waiting for replies. For example, the list disappears
+while the coordinator runs completion handlers between the start and end of snapshot creation.
+Both dump identification and the list of pending replies require a compatible control script and activation
+of the feature in the cluster. Older scripts display cache dumps as snapshot creation.
 To identify the distributed process and see how long it has been running, look up the operation
 request ID in the `PROCESS_ID` column of the
 link:monitoring-metrics/system-views#distributed_process_pending_nodes[DISTRIBUTED_PROCESS_PENDING_NODES] system view.

@@ -38,6 +38,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -91,6 +92,10 @@ import org.apache.ignite.internal.processors.cache.dr.GridCacheDrInfo;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
 import org.apache.ignite.internal.processors.cache.persistence.filename.SnapshotFileTree;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotHandler;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotHandlerContext;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotHandlerResult;
+import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotHandlerType;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.SnapshotPartitionsVerifyResult;
 import org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.TestDumpConsumer;
 import org.apache.ignite.internal.processors.cache.version.CacheVersionConflictResolver;
@@ -112,16 +117,21 @@ import org.apache.ignite.plugin.AbstractCachePluginProvider;
 import org.apache.ignite.plugin.AbstractTestPluginProvider;
 import org.apache.ignite.plugin.CachePluginContext;
 import org.apache.ignite.plugin.CachePluginProvider;
+import org.apache.ignite.plugin.ExtensionRegistry;
+import org.apache.ignite.plugin.PluginContext;
+import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.spi.encryption.EncryptionSpi;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
+import org.apache.ignite.util.AttributeNodeFilter;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static java.nio.file.StandardOpenOption.READ;
 import static java.nio.file.StandardOpenOption.WRITE;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.ignite.dump.DumpReaderConfiguration.DFLT_THREAD_CNT;
 import static org.apache.ignite.dump.DumpReaderConfiguration.DFLT_TIMEOUT;
 import static org.apache.ignite.events.EventType.EVTS_CLUSTER_SNAPSHOT;
@@ -141,6 +151,7 @@ import static org.apache.ignite.internal.processors.cache.persistence.snapshot.d
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.invokeCheckCommand;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.DumpEntrySerializer.HEADER_SZ;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.START_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
@@ -166,10 +177,163 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
         checkPendingNode(true);
     }
 
+    /** Checks the dump status after all start replies arrive and before finalization begins. */
+    @Test
+    public void testDumpStatusDuringHandlerCompletion() throws Exception {
+        CountDownLatch completing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        SnapshotHandler<Message> hnd = new SnapshotHandler<>() {
+            @Override public SnapshotHandlerType type() {
+                return SnapshotHandlerType.CREATE;
+            }
+
+            @Override public Message invoke(SnapshotHandlerContext ctx) {
+                return null;
+            }
+
+            @Override public void complete(String name, Map<UUID, SnapshotHandlerResult<Message>> results)
+                throws InterruptedException {
+                completing.countDown();
+
+                if (!release.await(getTestTimeout(), MILLISECONDS))
+                    throw new IgniteException("Timed out waiting to release the snapshot handler");
+            }
+        };
+
+        IgniteConfiguration cfg = getConfiguration(getTestIgniteInstanceName(0));
+
+        cfg.setPluginProviders(new AbstractTestPluginProvider() {
+            @Override public String name() {
+                return "BlockingSnapshotHandler";
+            }
+
+            @Override public void initExtensions(PluginContext ctx, ExtensionRegistry registry) {
+                registry.registerExtension(SnapshotHandler.class, hnd);
+            }
+        });
+
+        IgniteEx crd = startGrid(cfg);
+
+        crd.getOrCreateCache(DEFAULT_CACHE_NAME).put(1, 1);
+
+        IgniteFuture<Void> fut = crd.snapshot().createDump(DMP_NAME, null);
+
+        try {
+            assertTrue(completing.await(getTestTimeout(), MILLISECONDS));
+
+            VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(crd.localNode().id(), new NoArg(), false);
+            Serializable res = crd.compute().execute(SnapshotStatusTask.class, arg).result();
+
+            List<String> lines = checkStatusHeader(res, true);
+
+            assertFalse(lines.toString(), lines.stream().anyMatch(s -> s.startsWith("Coordinator:")));
+            assertFalse(lines.toString(), lines.stream().anyMatch(s -> s.startsWith("Waiting for responses from:")));
+        }
+        finally {
+            release.countDown();
+        }
+
+        fut.get(getTestTimeout());
+    }
+
     /** */
     @Test
     public void testSnapshotWaitsForNonBaselineServer() throws Exception {
         checkPendingNode(false);
+    }
+
+    /** A coordinator outside baseline can report pending replies without local snapshot progress. */
+    @Test
+    public void testSnapshotStatusWithInMemoryCoordinator() throws Exception {
+        IgniteEx first = startGrid(snapshotStatusConfiguration(0, true));
+
+        startGrid(snapshotStatusConfiguration(1, true));
+
+        first.cluster().baselineAutoAdjustEnabled(false);
+        first.cluster().state(ClusterState.ACTIVE);
+
+        IgniteEx crd = startGrid(snapshotStatusConfiguration(2, false));
+
+        stopGrid(0);
+
+        IgniteEx snd = startGrid(snapshotStatusConfiguration(0, true));
+
+        stopGrid(1);
+
+        IgniteEx other = startGrid(snapshotStatusConfiguration(1, true));
+
+        awaitPartitionMapExchange();
+
+        UUID crdId = crd.localNode().id();
+        UUID sndId = snd.localNode().id();
+
+        assertEquals(crdId, crd.cluster().forOldest().node().id());
+        assertFalse(crd.cluster().currentBaselineTopology().stream()
+            .anyMatch(node -> node.consistentId().equals(crd.localNode().consistentId())));
+
+        snd.getOrCreateCache(new CacheConfiguration<Integer, Integer>(DEFAULT_CACHE_NAME)
+            .setDataRegionName(CUSTOM_LOCATION)
+            .setNodeFilter(new AttributeNodeFilter("persistentStorage", true))).put(1, 1);
+
+        TestRecordingCommunicationSpi spi = TestRecordingCommunicationSpi.spi(snd);
+
+        spi.blockMessages((node, msg) -> node.id().equals(crdId) &&
+            msg instanceof SingleNodeMessage<?> single && single.type() == START_SNAPSHOT.ordinal());
+
+        IgniteFuture<Void> fut = snd.snapshot().createSnapshot(DMP_NAME);
+
+        try {
+            assertTrue(spi.waitForBlocked(1, getTestTimeout()));
+
+            UUID reqId = ((SingleNodeMessage<?>)spi.blockedMessages().get(0).ioMessage().message()).processId();
+            IgniteSnapshotManager snpMgr = crd.context().cache().context().snapshotMgr();
+
+            assertTrue(waitForCondition(() -> List.of(sndId).equals(snpMgr.pendingNodeIds(reqId)), getTestTimeout()));
+
+            VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(crdId, new NoArg(), false);
+            Serializable res = snd.compute().execute(SnapshotStatusTask.class, arg).result();
+
+            Collection<?> statuses = (Collection<?>)res;
+
+            assertEquals(1, statuses.size());
+
+            SnapshotOperationStatus status = (SnapshotOperationStatus)statuses.iterator().next();
+
+            assertEquals(reqId.toString(), status.requestId());
+            assertEquals(crdId, status.coordinatorId());
+            assertEquals(List.of(sndId), List.copyOf(status.pendingNodes()));
+            assertEquals(Set.of(sndId, other.localNode().id()), status.progress().keySet());
+
+            List<String> lines = checkStatusHeader(res, false);
+
+            assertTrue(lines.toString(), lines.contains("Coordinator: " + crdId));
+            assertTrue(lines.toString(), lines.contains("Waiting for responses from: " + sndId));
+        }
+        finally {
+            spi.stopBlock();
+        }
+
+        fut.get(getTestTimeout());
+    }
+
+    /**
+     * @param idx Node index.
+     * @param persistent Whether this node stores the persistent cache.
+     * @return Node configuration.
+     */
+    private IgniteConfiguration snapshotStatusConfiguration(int idx, boolean persistent) throws Exception {
+        IgniteConfiguration cfg = getConfiguration(getTestIgniteInstanceName(idx))
+            .setDataStorageConfiguration(new DataStorageConfiguration())
+            .setCommunicationSpi(new TestRecordingCommunicationSpi())
+            .setUserAttributes(Map.of("persistentStorage", persistent));
+
+        if (persistent) {
+            cfg.getDataStorageConfiguration().setDataRegionConfigurations(
+                new DataRegionConfiguration().setName(CUSTOM_LOCATION).setPersistenceEnabled(true));
+        }
+
+        return cfg;
     }
 
     /** @param dump Whether to create an in-memory dump or a persistent snapshot. */
@@ -205,8 +369,7 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
         viewCmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
 
         VisorTaskArgument<SystemViewCommandArg> viewArg = new VisorTaskArgument<>(crdId, viewCmd, false);
-        NoArg statusCmd = new NoArg();
-        VisorTaskArgument<NoArg> statusArg = new VisorTaskArgument<>(crdId, statusCmd, false);
+        VisorTaskArgument<NoArg> statusArg = new VisorTaskArgument<>(crdId, new NoArg(), false);
 
         spi.blockMessages((node, msg) -> node.id().equals(crdId) &&
             msg instanceof SingleNodeMessage<?> single && single.type() == END_SNAPSHOT.ordinal());
@@ -238,6 +401,7 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
 
             SnapshotOperationStatus status = (SnapshotOperationStatus)statuses.iterator().next();
 
+            assertEquals(dump, status.dump());
             assertEquals(reqId.toString(), status.requestId());
             assertEquals(crdId, status.coordinatorId());
             assertEquals(List.of(pendingId), List.copyOf(status.pendingNodes()));
@@ -245,14 +409,10 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
             if (dump)
                 assertFalse(status.progress().containsKey(pendingId));
 
-            List<String> out = new ArrayList<>();
+            List<String> lines = checkStatusHeader(res, dump);
 
-            new SnapshotStatusCommand().printResult(statusCmd, res, out::add);
-
-            List<String> lines = String.join("\n", out).lines().toList();
-
-            assertTrue(out.toString(), lines.contains("Coordinator: " + crdId));
-            assertTrue(out.toString(), lines.contains("Waiting for responses from: " + pendingId));
+            assertTrue(lines.toString(), lines.contains("Coordinator: " + crdId));
+            assertTrue(lines.toString(), lines.contains("Waiting for responses from: " + pendingId));
         }
         finally {
             spi.stopBlock();
@@ -264,6 +424,28 @@ public class IgniteCacheDumpSelf2Test extends GridCommonAbstractTest {
         assertTrue(waitForCondition(() -> pending.context().cache().context().snapshotMgr().currentCreateRequest() == null,
             getTestTimeout()));
         assertEquals(List.of(), pending.compute().execute(SnapshotStatusTask.class, statusArg).result());
+    }
+
+    /** Checks the operation type and name and returns the status output for further assertions. */
+    private static List<String> checkStatusHeader(Serializable res, boolean dump) {
+        List<String> out = new ArrayList<>();
+
+        new SnapshotStatusCommand().printResult(new NoArg(), res, out::add);
+
+        List<String> lines = String.join("\n", out).lines().toList();
+
+        if (dump) {
+            assertEquals("Create cache dump operation is in progress.", lines.get(0));
+            assertTrue(lines.toString(), lines.contains("Dump name: " + DMP_NAME));
+            assertFalse(lines.toString(), lines.stream().anyMatch(s -> s.startsWith("Incremental:")));
+        }
+        else {
+            assertEquals("Create snapshot operation is in progress.", lines.get(0));
+            assertTrue(lines.toString(), lines.contains("Snapshot name: " + DMP_NAME));
+            assertTrue(lines.toString(), lines.contains("Incremental: false"));
+        }
+
+        return lines;
     }
 
     /** @return Pending node ID, coordinator ID and client flag for each row of this snapshot's end stage. */
