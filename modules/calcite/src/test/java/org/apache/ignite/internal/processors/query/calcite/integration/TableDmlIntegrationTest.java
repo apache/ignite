@@ -237,24 +237,30 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
         assertQuery("SELECT COUNT(*) FROM t").returns(0L).check();
     }
 
+
     /**
-     * Test DML on tables that have only primary key columns.
+     * Test DML on tables that have only primary key columns, and on a table with a value column for comparison.
      */
     @Test
     public void testInsertIntoPkOnlyTable() {
         executeSql("CREATE TABLE t(id INT PRIMARY KEY) WITH " + atomicity());
         executeSql("CREATE TABLE t2(id INT, id2 INT, PRIMARY KEY(id, id2)) WITH " + atomicity());
+        executeSql("CREATE TABLE t3(id INT PRIMARY KEY, val INT) WITH " + atomicity());
 
         executeSql("INSERT INTO t VALUES (1)");
         executeSql("INSERT INTO t2 VALUES (1, 2)");
+        executeSql("INSERT INTO t3 VALUES (1, 1)");
         executeSql("MERGE INTO t USING (SELECT 2 AS a) s ON t.id = s.a WHEN NOT MATCHED THEN INSERT VALUES (s.a)");
 
         // Only key columns, so there is nothing to update.
         assertThrows("UPDATE t SET id = 3 WHERE id = 1", IgniteSQLException.class, "Cannot update field \"ID\".");
         assertThrows("UPDATE t2 SET id2 = 3 WHERE id = 1", IgniteSQLException.class, "Cannot update field \"ID2\".");
 
+        executeSql("UPDATE t3 SET val = 2 WHERE id = 1");
+
         assertQuery("SELECT * FROM t").returns(1).returns(2).check();
         assertQuery("SELECT * FROM t2").returns(1, 2).check();
+        assertQuery("SELECT * FROM t3").returns(1, 2).check();
     }
 
     /**
