@@ -166,19 +166,19 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
             startNode(i, false);
 
         if (cfg.storage() != Storage.IN_MEMORY)
-            remoteRun(nodes.get(1), ctx -> ctx.node().cluster().state(ClusterState.ACTIVE));
+            remoteRun(1, ctx -> ctx.node().cluster().state(ClusterState.ACTIVE));
 
         startNode(CLIENT_X, false);
 
         awaitTopology();
 
-        remoteRun(nodes.get(CLIENT_X), RollingUpgradeNode::prepareWorkloads);
+        remoteRun(CLIENT_X, RollingUpgradeNode::prepareWorkloads);
 
         // Resource cleanup also reports worker failures when a local JUnit assertion aborts the scenario.
         try (AutoCloseable report = this::checkFailures) {
             runUpgrade();
 
-            remoteRun(nodes.get(rollback ? CLIENT_X : CLIENT_Y), RollingUpgradeNode::finishWorkloads);
+            remoteRun(rollback ? CLIENT_X : CLIENT_Y, RollingUpgradeNode::finishWorkloads);
         }
     }
 
@@ -526,21 +526,16 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
     /** Runs a scenario action on the specified node. */
     protected void remoteRun(int idx, IgniteThrowableConsumer<RollingUpgradeNode> action) {
-        remoteRun(nodes.get(idx), action);
+        remoteCall(idx, ctx -> {
+            action.accept(ctx);
+
+            return null;
+        });
     }
 
     /** Returns the result of a scenario check on the specified node. */
     protected <T> T remoteCall(int idx, IgniteThrowableFunction<RollingUpgradeNode, T> op) {
         return remoteCall(nodes.get(idx), CTRL, op);
-    }
-
-    /** Executes a command on the scenario thread's channel and propagates any remote failure. */
-    private void remoteRun(IgniteProcessProxy node, IgniteThrowableConsumer<RollingUpgradeNode> action) {
-        remoteCall(node, CTRL, ctx -> {
-            action.accept(ctx);
-
-            return null;
-        });
     }
 
     /** Executes a callback on the remote node and returns its result. */
@@ -574,7 +569,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         // Prefer Ignite ver. X while present: it may not recognize management commands from Ignite ver. Y.
         int idx = srvs.stream().filter(i -> !toUpgrade.contains(i)).findFirst().orElse(srvs.get(0));
 
-        remoteRun(nodes.get(idx), RollingUpgradeNode::checkWorkloads);
+        remoteRun(idx, RollingUpgradeNode::checkWorkloads);
 
         assertEquals("Topology changed during maintenance", top, awaitTopology());
     }
@@ -603,7 +598,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     private void enableUpgrade() {
         srcFeatures = remoteCall(1, ctx -> ctx.node().context().localNodeFeatures());
 
-        remoteRun(nodes.get(1), ctx -> ctx.node().context().rollingUpgrade().enableVersionUpgrade());
+        remoteRun(1, ctx -> ctx.node().context().rollingUpgrade().enableVersionUpgrade());
 
         checkUpgradeState();
     }
@@ -625,12 +620,12 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
     private void finishUpgrade() {
         int crd = 1;
 
-        while (crd <= SERVER_COUNT && !remoteCall(nodes.get(crd), CTRL, ctx -> U.isLocalNodeCoordinator(ctx.node().context().discovery())))
+        while (crd <= SERVER_COUNT && !remoteCall(crd, ctx -> U.isLocalNodeCoordinator(ctx.node().context().discovery())))
             crd++;
 
         assertTrue("No coordinator found", crd <= SERVER_COUNT);
 
-        remoteRun(nodes.get(crd), ctx -> ctx.node().context().rollingUpgrade().finalizeClusterVersion());
+        remoteRun(crd, ctx -> ctx.node().context().rollingUpgrade().finalizeClusterVersion());
 
         for (int idx : nodes.keySet())
             assertTrue("RU not finalized on " + consistentId(idx), remoteCall(idx, RollingUpgradeNode::finalized));
@@ -791,7 +786,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
 
             node = nodes.get(idx);
 
-            remoteRun(node, RollingUpgradeNode::startWorkloads);
+            remoteRun(idx, RollingUpgradeNode::startWorkloads);
 
             for (int i = 0; i < workloads.length; i++) {
                 Workload workload = workloads[i];
@@ -863,13 +858,13 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
         /** Tells the client which server is about to stop so it can identify interruptions caused by that stop. */
         private void departingServer(@Nullable UUID id) {
             if (!operations.isEmpty())
-                remoteRun(node, ctx -> ctx.departingServer(id));
+                remoteRun(idx, ctx -> ctx.departingServer(id));
         }
 
         /** Runs this client's checks once on the current topology. */
         private void check() {
             if (node != null)
-                remoteRun(node, RollingUpgradeNode::checkWorkloads);
+                remoteRun(idx, RollingUpgradeNode::checkWorkloads);
         }
 
         /** {@inheritDoc} */
@@ -898,7 +893,7 @@ public abstract class AbstractRollingUpgradeTest extends IgniteCompatibilityAbst
             finally {
                 node = null;
 
-                remoteRun(nodes.get(idx), RollingUpgradeNode::stopWorkloads);
+                remoteRun(idx, RollingUpgradeNode::stopWorkloads);
             }
         }
     }
