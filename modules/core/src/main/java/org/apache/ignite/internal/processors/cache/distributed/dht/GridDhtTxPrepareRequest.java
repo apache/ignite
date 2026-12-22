@@ -257,10 +257,8 @@ public class GridDhtTxPrepareRequest extends GridDistributedTxPrepareRequest {
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        super.deploy(ctx);
-
-        deployTx(nearWrites, ctx);
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        return super.deploy(ctx) | deployTx(nearWrites, ctx);
     }
 
     /**

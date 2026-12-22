@@ -58,7 +58,7 @@ public class AtomicApplicationAttributesAwareRequest extends GridCacheIdMessage 
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        payload.deploy(ctx);
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        return payload.deploy(ctx);
     }
 }

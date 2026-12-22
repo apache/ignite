@@ -45,6 +45,9 @@ public class GridCacheTxRecoveryResponse extends GridDistributedBaseMessage impl
     /** Transient TX state. */
     private IgniteTxState txState;
 
+    /** Whether deployment info must be added to this message on send. Not transferred. */
+    private boolean addDepInfo;
+
     /**
      * Empty constructor.
      */
@@ -64,13 +67,18 @@ public class GridCacheTxRecoveryResponse extends GridDistributedBaseMessage impl
         IgniteUuid miniId,
         boolean success,
         boolean addDepInfo) {
-        super(txId, 0, addDepInfo);
+        super(txId, 0);
 
         this.futId = futId;
         this.miniId = miniId;
         this.success = success;
 
         this.addDepInfo = addDepInfo;
+    }
+
+    /** {@inheritDoc} */
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) {
+        return addDepInfo;
     }
 
     /** @return Future ID. */

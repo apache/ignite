@@ -20,6 +20,7 @@ package org.apache.ignite.tests.p2p;
 import java.io.Serializable;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
 import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.lang.IgniteBiPredicate;
 
 /**
@@ -29,9 +30,9 @@ public class P2PTestPredicate extends GridCacheIdMessage implements GridCacheDep
     /** */
     private static final long serialVersionUID = 0L;
 
-    /** */
-    public P2PTestPredicate() {
-        addDepInfo = true;
+    /** {@inheritDoc} */
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) {
+        return true;
     }
 
     /** {@inheritDoc} */

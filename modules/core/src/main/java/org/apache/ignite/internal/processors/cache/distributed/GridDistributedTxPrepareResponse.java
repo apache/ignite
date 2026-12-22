@@ -44,6 +44,9 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
     @Order(1)
     public int part;
 
+    /** Whether deployment info must be added to this message on send. Not transferred. */
+    private boolean addDepInfo;
+
     /**
      * Empty constructor.
      */
@@ -57,9 +60,10 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
      * @param addDepInfo Deployment info flag.
      */
     public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, boolean addDepInfo) {
-        super(xid, 0, addDepInfo);
+        super(xid, 0);
 
         this.part = part;
+        this.addDepInfo = addDepInfo;
     }
 
     /**
@@ -69,12 +73,18 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
      * @param addDepInfo Deployment info flag.
      */
     public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, @Nullable Throwable err, boolean addDepInfo) {
-        super(xid, 0, addDepInfo);
+        super(xid, 0);
 
         this.part = part;
+        this.addDepInfo = addDepInfo;
 
         if (err != null)
             errMsg = new ErrorMessage(err);
+    }
+
+    /** {@inheritDoc} */
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) {
+        return addDepInfo;
     }
 
     /** {@inheritDoc} */

@@ -80,7 +80,6 @@ public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingl
      * @param invokeArgs Optional arguments for entry processor.
      * @param taskNameHash Task name hash code.
      * @param flags Flags.
-     * @param addDepInfo Deployment info flag.
      */
     GridNearAtomicSingleUpdateInvokeRequest(
         int cacheId,
@@ -91,8 +90,7 @@ public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingl
         GridCacheOperation op,
         @Nullable Object[] invokeArgs,
         int taskNameHash,
-        short flags,
-        boolean addDepInfo
+        short flags
     ) {
         super(
             cacheId,
@@ -108,7 +106,6 @@ public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingl
         assert op == TRANSFORM : op;
 
         this.invokeArgs = invokeArgs;
-        this.addDepInfo = addDepInfo;
     }
 
     /**
@@ -184,16 +181,16 @@ public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingl
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
-        if (entryProc != null && entryProcBytes == null) {
-            if (addDepInfo)
-                deployObject(entryProc, cctx);
-        }
+        if (entryProc != null && entryProcBytes == null)
+            deployObject(entryProc, cctx);
 
         if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
             deployInvokeArguments(invokeArgs, cctx);
+
+        return true;
     }
 
     /** {@inheritDoc} */

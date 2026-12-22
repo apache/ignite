@@ -153,7 +153,7 @@ public class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage 
         boolean last,
         boolean onePhaseCommit
     ) {
-        super(tx.xidVersion(), 0, false);
+        super(tx.xidVersion(), 0);
 
         writeVer = tx.writeVersion();
         threadId = tx.threadId();
@@ -359,9 +359,8 @@ public class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage 
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        deployTx(reads, ctx);
-        deployTx(writes, ctx);
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        return deployTx(reads, ctx) | deployTx(writes, ctx);
     }
 
     /** {@inheritDoc} */

@@ -1113,10 +1113,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
 
         if (destNodeId == null || !cctx.localNodeId().equals(destNodeId)) {
             // Deployment info is collected only when peer class loading may need it.
-            if (msg.addDeploymentInfo() || cctx.deploymentEnabled())
-                msg.deploy(cctx);
-
-            if (msg instanceof GridCacheDeployable && msg.addDeploymentInfo())
+            if (cctx.deploymentEnabled() && msg.deploy(cctx) && msg instanceof GridCacheDeployable)
                 cctx.deploy().prepare((GridCacheDeployable)msg);
         }
 
