@@ -31,6 +31,13 @@
     <url>http://ignite.apache.org</url>
 
     <dependencies>
+        <!-- Required by the JUnit listener configured in the parent POM. -->
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>ignite-tools</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>ignite-core</artifactId>

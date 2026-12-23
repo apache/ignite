@@ -75,6 +75,7 @@ public class IgniteAwareApplicationService {
         IgniteAwareApplication app =
             (IgniteAwareApplication)clazz.getConstructor().newInstance();
 
+        app.registerTerminationHandler();
         app.cfgPath = cfgPath;
 
         if (svcType == IgniteServiceType.NODE) {

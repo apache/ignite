@@ -1,0 +1,2 @@
+{:time 0, :type :invoke, :process 0, :f :txn, :value [[:append :x 1]]}
+{:time 1, :type :fail, :process 0, :f :txn, :value [[:append :x 1]]}

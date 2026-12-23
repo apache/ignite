@@ -934,6 +934,7 @@
                                         <inputExclude>src/test/resources/org/apache/ignite/internal/managers/discovery/Wrapper.ser</inputExclude>
                                         <inputExclude>src/test/resources/tpch/*.sql</inputExclude>
                                         <inputExclude>src/test/resources/tpch/*.plan</inputExclude>
+                                        <inputExclude>tests/ignitetest/tests/consistency/histories/*.edn</inputExclude><!--ducktests: the checker reads one EDN value per line-->
                                     <!--platforms-->
                                         <inputExclude>src/test/binaries/repo/org/apache/ignite/binary/test1/1.1/test1-1.1.jar</inputExclude>
                                         <inputExclude>src/test/binaries/repo/org/apache/ignite/binary/test2/1.1/test2-1.1.jar</inputExclude>

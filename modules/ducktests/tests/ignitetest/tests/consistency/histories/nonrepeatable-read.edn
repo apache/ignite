@@ -1,0 +1,6 @@
+{:type :invoke, :process 0, :f :txn, :value [[:append :x 1]]}
+{:type :ok, :process 0, :f :txn, :value [[:append :x 1]]}
+{:type :invoke, :process 1, :f :txn, :value [[:r :x nil] [:r :x nil]]}
+{:type :invoke, :process 2, :f :txn, :value [[:append :x 2]]}
+{:type :ok, :process 2, :f :txn, :value [[:append :x 2]]}
+{:type :ok, :process 1, :f :txn, :value [[:r :x [1]] [:r :x [1 2]]]}

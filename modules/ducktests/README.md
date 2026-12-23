@@ -407,6 +407,573 @@ scrape_configs:
 
 ---
 
+## Consistency Tests
+
+Consistency tests check whether the results clients observed can occur under a chosen
+consistency model. Each test runs transactions, records what the clients sent and received,
+and checks whether the model allows that history. For example, if one transaction writes
+two keys and another reads both, the two returned values show whether the reader observed
+both new values, both old values, or a mix of the two.
+
+The test has four parts.
+
+| Component | What it does |
+|---|---|
+| Workload | Generates random transactions. A profile controls which keys workers choose and when they replace them. |
+| History recorder | Records transaction starts and outcomes, including the values clients read. The history preserves the order in which the events were recorded. |
+| History checker | Elle looks for dependencies between transactions and reports cycles or other observations the selected model forbids. Ducktests uses Elle 0.2.8 on Java 21. |
+| Ducktests runner | Starts the cluster and client, verifies replica agreement with `idle_verify`, runs the checker, and reports the verdict and the evidence behind it. |
+
+### Stable Transaction Test
+
+The stable test uses three servers and one thick client. It runs pessimistic serializable
+transactions on an in-memory cache with one backup and fully synchronous writes.
+
+Each append adds a unique token to a list. A read returns the list the client observed.
+These values let Elle identify which writes a read saw and in what order. The client
+runs the configured load, waits for all workers to finish, then reads every
+key used in the load, including keys that have left the active pool.
+
+Ducktests measures which transactions overlapped and what the reads returned.
+Elle checks the history, including the final reads, twice. **Serializability** requires a serial order that
+explains the results. **Strict serializability** also requires that when one transaction
+finishes before another starts, the serial order puts the finished transaction first.
+The report gives a verdict for each model. The strict check tests a hypothesis.
+Whether Ignite guarantees this real-time order across transactions on different
+keys remains an open question.
+
+### Running in Docker
+
+From `modules/ducktests/tests`, run the stable-cluster test. The Docker image includes
+Elle and its Java runtime. Leave room for the default 8 GB checker heap and JVM overhead
+on the client's host. Elle runs after Ducktests checks the replicas and stops the servers.
+
+```bash
+./docker/run_tests.sh -t ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions -n 5
+```
+
+The default load lasts four minutes. Allow extra time for cluster startup,
+final reads, replica verification and both Elle checks.
+
+Run the checker self-test to see how Elle handles known histories. The fixtures include
+valid transactions and planted anomalies such as lost updates, reads of aborted writes,
+and stale reads after a completed write. The self-test checks the reported anomaly and
+the transaction that witnesses it. Use it to learn what the checker prints and where to
+find the relevant operations before investigating a live failure. A passing self-test
+means the checker reported the expected results, including the expected failures on
+anomalous histories.
+
+Open `checker-self-test/` in the test results for the input histories and
+diagnostics. The test log names the directory for each case, such as
+`case-00-correct/`. It contains `checker-serializable.txt` and `checker-strict.txt`
+when both models ran.
+
+```bash
+./docker/run_tests.sh -t ./ignitetest/tests/consistency/checker_self_test.py::CheckerSelfTest.test_checker_self_test \
+  -n 2 --global-json '{"consistency_checker_self_test": true}'
+```
+
+### Running on a Stand
+
+1. Choose `CHECKER_HOME` on the host that runs the client. Ducktests uses
+   `/opt/consistency-checker` by default. Put a Java 21 JDK in `$CHECKER_HOME/jdk`
+   and the Elle libraries in `$CHECKER_HOME/lib`. From `modules/ducktests/tests`,
+   use the checker's POM to fetch the libraries into that directory.
+
+   ```bash
+   CHECKER_HOME=/opt/consistency-checker
+   mvn -f docker/checker/pom.xml dependency:copy-dependencies -DoutputDirectory="$CHECKER_HOME/lib"
+   ```
+
+2. From `modules/ducktests/tests`, start ducktape with your stand's cluster file.
+   Use the same `CHECKER_HOME` value in the shell that starts ducktape. The
+   `consistency.checker_home` global tells Ducktests where to find the installation
+   on the client's host. Set it when you choose a custom directory.
+
+   ```bash
+   ducktape --cluster-file /path/to/cluster.json \
+     --globals "{\"consistency\":{\"checker_home\":\"$CHECKER_HOME\"}}" \
+     ./ignitetest/tests/consistency/transaction_consistency_test.py::TransactionConsistencyTest.test_serializable_transactions
+   ```
+
+### Global Parameters
+
+These settings go under the `consistency` key of `--global-json` in Docker or
+`--globals` with ducktape. The timed load ends when it reaches the configured time or
+transaction limit. Final reads run afterward.
+
+| Key | Default | What it controls |
+|---|---|---|
+| `duration_sec` | `240` | Load time in seconds. The timer starts when Ducktests sees the first recorded invocation. |
+| `load_mode` | `FixedRps` | `FixedRps` limits the start rate. `FullSpeedRps` starts a transaction whenever a worker is ready. |
+| `tx_per_sec` | `4000` | Maximum starts per second across all workers in `FixedRps` mode. |
+| `tx_timeout_ms` | `5000` | Timeout in milliseconds for each transaction, including final reads. Must be a positive integer. |
+| `tx_budget` | `0` | Maximum starts during the timed load. Use `0` for no cap. |
+| `threads` | `50` | Number of concurrent workers in the client JVM. |
+| `keys` | `100` | Number of active keys shared by all workers. |
+| `max_tx_length` | `4` | Maximum key choices per transaction. A choice can produce two operations. |
+| `write_percent` | `50` | Percentage chance that a choice adds an append after the read. |
+| `random_order` | `false` | Use the order in which the worker drew the keys. The default sorts by key to reduce lock conflicts. |
+| `rollback_percent` | `0` | Percentage chance of rolling back a timed transaction after executing its operations. Final reads always attempt to commit. |
+| `profile` | `uniform` | How the timed load chooses and replaces keys. See [Workload Profiles](#workload-profiles). |
+| `max_appends_per_key` | `32` | Upper limit on the number of appends the workload can plan for one key. |
+| `seed` | `0` | Seed for key and operation choices. Worker timing can still vary between runs. |
+| `retain_history` | `false` | Keep `history.edn` after a passing run for replay. |
+| `checker_home` | `/opt/consistency-checker` | `CHECKER_HOME` on the client's host. |
+| `checker_heap` | `8g` | Maximum Java heap for one checker process. |
+| `checker_timeout_sec` | `600` | Time limit in whole seconds for each checker mode. Must be positive. |
+| `diagnostics` | `false` | Collect [framework diagnostics](#framework-diagnostics) for the generator, start intervals and history queue. |
+| `strict_events` | `false` | Fail on unclassified Ignite log entries or client exceptions. |
+
+#### How a Transaction Is Generated
+
+1. The worker draws the number of key selections uniformly from 1 through
+   `max_tx_length`. Each selection can choose a key the worker already selected.
+2. For each selection, the workload profile picks a slot in the active pool.
+   The worker always plans a read. `write_percent` sets the chance of adding
+   an append to the same key. An append writes the list returned by that read
+   with a new token at the end.
+3. By default, the worker sorts the operations by key to reduce the risk of
+   deadlocks. Operations on the same key keep their relative order.
+   With `random_order=true`, the worker follows the original selection order.
+4. The worker uses `rollback_percent` to decide whether to roll back the
+   transaction. This choice also applies to read-only transactions.
+   After all operations succeed, it calls `tx.rollback()` or `tx.commit()`.
+
+Suppose the worker picks `B`, `A`, then `B` and plans an append only on the
+first selection. With the default ordering, three selections produce four
+cache operations. Each line inside the transaction represents one selection.
+
+```text
+BEGIN
+  read A [1]
+  read B [2] -> append 3 to B
+  read B [2 3]
+COMMIT
+```
+
+The last read sees the transaction's own append. With `random_order=true`,
+the read of `A` would fall between the two reads of `B`.
+
+#### Workload Profiles
+
+With the default pool of 100 keys, the profiles work as follows.
+
+| Profile | How the client chooses a key | When the client replaces it |
+|---|---|---|
+| `uniform` | Each of the 100 keys has a 1% chance on every choice. | After `max_appends_per_key` planned appends (32 by default). |
+| `hot_keys` | 80% of choices go to 10 hot keys, split equally among them. The other 90 keys share the remaining 20%. | Each key gets a random limit from 1 through `max_appends_per_key`. When a hot key reaches its limit, its replacement is also hot. |
+
+For a custom pool, the hot group contains one tenth of the active keys,
+rounded down, with a minimum of one. A single active key gets every choice.
+Both profiles count appends when the client plans them. For example, if a key
+has one append left, planning that append replaces the key for future choices
+even if the transaction fails before the put.
+
+Suppose transaction A just read a key that is still active. With `uniform`,
+transaction B has a 1% chance of picking that key on its next choice. With
+`hot_keys`, the chance is 8% if A read a hot key. This makes it more likely that concurrent
+transactions access the same key or that one transaction picks a key twice.
+
+To compare profiles, run each with the same seed and transaction budget.
+Check `sameKeyOverlapPairs` for concurrent access and
+`transactionsWithRepeatedKeys` for repeats within a transaction. See
+[History Metrics](#history-metrics) for a worked example.
+
+#### Example Configuration
+
+This JSON sets every consistency parameter. It keeps the history so you can
+replay the checker or compare workload profiles. The Ducktests setting `jfr_enabled`
+goes at the top level.
+
+```json
+{
+  "consistency": {
+    "duration_sec": 240,
+    "load_mode": "FixedRps",
+    "tx_per_sec": 4000,
+    "tx_timeout_ms": 5000,
+    "tx_budget": 0,
+    "threads": 50,
+    "keys": 100,
+    "max_tx_length": 4,
+    "write_percent": 50,
+    "random_order": false,
+    "rollback_percent": 0,
+    "profile": "uniform",
+    "max_appends_per_key": 32,
+    "seed": 0,
+    "retain_history": true,
+    "checker_home": "/opt/consistency-checker",
+    "checker_heap": "8g",
+    "checker_timeout_sec": 600,
+    "diagnostics": false,
+    "strict_events": false
+  },
+  "jfr_enabled": false
+}
+```
+
+### Reading the Result
+
+Start with `verdict` and `reason`. Ducktests logs the report in `test_log.info`
+before checking the verdict. The first matching rule determines the result.
+
+1. `FAIL` means a check found a model violation, a replica conflict or a
+   disallowed event. A history write error invalidates findings from that
+   history. An independent replica conflict can still fail the run.
+2. `INCOMPLETE` means required evidence is missing, such as a final read or
+   a complete replica check.
+3. `NO_VERDICT` means the evidence is available but at least one Elle check
+   could not reach a conclusion.
+4. `PASS` means both Elle checks and all other required checks passed.
+
+For any result other than `PASS`, [investigate each issue](#how-to-investigate-a-failure).
+After a pass, check whether the [history metrics](#history-metrics) show the
+transaction patterns you wanted to test.
+
+`loadServers` shows how many servers the client saw before the first transaction.
+The test needs all three at that point and checks that all three server processes
+are alive before and after `idle_verify`. `idleVerify` reports replica agreement, and
+`checkerVerdicts` gives the result of each Elle model.
+When `strictOnlyFailure` is true, the ordinary check passed and the strict
+check failed. Inspect the real-time ordering assumption and the events in
+`checker-strict.txt`.
+
+#### Run Summary
+
+Suppose `tx_budget` is 2. Transaction A appends to two keys with different
+primary owners. Transaction B starts before A commits, waits for A to commit,
+then reads both tokens and commits. If the final reads and all checks pass,
+the report includes these fields.
+
+```json
+{
+  "verdict": "PASS",
+  "stopReason": "budget",
+  "transactionsStarted": "2",
+  "issues": [],
+  "idleVerify": "PASS",
+  "checkerVerdicts": {"serializable": "PASS", "strict": "PASS"},
+  "historyStatistics": {
+    "finalReads": {
+      "touchedKeys": 2,
+      "finalReadKeys": 2,
+      "missingFinalReads": 0,
+      "finalReadRatio": 1
+    },
+    "workloadCoverage": {
+      "visibility": {
+        "pairReads": 1,
+        "multiPrimaryPairReads": 1,
+        "multiPrimaryPairRatio": 1,
+        "allVisible": 1,
+        "noneVisible": 0,
+        "someVisible": 0
+      }
+    }
+  }
+}
+```
+
+##### Why did the load stop?
+
+Here, `stopReason` is `budget` because starting B used up the transaction
+budget. Each start adds one to `transactionsStarted`, even if the
+transaction later rolls back. If the time limit expires first, `stopReason` is
+`duration`.
+
+The client waits for the last timed transactions to finish before it starts
+the final reads. `loadDurationMs` includes that wait.
+
+##### Which transactions do the outcome counts include?
+
+The top-level counts cover the timed load and final reads.
+Each commit adds one to `ok`. A known failure or rollback adds one to `fail`.
+If the client cannot tell whether a commit succeeded, it adds one to `info`.
+
+For example, if the client deliberately rolls back a transaction, it adds one
+to `fail` even when the rollback succeeds. For the timed load alone, see `historyStatistics.progress.outcomes` below.
+
+##### Did the final reads cover every key?
+
+In the example, A and B touched the same two keys
+(`historyStatistics.finalReads.touchedKeys`). Successful final reads covered both
+(`finalReadKeys`), so `missingFinalReads` is zero.
+
+The client reads up to ten keys in one final transaction. If a batch of ten
+fails once and succeeds on retry, `finalReadOutcomes` records one `fail` and
+one `ok`. The successful retry adds ten to `finalReadKeys`. If both attempts
+fail, the top-level `unreadKeys` lists the keys in that batch.
+
+If the recorder cannot save the full history, `historyWriteError` is `true`
+and `stopReason` is `history_write_error`, even with diagnostics off.
+
+#### How to Investigate a Failure
+
+1. Find `Consistency results:` in `test_log.info`. Read `verdict` and
+   `reason`, then follow each entry in `issues`. Each has a `status`,
+   `category` and `reason`. For example, a confirmed replica conflict and a
+   timeout in the strict check give `FAIL` with both of these entries.
+
+   ```json
+   [
+     {"status": "FAIL", "category": "REPLICA_CONFLICT", "reason": "idle_verify: conflict partitions has been found: [hashConflicts=1]"},
+     {"status": "NO_VERDICT", "category": "CHECKER_TIMEOUT", "reason": "strict: timed out (exit 124)"}
+   ]
+   ```
+
+2. Use the category to locate the evidence. Client files are under the
+   `IgniteApplicationService` node's `logs/` directory in the test results.
+
+   | Status | Category | Where to look |
+   |---|---|---|
+   | `FAIL` | `SERIALIZABILITY`, `STRICT_SERIALIZABILITY` | Open `checker-serializable.txt` or `checker-strict.txt`. Find the anomaly and its event indices. |
+   | `FAIL` | `REPLICA_CONFLICT` | Search `test_log.debug` for `Output of command --cache idle_verify`. Compare the reported partitions with `placement.txt`. |
+   | `FAIL` | `FORBIDDEN_EVENT`, `UNCLASSIFIED_EVENT` | Check the named node's `ignite.log` and `console.log`. Unclassified events appear in `warnings.txt` and fail the run only with `strict_events=true`. |
+   | `INCOMPLETE` | `CLUSTER_STATE`, `CLUSTER_SHUTDOWN` | Compare `loadServers` and the live server counts around `idle_verify`. Check server logs for lost partitions or shutdown errors. |
+   | `INCOMPLETE` | `HISTORY_RECORDING`, `FINAL_READS` | Look for a writer failure, an unmatched invocation in `history.edn` or keys in `unreadKeys`. |
+   | `INCOMPLETE` | `REPLICA_VERIFICATION` | Check the exit code and skipped partitions in the `idle_verify` output. |
+   | `INCOMPLETE` | `LOG_COLLECTION`, `REPORT_COLLECTION` | Check the file or result marker named in the reason and the SSH command in `test_log.debug`. |
+   | `NO_VERDICT` | `CHECKER_SETUP` | Check the client directory, permissions and script transfer. |
+   | `NO_VERDICT` | `CHECKER_TIMEOUT`, `CHECKER_OOM` | Check the mode's output. Consider increasing `checker_timeout_sec` or `checker_heap`, or reducing `tx_budget`. |
+   | `NO_VERDICT` | `CHECKER_ERROR`, `CHECKER_UNKNOWN` | Check the process error or Elle's explanation of an inconclusive history. Exit 137 alone cannot distinguish a memory kill from a timeout. |
+
+3. For a history finding, locate the zero-based indices in `history.edn`.
+   Compare the `invoke` plan with the outcome. A `fail` includes only reads
+   that returned and appends for which the client attempted a put.
+   Use `placement.txt` to identify partitions and primary nodes. The
+   `errors` field groups exceptions by cause chain and phase (`@op` or
+   `@commit`). For unclassified client exceptions, `warnings.txt` includes
+   the count and first stack trace for each group.
+4. [Rerun the checker](#rerunning-the-checker-on-a-kept-history) to examine
+   a saved history without repeating the load. A history write error invalidates
+   findings based on that history.
+
+#### History Metrics
+
+Ducktests reports `historyStatistics` by default. [Workload characteristics](#workload-characteristics)
+describe the transactions, their outcomes and the values they read.
+[Workload coverage](#workload-coverage) shows which combinations of operations
+occurred in the same transaction or in overlapping transactions.
+
+Each group includes the counts behind its ratios. A ratio of `0.6` means 60%.
+A zero denominator gives `null`, so you can distinguish a measured zero from
+a missing sample.
+
+##### Workload Characteristics
+
+The following example uses two timed transactions and a load window from 0 to
+30 ms. Both keys start empty. Key `x` is in a partition whose primary is node
+N1, and key `y` is in a different partition whose primary is N2.
+
+```text
+0 ms     A starts
+         read x [] -> append a to x
+         read x [a]
+         read y [] -> append b to y
+10 ms    A commits
+
+15 ms    B starts
+         read x [a]
+         read y [b]
+25 ms    B commits
+```
+
+The table shows the timed phase with **B starting at 15 ms**.
+
+| Field | Value | What it counts |
+|---|---|---|
+| `starts` | 2 | A starts at 0 ms and B at 15 ms. Each invocation adds one. |
+| `outcomes` | `{"ok": 2}` | A commits at 10 ms and B at 25 ms. Each commit adds one to `ok`. |
+| `commits` | 2 | Both transactions commit. Each `ok` adds one. |
+| `writeTransactions` | 1 | A plans two appends, so it counts once as a writer. B plans only reads. |
+| `transactionsWithRepeatedKeys` | 1 | A chooses `x` twice, so it counts once. B chooses each key once. |
+| `firstWriteAttempts` | 2 | A plans the first append to each of two distinct keys. Each key counts once, even if the put never runs. |
+| `firstWriteCommits` | 2 | A commits an append to each key. Later commits to the same keys would leave the count at two. |
+| `committedReads` | 5 | A reads three times and B reads twice. Only reads in committed transactions count. |
+| `readsAfterCommit` | 2 | Both keys have a committed append when B starts. |
+| `nonemptyReads` | 3 | A reads `[a]` once. B reads `[a]` and `[b]`. Each nonempty read in a committed transaction adds one. |
+| `maxListLength` | 1 | The longest list returned by any read in either committed transaction contains one token. |
+| `readsWithEarlierCommittedAppend` | 2 | Both of B's reads contain a token that A committed before B started. Each read counts once. A's read of its own append contributes zero. |
+| `multiPartitionCommits` | 2 | A and B each access two partitions and commit. B's reads alone qualify it. |
+| `multiPrimaryCommits` | 2 | Both commits access keys owned by two primary nodes, N1 and N2. Each commit adds one. |
+| `multiWritePrimaryCommits` | 1 | Only A writes to keys with different primaries. Its two writes count as one commit. Backup owners do not count. |
+| `longestWithoutCommitMs` | 15 | The gaps are 10 ms before A commits, 15 ms between commits, and 5 ms after B commits. The middle gap is longest. |
+| `maxInFlight` | 1 | A finishes before B starts, so at most one transaction is active at a time. |
+| `sameKeyOverlapPairs` | 0 | A and B share both keys, but their transactions never overlap in journal order. |
+| `successfulSameKeyOverlapPairs` | 0 | This counts pairs from `sameKeyOverlapPairs` where both transactions commit. There are no such pairs here. |
+
+Now move B's start to **5 ms**. B waits for A to commit, reads the same
+values, and commits at 25 ms. From 5 to 10 ms both transactions are active,
+so `maxInFlight` rises to two. A and B share two keys but form just one pair.
+`sameKeyOverlapPairs` rises to one. Since both transactions commit,
+`successfulSameKeyOverlapPairs` also rises to one. Two readers, two writers,
+or a reader and a writer can all form a pair.
+
+In this version, `readsWithEarlierCommittedAppend` drops to zero. A's commit
+appears in the journal after B's invocation, even though B receives both
+values after A commits.
+
+The following groups are directly under `historyStatistics`. The `finalReads`
+group covers the [separate read phase](#did-the-final-reads-cover-every-key).
+
+| Group | Question | What to compare |
+|---|---|---|
+| `progress` | How many starts ended in a commit? | `commitRatio` = commits / starts. Check `longestWithoutCommitMs` for pauses. |
+| `transactionMix` | How often did plans include writes or revisit a key? | `writerRatio` = writeTransactions / starts. `repeatedKeyRatio` = transactionsWithRepeatedKeys / starts. |
+| `readContent` | How often did committed reads return data? | `nonemptyReadRatio` = nonemptyReads / committedReads. This includes reads of a transaction's own writes. |
+| `earlierCommitVisibility` | When a prior commit existed, how often did a read return a token from one? | `earlierCommitVisibilityRatio` = readsWithEarlierCommittedAppend / readsAfterCommit. |
+| `writeCoverage` | How many keys with a planned append received a committed append? | `writtenKeyRatio` = firstWriteCommits / firstWriteAttempts. |
+| `concurrency` | How often did both transactions in a same-key overlap commit? | `successfulOverlapRatio` = successfulSameKeyOverlapPairs / sameKeyOverlapPairs. |
+| `placement` | How often did committed transactions span primary nodes? | `multiPrimaryRatio` = multiPrimaryCommits / commits. Compare `multiWritePrimaryCommits` for writes alone. |
+| `finalReads` | How many touched keys did the final reads cover? | `finalReadRatio` = finalReadKeys / touchedKeys. Check `missingFinalReads` and `finalReadOutcomes` for failures and retries. |
+
+In the original example, three of five reads return data, so `nonemptyReadRatio`
+is 0.6. Both reads with an earlier commit return its token, so
+`earlierCommitVisibilityRatio` is 1. When B starts at 5 ms, the first ratio
+stays at 0.6 and the second becomes `null`. Neither key had a recorded commit
+when B started.
+
+##### Workload Coverage
+
+Open `historyStatistics.workloadCoverage`. These groups describe observations
+in the timed phase. For each nonzero count, `examples` shows
+up to two relevant keys and the transactions' outcomes. The `invoke` and
+`outcome` numbers are zero-based event indices in `history.edn`. Set
+`retain_history` to inspect the full lists after a passing run.
+
+Two transactions overlap if the journal records both invocations before
+either outcome. A worker can wait for a lock during this interval. The
+journal gives the order of transaction events, so the exact timing of
+individual cache calls is unknown.
+
+Use the example above with **B starting at 5 ms**. The counts below cover
+committed transactions and pairs of overlapping commits, except for the
+counts in `aborts`. A transaction or pair can contribute to several counts.
+
+| Field | Value | What it counts |
+|---|---|---|
+| `readOnly` | 1 | A transaction only reads. |
+| `multiKeyReaders` | 1 | A read-only transaction reads at least two distinct keys. |
+| `repeatedReaders` | 0 | A read-only transaction reads a key more than once. |
+| `multiKeyWriters` | 1 | A transaction appends to at least two distinct keys. |
+| `readOwnWrites` | 1 | A transaction reads a key after appending to it, possibly with other operations in between. |
+| `multipleAppends` | 0 | A transaction appends to a key more than once. |
+| `writerPairs` | 0 | Both transactions append to a common key. These pairs can expose lost updates. |
+| `multiKeyWriterPairs` | 0 | Both append to at least two shared keys. Compare the order of their tokens across the lists. |
+| `pairReads` | 1 | A read-only transaction reads at least two keys written by an overlapping transaction. Both commit. |
+| `multiPrimaryPairReads` | 1 | The shared write keys have at least two primary owners. |
+| `allVisible` | 1 | The reader sees the writer's last token on every shared write key. |
+| `noneVisible` | 0 | The reader sees none of those tokens. |
+| `someVisible` | 0 | The reader sees some but not all of those tokens. Inspect these pairs for read skew. |
+| `repeatReadPairs` | 0 | A read-only transaction reads the same key twice or more while an overlapping transaction writes it. |
+| `intermediateReadPairs` | 0 | One transaction appends twice or more to a key. Its peer reads that key without writing it. |
+| `crossReadPairs` | 0 | The transactions write disjoint keys and each reads a key the other writes. Inspect these pairs for write skew. |
+| `rollbacks` | 0 | The client explicitly rolled back the transaction successfully. |
+| `failedWriters` | 0 | A transaction ended in `fail` after attempting at least one put. This includes deliberate rollbacks. |
+| `abortedWriteReadPairs` | 0 | A failed writer overlaps a committed transaction that reads one of the attempted write keys without writing it. |
+
+Use these groups to see which patterns the workload exercised.
+
+| Group | Question | What to compare |
+|---|---|---|
+| `readers` | How often did a read-only transaction read several keys? | `multiKeyReaderRatio` = multiKeyReaders / readOnly. Check `repeatedReaders` for repeated reads of a single key. |
+| `writers` | Did writers spread appends across keys or revisit a key? | Compare `multiKeyWriters`, `readOwnWrites` and `multipleAppends`. One transaction can contribute to all three. |
+| `competingWrites` | How often did competing writers share several write keys? | `multiKeyWriterPairRatio` = multiKeyWriterPairs / writerPairs. |
+| `visibility` | Which writes did readers see, and how often did the keys span primary nodes? | `allVisible` + `noneVisible` + `someVisible` = `pairReads`. `multiPrimaryPairRatio` = multiPrimaryPairReads / pairReads. |
+| `otherOverlaps` | How did reads overlap writes? | Use `repeatReadPairs` for repeated reads, `intermediateReadPairs` for multiple appends and `crossReadPairs` for potential write skew. |
+| `aborts` | Did readers overlap failed writes? | Compare `failedWriters` with `abortedWriteReadPairs`. One failed writer can overlap several readers. `rollbacks` also includes read-only transactions. |
+
+**Visibility across two keys.** A appends `a` to `x` and `b` to `y`.
+B reads both keys and commits. The pair counts once in `pairReads` and once
+in `multiPrimaryPairReads` because the keys have different primary owners.
+For each shared write key, the test looks for A's last token in the first
+list B read from that key.
+
+B sees both tokens, so the pair contributes to `allVisible`. Seeing only
+one would count as `someVisible`, and seeing neither would count as
+`noneVisible`. If B starts at 15 ms instead, the two transactions no longer
+overlap. The pair then contributes zero to `pairReads` and all three visibility counts.
+
+**Tuning the next run.** For more writes across primary nodes, increase the
+load time or budget. Key placement depends on cluster affinity.
+For more competing writers, try `hot_keys` or reduce `keys`.
+If most transactions access only one key, raise
+`max_tx_length`. For more read-only transactions, lower `write_percent`.
+To test opposite lock orders, enable `random_order` and watch for deadlocks
+and timeouts. To observe reads around aborted writes, try `rollback_percent`
+of 5. Check `outcomes` after each change. A run with few commits may give
+Elle too little evidence to reach a verdict.
+
+Zero means that the sample contained no qualifying observations. The counts
+help tune the workload. Elle decides whether the observed values violate the
+model. Check the client service's logs for `history.edn`, key placement
+(`placement.txt`), and the checker output (`checker-serializable.txt`,
+`checker-strict.txt`, and the files under `elle/`).
+
+#### Framework Diagnostics
+
+Set `diagnostics=true` to collect the following groups under the top-level
+`diagnostics` field. By default the client skips queue measurements and the
+history analyzer skips generator and pacing statistics.
+
+| Group | Question | What to compare |
+|---|---|---|
+| `generator` | What plans did the generator produce? | Compare `choicesPerTransaction` with `max_tx_length`. `appendRatio` = commands.append / commands.r. Each selection plans one read, even if execution stops early. |
+| `startGapNs` | How far apart were consecutive starts? | Compare the minimum (`min`) and 95th percentile (`p95`) in nanoseconds with the requested rate in `FixedRps` mode. Fewer than two starts give an empty object. |
+| `recorder` | Did workers wait for the history writer? | `meanWaitNs` = historyQueueWaitNanos / historyQueueWaits. With no waits the mean is `null`. |
+
+For the original A and B example, `choicesPerTransaction` is `{"2": 1, "3": 1}`.
+The workers plan five reads and two appends, so `appendRatio` is 0.4. There
+is only one start gap. Both `min` and `p95` are 15,000,000 ns.
+
+For client profiling, set `jfr_enabled` alongside the `consistency` key.
+Ducktests collects the client recording from its `jfr` directory.
+
+##### Did the recorder keep up?
+
+The history recorder queues each transaction's invocation and outcome,
+including the values returned by reads. A dedicated thread writes these
+events to `history.edn` during both the timed load and final reads.
+
+If a worker waits 3 ms for queue space, `historyQueueWaits` increases by one
+and `historyQueueWaitNanos` by 3,000,000. Wait times add up across workers.
+Frequent waits can slow the load. In `FixedRps` mode, lower `tx_per_sec` to
+give the writer time to catch up.
+
+### Rerunning the Checker on a Kept History
+
+On the client's host, use an empty working directory. Set `IGNITE_HOME` to your Ignite checkout,
+`CHECKER_HOME` to the checker's directory and `HISTORY` to the absolute path of the saved history.
+
+```bash
+mkdir -p classes
+for mode in serializable strict; do
+  "$CHECKER_HOME/jdk/bin/java" -Xmx8g -Djava.awt.headless=true -cp "$CHECKER_HOME/lib/*" \
+    clojure.main "$IGNITE_HOME/modules/ducktests/tests/ignitetest/services/utils/elle/checker.clj" \
+    "$mode" "$HISTORY" "elle/$mode" completed
+done
+```
+
+For a history captured after the client was interrupted, use `interrupted` in place of `completed`.
+
+### Further Reading
+
+- Jepsen's guide to histories, operation intervals, and consistency guarantees.
+  [Consistency Models](https://jepsen.io/consistency/models)
+- How read, write, and real-time dependencies relate transactions in a history.
+  [Jepsen's guide to dependencies](https://jepsen.io/consistency/dependencies)
+- Kyle Kingsbury and Peter Alvaro. 2021. *Elle: Inferring Isolation Anomalies
+  from Experimental Observations*. Proceedings of the VLDB Endowment 14(3),
+  268–280. [DOI 10.14778/3430915.3430918](https://doi.org/10.14778/3430915.3430918)
+- Atul Adya, Barbara Liskov, and Patrick E. O'Neil. 2000.
+  *Generalized Isolation Level Definitions*. In Proceedings of the 16th
+  International Conference on Data Engineering (ICDE), 67–78. IEEE.
+  [DOI 10.1109/ICDE.2000.839388](https://doi.org/10.1109/ICDE.2000.839388)
+
+---
+
 ## Distributed Remote Environments
 
 The underlying `ducktape` execution orchestrator allows running these exact suites on production clusters, managed infrastructure, Kubernetes (K8s), Vagrant, Mesos, or Cloud environments.
