@@ -130,8 +130,21 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
             if (hasCustomDeployment(type))
                 fieldStmts.add("msg.deploy(ctx)");
 
-            // Non-short-circuit OR: every part must be deployed whatever the others return.
-            body.add(indentedLine("return %s;", String.join(" | ", fieldStmts)));
+            if (fieldStmts.size() == 1) {
+                body.add(indentedLine("return %s;", fieldStmts.get(0)));
+
+                return;
+            }
+
+            // Every part must be deployed whatever the others return, so the results are accumulated in a variable.
+            body.add(indentedLine("boolean res = %s;", fieldStmts.get(0)));
+            body.add(EMPTY);
+
+            for (String stmt : fieldStmts.subList(1, fieldStmts.size()))
+                body.add(indentedLine("res |= %s;", stmt));
+
+            body.add(EMPTY);
+            body.add(indentedLine("return res;"));
         });
     }
 
