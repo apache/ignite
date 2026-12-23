@@ -398,7 +398,7 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
                             if (name != null && !name.equals(key))
                                 return;
 
-                            Serializable val = metaStorage.marshaller().unmarshal((byte[])valBytes, U.gridClassLoader());
+                            Serializable val = ctx.marshallerContext().jdkMarshaller().unmarshal((byte[])valBytes, null);
 
                             data.add(new MetastorageView(key, IgniteUtils.toStringSafe(val)));
                         }
@@ -562,7 +562,6 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
                 this::isCheckpointInapplicableForWalRebalance,
                 this::checkpointedDataRegions,
                 this::cacheGroupContexts,
-                this::getPageMemoryForCacheGroup,
                 resolveThrottlingPolicy(),
                 dataStorageMetricsImpl(),
                 kernalCtx.longJvmPauseDetector(),
@@ -796,7 +795,6 @@ public class GridCacheDatabaseSharedManager extends IgniteCacheDatabaseSharedMan
             kernalCtx.workersRegistry(),
             persistenceCfg,
             () -> regions,
-            this::getPageMemoryForCacheGroup,
             resolveThrottlingPolicy(),
             dataStorageMetricsImpl(),
             kernalCtx.longJvmPauseDetector(),

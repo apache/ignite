@@ -201,10 +201,6 @@ public class MessageMarshalOnceTest extends GridCommonAbstractTest {
 
     /** Fieldless cache message: takes the {@code GridCacheIoManager} send path with its retry loop. */
     private static class RetryCheckMessage extends GridCacheMessage {
-        /** {@inheritDoc} */
-        @Override public boolean addDeploymentInfo() {
-            return false;
-        }
     }
 
     /** Header-only serializer for the fieldless {@link RetryCheckMessage}. */

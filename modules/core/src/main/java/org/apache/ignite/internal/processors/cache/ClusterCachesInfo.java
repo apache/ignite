@@ -2420,7 +2420,7 @@ public class ClusterCachesInfo {
                     if (dsCfgBytes instanceof byte[]) {
                         try {
                             DataStorageConfiguration crdDsCfg = ctx.marshallerContext().jdkMarshaller().unmarshal(
-                                (byte[])dsCfgBytes, U.resolveClassLoader(ctx.config()));
+                                (byte[])dsCfgBytes, ctx.configClassLoader());
 
                             return CU.isPersistentCache(startedCacheCfg, crdDsCfg);
                         }

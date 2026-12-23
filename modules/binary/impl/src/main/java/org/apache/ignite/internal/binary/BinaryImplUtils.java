@@ -17,7 +17,6 @@
 package org.apache.ignite.internal.binary;
 
 import java.io.ByteArrayInputStream;
-
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.binary.BinaryInvalidTypeException;
 import org.apache.ignite.binary.BinaryObjectException;
@@ -374,7 +373,7 @@ public class BinaryImplUtils {
         BinaryContext oldCtx = bindCtx ? GridBinaryMarshaller.pushContext(ctx) : null;
 
         try {
-            return ctx.optimizedMarsh().unmarshal(input, CommonUtils.resolveClassLoader(clsLdr, ctx.classLoader()));
+            return ctx.optimizedMarsh().unmarshal(input, resolveClassLoader(clsLdr, ctx.classLoader()));
         }
         catch (IgniteCheckedException e) {
             throw new BinaryObjectException("Failed to unmarshal object with optimized marshaller", e);
@@ -418,5 +417,16 @@ public class BinaryImplUtils {
         }
 
         return cls;
+    }
+
+    /**
+     * @param ldr Custom class loader.
+     * @param cfgLdr Class loader from config.
+     * @return ClassLoader passed as param in case it is not null or cfgLdr  in case it is not null or ClassLoader used to start Ignite.
+     */
+    public static ClassLoader resolveClassLoader(@Nullable ClassLoader ldr, @Nullable ClassLoader cfgLdr) {
+        return (ldr != null && !CommonUtils.isGridClassLoader(ldr))
+            ? ldr
+            : CommonUtils.orGridLoader(cfgLdr);
     }
 }

@@ -20,7 +20,6 @@ package org.apache.ignite.plugin.extensions.communication;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.processors.cache.CacheObjectContext;
-import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.marshaller.Marshaller;
 import org.jetbrains.annotations.Nullable;
 
@@ -64,7 +63,7 @@ public interface MessageMarshaller<M extends Message> {
      * @param kctx Kernal context.
      */
     default void unmarshal(M msg, Marshaller marsh, GridKernalContext kctx) throws IgniteCheckedException {
-        unmarshal(msg, marsh, kctx, null, U.resolveClassLoader(kctx.config()));
+        unmarshal(msg, marsh, kctx, null, kctx.configClassLoader());
     }
 
     /**

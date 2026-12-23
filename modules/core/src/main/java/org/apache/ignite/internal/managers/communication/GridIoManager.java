@@ -1983,10 +1983,7 @@ public class GridIoManager extends GridManagerAdapter<CommunicationSpi<Object>> 
             if (U.isJdk(cls0) && topic != null)
                 cls0 = U.detectClass(topic);
 
-            dep = ctx.deploy().deploy(cls0, U.detectClassLoader(cls0));
-
-            if (dep == null)
-                throw new IgniteDeploymentCheckedException("Failed to deploy user message: " + msg);
+            dep = ctx.deploy().deploy(cls0, "user message");
 
             depClsName = cls0.getName();
         }
@@ -3227,8 +3224,7 @@ public class GridIoManager extends GridManagerAdapter<CommunicationSpi<Object>> 
 
                     // Unmarshall message topic if needed.
                     if (msgTopic == null && msgTopicBytes != null) {
-                        msgTopic = U.unmarshal(marsh, msgTopicBytes,
-                            U.resolveClassLoader(dep != null ? dep.classLoader() : null, ctx.config()));
+                        msgTopic = U.unmarshal(marsh, msgTopicBytes, ctx.orConfigLoader(dep != null ? dep.classLoader() : null));
 
                         ioMsg.topic(msgTopic); // Save topic to avoid future unmarshallings.
                     }
@@ -3237,8 +3233,7 @@ public class GridIoManager extends GridManagerAdapter<CommunicationSpi<Object>> 
                         return;
 
                     if (msgBody == null) {
-                        msgBody = U.unmarshal(marsh, ioMsg.bodyBytes(),
-                            U.resolveClassLoader(dep != null ? dep.classLoader() : null, ctx.config()));
+                        msgBody = U.unmarshal(marsh, ioMsg.bodyBytes(), ctx.orConfigLoader(dep != null ? dep.classLoader() : null));
 
                         ioMsg.body(msgBody); // Save body to avoid future unmarshallings.
                     }

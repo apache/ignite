@@ -1433,7 +1433,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
             LazyServiceConfiguration srvcCfg = (LazyServiceConfiguration)cfg;
 
             GridDeployment srvcDep = ctx.deploy().getDeployment(srvcCfg.serviceClassName());
-            ClassLoader clsLdr = U.resolveClassLoader(srvcDep != null ? srvcDep.classLoader() : null, ctx.config());
+            ClassLoader clsLdr = ctx.orConfigLoader(srvcDep != null ? srvcDep.classLoader() : null);
             byte[] bytes = srvcCfg.serviceBytes();
 
             Service srvc = U.unmarshal(marsh, bytes, clsLdr);
@@ -1461,7 +1461,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
             try {
                 byte[] bytes = U.marshal(marsh, srvc);
 
-                Service cp = U.unmarshal(marsh, bytes, U.resolveClassLoader(srvc.getClass().getClassLoader(), ctx.config()));
+                Service cp = U.unmarshal(marsh, bytes, ctx.orConfigLoader(srvc.getClass().getClassLoader()));
 
                 ctx.resource().inject(cp, svcCtx);
 
@@ -1487,7 +1487,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
     private IgnitePredicate<ClusterNode> unmarshalNodeFilter(LazyServiceConfiguration cfg) throws IgniteCheckedException {
         GridDeployment dep = ctx.deploy().getDeployment(cfg.serviceClassName());
 
-        ClassLoader clsLdr = U.resolveClassLoader(dep != null ? dep.classLoader() : null, ctx.config());
+        ClassLoader clsLdr = ctx.orConfigLoader(dep != null ? dep.classLoader() : null);
 
         try {
             return U.unmarshal(marsh, cfg.nodeFilterBytes(), clsLdr);
@@ -2098,7 +2098,7 @@ public class IgniteServiceProcessor extends GridProcessorAdapter implements Igni
         SecurityContext secCtx;
 
         try {
-            secCtx = nodeSecurityContext(marsh, U.resolveClassLoader(ctx.config()), node);
+            secCtx = nodeSecurityContext(marsh, ctx.configClassLoader(), node);
 
             assert secCtx != null;
         }

@@ -61,7 +61,7 @@ public class IgniteClientReconnectDeploymentTest extends IgniteClientReconnectAb
 
         reconnectClientNode(client, srv, () -> {
             try {
-                client.context().deploy().deploy(TestEntryProcessor.class, TestEntryProcessor.class.getClassLoader());
+                client.context().deploy().deploy(TestEntryProcessor.class, TestEntryProcessor.class.getClassLoader(), "processor");
             }
             catch (IgniteCheckedException e) {
                 throw new AssertionError(e);

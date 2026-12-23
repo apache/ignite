@@ -24,7 +24,7 @@ import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.managers.discovery.DiscoveryCustomMessage;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.marshaller.Marshaller;
+import org.apache.ignite.marshaller.jdk.JdkMarshaller;
 import org.apache.ignite.plugin.extensions.communication.MessageFactory;
 import org.jetbrains.annotations.Nullable;
 
@@ -75,7 +75,7 @@ public class DistributedMetaStorageCasMessage extends DistributedMetaStorageUpda
     }
 
     /** {@inheritDoc} */
-    @Override public void marshal(Marshaller marsh) throws IgniteCheckedException {
+    @Override public void marshal(JdkMarshaller marsh) throws IgniteCheckedException {
         super.marshal(marsh);
 
         if (expVal != null && expValBytes == null)
@@ -83,11 +83,11 @@ public class DistributedMetaStorageCasMessage extends DistributedMetaStorageUpda
     }
 
     /** {@inheritDoc} */
-    @Override public void unmarshal(Marshaller marsh) throws IgniteCheckedException {
+    @Override public void unmarshal(JdkMarshaller marsh) throws IgniteCheckedException {
         super.unmarshal(marsh);
 
         if (expValBytes != null && expVal == null)
-            expVal = U.unmarshal(marsh, expValBytes, U.gridClassLoader());
+            expVal = U.unmarshal(marsh, expValBytes, null);
     }
 
     /** {@inheritDoc} */

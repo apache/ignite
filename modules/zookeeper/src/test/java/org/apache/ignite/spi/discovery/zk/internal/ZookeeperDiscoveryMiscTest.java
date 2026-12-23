@@ -37,7 +37,6 @@ import org.apache.ignite.internal.processors.security.SecurityContext;
 import org.apache.ignite.internal.util.lang.gridfunc.PredicateMapView;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.X;
-import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteOutClosure;
 import org.apache.ignite.lang.IgnitePredicate;
 import org.apache.ignite.metric.MetricRegistry;
@@ -469,7 +468,7 @@ public class ZookeeperDiscoveryMiscTest extends ZookeeperDiscoverySpiTestBase {
             for (ClusterNode node : nodes0) {
                 SecurityContext secCtx = nodeSecurityContext(
                     ((IgniteEx)ignite).context().marshallerContext().jdkMarshaller(),
-                    U.resolveClassLoader(ignite.configuration()),
+                    ((IgniteEx)ignite).context().configClassLoader(),
                     node
                 );
 

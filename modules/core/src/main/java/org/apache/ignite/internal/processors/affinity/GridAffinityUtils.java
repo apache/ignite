@@ -69,12 +69,9 @@ class GridAffinityUtils {
      * @throws IgniteCheckedException If node cannot create deployment for given object.
      */
     private static GridAffinityMessage affinityMessage(GridKernalContext ctx, Object o) throws IgniteCheckedException {
-        Class cls = o.getClass();
+        Class<?> cls = o.getClass();
 
-        GridDeployment dep = ctx.deploy().deploy(cls, cls.getClassLoader());
-
-        if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy affinity object with class: " + cls.getName());
+        GridDeployment dep = ctx.deploy().deploy(cls, cls.getClassLoader(), "affinity object with class");
 
         return new GridAffinityMessage(
             U.marshal(ctx, o),
@@ -108,8 +105,7 @@ class GridAffinityUtils {
             throw new IgniteDeploymentCheckedException("Failed to obtain affinity object (is peer class loading turned on?): " +
                 msg);
 
-        Object src = U.unmarshal(ctx, msg.source(),
-            U.resolveClassLoader(dep.classLoader(), ctx.config()));
+        Object src = U.unmarshal(ctx, msg.source(), ctx.orConfigLoader(dep.classLoader()));
 
         // Resource injection.
         ctx.resource().inject(dep, dep.deployedClass(msg.sourceClassName()).get1(), src);
