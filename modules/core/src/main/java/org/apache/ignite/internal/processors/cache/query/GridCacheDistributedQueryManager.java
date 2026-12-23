@@ -267,8 +267,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
             null,
             sndId,
             req.id(),
-            req.allPages(),
-            req.arguments()
+            req.allPages()
         );
     }
 
@@ -566,7 +565,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
 
         final GridCloseableIterator locIter = locIter0;
 
-        final GridCacheQueryBean bean = new GridCacheQueryBean(qry, null, qry.<K, V>transform(), null);
+        final GridCacheQueryBean bean = new GridCacheQueryBean(qry, null, qry.<K, V>transform());
 
         final CacheQueryFuture fut = queryDistributed(bean, nodes);
 
