@@ -1019,7 +1019,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         for (List<?> row : rows)
             userRows.add(row.subList(0, userColCnt));
 
-        QueryCursorImpl<List<?>> resCur = new QueryCursorImpl<>(userRows, null, false);
+        QueryCursorImpl<List<?>> resCur = new QueryCursorImpl<>(userRows);
 
         IgniteTypeFactory typeFactory = qry.context().typeFactory();
         List<GridQueryFieldMetadata> meta = plan.innerPlan().fieldsMetadata().queryFieldsMetadata(typeFactory);
