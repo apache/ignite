@@ -525,14 +525,17 @@ Once the safe-to-stop sets are computed, they are verified against the cluster s
 |===
 | Value | Description
 | `actual partition owners`| The sets were verified against the actual partition owners: the owners of every partition, read from the cluster at the topology version printed above. A cache group can weaken this verification, and then the answer carries a warning, see below.
-| `partition affinity placement`| The actual partition owners were not read: the answer is derived from the partition affinity placement, because the affinity function is exactly `RendezvousAffinityFunction` and it has no copy filter in effect, the partition distribution is final, every cache group keeps at least two copies of every partition, and every safe-to-stop set is within the safe size bound. The safe size bound is derived from the minimum number of surviving copies of a partition, not from the union of the affinity nodes: the nodes that are being stopped gracefully are excluded, and a baseline node that left the cluster does not widen the bound.
+| `partition affinity placement`| The sets were verified against the partition affinity placement: the placement of every partition, derived from the cache configuration and the cluster state at the topology version printed above.
 |===
 
 The line prints the basis of the answer and no other explanation.
 
-An answer verified against the partition affinity placement takes the number of copies from the affinity of the cache
-group, not from the partition states: a copy that is being removed on a node that is still an affinity node of its
-partition is counted as a full copy.
+The command prints `partition affinity placement` when the affinity is `RendezvousAffinityFunction` without an affinity
+backup filter, the partition distribution is final, and every cache group keeps at least two copies of every partition.
+Copies on the nodes that are being stopped gracefully are not counted. The safe size bound is the smallest number of
+copies of a partition minus one across all cache groups.
+
+The verification uses the affinity assignment of the cache group and never reads the actual partition owners.
 
 An owner is a copy in the `OWNING` state: a copy that is still loading or is already being cleared holds a part of the data or none at all, so the command never counts it as a survivor.
 
