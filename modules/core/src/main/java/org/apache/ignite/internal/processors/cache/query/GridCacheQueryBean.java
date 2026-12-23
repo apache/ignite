@@ -35,23 +35,18 @@ public class GridCacheQueryBean {
     /** */
     private final IgniteClosure<?, ?> trans;
 
-    /** */
-    private final Object[] args;
-
     /**
      * @param qry Query.
      * @param rdc Optional reducer.
      * @param trans Optional transformer.
-     * @param args Optional arguments.
      */
     public GridCacheQueryBean(CacheQuery<?> qry, @Nullable IgniteReducer<Object, Object> rdc,
-                              @Nullable IgniteClosure<?, ?> trans, @Nullable Object[] args) {
+                              @Nullable IgniteClosure<?, ?> trans) {
         assert qry != null;
 
         this.qry = qry;
         this.rdc = rdc;
         this.trans = trans;
-        this.args = args;
     }
 
     /**
@@ -73,13 +68,6 @@ public class GridCacheQueryBean {
      */
     @Nullable public IgniteClosure<?, ?> transform() {
         return trans;
-    }
-
-    /**
-     * @return Arguments.
-     */
-    @Nullable public Object[] arguments() {
-        return args;
     }
 
     /** {@inheritDoc} */
