@@ -327,24 +327,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     }
 
     /**
-     * @param col Collection to marshal.
-     * @param marsh Marshaller.
-     * @return Marshalled collection.
-     * @throws IgniteCheckedException If failed.
-     */
-    protected @Nullable List<byte[]> marshallCollection(@Nullable Collection<?> col, Marshaller marsh) throws IgniteCheckedException {
-        if (col == null)
-            return null;
-
-        List<byte[]> byteCol = new ArrayList<>(col.size());
-
-        for (Object o : col)
-            byteCol.add(o == null ? null : U.marshal(marsh, o));
-
-        return byteCol;
-    }
-
-    /**
      * Deploys each element of {@code col} via {@link #deployObject} on each item.
      *
      * @param col Collection to marshal.
@@ -374,26 +356,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
             if (obj != null)
                 deployObject(obj.value(ctx.cacheObjectContext(), false), ctx.shared());
         }
-    }
-
-    /**
-     * @param byteCol Collection to unmarshal.
-     * @param marsh Marshaller.
-     * @param ldr Loader.
-     * @return Unmarshalled collection.
-     * @throws IgniteCheckedException If failed.
-     */
-    protected <T> @Nullable List<T> unmarshalCollection(@Nullable Collection<byte[]> byteCol,
-        Marshaller marsh, ClassLoader ldr) throws IgniteCheckedException {
-        if (byteCol == null)
-            return null;
-
-        List<T> col = new ArrayList<>(byteCol.size());
-
-        for (byte[] bytes : byteCol)
-            col.add(bytes == null ? null : U.unmarshal(marsh, bytes, ldr));
-
-        return col;
     }
 
     /**

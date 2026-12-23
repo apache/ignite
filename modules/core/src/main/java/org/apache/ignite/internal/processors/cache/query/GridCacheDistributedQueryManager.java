@@ -190,8 +190,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
                         cctx.cacheId(),
                         req.id(),
                         new IgniteCheckedException("Received request for incorrect cache [expected=" + cctx.name() +
-                            ", actual=" + req.cacheName()),
-                        false);
+                            ", actual=" + req.cacheName()));
 
                     sendQueryResponse(sndId, res, 0);
                 }
@@ -209,8 +208,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
                     catch (Throwable e) {
                         U.error(log(), "Failed to run query.", e);
 
-                        sendQueryResponse(sndId, new GridCacheQueryResponse(cctx.cacheId(), req.id(), e.getCause(),
-                            false), 0);
+                        sendQueryResponse(sndId, new GridCacheQueryResponse(cctx.cacheId(), req.id(), e.getCause()), 0);
 
                         if (e instanceof Error)
                             throw (Error)e;
@@ -416,7 +414,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
                 fut.onPage(null, null, null, e, true);
             else
                 sendQueryResponse(qryInfo.senderId(),
-                    new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(), e, false),
+                    new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(), e),
                     qryInfo.query().timeout());
 
             return true;
@@ -426,12 +424,10 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
             fut.onPage(null, null, data, null, finished);
         else {
             GridCacheQueryResponse res = new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(),
-                finished, false);
+                finished, false, data);
 
             if (qryInfo.query().type() == INDEX)
                 res.indexQueryMetadata(idxQryMetadata);
-
-            res.data(data);
 
             if (!sendQueryResponse(qryInfo.senderId(), res, qryInfo.query().timeout()))
                 return false;
@@ -459,7 +455,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
             }
             else
                 sendQueryResponse(qryInfo.senderId(),
-                    new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(), e, false),
+                    new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(), e),
                     qryInfo.query().timeout());
 
             return true;
@@ -472,9 +468,7 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
         }
         else {
             GridCacheQueryResponse res = new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(),
-                finished, qryInfo.reducer() == null);
-
-            res.data(entities != null ? entities : data);
+                finished, qryInfo.reducer() == null, entities != null ? entities : data);
 
             if (!sendQueryResponse(qryInfo.senderId(), res, qryInfo.query().timeout()))
                 return false;

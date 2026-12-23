@@ -909,8 +909,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             GridCacheQueryResponse res = new GridCacheQueryResponse(
                 req.cacheId(),
                 req.id(),
-                req.classError(),
-                cctx.deploymentEnabled());
+                req.classError());
 
             ClusterNode node = cctx.node(nodeId);
 
