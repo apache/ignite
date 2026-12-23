@@ -128,7 +128,6 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
      * @param taskNameHash Task name hash code.
      * @param flags Flags.
      * @param maxEntryCnt Maximum entries count.
-     * @param depEnabled Deployment enabled flag.
      */
     GridNearAtomicFullUpdateRequest(
         int cacheId,
@@ -142,8 +141,7 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
         @Nullable CacheEntryPredicate[] filter,
         int taskNameHash,
         short flags,
-        int maxEntryCnt,
-        boolean depEnabled
+        int maxEntryCnt
     ) {
         super(cacheId,
             nodeId,
@@ -157,8 +155,6 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
         this.expiryPlc = expiryPlc;
         this.invokeArgs = invokeArgs;
         this.filter = filter;
-
-        addDepInfo = op == TRANSFORM && depEnabled;
 
         // By default, ArrayList expands to array of 10 elements on first add. We cannot guess how many entries
         // will be added to request because of unknown affinity distribution. However, we DO KNOW how many keys
@@ -374,20 +370,23 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         if (filter != null && filter.length == 0)
             filter = null;
 
-        if (operation() == TRANSFORM) {
-            GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
+        if (operation() != TRANSFORM)
+            return false;
 
-            // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
-            if (entryProcessors != null)
-                deployCollection(entryProcessors, cctx);
+        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
-            if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
-                deployInvokeArguments(invokeArgs, cctx);
-        }
+        // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
+        if (entryProcessors != null)
+            deployCollection(entryProcessors, cctx);
+
+        if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
+            deployInvokeArguments(invokeArgs, cctx);
+
+        return true;
     }
 
     /** {@inheritDoc} */

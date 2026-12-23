@@ -1013,8 +1013,7 @@ public class GridNearAtomicUpdateFuture extends GridNearAtomicAbstractUpdateFutu
                     filter,
                     taskNameHash,
                     flags,
-                    keys.size(),
-                    cctx.shared().deploymentEnabled());
+                    keys.size());
 
                 mapped = new PrimaryRequestState(req, nodes, false);
 
@@ -1128,8 +1127,7 @@ public class GridNearAtomicUpdateFuture extends GridNearAtomicAbstractUpdateFutu
             filter,
             taskNameHash,
             flags,
-            1,
-            cctx.shared().deploymentEnabled());
+            1);
 
         req.addUpdateEntry(cacheKey,
             val,

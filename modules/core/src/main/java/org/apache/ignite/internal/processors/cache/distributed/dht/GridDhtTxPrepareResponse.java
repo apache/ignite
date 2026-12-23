@@ -25,7 +25,6 @@ import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryInfo;
 import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxPrepareResponse;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxKey;
-import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.lang.IgniteUuid;
@@ -64,49 +63,17 @@ public class GridDhtTxPrepareResponse extends GridDistributedTxPrepareResponse {
     }
 
     /**
-     * @param part Partition.
-     * @param xid Xid version.
-     * @param futId Future ID.
-     * @param miniId Mini future ID.
-     * @param addDepInfo Deployment info flag.
-     */
-    public GridDhtTxPrepareResponse(
-        int part,
-        GridCacheVersion xid,
-        IgniteUuid futId,
-        int miniId,
-        boolean addDepInfo) {
-        super(part, xid, addDepInfo);
-
-        assert futId != null;
-        assert miniId != 0;
-
-        this.futId = futId;
-        this.miniId = miniId;
-    }
-
-    /**
-     * @param part Partition.
-     * @param xid Xid version.
-     * @param futId Future ID.
-     * @param miniId Mini future ID.
+     * @param req Request this response is sent for.
      * @param err Error.
-     * @param addDepInfo Deployment enabled.
      */
-    public GridDhtTxPrepareResponse(
-        int part,
-        GridCacheVersion xid,
-        IgniteUuid futId,
-        int miniId,
-        Throwable err,
-        boolean addDepInfo) {
-        super(part, xid, err, addDepInfo);
+    public GridDhtTxPrepareResponse(GridDhtTxPrepareRequest req, @Nullable Throwable err) {
+        super(req.stripeIdx(), req.version(), err, req.deployInfo() != null);
 
-        assert futId != null;
-        assert miniId != 0;
+        assert req.futureId() != null;
+        assert req.miniId() != 0;
 
-        this.futId = futId;
-        this.miniId = miniId;
+        futId = req.futureId();
+        miniId = req.miniId();
     }
 
     /**

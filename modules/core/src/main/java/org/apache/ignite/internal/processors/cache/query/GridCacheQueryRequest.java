@@ -151,6 +151,9 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     @Order(21)
     byte flags;
 
+    /** Whether deployment info must be added to this message on send. Not transferred. */
+    private boolean addDepInfo;
+
     /**
      * Empty constructor.
      */
@@ -522,30 +525,27 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        if (!addDepInfo)
+            return false;
+
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
         deployCacheObjects(skipKeys, cctx);
 
-        if (keyValFilter != null && keyValFilterBytes == null) {
-            if (addDepInfo)
-                deployObject(keyValFilter, cctx);
-        }
+        if (keyValFilter != null && keyValFilterBytes == null)
+            deployObject(keyValFilter, cctx);
 
-        if (rdc != null && rdcBytes == null) {
-            if (addDepInfo)
-                deployObject(rdc, cctx);
-        }
+        if (rdc != null && rdcBytes == null)
+            deployObject(rdc, cctx);
 
-        if (trans != null && transBytes == null) {
-            if (addDepInfo)
-                deployObject(trans, cctx);
-        }
+        if (trans != null && transBytes == null)
+            deployObject(trans, cctx);
 
-        if (idxQryDesc != null && idxQryDescBytes == null) {
-            if (addDepInfo)
-                deployObject(idxQryDesc, cctx);
-        }
+        if (idxQryDesc != null && idxQryDescBytes == null)
+            deployObject(idxQryDesc, cctx);
+
+        return true;
     }
 
     /** {@inheritDoc} */
