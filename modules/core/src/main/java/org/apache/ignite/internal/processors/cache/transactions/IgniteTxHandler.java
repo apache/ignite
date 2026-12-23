@@ -350,8 +350,7 @@ public class IgniteTxHandler {
                     null,
                     e,
                     null,
-                    req.onePhaseCommit(),
-                    req.deployInfo() != null);
+                    req.onePhaseCommit());
             }
         });
     }
@@ -521,8 +520,7 @@ public class IgniteTxHandler {
                             null,
                             null,
                             top.lastTopologyChangeVersion(),
-                            req.onePhaseCommit(),
-                            req.deployInfo() != null);
+                            req.onePhaseCommit());
 
                         try {
                             ctx.io().send(nearNode, res, req.policy());
@@ -729,8 +727,7 @@ public class IgniteTxHandler {
             null,
             e,
             null,
-            req.onePhaseCommit(),
-            req.deployInfo() != null);
+            req.onePhaseCommit());
 
         try {
             ctx.io().send(node.id(), res, req.policy());

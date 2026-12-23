@@ -896,8 +896,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 null,
                 null,
                 null,
-                false,
-                req.deployInfo() != null);
+                false);
 
             res.error(req.classError());
 
