@@ -56,7 +56,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b"), singleton("c")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
+            Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -86,7 +86,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(singleton("a"), Arrays.asList("b", "c"), singleton("d")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS,
+            Collections.emptyList(), NO_SECTIONS, NO_SECTIONS,
             Collections.singletonList("a"));
 
         List<String> out = print(res);
@@ -118,7 +118,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(singleton("a"), singleton("b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
+            Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -143,7 +143,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(singleton("a"), singleton("b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS,
+            Collections.emptyList(), NO_SECTIONS, NO_SECTIONS,
             Arrays.asList("a", "b"));
 
         List<String> out = print(res);
@@ -160,8 +160,7 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * An {@code AFFINITY_PLACEMENT} result names the affinity placement and prints no reason, even when the result
-     * carries the reasons why the answer is safe.
+     * An {@code AFFINITY_PLACEMENT} result names the affinity placement and prints no reason line.
      *
      * @throws Exception If failed.
      */
@@ -170,7 +169,6 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT.name(),
-            Arrays.asList("The partition distribution was not read", "The partition distribution does not match"),
             Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
@@ -193,7 +191,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("c", "d"), Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
+            Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -215,7 +213,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(singleton("a")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.singletonList(killSet), NO_SECTIONS, NO_SECTIONS);
+            Collections.singletonList(killSet), NO_SECTIONS, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -239,7 +237,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), excluded, NO_SECTIONS);
+            Collections.emptyList(), excluded, NO_SECTIONS);
 
         List<String> out = print(res);
 
@@ -268,7 +266,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b")),
             SafeToStopSetsVerification.Outcome.OWNERSHIP.name(),
-            Collections.emptyList(), Collections.emptyList(), NO_SECTIONS, warnings);
+            Collections.emptyList(), NO_SECTIONS, warnings);
 
         List<String> out = print(res);
 
@@ -308,7 +306,6 @@ public class SafeToStopSetsPrintResultSelfTest {
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
-     * @param affinityPlacementSafeReasons Reasons why an {@code AFFINITY_PLACEMENT} result is safe.
      * @param gracefulShutdownNodeIds Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
@@ -318,12 +315,11 @@ public class SafeToStopSetsPrintResultSelfTest {
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
         String outcome,
-        List<String> affinityPlacementSafeReasons,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedGroups,
         Map<String, String> warnings
     ) {
-        return result(groups, outcome, affinityPlacementSafeReasons, gracefulShutdownNodeIds, excludedGroups, warnings,
+        return result(groups, outcome, gracefulShutdownNodeIds, excludedGroups, warnings,
             Collections.emptyList());
     }
 
@@ -332,7 +328,6 @@ public class SafeToStopSetsPrintResultSelfTest {
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
-     * @param affinityPlacementSafeReasons Reasons why an {@code AFFINITY_PLACEMENT} result is safe.
      * @param gracefulShutdownNodeIds Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
@@ -343,7 +338,6 @@ public class SafeToStopSetsPrintResultSelfTest {
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
         String outcome,
-        List<String> affinityPlacementSafeReasons,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedGroups,
         Map<String, String> warnings,
@@ -374,7 +368,6 @@ public class SafeToStopSetsPrintResultSelfTest {
             7,
             nodeGrps,
             outcome,
-            affinityPlacementSafeReasons,
             BackupsCountStrategy.NAME,
             BackupsCountStrategy.class.getSimpleName(),
             gracefulShutdownNodeIds,

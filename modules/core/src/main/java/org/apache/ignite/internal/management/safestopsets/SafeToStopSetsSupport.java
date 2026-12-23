@@ -343,10 +343,10 @@ public final class SafeToStopSetsSupport {
      * must also be safe: no set of more than one node may contain every owner of a partition. An accepted split
      * then rests on the actual partition distribution.
      * <p>
-     * Otherwise the split follows from the configuration only and the owners are not read. The check then uses
-     * the copy bound: no cache group may need the actual partition owners to count its copies or to tell whether
-     * a single node is safe, the partition distribution must be final, and every set must fit into
-     * {@link #maxSafeSetSize(SafeToStopSetsContext)}.
+     * Otherwise the owners are not read and the split is verified against the partition affinity placement. The
+     * check then uses the copy bound: no cache group may need the actual partition owners to count its copies or
+     * to tell whether a single node is safe, the partition distribution must be final, and every set must fit
+     * into {@link #maxSafeSetSize(SafeToStopSetsContext)}.
      * An accepted split is safe by construction, not verified against the actual owners. A split that fails any
      * of these conditions is rejected, and no split is accepted when the partition owners are not available or
      * the topology changed during the verification.
@@ -366,8 +366,7 @@ public final class SafeToStopSetsSupport {
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList(
                     "The partition owners are not available: the cluster topology or the affinity is not "
-                        + "ready, or a partition has no copy that holds the whole data, no answer can be formed"),
-                Collections.emptyList());
+                        + "ready, or a partition has no copy that holds the whole data, no answer can be formed"));
         }
 
         if (!ctx.topologyStable()) {
@@ -376,8 +375,7 @@ public final class SafeToStopSetsSupport {
                 Collections.singletonList(
                     "The topology changed between the snapshot (" + ctx.topologyVersion()
                         + ") and the verification (" + ctx.currentTopologyVersion()
-                        + "), run the command again when the topology is stable"),
-                Collections.emptyList());
+                        + "), run the command again when the topology is stable"));
         }
 
         Map<UUID, String> nodeNames = nodeNames(ctx);
@@ -387,8 +385,7 @@ public final class SafeToStopSetsSupport {
         if (!violations.isEmpty()) {
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
-                violations,
-                Collections.emptyList());
+                violations);
         }
 
         if (!ctx.ownersRead()) {
@@ -400,18 +397,12 @@ public final class SafeToStopSetsSupport {
                 if (oversized.isEmpty()) {
                     return new SafeToStopSetsVerification(
                         SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT,
-                        Collections.emptyList(),
-                        Collections.singletonList(
-                            "The actual partition distribution was not read from the cluster: the answer is "
-                                + "derived from the configuration only (rendezvous affinity without filters in "
-                                + "effect, the partition distribution is final, every safe-to-stop "
-                                + "set within the safe size bound)"));
+                        Collections.emptyList());
                 }
 
                 return new SafeToStopSetsVerification(
                     SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
-                    oversized,
-                    Collections.emptyList());
+                    oversized);
             }
 
             List<String> reasons = new ArrayList<>(affinityPlacementReasons(blockers));
@@ -423,8 +414,7 @@ public final class SafeToStopSetsSupport {
 
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
-                reasons,
-                Collections.emptyList());
+                reasons);
         }
 
         violations = dataSafetyViolations(nodeSets, ctx, nodeNames);
@@ -432,13 +422,11 @@ public final class SafeToStopSetsSupport {
         if (!violations.isEmpty()) {
             return new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED,
-                violations,
-                Collections.emptyList());
+                violations);
         }
 
         return new SafeToStopSetsVerification(
             SafeToStopSetsVerification.Outcome.OWNERSHIP,
-            Collections.emptyList(),
             Collections.emptyList());
     }
 

@@ -26,6 +26,7 @@ import java.util.UUID;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.CacheRebalanceMode;
 import org.apache.ignite.cache.PartitionLossPolicy;
+import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
@@ -491,7 +492,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
             .setName(name)
             .setCacheMode(PARTITIONED)
             .setBackups(backups)
-            .setAffinity(new org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction(false, PARTS));
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS));
 
         if (rebalanceMode != null)
             cfg.setRebalanceMode(rebalanceMode);
@@ -527,7 +528,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      */
     private void waitForDistributionFinal() throws Exception {
         assertTrue("The partition distribution did not settle to a final state", GridTestUtils.waitForCondition(() -> {
-            SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl((IgniteEx)grid(0));
+            SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
             return ctx.partitionOwnersAvailable() && ctx.ownershipStable();
         }, 15_000));

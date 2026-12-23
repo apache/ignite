@@ -59,33 +59,27 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     @Order(3)
     String outcome;
 
-    /**
-     * Reasons why an {@code AFFINITY_PLACEMENT} result is safe; empty when the outcome is {@code OWNERSHIP}.
-     */
-    @Order(4)
-    List<String> affinityPlacementSafeReasons;
-
     /** Name of the strategy that produced the sets. */
-    @Order(5)
+    @Order(4)
     String strategyName;
 
     /** Simple class name of the strategy implementation. */
-    @Order(6)
+    @Order(5)
     String strategyClass;
 
     /** IDs of the nodes planned to stop gracefully (the kill set); excluded from {@link #nodes} and the sets. */
-    @Order(7)
+    @Order(6)
     List<UUID> gracefulShutdownNodeIds;
 
     /**
      * Cache groups excluded from the computation, mapped to the reason why, ordered by name; empty when nothing
      * was excluded. The answer does not cover these groups.
      */
-    @Order(8)
+    @Order(7)
     Map<String, String> excludedCacheGroups;
 
     /** Cache groups whose partition distribution does not describe the actual copies, mapped to the warning text. */
-    @Order(9)
+    @Order(8)
     Map<String, String> warnings;
 
     /**
@@ -93,7 +87,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * the node cannot be stopped at all. These nodes stay alone in {@link #safeToStopSets}; empty when the partition
      * owners were not read or no partition has a single owner.
      */
-    @Order(10)
+    @Order(9)
     List<UUID> soleOwnerNodeIds;
 
     /**
@@ -116,8 +110,6 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param topVer Topology version the snapshot was taken at.
      * @param safeToStopSets Safe-to-stop sets of server node ids.
      * @param outcome Name of the verification outcome.
-     * @param affinityPlacementSafeReasons Reasons why an {@code AFFINITY_PLACEMENT} result is safe; empty unless the
-     *      outcome is {@code AFFINITY_PLACEMENT}.
      * @param strategyName Name of the strategy that produced the sets.
      * @param strategyClass Simple class name of the strategy implementation.
      * @param gracefulShutdownNodeIds IDs of the nodes planned to stop gracefully.
@@ -131,7 +123,6 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         long topVer,
         List<List<UUID>> safeToStopSets,
         String outcome,
-        List<String> affinityPlacementSafeReasons,
         String strategyName,
         String strategyClass,
         List<UUID> gracefulShutdownNodeIds,
@@ -143,7 +134,6 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.topVer = topVer;
         this.safeToStopSets = safeToStopSets;
         this.outcome = outcome;
-        this.affinityPlacementSafeReasons = affinityPlacementSafeReasons;
         this.strategyName = strategyName;
         this.strategyClass = strategyClass;
         this.gracefulShutdownNodeIds = gracefulShutdownNodeIds;
@@ -170,11 +160,6 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
     /** @return Name of the verification outcome. */
     public String outcome() {
         return outcome;
-    }
-
-    /** @return Reasons why an {@code AFFINITY_PLACEMENT} result is safe; empty for {@code OWNERSHIP}. */
-    public List<String> affinityPlacementSafeReasons() {
-        return affinityPlacementSafeReasons;
     }
 
     /** @return Name of the strategy that produced the sets. */

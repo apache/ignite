@@ -28,7 +28,7 @@ import org.apache.ignite.lang.IgniteExperimental;
  * <p>
  * {@link #outcome()} tells how the verification ended: if the partition owners were read, the split is "OWNERSHIP"
  * (successful, verified against the actual partition owners) or "SPLIT_REJECTED" (failed). Otherwise, the split is
- * deduced from the configurations of the cache groups only, and the successful outcome is "AFFINITY_PLACEMENT".
+ * verified against the partition affinity placement, and the successful outcome is "AFFINITY_PLACEMENT".
  * <p>
  * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any sets. "NOT_READY" and
  * "UNSTABLE" are cluster faults, "SPLIT_REJECTED" is a strategy fault.
@@ -46,9 +46,8 @@ public final class SafeToStopSetsVerification {
          */
         OWNERSHIP,
         /**
-         * The split was deduced from the configurations of the cache groups only, without reading the partition
-         * owners. The answer is safe by construction but not verified against the actual partition owners: the
-         * reasons why it is safe are in {@link SafeToStopSetsVerification#affinityPlacementSafeReasons()}.
+         * The split was verified against the partition affinity placement, without reading the partition owners.
+         * The answer is safe by construction but not verified against the actual partition owners.
          */
         AFFINITY_PLACEMENT,
         /**
@@ -78,28 +77,18 @@ public final class SafeToStopSetsVerification {
     /** Reasons of a failure; empty when the result is not a failure. */
     private final List<String> violations;
 
-    /** Reasons why an {@code AFFINITY_PLACEMENT} answer is safe; empty for any other outcome. */
-    private final List<String> affinityPlacementSafeReasons;
-
     /**
      * @param outcome How the verification ended.
      * @param violations Reasons of a failure; empty when the outcome is not a failure.
-     * @param affinityPlacementSafeReasons Reasons why the answer is safe when the partition distribution was not read from
-     *      the cluster; empty for any other outcome.
      */
-    public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> affinityPlacementSafeReasons) {
-        A.notNull(outcome, "outcome", violations, "violations", affinityPlacementSafeReasons, "affinityPlacementSafeReasons");
+    public SafeToStopSetsVerification(Outcome outcome, List<String> violations) {
+        A.notNull(outcome, "outcome", violations, "violations");
 
         A.ensure(isFailure(outcome) == !violations.isEmpty(), "violations must be empty if and only if the outcome "
             + "is not a failure [outcome=" + outcome + ", violations=" + violations + ']');
 
-        A.ensure(affinityPlacementSafeReasons.isEmpty() == (outcome != Outcome.AFFINITY_PLACEMENT),
-            "affinityPlacementSafeReasons must be present if and only if the outcome is " + Outcome.AFFINITY_PLACEMENT
-            + " [outcome=" + outcome + ", affinityPlacementSafeReasons=" + affinityPlacementSafeReasons + ']');
-
         this.outcome = outcome;
         this.violations = Collections.unmodifiableList(violations);
-        this.affinityPlacementSafeReasons = Collections.unmodifiableList(affinityPlacementSafeReasons);
     }
 
     /**
@@ -114,13 +103,6 @@ public final class SafeToStopSetsVerification {
      */
     public List<String> violations() {
         return violations;
-    }
-
-    /**
-     * @return Reasons why an {@code AFFINITY_PLACEMENT} answer is safe; empty for any other outcome.
-     */
-    public List<String> affinityPlacementSafeReasons() {
-        return affinityPlacementSafeReasons;
     }
 
     /**

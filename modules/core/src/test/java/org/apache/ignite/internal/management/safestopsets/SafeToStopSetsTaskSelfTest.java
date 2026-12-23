@@ -207,8 +207,6 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsTaskResult res = executeTask();
 
         assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), res.outcome());
-        assertTrue("A configuration-only answer is not allowed here: " + res.affinityPlacementSafeReasons(),
-            res.affinityPlacementSafeReasons().isEmpty());
         assertFalse("The owners allow a set of more than one node", res.safeToStopSets().isEmpty());
 
         for (List<UUID> grp : res.safeToStopSets())
@@ -255,8 +253,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
             new TestOwnersStrategy(),
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.UNSTABLE,
-                Collections.singletonList(reason),
-                Collections.emptyList()));
+                Collections.singletonList(reason)));
 
         assertEquals(
             "The answer of strategy \"" + TestOwnersStrategy.NAME + "\" is no longer valid." + U.nl()

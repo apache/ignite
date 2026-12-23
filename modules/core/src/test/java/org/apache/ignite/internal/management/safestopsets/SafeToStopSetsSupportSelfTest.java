@@ -636,9 +636,7 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * A rejection without a reason and a reason on a successful outcome are both refused: the result must not be
-     * able to carry {@code violations()} that contradict {@code failed()}. The reasons are what distinguishes
-     * {@code AFFINITY_PLACEMENT} from {@code OWNERSHIP}: they must be present there and must be absent for every other
-     * outcome.
+     * able to carry {@code violations()} that contradict {@code failed()}.
      *
      * @throws Exception If failed.
      */
@@ -646,27 +644,14 @@ public class SafeToStopSetsSupportSelfTest {
     public void testVerificationRejectsInconsistentOutcomeAndReasons() throws Exception {
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
-                SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList(), Collections.emptyList());
+                SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList());
         }, "violations must be empty if and only if the outcome is not a failure");
 
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.OWNERSHIP,
-                Collections.singletonList("A violation of a successful answer"),
-                Collections.emptyList());
+                Collections.singletonList("A violation of a successful answer"));
         }, "violations must be empty if and only if the outcome is not a failure");
-
-        assertThrowsMsg(IllegalArgumentException.class, () -> {
-            new SafeToStopSetsVerification(
-                SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT, Collections.emptyList(), Collections.emptyList());
-        }, "affinityPlacementSafeReasons must be present");
-
-        assertThrowsMsg(IllegalArgumentException.class, () -> {
-            new SafeToStopSetsVerification(
-                SafeToStopSetsVerification.Outcome.NOT_READY,
-                Collections.singletonList("The partition owners are not available"),
-                Collections.singletonList("The partition distribution was not read"));
-        }, "affinityPlacementSafeReasons must be present");
     }
 
     // ---------------------------------------------------------------------
