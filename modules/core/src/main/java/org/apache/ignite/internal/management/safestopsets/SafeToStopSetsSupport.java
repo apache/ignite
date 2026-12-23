@@ -191,7 +191,7 @@ public final class SafeToStopSetsSupport {
      * least one copy outside a set of this size. The value is the smallest copy count of the snapshot minus one.
      * A smallest copy count of 1 gives {@code 1} only because a set cannot be empty: such a snapshot blocks the
      * configuration path and does not treat a singleton as safe, see
-     * {@link SafeToStopSetsContext#configOnlyBlockers()}.
+     * {@link SafeToStopSetsContext#affinityPlacementBlockers()}.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a safe-to-stop set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".
@@ -392,14 +392,14 @@ public final class SafeToStopSetsSupport {
         }
 
         if (!ctx.ownersRead()) {
-            Map<String, String> blockers = ctx.configOnlyBlockers();
+            Map<String, String> blockers = ctx.affinityPlacementBlockers();
 
             if (blockers.isEmpty() && ctx.ownershipStable()) {
                 List<String> oversized = oversizedSets(nodeSets, maxSafeSetSize(ctx), nodeNames);
 
                 if (oversized.isEmpty()) {
                     return new SafeToStopSetsVerification(
-                        SafeToStopSetsVerification.Outcome.CONFIG_ONLY,
+                        SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT,
                         Collections.emptyList(),
                         Collections.singletonList(
                             "The actual partition distribution was not read from the cluster: the answer is "
@@ -414,7 +414,7 @@ public final class SafeToStopSetsSupport {
                     Collections.emptyList());
             }
 
-            List<String> reasons = new ArrayList<>(configOnlyReasons(blockers));
+            List<String> reasons = new ArrayList<>(affinityPlacementReasons(blockers));
 
             if (!ctx.ownershipStable()) {
                 reasons.add("The partition distribution is not final: rebalance is off or not finished, "
@@ -450,7 +450,7 @@ public final class SafeToStopSetsSupport {
      * @param blockers Cache group name to reason mapping of the snapshot.
      * @return One line per blocking cache group, or one line per distinct reason if there are many of them.
      */
-    public static List<String> configOnlyReasons(Map<String, String> blockers) {
+    public static List<String> affinityPlacementReasons(Map<String, String> blockers) {
         List<String> res = new ArrayList<>();
 
         if (blockers.size() <= GRP_NAMES_LIMIT) {
@@ -503,7 +503,7 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Checks a configuration-only split against the largest set size the configuration guarantees.
+     * Checks a split based on the affinity placement against the largest set size the configuration guarantees.
      *
      * @param nodeSets Candidate split of the snapshot nodes, already verified for the split integrity.
      * @param maxSetSize The largest set size the configuration guarantees.
@@ -526,8 +526,8 @@ public final class SafeToStopSetsSupport {
 
             if (size > maxSetSize)
                 res.add("Set #" + i + " " + nodesAsText(nodeSet, nodeNames) + " of size " + size
-                    + " is not allowed without reading the owners: the limit of an answer from the configuration "
-                    + "only is " + maxSetSize + (maxSetSize == 1 ? " node per set" : " nodes per set"));
+                    + " is not allowed without reading the owners: the limit of the affinity placement "
+                    + "answer is " + maxSetSize + (maxSetSize == 1 ? " node per set" : " nodes per set"));
         }
 
         return res;
@@ -875,7 +875,7 @@ public final class SafeToStopSetsSupport {
      * keeps its only copy on that node.
      * <p>
      * The list is built from the partition owners only when they were already read in this run: the method never
-     * reads the owners itself. A printed configuration-only answer always holds a set of more than one node, so
+     * reads the owners itself. A printed affinity placement answer always holds a set of more than one node, so
      * every partition of that answer has at least three copies and the empty list is correct.
      *
      * @param ctx Snapshot of the cluster state.

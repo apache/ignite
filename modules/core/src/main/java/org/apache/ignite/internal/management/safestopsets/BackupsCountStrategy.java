@@ -54,7 +54,7 @@ public class BackupsCountStrategy implements SafeToStopSetsStrategy {
         // The copy count follows from the configuration only when the distribution is final and no group blocks
         // the configuration path. In every other state the owners are read and the hypergraph decides, so a copy
         // filter, a custom affinity or a single copy of a partition narrows the answer instead of failing it.
-        if (!ctx.configOnlyBlockers().isEmpty() || !ctx.ownershipStable())
+        if (!ctx.affinityPlacementBlockers().isEmpty() || !ctx.ownershipStable())
             return splitByOwners(ctx);
 
         int maxGrpSize = SafeToStopSetsSupport.maxSafeSetSize(ctx);

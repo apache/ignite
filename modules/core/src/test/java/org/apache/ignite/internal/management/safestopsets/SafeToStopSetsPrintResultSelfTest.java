@@ -160,16 +160,16 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * A {@code configuration-only} result prints the basis of the answer, names the affinity placement and prints
-     * no reason, even when the result carries the reasons why the answer is safe.
+     * An {@code AFFINITY_PLACEMENT} result names the affinity placement and prints no reason, even when the result
+     * carries the reasons why the answer is safe.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testPrintResultConfigOnly() {
+    public void testPrintResultAffinityPlacement() {
         SafeToStopSetsTaskResult res = result(
             Arrays.asList(Arrays.asList("a", "b")),
-            SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(),
+            SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT.name(),
             Arrays.asList("The partition distribution was not read", "The partition distribution does not match"),
             Collections.emptyList(), NO_SECTIONS, NO_SECTIONS);
 
@@ -308,7 +308,7 @@ public class SafeToStopSetsPrintResultSelfTest {
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
-     * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
+     * @param affinityPlacementSafeReasons Reasons why an {@code AFFINITY_PLACEMENT} result is safe.
      * @param gracefulShutdownNodeIds Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
@@ -318,12 +318,12 @@ public class SafeToStopSetsPrintResultSelfTest {
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
         String outcome,
-        List<String> configOnlySafeReasons,
+        List<String> affinityPlacementSafeReasons,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedGroups,
         Map<String, String> warnings
     ) {
-        return result(groups, outcome, configOnlySafeReasons, gracefulShutdownNodeIds, excludedGroups, warnings,
+        return result(groups, outcome, affinityPlacementSafeReasons, gracefulShutdownNodeIds, excludedGroups, warnings,
             Collections.emptyList());
     }
 
@@ -332,7 +332,7 @@ public class SafeToStopSetsPrintResultSelfTest {
      *
      * @param groups Groups of consistent IDs (the IDs are synthetic, one per node).
      * @param outcome Name of the verification outcome.
-     * @param configOnlySafeReasons Reasons why a configuration-only result is safe.
+     * @param affinityPlacementSafeReasons Reasons why an {@code AFFINITY_PLACEMENT} result is safe.
      * @param gracefulShutdownNodeIds Kill set.
      * @param excludedGroups Cache groups excluded from the computation, mapped to the reason why.
      * @param warnings Cache groups whose partition distribution does not describe the actual copies, mapped to the
@@ -343,7 +343,7 @@ public class SafeToStopSetsPrintResultSelfTest {
     private static SafeToStopSetsTaskResult result(
         List<List<String>> groups,
         String outcome,
-        List<String> configOnlySafeReasons,
+        List<String> affinityPlacementSafeReasons,
         List<UUID> gracefulShutdownNodeIds,
         Map<String, String> excludedGroups,
         Map<String, String> warnings,
@@ -374,7 +374,7 @@ public class SafeToStopSetsPrintResultSelfTest {
             7,
             nodeGrps,
             outcome,
-            configOnlySafeReasons,
+            affinityPlacementSafeReasons,
             BackupsCountStrategy.NAME,
             BackupsCountStrategy.class.getSimpleName(),
             gracefulShutdownNodeIds,

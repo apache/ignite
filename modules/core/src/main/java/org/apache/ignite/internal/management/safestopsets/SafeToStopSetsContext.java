@@ -112,19 +112,20 @@ public interface SafeToStopSetsContext {
      * Per-group reasons why {@code |H| = backups + 1} cannot be derived from the configuration: an affinity class
      * other than {@code RendezvousAffinityFunction}, copy filters without {@code excludeNeighbors}, or a smallest
      * copy count of 1, because the configuration alone does not then prove that a single node is safe to stop. The
-     * core uses the map to reject a {@code configuration-only} answer, not only the strategy to refuse. One call
-     * per group, no partition data is read.
+     * core uses the map to reject an answer based on the affinity placement alone, not only the strategy to
+     * refuse. One call per group, no partition data is read.
      *
-     * @return Group name to reason mapping, ordered by group name; empty if every group allows the configuration path.
+     * @return Group name to reason mapping, ordered by group name; empty if the affinity placement alone answers
+     *      for every group.
      */
-    Map<String, String> configOnlyBlockers();
+    Map<String, String> affinityPlacementBlockers();
 
     /**
      * Whether the actual partition owners can be read right now: {@code false} means the affinity or the DHT
      * topology is not ready (not activated, starting, a cache is being started or destroyed), never that the
      * cluster is in-memory. The value is terminal for the command: no answer can be formed on a non-ready topology.
      * It also turns {@code false} when a read revealed a partition with no owner left, so a strategy cannot turn an
-     * unreadable ownership into a {@code configuration-only} answer — the verification checks this flag first.
+     * unreadable ownership into an answer based on the affinity placement — the verification checks this flag first.
      *
      * @return {@code True} if {@link #partitionOwners()} can be read and no fatal inconsistency was found.
      */

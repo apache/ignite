@@ -195,7 +195,7 @@ final class TestSafeToStopSetsContext implements SafeToStopSetsContext {
     }
 
     /** {@inheritDoc} */
-    @Override public Map<String, String> configOnlyBlockers() {
+    @Override public Map<String, String> affinityPlacementBlockers() {
         return Collections.unmodifiableMap(blockers);
     }
 

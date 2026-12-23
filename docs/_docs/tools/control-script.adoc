@@ -594,7 +594,7 @@ guarantee a safe answer, or the split does not cover the snapshot nodes exactly:
 sets. The message names the strategy, prints `Reasons:` and puts every reason on its own line after two spaces and `- `.
 A reason is `Set #<i> is empty`, `Node [<consistent ID>] belongs to more than one set`, `Set #<i> contains a node outside
 the snapshot: node id [<node id>]`, `Node [<consistent ID>] is not in any set`, `Set #<i> [<consistent ID>, ...] of size
-<N> is not allowed without reading the owners: the limit of an answer from the configuration only is <N> node per set`
+<N> is not allowed without reading the owners: the limit of the affinity placement answer is <N> node per set`
 (or `nodes per set`), `Set #<i> [<consistent ID>, ...] fully contains all owners of partitions of the following cache
 group: <name> (<N> partition)` (or `cache groups: <name> (<N> partitions), <name> (<N>), ... and <K> more`: the largest
 count first, the partition count for the first group only, up to five names), `Cache group [<name>]: <reason>` (up to

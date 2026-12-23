@@ -34,7 +34,7 @@ import org.jetbrains.annotations.NotNull;
  * produce the same result.
  * <p>
  * A strategy may skip the read of the actual partition owners and derive the sets from the configuration
- * alone, but the core accepts such an answer only if two conditions hold: {@code ctx.configOnlyBlockers()} is
+ * alone, but the core accepts such an answer only if two conditions hold: {@code ctx.affinityPlacementBlockers()} is
  * empty, i.e. no cache group needs the partition owners for its copy count or to tell whether a single node is
  * safe, and {@code ctx.ownershipStable()} is true, i.e. the partition distribution of the snapshot is final and the
  * affinity assignment describes the actual copies.

@@ -166,7 +166,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         assertEquals(nodes, singletons(res));
         assertFalse("The configuration path must answer without the owners", ctx.ownersRead());
 
-        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY, SafeToStopSetsSupport.verify(res, ctx).outcome());
+        assertEquals(SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT, SafeToStopSetsSupport.verify(res, ctx).outcome());
 
         // The partition distribution is not final: the strategy reads the owners and packs by the hypergraph.
         ctx.ownershipStable(false);
@@ -212,7 +212,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testConfigOnlyBlockersReadOwners() throws Exception {
+    public void testAffinityPlacementBlockersReadOwners() throws Exception {
         List<UUID> nodes = ids(6);
 
         // Every partition has three owners, so no pair holds all copies of a partition.

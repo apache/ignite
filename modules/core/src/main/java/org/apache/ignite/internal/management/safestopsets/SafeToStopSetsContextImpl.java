@@ -121,8 +121,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     /** Smallest number of copies of a partition of every cache group. */
     private final Map<String, Integer> minCopies;
 
-    /** Reasons why the safe-to-stop sets cannot be calculated by configuration only, by group name. */
-    private final Map<String, String> configOnlyBlockers;
+    /** Reasons why the partition affinity placement alone cannot answer, by group name. */
+    private final Map<String, String> affinityPlacementBlockers;
 
     /** Nodes that are already being stopped gracefully and are therefore excluded from {@link #nodes}. */
     private final List<UUID> gracefulShutdownNodeIds;
@@ -204,7 +204,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         this.affByGrpId = snap.affByGrpId;
         this.affinityNodes = snap.affinityNodes;
         this.minCopies = snap.minCopies;
-        this.configOnlyBlockers = snap.cfgCalculationBlockers;
+        this.affinityPlacementBlockers = snap.affinityPlacementBlockers;
         this.gracefulShutdownNodeIds = snap.gracefulShutdownNodeIds;
         this.excludedCacheGroups = snap.excludedCacheGroups;
         this.warnings = snap.warnings;
@@ -266,8 +266,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     }
 
     /** {@inheritDoc} */
-    @Override public Map<String, String> configOnlyBlockers() {
-        return configOnlyBlockers;
+    @Override public Map<String, String> affinityPlacementBlockers() {
+        return affinityPlacementBlockers;
     }
 
     /** {@inheritDoc} */
@@ -620,7 +620,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
         // the exclusions made by strategies. Each excluded group is shown in the output with the exclusion reason.
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
-        Map<String, String> cfgOnlyBlockers = new TreeMap<>();
+        Map<String, String> affinityPlacementBlockers = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -637,17 +637,17 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                     ccfg.getPartitionLossPolicy(), affBackupFilter));
 
             // Extract configuration features that prevent
-            String blocker = configOnlyBlocker(ccfg.getAffinity());
+            String blocker = affinityPlacementBlocker(ccfg.getAffinity());
 
             if (blocker != null)
-                cfgOnlyBlockers.put(grpName, blocker);
+                affinityPlacementBlockers.put(grpName, blocker);
         }
 
         Map<String, String> exclGrps = noBackup
             ? noBackupGroups(grps)
             : Collections.emptyMap();
 
-        grps = removeExcluded(grps, exclGrps, infos, cfgOnlyBlockers);
+        grps = removeExcluded(grps, exclGrps, infos, affinityPlacementBlockers);
 
         if (strategy != null) {
             Map<String, String> declared = SafeToStopSetsSupport.applyExclusions(strategy, strategyOptions, infos);
@@ -655,7 +655,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             if (!declared.isEmpty()) {
                 exclGrps = merge(exclGrps, declared);
 
-                grps = removeExcluded(grps, exclGrps, infos, cfgOnlyBlockers);
+                grps = removeExcluded(grps, exclGrps, infos, affinityPlacementBlockers);
             }
         }
 
@@ -710,7 +710,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                 // A single surviving copy blocks the configuration-only answer: a singleton set is not safe for
                 // such a group, and only the actual partition owners tell whether a node holds the only copy.
                 if (copies <= 1)
-                    cfgOnlyBlockers.putIfAbsent(grpName, SINGLE_COPY_REASON);
+                    affinityPlacementBlockers.putIfAbsent(grpName, SINGLE_COPY_REASON);
             }
             catch (IllegalStateException e) {
                 snap.reasons.add("Affinity is not initialized for the topology version [cacheGroup=" + grpName +
@@ -725,7 +725,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.affByGrpId = Collections.unmodifiableMap(affs);
         snap.affinityNodes = Collections.unmodifiableMap(affNodes);
         snap.minCopies = Collections.unmodifiableMap(minCopiesByGrp);
-        snap.cfgCalculationBlockers = Collections.unmodifiableMap(cfgOnlyBlockers);
+        snap.affinityPlacementBlockers = Collections.unmodifiableMap(affinityPlacementBlockers);
         snap.ownersAvailable = ownersAvailable;
 
         return snap;
@@ -898,7 +898,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param aff Affinity function of the group, {@code null} for the default one.
      * @return The blocking reason, or {@code null} if the configuration alone is enough.
      */
-    private static String configOnlyBlocker(AffinityFunction aff) {
+    private static String affinityPlacementBlocker(AffinityFunction aff) {
         if (aff == null)
             return null;
 
@@ -1021,9 +1021,8 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         /** Smallest number of copies of a partition per cache group, by group name. */
         private Map<String, Integer> minCopies = Collections.emptyMap();
 
-        /** Reasons why the safe-to-stop sets cannot be calculated only by cache group configurations,
-         * by cache group name. */
-        private Map<String, String> cfgCalculationBlockers = Collections.emptyMap();
+        /** Reasons why the partition affinity placement alone cannot answer, by cache group name. */
+        private Map<String, String> affinityPlacementBlockers = Collections.emptyMap();
 
         /** IDs of the nodes that are already being stopped gracefully. */
         private List<UUID> gracefulShutdownNodeIds = Collections.emptyList();

@@ -637,7 +637,7 @@ public class SafeToStopSetsSupportSelfTest {
     /**
      * A rejection without a reason and a reason on a successful outcome are both refused: the result must not be
      * able to carry {@code violations()} that contradict {@code failed()}. The reasons are what distinguishes
-     * {@code CONFIG_ONLY} from {@code OWNERSHIP}: they must be present there and must be absent for every other
+     * {@code AFFINITY_PLACEMENT} from {@code OWNERSHIP}: they must be present there and must be absent for every other
      * outcome.
      *
      * @throws Exception If failed.
@@ -658,15 +658,15 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
-                SafeToStopSetsVerification.Outcome.CONFIG_ONLY, Collections.emptyList(), Collections.emptyList());
-        }, "configOnlySafeReasons must be present");
+                SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT, Collections.emptyList(), Collections.emptyList());
+        }, "affinityPlacementSafeReasons must be present");
 
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.NOT_READY,
                 Collections.singletonList("The partition owners are not available"),
                 Collections.singletonList("The partition distribution was not read"));
-        }, "configOnlySafeReasons must be present");
+        }, "affinityPlacementSafeReasons must be present");
     }
 
     // ---------------------------------------------------------------------
@@ -675,18 +675,18 @@ public class SafeToStopSetsSupportSelfTest {
 
     /**
      * When the owners were not read, the configuration allows a configuration-only answer, and every group fits
-     * into the configuration's size bound, the answer is marked {@code CONFIG_ONLY} with a reason.
+     * into the configuration's size bound, the answer is marked {@code AFFINITY_PLACEMENT} with a reason.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyConfigOnlyWithinTheCopyBound() throws Exception {
+    public void testVerifyAffinityPlacementWithinTheCopyBound() throws Exception {
         List<UUID> nodes = ids(4);
 
         // backups = 3: copies = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 3);
 
-        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
+        assertOutcome(split2(nodes), ctx, SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT);
 
         // For a REPLICATED group the copy set is the affinity node set; backups is Integer.MAX_VALUE there and
         // the bound must be computed without overflow. A group within the bound is a valid configuration-only answer.
@@ -701,7 +701,7 @@ public class SafeToStopSetsSupportSelfTest {
                 Arrays.asList(replNodes.get(0), replNodes.get(1)),
                 Arrays.asList(replNodes.get(2), replNodes.get(3)),
                 Arrays.asList(replNodes.get(4), replNodes.get(5))), replCtx,
-            SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
+            SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT);
     }
 
     /**
@@ -712,7 +712,7 @@ public class SafeToStopSetsSupportSelfTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyConfigOnlyOversizedSetIsSplitRejected() throws Exception {
+    public void testVerifyAffinityPlacementOversizedSetIsSplitRejected() throws Exception {
         List<UUID> nodes = ids(4);
 
         // backups = 1: copies = 2, maxSafeSetSize = 1; a set of 4 nodes exceeds the bound.
@@ -724,8 +724,8 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertEquals(
             Collections.singletonList(
-                "Set #0 " + nodeNames(ctx) + " of size 4 is not allowed without reading the owners: the limit of an "
-                    + "answer from the configuration only is 1 node per set"),
+                "Set #0 " + nodeNames(ctx) + " of size 4 is not allowed without reading the owners: the limit of the "
+                    + "affinity placement answer is 1 node per set"),
             ver.violations());
     }
 
@@ -954,7 +954,7 @@ public class SafeToStopSetsSupportSelfTest {
      * problem, and the refusal of the default strategy and a rejected split name the group the same way.
      */
     @Test
-    public void testConfigOnlyReasonsOneLinePerGroup() {
+    public void testAffinityPlacementReasonsOneLinePerGroup() {
         Map<String, String> blockers = new LinkedHashMap<>();
 
         blockers.put("Accounts", "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction");
@@ -964,7 +964,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(
                 "Cache group [Accounts]: affinity is org.example.CustomAffinity, not RendezvousAffinityFunction",
                 "Cache group [Orders]: copy filters are set without excludeNeighbors"),
-            SafeToStopSetsSupport.configOnlyReasons(blockers));
+            SafeToStopSetsSupport.affinityPlacementReasons(blockers));
     }
 
     /**
@@ -974,7 +974,7 @@ public class SafeToStopSetsSupportSelfTest {
      * name of the reason.
      */
     @Test
-    public void testConfigOnlyReasonsCutLongNameLists() {
+    public void testAffinityPlacementReasonsCutLongNameLists() {
         Map<String, String> blockers = new LinkedHashMap<>();
 
         String aff = "affinity is org.example.CustomAffinity, not RendezvousAffinityFunction";
@@ -988,7 +988,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(
                 aff + " (7 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5 and 2 more",
                 "copy filters are set without excludeNeighbors (1 cache group): Orders"),
-            SafeToStopSetsSupport.configOnlyReasons(blockers));
+            SafeToStopSetsSupport.affinityPlacementReasons(blockers));
 
         Map<String, String> limitBlockers = new LinkedHashMap<>();
 
@@ -1001,7 +1001,7 @@ public class SafeToStopSetsSupportSelfTest {
             Arrays.asList(
                 aff + " (5 cache groups): Aff1, Aff2, Aff3, Aff4, Aff5",
                 "copy filters are set without excludeNeighbors (1 cache group): Orders"),
-            SafeToStopSetsSupport.configOnlyReasons(limitBlockers));
+            SafeToStopSetsSupport.affinityPlacementReasons(limitBlockers));
     }
 
     // ---------------------------------------------------------------------

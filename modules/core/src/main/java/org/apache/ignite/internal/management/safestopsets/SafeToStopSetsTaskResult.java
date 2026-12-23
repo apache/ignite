@@ -27,7 +27,7 @@ import org.apache.ignite.internal.util.typedef.internal.S;
 /**
  * Result of {@link SafeToStopSetsTask}.
  * <p>
- * The result is only formed when the verification succeeded ({@code OWNERSHIP} or {@code CONFIG_ONLY});
+ * The result is only formed when the verification succeeded ({@code OWNERSHIP} or {@code AFFINITY_PLACEMENT});
  * failed verifications surface as a task error instead of a partial result. It describes the cluster
  * snapshot the answer was computed for (the server nodes and the topology version they were read at),
  * the sets themselves, what the verification actually checked and the strategy that produced the
@@ -54,16 +54,16 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
 
     /**
      * Name of the verification outcome: {@link SafeToStopSetsVerification.Outcome#OWNERSHIP} or
-     * {@link SafeToStopSetsVerification.Outcome#CONFIG_ONLY} ({@link SafeToStopSetsVerification.Outcome} name).
+     * {@link SafeToStopSetsVerification.Outcome#AFFINITY_PLACEMENT} ({@link SafeToStopSetsVerification.Outcome} name).
      */
     @Order(3)
     String outcome;
 
     /**
-     * Reasons why a {@code configuration-only} result is safe; empty when the outcome is {@code ownership}.
+     * Reasons why an {@code AFFINITY_PLACEMENT} result is safe; empty when the outcome is {@code OWNERSHIP}.
      */
     @Order(4)
-    List<String> configOnlySafeReasons;
+    List<String> affinityPlacementSafeReasons;
 
     /** Name of the strategy that produced the sets. */
     @Order(5)
@@ -116,8 +116,8 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
      * @param topVer Topology version the snapshot was taken at.
      * @param safeToStopSets Safe-to-stop sets of server node ids.
      * @param outcome Name of the verification outcome.
-     * @param configOnlySafeReasons Reasons why a configuration-only result is safe; empty unless the outcome is
-     *      {@code CONFIG_ONLY}.
+     * @param affinityPlacementSafeReasons Reasons why an {@code AFFINITY_PLACEMENT} result is safe; empty unless the
+     *      outcome is {@code AFFINITY_PLACEMENT}.
      * @param strategyName Name of the strategy that produced the sets.
      * @param strategyClass Simple class name of the strategy implementation.
      * @param gracefulShutdownNodeIds IDs of the nodes planned to stop gracefully.
@@ -131,7 +131,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         long topVer,
         List<List<UUID>> safeToStopSets,
         String outcome,
-        List<String> configOnlySafeReasons,
+        List<String> affinityPlacementSafeReasons,
         String strategyName,
         String strategyClass,
         List<UUID> gracefulShutdownNodeIds,
@@ -143,7 +143,7 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         this.topVer = topVer;
         this.safeToStopSets = safeToStopSets;
         this.outcome = outcome;
-        this.configOnlySafeReasons = configOnlySafeReasons;
+        this.affinityPlacementSafeReasons = affinityPlacementSafeReasons;
         this.strategyName = strategyName;
         this.strategyClass = strategyClass;
         this.gracefulShutdownNodeIds = gracefulShutdownNodeIds;
@@ -172,9 +172,9 @@ public class SafeToStopSetsTaskResult extends IgniteDataTransferObject {
         return outcome;
     }
 
-    /** @return Reasons why a configuration-only result is safe; empty for {@code ownership}. */
-    public List<String> configOnlySafeReasons() {
-        return configOnlySafeReasons;
+    /** @return Reasons why an {@code AFFINITY_PLACEMENT} result is safe; empty for {@code OWNERSHIP}. */
+    public List<String> affinityPlacementSafeReasons() {
+        return affinityPlacementSafeReasons;
     }
 
     /** @return Name of the strategy that produced the sets. */

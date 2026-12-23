@@ -28,7 +28,7 @@ import org.apache.ignite.lang.IgniteExperimental;
  * <p>
  * {@link #outcome()} tells how the verification ended: if the partition owners were read, the split is "OWNERSHIP"
  * (successful, verified against the actual partition owners) or "SPLIT_REJECTED" (failed). Otherwise, the split is
- * deduced from the configurations of the cache groups only, and the successful outcome is "CONFIG_ONLY".
+ * deduced from the configurations of the cache groups only, and the successful outcome is "AFFINITY_PLACEMENT".
  * <p>
  * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any sets. "NOT_READY" and
  * "UNSTABLE" are cluster faults, "SPLIT_REJECTED" is a strategy fault.
@@ -37,7 +37,7 @@ import org.apache.ignite.lang.IgniteExperimental;
 public final class SafeToStopSetsVerification {
     /**
      * How the verification ended: the basis of a successful answer, or the reason why the answer was refused. Only
-     * {@link #OWNERSHIP} and {@link #CONFIG_ONLY} describe what was checked; the other constants describe a failure.
+     * {@link #OWNERSHIP} and {@link #AFFINITY_PLACEMENT} describe what was checked; the other constants describe a failure.
      */
     public enum Outcome {
         /**
@@ -48,9 +48,9 @@ public final class SafeToStopSetsVerification {
         /**
          * The split was deduced from the configurations of the cache groups only, without reading the partition
          * owners. The answer is safe by construction but not verified against the actual partition owners: the
-         * reasons why it is safe are in {@link SafeToStopSetsVerification#configOnlySafeReasons()}.
+         * reasons why it is safe are in {@link SafeToStopSetsVerification#affinityPlacementSafeReasons()}.
          */
-        CONFIG_ONLY,
+        AFFINITY_PLACEMENT,
         /**
          * The partition owners are not available: a cache group is not ready at the snapshot topology version, its
          * affinity is not initialized, or a partition has no copy that holds the whole data. No answer can be formed.
@@ -78,28 +78,28 @@ public final class SafeToStopSetsVerification {
     /** Reasons of a failure; empty when the result is not a failure. */
     private final List<String> violations;
 
-    /** Reasons why a configuration-only answer is safe; empty for any other outcome. */
-    private final List<String> configOnlySafeReasons;
+    /** Reasons why an {@code AFFINITY_PLACEMENT} answer is safe; empty for any other outcome. */
+    private final List<String> affinityPlacementSafeReasons;
 
     /**
      * @param outcome How the verification ended.
      * @param violations Reasons of a failure; empty when the outcome is not a failure.
-     * @param configOnlySafeReasons Reasons why the answer is safe when the partition distribution was not read from
+     * @param affinityPlacementSafeReasons Reasons why the answer is safe when the partition distribution was not read from
      *      the cluster; empty for any other outcome.
      */
-    public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> configOnlySafeReasons) {
-        A.notNull(outcome, "outcome", violations, "violations", configOnlySafeReasons, "configOnlySafeReasons");
+    public SafeToStopSetsVerification(Outcome outcome, List<String> violations, List<String> affinityPlacementSafeReasons) {
+        A.notNull(outcome, "outcome", violations, "violations", affinityPlacementSafeReasons, "affinityPlacementSafeReasons");
 
         A.ensure(isFailure(outcome) == !violations.isEmpty(), "violations must be empty if and only if the outcome "
             + "is not a failure [outcome=" + outcome + ", violations=" + violations + ']');
 
-        A.ensure(configOnlySafeReasons.isEmpty() == (outcome != Outcome.CONFIG_ONLY),
-            "configOnlySafeReasons must be present if and only if the outcome is " + Outcome.CONFIG_ONLY
-            + " [outcome=" + outcome + ", configOnlySafeReasons=" + configOnlySafeReasons + ']');
+        A.ensure(affinityPlacementSafeReasons.isEmpty() == (outcome != Outcome.AFFINITY_PLACEMENT),
+            "affinityPlacementSafeReasons must be present if and only if the outcome is " + Outcome.AFFINITY_PLACEMENT
+            + " [outcome=" + outcome + ", affinityPlacementSafeReasons=" + affinityPlacementSafeReasons + ']');
 
         this.outcome = outcome;
         this.violations = Collections.unmodifiableList(violations);
-        this.configOnlySafeReasons = Collections.unmodifiableList(configOnlySafeReasons);
+        this.affinityPlacementSafeReasons = Collections.unmodifiableList(affinityPlacementSafeReasons);
     }
 
     /**
@@ -117,10 +117,10 @@ public final class SafeToStopSetsVerification {
     }
 
     /**
-     * @return Reasons why a configuration-only answer is safe; empty for any other outcome.
+     * @return Reasons why an {@code AFFINITY_PLACEMENT} answer is safe; empty for any other outcome.
      */
-    public List<String> configOnlySafeReasons() {
-        return configOnlySafeReasons;
+    public List<String> affinityPlacementSafeReasons() {
+        return affinityPlacementSafeReasons;
     }
 
     /**

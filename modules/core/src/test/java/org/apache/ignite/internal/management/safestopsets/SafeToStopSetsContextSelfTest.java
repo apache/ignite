@@ -253,7 +253,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             // Expected: the snapshot knows the size of every group of the snapshot, and nothing else.
         }
 
-        assertTrue(ctx.configOnlyBlockers().toString(), ctx.configOnlyBlockers().isEmpty());
+        assertTrue(ctx.affinityPlacementBlockers().toString(), ctx.affinityPlacementBlockers().isEmpty());
 
         CacheGroupInfo info = ctx.cacheGroups().get(REPL_CACHE_NAME);
 
@@ -280,7 +280,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testConfigOnlyBlockers() throws Exception {
+    public void testAffinityPlacementBlockers() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(new CacheConfiguration<>(CACHE_NAME)
@@ -306,7 +306,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        Map<String, String> blockers = ctx.configOnlyBlockers();
+        Map<String, String> blockers = ctx.affinityPlacementBlockers();
 
         assertEquals(blockers.toString(), 2, blockers.size());
         assertTrue(blockers.get(CACHE_NAME), blockers.get(CACHE_NAME).contains("not RendezvousAffinityFunction"));
@@ -332,7 +332,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testSingleCopyBlocksConfigOnly() throws Exception {
+    public void testSingleCopyBlocksAffinityPlacement() throws Exception {
         startGridsMultiThreaded(3);
 
         createCache(partitionedCache(NO_BACKUP_CACHE_NAME, 0));
@@ -349,9 +349,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertEquals("Both groups block the configuration-only answer",
             Arrays.asList(NO_BACKUP_BLOCKED_CACHE_NAME, NO_BACKUP_CACHE_NAME),
-            new ArrayList<>(ctx.configOnlyBlockers().keySet()));
+            new ArrayList<>(ctx.affinityPlacementBlockers().keySet()));
         assertEquals("A single copy of a partition blocks the configuration-only answer",
-            SafeToStopSetsContextImpl.SINGLE_COPY_REASON, ctx.configOnlyBlockers().get(NO_BACKUP_CACHE_NAME));
+            SafeToStopSetsContextImpl.SINGLE_COPY_REASON, ctx.affinityPlacementBlockers().get(NO_BACKUP_CACHE_NAME));
         assertFalse("The blockers must not read the partition owners", ctx.ownersRead());
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
@@ -418,8 +418,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             Collections.singleton(SafeToStopSetsContextImpl.NO_BACKUP_REASON),
             new HashSet<>(ctx.excludedCacheGroups().values()));
 
-        assertTrue("The configuration of an excluded group must not block the answer: " + ctx.configOnlyBlockers(),
-            ctx.configOnlyBlockers().isEmpty());
+        assertTrue("The configuration of an excluded group must not block the answer: " + ctx.affinityPlacementBlockers(),
+            ctx.affinityPlacementBlockers().isEmpty());
 
         assertNotNull(ctx.affinityNodesCount(CACHE_NAME));
 
@@ -465,8 +465,8 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertEquals(Collections.singleton(CACHE_NAME), ctx.cacheGroups().keySet());
         assertEquals(Collections.singletonMap(NO_BACKUP_BLOCKED_CACHE_NAME, reason), ctx.excludedCacheGroups());
-        assertTrue("The configuration of an excluded group must not block the answer: " + ctx.configOnlyBlockers(),
-            ctx.configOnlyBlockers().isEmpty());
+        assertTrue("The configuration of an excluded group must not block the answer: " + ctx.affinityPlacementBlockers(),
+            ctx.affinityPlacementBlockers().isEmpty());
         assertNotNull(ctx.affinityNodesCount(CACHE_NAME));
 
         try {
@@ -897,7 +897,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         assertEquals(ids(ctx.nodes()), new HashSet<>(singletons(res)));
         assertFalse("The configuration path must answer without the owners", ctx.ownersRead());
 
-        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.CONFIG_ONLY);
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT);
     }
 
     /**

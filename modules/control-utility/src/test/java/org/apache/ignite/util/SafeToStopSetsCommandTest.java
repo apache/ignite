@@ -274,7 +274,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      * @throws Exception If failed.
      */
     @Test
-    public void testConfigOnlyOnStableCluster() throws Exception {
+    public void testAffinityPlacementOnStableCluster() throws Exception {
         startGrids(4);
 
         createCache(CACHE_NAME, 2, null, PartitionLossPolicy.READ_WRITE_SAFE);

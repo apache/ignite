@@ -115,7 +115,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsTaskResult res = executeTask();
 
-        assertEquals(SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(), res.outcome());
+        assertEquals(SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT.name(), res.outcome());
         assertEquals("Two copies of every partition bound a set to one node", 2, res.safeToStopSets().size());
 
         for (List<UUID> grp : res.safeToStopSets())
@@ -168,7 +168,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         assertEquals(Collections.singleton(SafeToStopSetsContextImpl.NO_BACKUP_REASON),
             new HashSet<>(res.excludedCacheGroups().values()));
         assertEquals("The remaining configuration allows the configuration-only answer",
-            SafeToStopSetsVerification.Outcome.CONFIG_ONLY.name(), res.outcome());
+            SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT.name(), res.outcome());
         assertTrue("The remaining sets allow a pair: " + res.safeToStopSets(),
             res.safeToStopSets().stream().anyMatch(grp -> grp.size() > 1));
 
@@ -179,7 +179,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
     /**
      * A group whose number of copies cannot be derived from the configuration makes
-     * {@link SafeToStopSetsContext#configOnlyBlockers()} non-empty. The default strategy then reads the actual
+     * {@link SafeToStopSetsContext#affinityPlacementBlockers()} non-empty. The default strategy then reads the actual
      * partition owners and answers from them: the command succeeds with the {@code OWNERSHIP} outcome, and the
      * user does not have to change the configuration or to pick another strategy.
      * <p>
@@ -207,8 +207,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsTaskResult res = executeTask();
 
         assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), res.outcome());
-        assertTrue("A configuration-only answer is not allowed here: " + res.configOnlySafeReasons(),
-            res.configOnlySafeReasons().isEmpty());
+        assertTrue("A configuration-only answer is not allowed here: " + res.affinityPlacementSafeReasons(),
+            res.affinityPlacementSafeReasons().isEmpty());
         assertFalse("The owners allow a set of more than one node", res.safeToStopSets().isEmpty());
 
         for (List<UUID> grp : res.safeToStopSets())
