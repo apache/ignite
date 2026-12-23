@@ -32,7 +32,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Response to prepare request.
  */
-public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware,
+public abstract class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware,
     DeployableMessage {
     /** Error message. */
     @GridToStringExclude

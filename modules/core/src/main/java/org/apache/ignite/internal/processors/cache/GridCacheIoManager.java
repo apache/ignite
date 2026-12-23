@@ -783,12 +783,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
         else if (msg instanceof GridDhtTxPrepareRequest) {
             GridDhtTxPrepareRequest req = (GridDhtTxPrepareRequest)msg;
 
-            GridDhtTxPrepareResponse res = new GridDhtTxPrepareResponse(
-                req.stripeIdx(),
-                req.version(),
-                req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+            GridDhtTxPrepareResponse res = new GridDhtTxPrepareResponse(req, null);
 
             res.error(req.classError());
 

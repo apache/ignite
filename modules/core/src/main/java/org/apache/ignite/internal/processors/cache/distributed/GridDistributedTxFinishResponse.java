@@ -29,7 +29,7 @@ import org.apache.ignite.lang.IgniteUuid;
 /**
  * Transaction finish response.
  */
-public class GridDistributedTxFinishResponse extends GridCacheMessage {
+public abstract class GridDistributedTxFinishResponse extends GridCacheMessage {
     /** */
     @Order(0)
     public GridCacheVersion txId;

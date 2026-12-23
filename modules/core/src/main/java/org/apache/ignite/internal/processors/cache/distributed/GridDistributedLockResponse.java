@@ -35,7 +35,7 @@ import org.jetbrains.annotations.Nullable;
  * Lock response message.
  */
 @SuppressWarnings("AssignmentOrReturnOfFieldWithMutableType")
-public class GridDistributedLockResponse extends GridDistributedBaseMessage {
+public abstract class GridDistributedLockResponse extends GridDistributedBaseMessage {
     /** Future ID. */
     @Order(0)
     public IgniteUuid futId;

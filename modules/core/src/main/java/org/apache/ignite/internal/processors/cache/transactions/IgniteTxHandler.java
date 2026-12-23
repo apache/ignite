@@ -1182,12 +1182,7 @@ public class IgniteTxHandler {
         GridDhtTxPrepareResponse res;
 
         try {
-            res = new GridDhtTxPrepareResponse(
-                req.stripeIdx(),
-                req.version(),
-                req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+            res = new GridDhtTxPrepareResponse(req, null);
 
             // Start near transaction first.
             nearTx = !F.isEmpty(req.nearWrites()) ? startNearRemoteTx(ctx.deploy().globalLoader(), nodeId, req) : null;
@@ -1271,13 +1266,7 @@ public class IgniteTxHandler {
                     e.addSuppressed(e1);
                 }
 
-            res = new GridDhtTxPrepareResponse(
-                req.stripeIdx(),
-                req.version(),
-                req.futureId(),
-                req.miniId(),
-                e,
-                req.deployInfo() != null);
+            res = new GridDhtTxPrepareResponse(req, e);
         }
 
         if (req.onePhaseCommit()) {

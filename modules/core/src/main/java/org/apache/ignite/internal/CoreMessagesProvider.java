@@ -93,12 +93,6 @@ import org.apache.ignite.internal.processors.cache.binary.MetadataUpdateProposed
 import org.apache.ignite.internal.processors.cache.distributed.GridCacheTtlUpdateRequest;
 import org.apache.ignite.internal.processors.cache.distributed.GridCacheTxRecoveryRequest;
 import org.apache.ignite.internal.processors.cache.distributed.GridCacheTxRecoveryResponse;
-import org.apache.ignite.internal.processors.cache.distributed.GridDistributedLockRequest;
-import org.apache.ignite.internal.processors.cache.distributed.GridDistributedLockResponse;
-import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxFinishRequest;
-import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxFinishResponse;
-import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxPrepareRequest;
-import org.apache.ignite.internal.processors.cache.distributed.GridDistributedTxPrepareResponse;
 import org.apache.ignite.internal.processors.cache.distributed.GridNearUnlockRequest;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtAffinityAssignmentRequest;
 import org.apache.ignite.internal.processors.cache.distributed.dht.GridDhtAffinityAssignmentResponse;
@@ -508,10 +502,10 @@ public class CoreMessagesProvider extends AbstractMessageFactoryProvider {
         register(TxEntryValueHolder.class);
         register(GridCacheTxRecoveryRequest.class);
         register(GridCacheTxRecoveryResponse.class);
-        register(GridDistributedTxFinishRequest.class);
-        register(GridDistributedTxFinishResponse.class);
-        register(GridDistributedTxPrepareRequest.class);
-        register(GridDistributedTxPrepareResponse.class);
+        msgIdx++; // Former 'GridDistributedTxFinishRequest'
+        msgIdx++; // Former 'GridDistributedTxFinishResponse'
+        msgIdx++; // Former 'GridDistributedTxPrepareRequest'
+        msgIdx++; // Former 'GridDistributedTxPrepareResponse'
         register(GridDhtTxFinishRequest.class);
         register(GridDhtTxFinishResponse.class);
         register(GridDhtTxPrepareRequest.class);
@@ -526,8 +520,8 @@ public class CoreMessagesProvider extends AbstractMessageFactoryProvider {
         register(GridNearLockRequest.class);
         register(GridNearLockResponse.class);
         register(GridNearUnlockRequest.class);
-        register(GridDistributedLockRequest.class);
-        register(GridDistributedLockResponse.class);
+        msgIdx++; // Former 'GridDistributedLockRequest'
+        msgIdx++; // Former 'GridDistributedLockResponse'
         register(GridDhtTxOnePhaseCommitAckRequest.class);
         register(TransactionAttributesAwareRequest.class);
 

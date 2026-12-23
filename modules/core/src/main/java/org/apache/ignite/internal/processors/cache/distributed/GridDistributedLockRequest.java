@@ -34,7 +34,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Lock request message.
  */
-public class GridDistributedLockRequest extends GridDistributedBaseMessage {
+public abstract class GridDistributedLockRequest extends GridDistributedBaseMessage {
     /** Skip store flag bit mask. */
     private static final int SKIP_STORE_FLAG_MASK = 0x01;
 
