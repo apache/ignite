@@ -819,6 +819,18 @@ public class MessageProcessorTest {
             .hasSourceEquivalentTo(javaFile("TestDeployableMessageDeployer.java"));
     }
 
+    /** Verifies a deployer with several deployable parts deploys every part and combines their results. */
+    @Test
+    public void testDeployerCombinesSeveralParts() {
+        Compilation compilation = compile("TestMultiDeployMessage.java");
+
+        assertThat(compilation).succeeded();
+
+        assertThat(compilation)
+            .generatedSourceFile("org.apache.ignite.internal.TestMultiDeployMessageDeployer")
+            .hasSourceEquivalentTo(javaFile("TestMultiDeployMessageDeployer.java"));
+    }
+
     /** Verifies a nested {@link GridCacheMessage} field is deployed by delegating to the static facade entry point. */
     @Test
     public void testDeployerHandlesNestedMessage() {
