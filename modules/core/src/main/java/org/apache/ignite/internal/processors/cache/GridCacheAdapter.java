@@ -3109,7 +3109,9 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                     continue;
                 }
 
-                if (!(entry.version() instanceof GridCacheVersion)) {
+                Comparable<?> ver = entry.version();
+
+                if (!(ver instanceof GridCacheVersion)) {
                     throw new IgniteCheckedException(
                         "Failed to acquire transactional lock for entry with unsupported version type: " + entry);
                 }
@@ -3138,14 +3140,17 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                 );
 
                 // Until VERSIONED_TX_LOCK_FEATURE is active, send ordinary locks and check versions here.
-                txEntry.expectedLockVersion(isVersionedLockSupported ? (GridCacheVersion)entry.version() : null);
+                txEntry.expectedLockVersion(isVersionedLockSupported ? (GridCacheVersion)ver : null);
                 txEntry.versionedLockResult(null);
                 enlisted.put(key, txEntry);
             }
         }
-        catch (IgniteCheckedException e) {
+        catch (IgniteCheckedException | RuntimeException e) {
             for (Map.Entry<KeyCacheObject, IgniteTxEntry> entry : enlisted.entrySet())
                 tx.removeFailedLockEntry(entry.getValue(), snapshots.get(entry.getKey()));
+
+            if (e instanceof RuntimeException)
+                throw (RuntimeException)e;
 
             return new GridFinishedFuture<>(e);
         }

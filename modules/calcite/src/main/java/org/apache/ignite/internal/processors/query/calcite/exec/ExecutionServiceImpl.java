@@ -952,13 +952,16 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                         }
                     }
                 }
-                catch (IgniteCheckedException e) {
+                catch (IgniteCheckedException | RuntimeException e) {
                     try {
                         userTx.rollbackToSavepoint(spName);
                     }
                     catch (Exception rollbackEx) {
                         e.addSuppressed(rollbackEx);
                     }
+
+                    if (e instanceof RuntimeException)
+                        throw (RuntimeException)e;
 
                     throw new IgniteSQLException("Failed to acquire locks for SELECT FOR UPDATE",
                         IgniteQueryErrorCode.CONCURRENT_UPDATE, e);
