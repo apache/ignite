@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.Lock;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.IgniteCheckedException;
@@ -421,6 +422,54 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
         }
 
         assertEquals(1, cache.get(key).intValue());
+    }
+
+    /** A lock held by the calling thread must not be treated as a transactional lock. */
+    @Test
+    public void testVersionedLockRejectsExplicitLock() throws Exception {
+        IgniteCache<Integer, Integer> cache = transactionalCache(ignite0);
+        IgniteCache<Integer, Integer> other = grid(2).cache(DEFAULT_CACHE_NAME);
+        GridCacheAdapter<Integer, Integer> internal = internalCache(cache);
+        int freeKey = primaryKey(cache);
+        int lockedKey = primaryKey(ignite1.cache(DEFAULT_CACHE_NAME));
+
+        cache.put(freeKey, 0);
+        cache.put(lockedKey, 0);
+
+        CacheEntry<Integer, Integer> free = cache.getEntry(freeKey);
+        CacheEntry<Integer, Integer> locked = cache.getEntry(lockedKey);
+        List<CacheEntry<Integer, Integer>> entries = batch ? List.of(free, locked) : List.of(locked);
+        Lock lock = cache.lock(lockedKey);
+
+        lock.lock();
+
+        try {
+            for (boolean skipLocked : new boolean[] {false, true}) {
+                try (Transaction tx = ignite0.transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                    GridTestUtils.assertThrows(log, () -> internal.lockTxEntries(entries, -1, skipLocked),
+                        IgniteCheckedException.class, "externally held");
+
+                    assertTrue(internal.tx().empty());
+
+                    try (Transaction otherTx = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                        assertTrue(acquireLockForEntry(other, free, -1));
+                    }
+
+                    tx.rollback();
+                }
+
+                try (Transaction competitor = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                    assertFalse(acquireLockForEntry(other, locked, -1));
+                }
+            }
+        }
+        finally {
+            lock.unlock();
+        }
+
+        try (Transaction competitor = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+            assertTrue(acquireLockForEntry(other, locked, 1_000));
+        }
     }
 
     /** A batch retains successful locks and reports changed, deleted and contended entries individually. */

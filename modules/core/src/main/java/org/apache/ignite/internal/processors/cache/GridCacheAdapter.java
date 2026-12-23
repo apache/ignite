@@ -3101,7 +3101,14 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                         "entry is duplicated [key=" + key + ", entry=" + entry + ']');
                 }
 
-                IgniteTxEntry oldEntry = tx.entry(ctx.txKey(key));
+                IgniteTxKey txKey = ctx.txKey(key);
+
+                if (ctx.mvcc().explicitLock(tx.threadId(), txKey) != null) {
+                    throw new IgniteCheckedException("Cannot access key within transaction if lock is " +
+                        "externally held [key=" + key + ']');
+                }
+
+                IgniteTxEntry oldEntry = tx.entry(txKey);
 
                 if (oldEntry != null && (oldEntry.op() != READ || oldEntry.locked())) {
                     results.put(entry, true);
