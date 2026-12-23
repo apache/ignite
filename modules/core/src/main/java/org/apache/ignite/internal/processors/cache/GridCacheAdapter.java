@@ -3158,36 +3158,12 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
         if (enlisted.isEmpty())
             return new GridFinishedFuture<>(results);
 
-        GridFutureAdapter<Map<CacheEntry<K, V>, Boolean>> res = new GridFutureAdapter<>();
-        GridCacheAdapter.FutureHolder holder = tx.txState().lastAsyncFuture();
-
-        if (holder != null) {
-            holder.lock();
-
-            try {
-                holder.saveFuture(res);
-            }
-            finally {
-                holder.unlock();
-            }
-        }
-
         long timeout = tx.remainingTime();
         long waitEndTime = isVersionedLockSupported ? 0 : lockWaitEndTime(waitTimeout, timeout);
 
-        IgniteInternalFuture<Boolean> lockFut = txLockAsync(
-            enlisted.keySet(),
-            timeout,
-            waitTimeout,
-            tx,
-            /*isRead*/true,
-            /*retval*/false,
-            /*createTtl*/0L,
-            /*accessTtl*/0L,
-            isVersionedLockSupported,
-            skipLocked);
+        GridFutureAdapter<Map<CacheEntry<K, V>, Boolean>> res = new GridFutureAdapter<>();
 
-        lockFut.listen(fut -> {
+        IgniteInClosure<IgniteInternalFuture<Boolean>> lsnr = fut -> {
             try {
                 boolean completed = fut.get();
 
@@ -3245,7 +3221,46 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             catch (IgniteCheckedException | RuntimeException e) {
                 res.onDone(e);
             }
-        });
+            catch (Error e) {
+                res.onDone(e);
+
+                throw e;
+            }
+        };
+
+        GridCacheAdapter.FutureHolder holder = tx.txState().lastAsyncFuture();
+
+        if (holder != null) {
+            holder.lock();
+
+            try {
+                holder.saveFuture(res);
+            }
+            finally {
+                holder.unlock();
+            }
+        }
+
+        try {
+            IgniteInternalFuture<Boolean> lockFut = txLockAsync(
+                enlisted.keySet(),
+                timeout,
+                waitTimeout,
+                tx,
+                /*isRead*/true,
+                /*retval*/false,
+                /*createTtl*/0L,
+                /*accessTtl*/0L,
+                isVersionedLockSupported,
+                skipLocked);
+
+            lockFut.listen(lsnr);
+        }
+        catch (RuntimeException | Error e) {
+            res.onDone(e);
+
+            throw e;
+        }
 
         return res;
     }
