@@ -157,6 +157,7 @@ import org.apache.ignite.spi.discovery.tcp.messages.TcpDiscoveryServerOnlyCustom
 import org.apache.ignite.spi.discovery.tcp.messages.TcpDiscoveryStatusCheckMessage;
 import org.apache.ignite.thread.IgniteThread;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import static java.util.stream.Collectors.collectingAndThen;
 import static java.util.stream.Collectors.toList;
@@ -360,10 +361,12 @@ class ServerImpl extends TcpDiscoveryImpl {
 
         utilityPool = new IgniteThreadPoolExecutor("disco-pool",
             ctx.igniteInstanceName(),
-            0,
+            utilityPoolSize,
             utilityPoolSize,
             2000,
             new LinkedBlockingQueue<>());
+
+        utilityPool.allowCoreThreadTimeOut(true);
 
         List<DistributedBooleanProperty> props = newConnectionEnabledProperty(
             ctx.internalSubscriptionProcessor(),
@@ -770,6 +773,12 @@ class ServerImpl extends TcpDiscoveryImpl {
         TcpDiscoveryNode node
     ) {
         return new TcpDiscoveryDuplicateIdMessage(creatorNodeId, node.id());
+    }
+
+    /** @return Thread pool for discovery utility tasks. */
+    @TestOnly
+    IgniteThreadPoolExecutor utilityPool() {
+        return utilityPool;
     }
 
     /**
