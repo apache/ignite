@@ -50,11 +50,7 @@ public class CacheRebalanceStatusCommand implements ComputeCommand<CacheRebalanc
     }
 
     /** {@inheritDoc} */
-    @Override public void printResult(
-        CacheRebalanceStatusCommandArg arg,
-        RebalanceStatusTaskResult res,
-        Consumer<String> printer
-    ) {
+    @Override public void printResult(CacheRebalanceStatusCommandArg arg, RebalanceStatusTaskResult res, Consumer<String> printer) {
         if (!res.inProgress) {
             printer.accept("There is no rebalance in progress.");
             printer.accept("");
