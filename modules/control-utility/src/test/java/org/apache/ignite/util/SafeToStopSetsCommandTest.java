@@ -43,9 +43,9 @@ import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_UNEXPECTED_ERROR;
 
 /**
- * Integration tests for the {@code --safe-to-stop-sets} command: the full path
- * {@code CommandHandler} -> {@code SafeToStopSetsCommand.nodes()} (coordinator) ->
- * {@code SafeToStopSetsTask} -> result, executed on a real cluster.
+ * Integration tests of the {@code --safe-to-stop-sets} command on a real cluster: the command runs through
+ * {@code CommandHandler} and the management task, and the tests check the printed sets, the verification mode
+ * and the exit code.
  */
 public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     /** Command name. */
@@ -59,9 +59,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
     /** Number of partitions of the test cache. */
     private static final int PARTS = 32;
-
-    /** Number of nodes of the persistent cluster. */
-    private static final int PERSISTENT_NODES = 6;
 
     /** Whether the test cluster must start in the inactive state. */
     private boolean inactiveOnStart;
@@ -350,7 +347,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     public void testIdempotentOnPersistentCluster() throws Exception {
         persistenceEnable(true);
 
-        IgniteEx crd = startGrids(PERSISTENT_NODES);
+        IgniteEx crd = startGrids(6);
 
         crd.cluster().baselineAutoAdjustEnabled(false);
 
@@ -374,7 +371,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
      * The computation is always mapped to the coordinator (the server node with the lowest {@code order()}),
      * so the answer must not depend on which node the command is issued against: connecting to the
      * coordinator and to each non-coordinator yields the same topology version, the same sets and the
-     * same verification mode ({@code D25}).
+     * same verification mode.
      *
      * @throws Exception If failed.
      */
