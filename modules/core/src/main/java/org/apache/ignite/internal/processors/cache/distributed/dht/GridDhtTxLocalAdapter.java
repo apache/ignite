@@ -567,7 +567,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
             return new GridFinishedFuture<>(e);
         }
 
-        final GridCacheReturn ret = new GridCacheReturn(localResult(), false);
+        final GridCacheReturn ret = new GridCacheReturn(localResult(), skipLocked);
 
         if (F.isEmpty(entries))
             return new GridFinishedFuture<>(ret);

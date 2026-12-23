@@ -589,7 +589,7 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
         }
     }
 
-    /** Each primary receives one batch with individual outcomes, including partial failure and wait expiry. */
+    /** Each primary receives one batch, and rollback releases all successful locks after partial failure. */
     @Test
     public void testRequestsAreBatchedByPrimary() throws Exception {
         transactionalCache(ignite0);
@@ -623,11 +623,14 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
             for (Integer key : contended)
                 holderCache.put(key, 1);
 
+            IgniteCache<Integer, Integer> other = grid(3).cache(DEFAULT_CACHE_NAME);
+            Map<CacheEntry<Integer, Integer>, Boolean> results;
+            long waitTimeout = batch ? 200 : -1;
+
             spi.record(GridNearLockRequest.class);
 
             try (Transaction tx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
-                Map<CacheEntry<Integer, Integer>, Boolean> results = internalCache(cache)
-                    .lockTxEntries(entries, batch ? 200 : -1, true);
+                results = internalCache(cache).lockTxEntries(entries, waitTimeout, true);
 
                 assertEquals(entries.size(), results.size());
 
@@ -646,15 +649,29 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
                     assertTrue(req.skipLocked());
                 }
 
-                for (Map.Entry<CacheEntry<Integer, Integer>, Boolean> result : results.entrySet()) {
-                    if (result.getValue())
-                        cache.put(result.getKey().getKey(), 2);
+                try (Transaction competitor = grid(3).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                    for (CacheEntry<Integer, Integer> entry : entries) {
+                        if (results.get(entry))
+                            assertFalse(acquireLockForEntry(other, entry, -1));
+                    }
                 }
 
-                tx.commit();
+                tx.rollback();
             }
             finally {
                 spi.recordedMessages(true);
+            }
+
+            // The holder still owns the contended keys, so the same entries should now be available on another node.
+            try (Transaction competitor = grid(3).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                assertEquals(results, internalCache(other).lockTxEntries(entries, waitTimeout, true));
+
+                for (CacheEntry<Integer, Integer> entry : entries) {
+                    if (results.get(entry))
+                        other.put(entry.getKey(), 2);
+                }
+
+                competitor.commit();
             }
         }
     }
