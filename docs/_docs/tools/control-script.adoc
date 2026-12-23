@@ -499,7 +499,7 @@ Parameters:
 | Parameter | Description
 | `--strategy`| Name of the strategy that computes the safe-to-stop sets. The default is `backups-count`.
 | `--strategy-options`| Comma-separated options of the strategy, each one a `name` or a `name=value` pair. The command verifies the syntax of the options and that the strategy supports the given names. The `backups-count` strategy supports no options.
-| `--no-backup`| Excludes the cache groups that have no backups from the computation and reports them with the reason. By default, a cache group without backups leaves no stop candidate: the command reads the actual partition owners and lists every node that holds the only copy of a partition under `Nodes that cannot be stopped without data loss`.
+| `--no-backup`| Excludes the cache groups without backups from the computation and reports them with the corresponding reason in the `Excluded caches or cache groups:` block.
 |===
 
 The excluded caches and cache groups are listed, so the operator sees which data the answer does not cover:
@@ -511,6 +511,10 @@ Excluded caches or cache groups:
 ----
 
 If every cache group is excluded, the command fails with `Nothing to compute` and does not print any sets.
+
+If `--no-backup` option is not specified, a cache group without backups stays in the computation. Nodes that hold the only
+copy of a partition are printed in the `Nodes that cannot be stopped without data loss` block and are not included in
+any safe-to-stop set.
 
 === How the Answer Is Verified
 
