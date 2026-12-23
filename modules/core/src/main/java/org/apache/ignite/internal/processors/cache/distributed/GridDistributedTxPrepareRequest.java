@@ -152,7 +152,7 @@ public class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage 
         boolean last,
         boolean onePhaseCommit
     ) {
-        super(tx.xidVersion(), 0, false);
+        super(tx.xidVersion(), 0);
 
         writeVer = tx.writeVersion();
         threadId = tx.threadId();

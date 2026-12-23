@@ -29,7 +29,8 @@ public interface DeployableMessage {
      * Prepares deployment info for fields whose handling cannot be inferred from their type.
      *
      * @param ctx Cache shared context.
+     * @return {@code True} if deployment info must be added to this message, {@code false} otherwise.
      * @throws IgniteCheckedException If failed.
      */
-    void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException;
+    boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException;
 }

@@ -29,7 +29,7 @@ import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
  */
 public final class TestDeployableMessageDeployer implements GridCacheMessageDeployer<TestDeployableMessage> {
     /** */
-    @Override public void deploy(TestDeployableMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        msg.deploy(ctx);
+    @Override public boolean deploy(TestDeployableMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        return msg.deploy(ctx);
     }
 }

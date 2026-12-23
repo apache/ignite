@@ -112,7 +112,9 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
     /** {@inheritDoc} */
     @Override protected void generateBody(List<VariableElement> fields) {
-        emitMethod(deploy, "deploy(" + simpleNameWithGeneric(type) + " msg, GridCacheSharedContext<?, ?> ctx)", body -> {
+        String signature = "deploy(" + simpleNameWithGeneric(type) + " msg, GridCacheSharedContext<?, ?> ctx)";
+
+        emitMethod(deploy, "boolean", signature, body -> {
             List<String> fieldStmts = new ArrayList<>();
 
             for (VariableElement field : fields) {
@@ -121,18 +123,15 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
                 if (kind == null)
                     continue;
 
-                appendBlock(fieldStmts, List.of(indentedLine(kind.stmt, fieldAccessor(field))));
+                fieldStmts.add(String.format(kind.stmt, fieldAccessor(field)));
             }
-
-            body.addAll(fieldStmts);
 
             // Delegate the non-inferable part to the message's own deploy, mirroring msg.marshal().
-            if (hasCustomDeployment(type)) {
-                if (!fieldStmts.isEmpty())
-                    body.add(EMPTY);
+            if (hasCustomDeployment(type))
+                fieldStmts.add("msg.deploy(ctx)");
 
-                body.add(indentedLine("msg.deploy(ctx);"));
-            }
+            // Non-short-circuit OR: every part must be deployed whatever the others return.
+            body.add(indentedLine("return %s;", String.join(" | ", fieldStmts)));
         });
     }
 
@@ -199,10 +198,10 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     /** Deployment strategy inferred from a field's type. */
     private enum DeployKind {
         /** {@code Iterable<IgniteTxEntry>}. */
-        TX_ENTRIES("msg.deployTx(%s, ctx);"),
+        TX_ENTRIES("msg.deployTx(%s, ctx)"),
 
         /** Nested {@code GridCacheMessage} delegating its own deployment. */
-        NESTED("GridCacheMessageDeployer.deploy(ctx.kernalContext().messageFactory(), %s, ctx);");
+        NESTED("GridCacheMessageDeployer.deploy(ctx.kernalContext().messageFactory(), %s, ctx)");
 
         /** Statement template with {@code %s} placeholder for the field accessor. */
         private final String stmt;

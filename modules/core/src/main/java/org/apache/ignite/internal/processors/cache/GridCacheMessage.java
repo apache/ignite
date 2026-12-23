@@ -73,9 +73,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     @Nullable public AffinityTopologyVersion lastAffChangedTopVer;
 
     /** */
-    protected boolean addDepInfo;
-
-    /** */
     private IgniteCheckedException err;
 
     /** */
@@ -191,15 +188,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     }
 
     /**
-     * Deployment enabled flag indicates whether deployment info has to be added to this message.
-     *
-     * @return {@code true} or if deployment info must be added to the message, {@code false} otherwise.
-     */
-    public final boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
-    /**
      * @param o Object to deploy.
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
@@ -215,8 +203,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @throws IgniteCheckedException If failed.
      */
     final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        assert addDepInfo;
-
         if (!skipPrepare && o != null) {
             GridDeploymentInfoMessage d = ctx.deploy().globalDeploymentInfo();
 
@@ -258,14 +244,17 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     /**
      * @param txEntries Entries to marshal.
      * @param ctx Context.
+     * @return {@code True} if deployment info must be added to this message, {@code false} otherwise.
      * @throws IgniteCheckedException If failed.
      */
-    public final void deployTx(Iterable<IgniteTxEntry> txEntries, GridCacheSharedContext<?, ?> ctx)
+    public final boolean deployTx(Iterable<IgniteTxEntry> txEntries, GridCacheSharedContext<?, ?> ctx)
         throws IgniteCheckedException {
         assert ctx != null;
 
         if (txEntries == null || !ctx.deploymentEnabled())
-            return;
+            return false;
+
+        boolean addDepInfo = false;
 
         for (IgniteTxEntry e : txEntries) {
             if (e.entryProcessors() == null)
@@ -276,6 +265,8 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
             for (T2<EntryProcessor<Object, Object, Object>, Object[]> entProc : e.entryProcessors())
                 deployObject(entProc.get1(), ctx);
         }
+
+        return addDepInfo;
     }
 
     /**
@@ -305,7 +296,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      */
     public final void deployInvokeArguments(@Nullable Object[] args, @Nullable GridCacheContext<?, ?> ctx)
         throws IgniteCheckedException {
-        if (ctx == null || args == null || !addDepInfo)
+        if (ctx == null || args == null)
             return;
 
         for (Object arg : args)
@@ -362,7 +353,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      */
     public final void deployCollection(@Nullable Collection<?> col,
         @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (ctx == null || col == null || !addDepInfo)
+        if (ctx == null || col == null)
             return;
 
         for (Object o : col)
@@ -376,7 +367,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      */
     public final void deployCacheObjects(@Nullable Collection<? extends CacheObject> col,
         @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (col == null || ctx == null || !addDepInfo)
+        if (col == null || ctx == null)
             return;
 
         for (CacheObject obj : col) {

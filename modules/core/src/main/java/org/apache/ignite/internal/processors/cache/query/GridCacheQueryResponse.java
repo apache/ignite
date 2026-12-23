@@ -65,6 +65,9 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
     @Marshalled("dataBytes")
     Collection<Object> data;
 
+    /** Whether deployment info must be added to this message on send. Not transferred. */
+    private boolean addDepInfo;
+
     /**
      * Empty constructor.
      */
@@ -153,13 +156,16 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        if (!addDepInfo)
+            return false;
+
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
         if (dataBytes == null && data != null)
             deployCollection(data, cctx);
 
-        if (addDepInfo && !F.isEmpty(data)) {
+        if (!F.isEmpty(data)) {
             for (Object o : data) {
                 if (o instanceof Map.Entry) {
                     Map.Entry<?, ?> e = (Map.Entry<?, ?>)o;
@@ -169,6 +175,8 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
                 }
             }
         }
+
+        return true;
     }
 
     /** {@inheritDoc} */

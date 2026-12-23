@@ -2021,8 +2021,7 @@ public class IgniteTxHandler {
         GridCacheTxRecoveryResponse res = new GridCacheTxRecoveryResponse(req.version(),
             req.futureId(),
             req.miniId(),
-            prepared,
-            req.deployInfo() != null);
+            prepared);
 
         try {
             ctx.io().send(nodeId, res, req.system() ? UTILITY_CACHE_POOL : SYSTEM_POOL);

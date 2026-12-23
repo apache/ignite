@@ -150,7 +150,7 @@ public class GridDistributedLockRequest extends GridDistributedBaseMessage {
         boolean keepBinaryInInterceptor,
         boolean keepBinary
     ) {
-        super(lockVer, keyCnt, false);
+        super(lockVer, keyCnt);
 
         assert keyCnt > 0;
         assert futId != null;

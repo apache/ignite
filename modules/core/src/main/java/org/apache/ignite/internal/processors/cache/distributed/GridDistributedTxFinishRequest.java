@@ -137,7 +137,7 @@ public class GridDistributedTxFinishRequest extends GridDistributedBaseMessage i
         Collection<GridCacheVersion> committedVers,
         Collection<GridCacheVersion> rolledbackVers
     ) {
-        super(xidVer, 0, false);
+        super(xidVer, 0);
 
         assert xidVer != null;
         assert syncMode != null;

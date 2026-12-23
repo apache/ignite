@@ -19,6 +19,7 @@ package org.apache.ignite.internal.processors.cache.distributed;
 
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.Order;
+import org.apache.ignite.internal.processors.cache.DeployableMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxState;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxStateAware;
@@ -31,7 +32,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Response to prepare request.
  */
-public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware {
+public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware,
+    DeployableMessage {
     /** Error message. */
     @GridToStringExclude
     @Order(0)
@@ -43,6 +45,9 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
     /** Partition ID this message is targeted to. */
     @Order(1)
     public int part;
+
+    /** Whether deployment info must be added to this message on send. Not transferred. */
+    private boolean addDepInfo;
 
     /**
      * Empty constructor.
@@ -57,9 +62,10 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
      * @param addDepInfo Deployment info flag.
      */
     public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, boolean addDepInfo) {
-        super(xid, 0, addDepInfo);
+        super(xid, 0);
 
         this.part = part;
+        this.addDepInfo = addDepInfo;
     }
 
     /**
@@ -69,12 +75,18 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
      * @param addDepInfo Deployment info flag.
      */
     public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, @Nullable Throwable err, boolean addDepInfo) {
-        super(xid, 0, addDepInfo);
+        super(xid, 0);
 
         this.part = part;
+        this.addDepInfo = addDepInfo;
 
         if (err != null)
             errMsg = new ErrorMessage(err);
+    }
+
+    /** {@inheritDoc} */
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) {
+        return addDepInfo;
     }
 
     /** {@inheritDoc} */
