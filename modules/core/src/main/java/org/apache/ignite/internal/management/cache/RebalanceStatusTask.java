@@ -62,8 +62,7 @@ public class RebalanceStatusTask extends VisorMultiNodeTask<
 
             RebalanceStatusTaskResult nodeRes = jobResult.getData();
 
-            if (nodeRes.inProgress)
-                inProgress = true;
+            inProgress |= nodeRes.inProgress;
 
             rows.addAll(nodeRes.partitions);
         }
