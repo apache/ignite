@@ -29,7 +29,6 @@ import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
-import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
@@ -103,12 +102,9 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     @Order(9)
     byte[] transBytes;
 
-    /** */
-    @Marshalled("argsBytes")
-    Object[] args;
-
-    /** */
-    @Order(10)
+    /** Query arguments bytes. Not used, kept for wire compatibility. */
+    @Deprecated
+    @Order(value = 10, deprecatedBy = "P2P_FIELDS_DEPRECATION")
     byte[] argsBytes;
 
     /** */
@@ -196,7 +192,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             qry.transform(),
             qry.pageSize(),
             qry.includeBackups(),
-            bean.arguments(),
             qry.includeMetadata(),
             qry.keepBinary(),
             qry.taskHash(),
@@ -314,7 +309,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
      * @param trans Transformer.
      * @param pageSize Page size.
      * @param incBackups {@code true} if need to include backups.
-     * @param args Query arguments.
      * @param incMeta Include meta data or not.
      * @param keepBinary Keep binary flag.
      * @param taskHash Task name hash code.
@@ -338,7 +332,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         IgniteClosure<?, ?> trans,
         int pageSize,
         boolean incBackups,
-        Object[] args,
         boolean incMeta,
         boolean keepBinary,
         int taskHash,
@@ -364,7 +357,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         this.trans = trans;
         this.pageSize = pageSize;
         this.incBackups = incBackups;
-        this.args = args;
         this.incMeta = incMeta;
         this.keepBinary = keepBinary;
         this.taskHash = taskHash;
@@ -488,13 +480,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     }
 
     /**
-     * @return Arguments.
-     */
-    public Object[] arguments() {
-        return args;
-    }
-
-    /**
      * @return Include meta data or not.
      */
     public boolean includeMetaData() {
@@ -556,11 +541,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
 
         if (trans != null && transBytes == null)
             deployObject(trans, cctx);
-
-        if (!F.isEmpty(args) && argsBytes == null) {
-            for (Object arg : args)
-                deployObject(arg, cctx);
-        }
 
         if (idxQryDesc != null && idxQryDescBytes == null)
             deployObject(idxQryDesc, cctx);

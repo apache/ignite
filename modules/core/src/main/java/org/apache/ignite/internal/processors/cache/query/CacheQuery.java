@@ -650,34 +650,31 @@ public class CacheQuery<T> {
      * Note that if the passed in grid projection is a local node, then query
      * will be executed locally without distribution to other nodes.
      * <p>
-     * Also note that query state cannot be changed (clause, timeout etc.), except
-     * arguments, if this method was called at least once.
+     * Also note that query state cannot be changed (clause, timeout etc.)
+     * if this method was called at least once.
      *
-     * @param args Optional arguments.
      * @return Future for the query result.
      */
-    public CacheQueryFuture<T> execute(@Nullable Object... args) {
-        return execute0(null, args);
+    public CacheQueryFuture<T> execute() {
+        return execute0(null);
     }
 
     /**
-     * Executes the query the same way as {@link #execute(Object...)} method but reduces result remotely.
+     * Executes the query the same way as {@link #execute()} method but reduces result remotely.
      *
      * @param rmtReducer Remote reducer.
-     * @param args Optional arguments.
      * @return Future for the query result.
      */
-    public <R> CacheQueryFuture<R> execute(IgniteReducer<T, R> rmtReducer, @Nullable Object... args) {
-        return execute0(rmtReducer, args);
+    public <R> CacheQueryFuture<R> execute(IgniteReducer<T, R> rmtReducer) {
+        return execute0(rmtReducer);
     }
 
     /**
      * @param rmtReducer Optional reducer.
-     * @param args Arguments.
      * @return Future.
      */
     @SuppressWarnings({"IfMayBeConditional"})
-    private <R> CacheQueryFuture<R> execute0(@Nullable IgniteReducer<T, R> rmtReducer, @Nullable Object... args) {
+    private <R> CacheQueryFuture<R> execute0(@Nullable IgniteReducer<T, R> rmtReducer) {
         assert type != SCAN : this;
 
         Collection<ClusterNode> nodes;
@@ -699,8 +696,7 @@ public class CacheQuery<T> {
 
         taskHash = cctx.kernalContext().job().currentTaskNameHash();
 
-        final GridCacheQueryBean bean = new GridCacheQueryBean(this, (IgniteReducer<Object, Object>)rmtReducer,
-            null, args);
+        final GridCacheQueryBean bean = new GridCacheQueryBean(this, (IgniteReducer<Object, Object>)rmtReducer, null);
 
         final GridCacheQueryManager qryMgr = cctx.queries();
 
@@ -1006,7 +1002,7 @@ public class CacheQuery<T> {
                 }
             }
             else {
-                final GridCacheQueryBean bean = new GridCacheQueryBean(qry, null, qry.transform, null);
+                final GridCacheQueryBean bean = new GridCacheQueryBean(qry, null, qry.transform);
 
                 GridCacheQueryFutureAdapter fut =
                     (GridCacheQueryFutureAdapter)qryMgr.queryDistributed(bean, Collections.singleton(node));
