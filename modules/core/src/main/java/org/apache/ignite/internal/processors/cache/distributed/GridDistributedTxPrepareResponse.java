@@ -59,18 +59,6 @@ public abstract class GridDistributedTxPrepareResponse extends GridDistributedBa
     /**
      * @param part Partition.
      * @param xid Lock or transaction ID.
-     * @param addDepInfo Deployment info flag.
-     */
-    public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, boolean addDepInfo) {
-        super(xid, 0);
-
-        this.part = part;
-        this.addDepInfo = addDepInfo;
-    }
-
-    /**
-     * @param part Partition.
-     * @param xid Lock or transaction ID.
      * @param err Error.
      * @param addDepInfo Deployment info flag.
      */
