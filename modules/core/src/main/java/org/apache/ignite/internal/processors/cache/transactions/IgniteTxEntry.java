@@ -233,11 +233,6 @@ public class IgniteTxEntry extends AbstractMessage implements GridPeerDeployAwar
         versionedLockRes = res;
     }
 
-    /** @return Whether the current operation still needs a conditional lock for this entry. */
-    public boolean versionedLockPending() {
-        return expectedLockVer != null && versionedLockRes == null;
-    }
-
     /** @return Whether the primary rejected the conditional lock for this entry. */
     public boolean versionedLockRejected() {
         return Boolean.FALSE.equals(versionedLockRes);

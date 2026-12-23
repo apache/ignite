@@ -726,6 +726,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
         boolean retval,
         long createTtl,
         long accessTtl,
+        boolean versionedLock,
         boolean skipLocked) {
         CacheOperationContext opCtx = ctx.operationContextPerCall();
 
@@ -742,6 +743,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
             opCtx != null && opCtx.skipReadThrough(),
             opCtx != null && opCtx.keepBinaryInInterceptor(),
             opCtx != null && opCtx.isKeepBinary(),
+            versionedLock,
             skipLocked);
     }
 
@@ -759,6 +761,8 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
      * @param skipStore Skip store flag.
      * @param skipReadThrough Skip read-through cache store flag.
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
+     * @param keepBinary Keep binary flag.
+     * @param versionedLock Whether the primary must validate expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      * @return Lock future.
      */
@@ -774,6 +778,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
         boolean skipReadThrough,
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
+        boolean versionedLock,
         boolean skipLocked) {
         if (keys == null || keys.isEmpty())
             return new GridDhtFinishedFuture<>(true);
@@ -787,7 +792,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
             tx.nearNodeId(),
             tx.nearXidVersion(),
             tx.topologyVersion(),
-            keys,
+            keys.size(),
             isRead,
             retval,
             timeout,
@@ -800,6 +805,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
             skipReadThrough,
             keepBinaryInInterceptor,
             keepBinary,
+            versionedLock,
             skipLocked);
 
         if (fut.isDone()) // Possible in case of cancellation or timeout or rollback.
@@ -971,7 +977,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                         nearNode.id(),
                         req.version(),
                         req.topologyVersion(),
-                        keys,
+                        keys.size(),
                         req.txRead(),
                         req.needReturnValue(),
                         req.timeout(),
@@ -984,6 +990,7 @@ public abstract class GridDhtTransactionalCacheAdapter<K, V> extends GridDhtCach
                         req.skipReadThrough(),
                         req.keepBinaryInInterceptor(),
                         req.keepBinary(),
+                        /*versionedLock*/false,
                         req.skipLocked());
 
                     // Add before mapping.

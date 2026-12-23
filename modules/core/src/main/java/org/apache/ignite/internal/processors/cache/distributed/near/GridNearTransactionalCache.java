@@ -293,6 +293,7 @@ public class GridNearTransactionalCache<K, V> extends GridNearCacheAdapter<K, V>
         boolean retval,
         long createTtl,
         long accessTtl,
+        boolean versionedLock,
         boolean skipLocked
     ) {
         CacheOperationContext opCtx = ctx.operationContextPerCall();
@@ -311,6 +312,7 @@ public class GridNearTransactionalCache<K, V> extends GridNearCacheAdapter<K, V>
             opCtx != null && opCtx.keepBinaryInInterceptor(),
             opCtx != null && opCtx.isKeepBinary(),
             opCtx != null && opCtx.recovery(),
+            versionedLock,
             skipLocked);
 
         fut.map();

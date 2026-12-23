@@ -533,6 +533,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
      * @param retval Flag to return value.
      * @param createTtl TTL for create operation.
      * @param accessTtl TTL for read operation.
+     * @param versionedLock Whether the primary must validate expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      * @return Locks future.
      */
@@ -545,6 +546,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
         boolean retval,
         long createTtl,
         long accessTtl,
+        boolean versionedLock,
         boolean skipLocked);
 
     /**
@@ -3066,9 +3068,10 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             return new GridFinishedFuture<>(
                 new IgniteCheckedException("Failed to acquire transactional lock in optimistic transaction."));
 
-        boolean checkOnPrimary = ctx.kernalContext().rollingUpgrade().features().isActive(VERSIONED_TX_LOCK_FEATURE);
+        boolean isVersionedLockSupported = ctx.kernalContext().rollingUpgrade().features()
+            .isActive(VERSIONED_TX_LOCK_FEATURE);
 
-        if (skipLocked && !checkOnPrimary)
+        if (skipLocked && !isVersionedLockSupported)
             return new GridFinishedFuture<>(new IgniteCheckedException(
                 "SKIP LOCKED requires rolling upgrade to be finalized."));
 
@@ -3135,7 +3138,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                 );
 
                 // Until VERSIONED_TX_LOCK_FEATURE is active, send ordinary locks and check versions here.
-                txEntry.expectedLockVersion(checkOnPrimary ? (GridCacheVersion)entry.version() : null);
+                txEntry.expectedLockVersion(isVersionedLockSupported ? (GridCacheVersion)entry.version() : null);
                 txEntry.versionedLockResult(null);
                 enlisted.put(key, txEntry);
             }
@@ -3165,7 +3168,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
         }
 
         long timeout = tx.remainingTime();
-        long waitEndTime = checkOnPrimary ? 0 : lockWaitEndTime(waitTimeout, timeout);
+        long waitEndTime = isVersionedLockSupported ? 0 : lockWaitEndTime(waitTimeout, timeout);
 
         IgniteInternalFuture<Boolean> lockFut = txLockAsync(
             enlisted.keySet(),
@@ -3176,6 +3179,7 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             /*retval*/false,
             /*createTtl*/0L,
             /*accessTtl*/0L,
+            isVersionedLockSupported,
             skipLocked);
 
         lockFut.listen(fut -> {
@@ -3188,19 +3192,19 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                 if (tx.isRollbackOnly())
                     throw tx.rollbackException();
 
-                if (!checkOnPrimary && completed) {
+                if (!isVersionedLockSupported && completed) {
                     try {
                         completed = checkLockVersionsLocally(tx, inputs, enlisted, waitTimeout, waitEndTime);
                     }
                     catch (IgniteCheckedException | RuntimeException e) {
-                        tx.removeAndUnlockTxEntries(enlisted.values(), snapshots, checkOnPrimary);
+                        tx.removeAndUnlockTxEntries(enlisted.values(), snapshots, isVersionedLockSupported);
 
                         throw e;
                     }
                 }
 
                 if (!skipLocked && !completed) {
-                    tx.removeAndUnlockTxEntries(enlisted.values(), snapshots, checkOnPrimary);
+                    tx.removeAndUnlockTxEntries(enlisted.values(), snapshots, isVersionedLockSupported);
 
                     for (CacheEntry<K, V> entry : inputs) {
                         if (!results.containsKey(entry))
@@ -3219,9 +3223,9 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
                     KeyCacheObject key = ctx.toCacheKeyObject(entry.getKey());
                     IgniteTxEntry txEntry = enlisted.get(key);
 
-                    assert !checkOnPrimary || !completed || txEntry.versionedLockResult() != null;
+                    assert !isVersionedLockSupported || !completed || txEntry.versionedLockResult() != null;
 
-                    boolean locked = completed && (!checkOnPrimary || txEntry.versionedLockAcquired());
+                    boolean locked = completed && (!isVersionedLockSupported || txEntry.versionedLockAcquired());
 
                     results.put(entry, locked);
 

@@ -210,6 +210,9 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
      * @param skipStore Skip store flag.
      * @param skipReadThrough Skip read-through cache store flag.
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
+     * @param keepBinary Keep binary flag.
+     * @param recovery Recovery flag.
+     * @param versionedLock Whether the primary must validate expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      */
     public GridDhtColocatedLockFuture(
@@ -227,6 +230,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
         boolean recovery,
+        boolean versionedLock,
         boolean skipLocked
     ) {
         super(CU.boolReducer());
@@ -240,6 +244,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         this.retval = retval;
         this.timeout = timeout;
         this.waitTimeout = waitTimeout;
+        this.versionedLock = versionedLock;
         this.skipLocked = skipLocked;
         this.createTtl = createTtl;
         this.accessTtl = accessTtl;
@@ -248,10 +253,6 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
         this.keepBinary = keepBinary;
         this.recovery = recovery;
         this.keepBinaryInInterceptor = keepBinaryInInterceptor;
-
-        IgniteTxEntry firstEntry = tx == null || keys.isEmpty() ? null : tx.entry(cctx.txKey(F.first(keys)));
-
-        versionedLock = firstEntry != null && firstEntry.versionedLockPending();
 
         ignoreInterrupts();
 
@@ -1335,6 +1336,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
             skipReadThrough,
             keepBinaryInInterceptor,
             keepBinary,
+            versionedLock,
             skipLocked);
 
         // Add new future.
@@ -1392,7 +1394,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
             for (KeyCacheObject key : keys) {
                 IgniteTxEntry entry = tx.entry(cctx.txKey(key));
 
-                if (!entry.versionedLockRejected())
+                if (!versionedLock || !entry.versionedLockRejected())
                     entry.markLocked();
             }
         }

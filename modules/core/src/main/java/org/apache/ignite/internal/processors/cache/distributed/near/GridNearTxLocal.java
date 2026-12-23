@@ -653,7 +653,8 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
                     retval,
                     -1L,
                     -1L,
-                    false);
+                    /*versionedLock*/false,
+                    /*skipLocked*/false);
 
                 PLC1<GridCacheReturn> plc1 = new PLC1<GridCacheReturn>(ret) {
                     @Override public GridCacheReturn postLock(
@@ -829,7 +830,8 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
                     retval,
                     -1L,
                     -1L,
-                    false);
+                    /*versionedLock*/false,
+                    /*skipLocked*/false);
 
                 PLC1<GridCacheReturn> plc1 = new PLC1<GridCacheReturn>(ret) {
                     @Override public GridCacheReturn postLock(
@@ -1733,7 +1735,8 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
                 retval,
                 -1L,
                 -1L,
-                false);
+                /*versionedLock*/false,
+                /*skipLocked*/false);
 
             PLC1<GridCacheReturn> plc1 = new PLC1<GridCacheReturn>(ret) {
                 /** {@inheritDoc} */
@@ -1927,7 +1930,8 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
                     true,
                     createTtl,
                     accessTtl,
-                    false);
+                    /*versionedLock*/false,
+                    /*skipLocked*/false);
 
                 final ExpiryPolicy expiryPlc0 = expiryPlc;
 
@@ -3226,15 +3230,15 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
      *
      * @param entries Entries enlisted by the attempt, including successful earlier primary batches.
      * @param snapshots Previous entry states, indexed by key.
-     * @param checkOnPrimary Whether primaries check versions and release rejected locks themselves.
+     * @param versionedLock Whether primaries check versions and release rejected locks themselves.
      */
     public void removeAndUnlockTxEntries(
         Collection<IgniteTxEntry> entries,
         Map<KeyCacheObject, IgniteTxEntry> snapshots,
-        boolean checkOnPrimary
+        boolean versionedLock
     ) {
         // Before VERSIONED_TX_LOCK_FEATURE, primaries report no per-key outcomes and expect an explicit unlock.
-        unlockTxEntries(checkOnPrimary ? F.view(entries, IgniteTxEntry::versionedLockAcquired) : entries);
+        unlockTxEntries(versionedLock ? F.view(entries, IgniteTxEntry::versionedLockAcquired) : entries);
 
         for (IgniteTxEntry entry : entries)
             removeFailedLockEntry(entry, snapshots.get(entry.key()));
@@ -4267,6 +4271,7 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
      * @param keepBinary Keep binary flag.
      * @param waitTimeout Lock wait timeout.
+     * @param versionedLock Whether the primary must validate expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      * @return Future with respond.
      */
@@ -4281,6 +4286,7 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
         long waitTimeout,
+        boolean versionedLock,
         boolean skipLocked) {
         assert pessimistic();
 
@@ -4306,9 +4312,6 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
         if (timeout == -1)
             return new GridFinishedFuture<>(timeoutException());
 
-        // All keys in a batch use the same lock mode.
-        boolean versionedLock = entry(cacheCtx.txKey((KeyCacheObject)F.first(keys))).versionedLockPending();
-
         IgniteInternalFuture<Boolean> fut = cacheCtx.colocated().lockAllAsyncInternal(keys,
             timeout,
             waitTimeout,
@@ -4321,6 +4324,7 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
             skipReadThrough,
             keepBinaryInInterceptor,
             keepBinary,
+            versionedLock,
             skipLocked);
 
         return new GridEmbeddedFuture<>(

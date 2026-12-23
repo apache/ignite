@@ -205,6 +205,7 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
      * @param keepBinary Keep binary flag.
      * @param recovery Recovery flag.
+     * @param versionedLock Whether the primary must validate expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      */
     public GridNearLockFuture(
@@ -222,6 +223,7 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
         boolean recovery,
+        boolean versionedLock,
         boolean skipLocked
     ) {
         super(CU.boolReducer());
@@ -236,6 +238,7 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
         this.retval = retval;
         this.timeout = timeout;
         this.waitTimeout = waitTimeout;
+        this.versionedLock = versionedLock;
         this.skipLocked = skipLocked;
         this.createTtl = createTtl;
         this.accessTtl = accessTtl;
@@ -246,10 +249,6 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
         this.recovery = recovery;
 
         ignoreInterrupts();
-
-        IgniteTxEntry firstEntry = tx == null || keys.isEmpty() ? null : tx.entry(cctx.txKey(F.first(keys)));
-
-        versionedLock = firstEntry != null && firstEntry.versionedLockPending();
 
         threadId = tx == null ? Thread.currentThread().getId() : tx.threadId();
 
@@ -657,7 +656,7 @@ public final class GridNearLockFuture extends GridCacheCompoundIdentityFuture<Bo
                     while (true) {
                         GridCacheEntryEx cached = entries.get(i);
 
-                        if (inTx() && tx.entry(cached.txKey()).versionedLockRejected())
+                        if (versionedLock && tx.entry(cached.txKey()).versionedLockRejected())
                             break;
 
                         try {

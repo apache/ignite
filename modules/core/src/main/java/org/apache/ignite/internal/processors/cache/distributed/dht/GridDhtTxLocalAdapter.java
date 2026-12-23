@@ -754,6 +754,7 @@ public abstract class GridDhtTxLocalAdapter extends IgniteTxLocalAdapter {
             skipReadThrough,
             keepBinaryInInterceptor,
             keepBinary,
+            versionedLock,
             skipLocked);
 
         return new GridEmbeddedFuture<>(

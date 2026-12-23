@@ -200,7 +200,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
      * @param nearNodeId Near node ID.
      * @param nearLockVer Near lock version.
      * @param topVer Topology version.
-     * @param keys Keys to lock.
+     * @param cnt Number of keys to lock.
      * @param read Read flag.
      * @param needReturnVal Need return value flag.
      * @param timeout Transaction timeout.
@@ -212,6 +212,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
      * @param skipReadThrough Skip read-through cache store flag.
      * @param keepBinaryInInterceptor Handle binary in interceptor operation flag.
      * @param keepBinary Keep binary flag.
+     * @param versionedLock Whether the primary must validate expected entry versions.
      * @param skipLocked Whether a per-key rejection permits the remaining lock attempts.
      */
     public GridDhtLockFuture(
@@ -219,7 +220,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         UUID nearNodeId,
         GridCacheVersion nearLockVer,
         @NotNull AffinityTopologyVersion topVer,
-        Collection<KeyCacheObject> keys,
+        int cnt,
         boolean read,
         boolean needReturnVal,
         long timeout,
@@ -232,6 +233,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         boolean skipReadThrough,
         boolean keepBinaryInInterceptor,
         boolean keepBinary,
+        boolean versionedLock,
         boolean skipLocked) {
         super(CU.boolReducer());
 
@@ -248,6 +250,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         this.needReturnVal = needReturnVal;
         this.timeout = timeout;
         this.waitTimeout = waitTimeout;
+        this.versionedLock = versionedLock;
         this.skipLocked = skipLocked;
         this.tx = tx;
         this.createTtl = createTtl;
@@ -275,9 +278,6 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
 
         futId = IgniteUuid.randomUuid();
 
-        int cnt = keys.size();
-
-        versionedLock = cnt > 0 && versionedLockPending(F.first(keys));
         entries = new ArrayList<>(cnt);
         pendingLocks = U.newHashSet(cnt);
 
@@ -358,13 +358,6 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
     /** @return Live view of entries excluding rejected lock attempts. */
     public Collection<GridDhtCacheEntry> nonRejectedEntries() {
         return F.view(entries, entry -> !rejected(entry));
-    }
-
-    /** @return Whether this key requires a version check for the current lock attempt. */
-    private boolean versionedLockPending(KeyCacheObject key) {
-        IgniteTxEntry txEntry = tx == null ? null : tx.entry(cctx.txKey(key));
-
-        return txEntry != null && txEntry.versionedLockPending();
     }
 
     /** @return Whether this entry was rejected by the current conditional batch. */
@@ -479,7 +472,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
         if (timedOut)
             return null;
 
-        assert versionedLock == versionedLockPending(entry.key()) : entry;
+        assert !versionedLock || tx.entry(entry.txKey()).expectedLockVersion() != null : entry;
 
         // Add local lock first, as it may throw GridCacheEntryRemovedException.
         GridCacheMvccCandidate c = entry.addDhtLocal(
