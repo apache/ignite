@@ -485,8 +485,6 @@ Nodes that cannot be stopped without data loss:
   node6
 --------------------------------------------------------------------------------
 Command [SAFE_TO_STOP_SETS] finished with code: 0
-Control utility has completed execution at: 2019-12-24T16:53:08.392865
-Execution time: 412 ms
 ----
 
 A node is listed in the `Nodes that cannot be stopped without data loss` block when the node is the only owner of a
