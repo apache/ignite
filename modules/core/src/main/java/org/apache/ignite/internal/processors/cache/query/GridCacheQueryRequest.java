@@ -151,9 +151,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     @Order(21)
     byte flags;
 
-    /** Whether deployment info must be added to this message on send. Not transferred. */
-    private boolean addDepInfo;
-
     /**
      * Empty constructor.
      */
@@ -172,9 +169,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         GridCacheDistributedQueryFuture<?, ?, ?> fut) {
         GridCacheQueryBean bean = fut.query();
         CacheQuery<?> qry = bean.query();
-
-        boolean deployFilterOrTransformer = (qry.scanFilter() != null || qry.transform() != null)
-            && cctx.gridDeploy().enabled();
 
         return new GridCacheQueryRequest(
             cctx.cacheId(),
@@ -196,8 +190,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             qry.keepBinary(),
             qry.taskHash(),
             cctx.affinity().affinityTopologyVersion(),
-            // Force deployment anyway if scan query is used.
-            deployFilterOrTransformer,
             qry.skipKeys());
     }
 
@@ -218,9 +210,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             false,
             qry.keepBinary(),
             qry.taskHash(),
-            cctx.affinity().affinityTopologyVersion(),
-            // Force deployment anyway if scan query is used.
-            qry.scanFilter() != null && cctx.gridDeploy().enabled());
+            cctx.affinity().affinityTopologyVersion());
     }
 
     /**
@@ -266,7 +256,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
      * @param keepBinary Whether to keep binary.
      * @param taskHash Task name hash code.
      * @param topVer Topology version.
-     * @param addDepInfo Deployment info flag.
      */
     private GridCacheQueryRequest(
         int cacheId,
@@ -277,8 +266,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         boolean all,
         boolean keepBinary,
         int taskHash,
-        AffinityTopologyVersion topVer,
-        boolean addDepInfo
+        AffinityTopologyVersion topVer
     ) {
         this.cacheId = cacheId;
         this.id = id;
@@ -289,7 +277,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         this.keepBinary = keepBinary;
         this.taskHash = taskHash;
         this.topVer = topVer;
-        this.addDepInfo = addDepInfo;
     }
 
     /**
@@ -313,7 +300,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
      * @param keepBinary Keep binary flag.
      * @param taskHash Task name hash code.
      * @param topVer Topology version.
-     * @param addDepInfo Deployment info flag.
      * @param skipKeys Set of keys that must be skipped during iteration.
      */
     private GridCacheQueryRequest(
@@ -336,7 +322,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         boolean keepBinary,
         int taskHash,
         AffinityTopologyVersion topVer,
-        boolean addDepInfo,
         @Nullable Collection<KeyCacheObject> skipKeys
     ) {
         assert type != null || fields;
@@ -361,7 +346,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         this.keepBinary = keepBinary;
         this.taskHash = taskHash;
         this.topVer = topVer;
-        this.addDepInfo = addDepInfo;
         this.skipKeys = skipKeys;
     }
 
@@ -526,12 +510,11 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
 
     /** {@inheritDoc} */
     @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (!addDepInfo)
+        // Deployment info is required only by a scan filter or a transformer.
+        if (keyValFilter == null && trans == null)
             return false;
 
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
-        deployCacheObjects(skipKeys, cctx);
 
         if (keyValFilter != null && keyValFilterBytes == null)
             deployObject(keyValFilter, cctx);
