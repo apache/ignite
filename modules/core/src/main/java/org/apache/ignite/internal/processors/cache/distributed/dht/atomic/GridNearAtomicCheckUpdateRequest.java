@@ -88,11 +88,6 @@ public class GridNearAtomicCheckUpdateRequest extends GridCacheIdMessage {
         return CACHE_MSG_IDX;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
 
     /** {@inheritDoc} */
     @Override public String toString() {

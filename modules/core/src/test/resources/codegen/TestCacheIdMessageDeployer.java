@@ -19,7 +19,6 @@ package org.apache.ignite.internal;
 
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.TestCacheIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 
@@ -30,15 +29,7 @@ import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
  */
 public final class TestCacheIdMessageDeployer implements GridCacheMessageDeployer<TestCacheIdMessage> {
     /** */
-    @Override public void deploy(TestCacheIdMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(msg.cacheId());
-
-        msg.deployCacheObject(msg.key, cctx);
-
-        msg.deployCacheObject(msg.val, cctx);
-
-        msg.deployCacheObjects(msg.keys, cctx);
-
-        msg.deployTx(msg.writes, ctx);
+    @Override public boolean deploy(TestCacheIdMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        return msg.deployTx(msg.writes, ctx);
     }
 }

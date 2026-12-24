@@ -38,7 +38,6 @@ import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemor
 import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryImpl;
 import org.apache.ignite.internal.util.GridConcurrentMultiPairQueue;
 import org.apache.ignite.internal.util.future.CountDownFuture;
-import org.apache.ignite.internal.util.lang.IgniteThrowableFunction;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.internal.util.worker.WorkProgressDispatcher;
 import org.jsr166.ConcurrentLinkedHashMap;
@@ -64,9 +63,6 @@ public class CheckpointPagesWriterFactory {
     /** Throttling policy according to the settings. */
     private final PageMemoryImpl.ThrottlingPolicy throttlingPolicy;
 
-    /** Resolver of page memory by group id. */
-    private final IgniteThrowableFunction<Integer, PageMemoryEx> pageMemoryGroupResolver;
-
     /** Writer which writes pages to page store during the checkpoint. */
     private final CheckpointPagesWriter.CheckpointPageWriter checkpointPageWriter;
 
@@ -77,7 +73,6 @@ public class CheckpointPagesWriterFactory {
      * @param persStoreMetrics Persistence metrics.
      * @param throttlingPolicy Throttling policy.
      * @param threadBuf Thread write buffer.
-     * @param pageMemoryGroupResolver Page memory resolver.
      */
     CheckpointPagesWriterFactory(
         GridKernalContext ctx,
@@ -85,15 +80,13 @@ public class CheckpointPagesWriterFactory {
         CheckpointPagesWriter.CheckpointPageWriter checkpointPageWriter,
         DataStorageMetricsImpl persStoreMetrics,
         PageMemoryImpl.ThrottlingPolicy throttlingPolicy,
-        ThreadLocal<ByteBuffer> threadBuf,
-        IgniteThrowableFunction<Integer, PageMemoryEx> pageMemoryGroupResolver
+        ThreadLocal<ByteBuffer> threadBuf
     ) {
         this.ctx = ctx;
         this.log = logger.apply(getClass());
         this.persStoreMetrics = persStoreMetrics;
         this.threadBuf = threadBuf;
         this.throttlingPolicy = throttlingPolicy;
-        this.pageMemoryGroupResolver = pageMemoryGroupResolver;
         this.checkpointPageWriter = checkpointPageWriter;
     }
 
@@ -126,7 +119,6 @@ public class CheckpointPagesWriterFactory {
             persStoreMetrics,
             threadBuf,
             throttlingPolicy,
-            pageMemoryGroupResolver,
             curCpProgress,
             checkpointPageWriter,
             shutdownNow

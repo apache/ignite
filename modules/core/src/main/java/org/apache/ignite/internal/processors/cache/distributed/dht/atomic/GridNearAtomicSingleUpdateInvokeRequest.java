@@ -182,18 +182,16 @@ public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingl
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
-        forceDeploymentInfo(ctx);
-
-        if (entryProc != null && entryProcBytes == null) {
-            if (addDepInfo)
-                deployObject(entryProc, cctx);
-        }
+        if (entryProc != null && entryProcBytes == null)
+            deployObject(entryProc, cctx);
 
         if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
             deployInvokeArguments(invokeArgs, cctx);
+
+        return true;
     }
 
     /** {@inheritDoc} */

@@ -30,11 +30,6 @@ public class P2PTestPredicate extends GridCacheIdMessage implements GridCacheDep
     private static final long serialVersionUID = 0L;
 
     /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return true;
-    }
-
-    /** {@inheritDoc} */
     @Override public boolean apply(Object o, Object o2) {
         return false;
     }

@@ -46,11 +46,6 @@ public class TestBadMessage extends GridCacheMessage {
     Message msg;
 
     /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
-    /** {@inheritDoc} */
     @Override public short directType() {
         return DIRECT_TYPE;
     }

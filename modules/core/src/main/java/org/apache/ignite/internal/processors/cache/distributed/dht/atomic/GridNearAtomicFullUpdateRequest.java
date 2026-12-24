@@ -370,22 +370,23 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         if (filter != null && filter.length == 0)
             filter = null;
 
-        if (operation() == TRANSFORM) {
-            GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
+        if (operation() != TRANSFORM)
+            return false;
 
-            forceDeploymentInfo(ctx);
+        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
-            // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
-            if (entryProcessors != null)
-                deployCollection(entryProcessors, cctx);
+        // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
+        if (entryProcessors != null)
+            deployCollection(entryProcessors, cctx);
 
-            if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
-                deployInvokeArguments(invokeArgs, cctx);
-        }
+        if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
+            deployInvokeArguments(invokeArgs, cctx);
+
+        return true;
     }
 
     /** {@inheritDoc} */

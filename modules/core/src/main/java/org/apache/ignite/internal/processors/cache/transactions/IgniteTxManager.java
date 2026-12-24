@@ -68,7 +68,6 @@ import org.apache.ignite.internal.processors.cache.GridCacheEntryEx;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryRemovedException;
 import org.apache.ignite.internal.processors.cache.GridCacheMapEntry;
 import org.apache.ignite.internal.processors.cache.GridCacheMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.internal.processors.cache.GridCacheMvccCandidate;
 import org.apache.ignite.internal.processors.cache.GridCacheReturnCompletableWrapper;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedManagerAdapter;
@@ -2367,13 +2366,8 @@ public class IgniteTxManager extends GridCacheSharedManagerAdapter {
             return;
         }
 
-        TxLocksRequest req = new TxLocksRequest(fut.futureId(), txKeys);
-
         try {
-            if (!cctx.localNodeId().equals(nodeId))
-                GridCacheMessageDeployer.deploy(cctx.kernalContext().messageFactory(), req, cctx);
-
-            cctx.gridIO().sendToGridTopic(node, TOPIC_TX, req, SYSTEM_POOL);
+            cctx.gridIO().sendToGridTopic(node, TOPIC_TX, new TxLocksRequest(fut.futureId(), txKeys), SYSTEM_POOL);
         }
         catch (IgniteCheckedException e) {
             if (e instanceof ClusterTopologyCheckedException) {
@@ -3360,9 +3354,6 @@ public class IgniteTxManager extends GridCacheSharedManagerAdapter {
                     res.futureId(req.futureId());
 
                     try {
-                        if (!cctx.localNodeId().equals(nodeId))
-                            GridCacheMessageDeployer.deploy(cctx.kernalContext().messageFactory(), res, cctx);
-
                         cctx.gridIO().sendToGridTopic(nodeId, TOPIC_TX, res, SYSTEM_POOL);
                     }
                     catch (ClusterTopologyCheckedException e) {

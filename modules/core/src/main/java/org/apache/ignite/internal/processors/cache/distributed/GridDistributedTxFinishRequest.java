@@ -37,7 +37,7 @@ import static org.apache.ignite.cache.CacheWriteSynchronizationMode.FULL_SYNC;
 /**
  * Transaction completion message.
  */
-public class GridDistributedTxFinishRequest extends GridDistributedBaseMessage implements IgniteTxStateAware {
+public abstract class GridDistributedTxFinishRequest extends GridDistributedBaseMessage implements IgniteTxStateAware {
     /** */
     protected static final int WAIT_REMOTE_TX_FLAG_MASK = 0x01;
 
@@ -137,7 +137,7 @@ public class GridDistributedTxFinishRequest extends GridDistributedBaseMessage i
         Collection<GridCacheVersion> committedVers,
         Collection<GridCacheVersion> rolledbackVers
     ) {
-        super(xidVer, 0, false);
+        super(xidVer, 0);
 
         assert xidVer != null;
         assert syncMode != null;

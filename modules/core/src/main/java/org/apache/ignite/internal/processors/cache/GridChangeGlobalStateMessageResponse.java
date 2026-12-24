@@ -69,11 +69,6 @@ public class GridChangeGlobalStateMessageResponse extends GridCacheMessage {
 
 
     /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
-    /** {@inheritDoc} */
     @Override public String toString() {
         return S.toString(GridChangeGlobalStateMessageResponse.class, this, super.toString());
     }
