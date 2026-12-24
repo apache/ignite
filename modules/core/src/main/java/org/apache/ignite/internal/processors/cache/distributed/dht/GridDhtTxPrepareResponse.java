@@ -67,7 +67,7 @@ public class GridDhtTxPrepareResponse extends GridDistributedTxPrepareResponse {
      * @param err Error.
      */
     public GridDhtTxPrepareResponse(GridDhtTxPrepareRequest req, @Nullable Throwable err) {
-        super(req.stripeIdx(), req.version(), err, req.deployInfo() != null);
+        super(req.stripeIdx(), req.version(), err);
 
         assert req.futureId() != null;
         assert req.miniId() != 0;

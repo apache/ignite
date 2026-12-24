@@ -343,22 +343,6 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
     }
 
     /**
-     * @param col Collection.
-     * @param ctx Cache context.
-     * @throws IgniteCheckedException If failed.
-     */
-    public final void deployCacheObjects(@Nullable Collection<? extends CacheObject> col,
-        @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (col == null || ctx == null)
-            return;
-
-        for (CacheObject obj : col) {
-            if (obj != null)
-                deployObject(obj.value(ctx.cacheObjectContext(), false), ctx.shared());
-        }
-    }
-
-    /**
      * @param ctx Context.
      * @return Logger.
      */

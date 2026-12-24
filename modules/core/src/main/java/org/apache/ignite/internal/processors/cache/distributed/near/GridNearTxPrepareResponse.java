@@ -95,7 +95,6 @@ public class GridNearTxPrepareResponse extends GridDistributedTxPrepareResponse 
      * @param retVal Return value.
      * @param err Error.
      * @param clientRemapVer Not {@code null} if client node should remap transaction.
-     * @param addDepInfo Deployment info flag.
      */
     public GridNearTxPrepareResponse(
         int part,
@@ -107,10 +106,9 @@ public class GridNearTxPrepareResponse extends GridDistributedTxPrepareResponse 
         GridCacheReturn retVal,
         @Nullable Throwable err,
         @Nullable AffinityTopologyVersion clientRemapVer,
-        boolean onePhaseCommit,
-        boolean addDepInfo
+        boolean onePhaseCommit
     ) {
-        super(part, xid, err, addDepInfo);
+        super(part, xid, err);
 
         assert futId != null;
         assert dhtVer != null;

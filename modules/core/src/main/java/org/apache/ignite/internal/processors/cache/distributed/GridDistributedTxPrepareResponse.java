@@ -19,7 +19,6 @@ package org.apache.ignite.internal.processors.cache.distributed;
 
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.Order;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxState;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxStateAware;
@@ -32,8 +31,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Response to prepare request.
  */
-public abstract class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware,
-    DeployableMessage {
+public abstract class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware {
     /** Error message. */
     @GridToStringExclude
     @Order(0)
@@ -46,9 +44,6 @@ public abstract class GridDistributedTxPrepareResponse extends GridDistributedBa
     @Order(1)
     public int part;
 
-    /** Whether deployment info must be added to this message on send. Not transferred. */
-    private boolean addDepInfo;
-
     /**
      * Empty constructor.
      */
@@ -60,21 +55,14 @@ public abstract class GridDistributedTxPrepareResponse extends GridDistributedBa
      * @param part Partition.
      * @param xid Lock or transaction ID.
      * @param err Error.
-     * @param addDepInfo Deployment info flag.
      */
-    public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, @Nullable Throwable err, boolean addDepInfo) {
+    public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, @Nullable Throwable err) {
         super(xid, 0);
 
         this.part = part;
-        this.addDepInfo = addDepInfo;
 
         if (err != null)
             errMsg = new ErrorMessage(err);
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) {
-        return addDepInfo;
     }
 
     /** {@inheritDoc} */
