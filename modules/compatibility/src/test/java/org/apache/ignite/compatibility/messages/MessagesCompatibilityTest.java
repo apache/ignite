@@ -147,7 +147,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /** Checks that the current version can read messages from the old version. */
     @Test
-    public void testOldMessagesReadByCurrentVersion() throws Exception {
+    public void testOldMessagesReadByCurrentVersion() {
         IgniteEx cur = grid(0);
 
         cur.compute(cur.cluster().forRemotes()).run(() -> {
@@ -161,7 +161,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /** Checks that the old version can read messages from the current version. */
     @Test
-    public void testCurrentMessagesReadByOldVersion() throws Exception {
+    public void testCurrentMessagesReadByOldVersion() {
         IgniteEx cur = grid(0);
         IgniteCompute old = cur.compute(cur.cluster().forRemotes());
 
@@ -232,9 +232,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
     /** Returns the direct type from a catalog entry. */
     private static short type(String entry) {
-        int separator = entry.indexOf(' ');
-
-        return Short.parseShort(entry.substring(0, separator));
+        return Short.parseShort(entry.substring(0, entry.indexOf(' ')));
     }
 
     /** Returns the class name from a catalog entry. */

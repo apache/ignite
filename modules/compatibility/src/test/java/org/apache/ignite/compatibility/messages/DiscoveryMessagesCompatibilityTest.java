@@ -86,8 +86,8 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
         checkTopology(cur);
 
         IgniteCompute old = cur.compute(cur.cluster().forRemotes());
-        IgniteCallable<Boolean> hasCache = () ->
-            IgnitionEx.localIgnite().context().cache().internalCache(DEFAULT_CACHE_NAME) != null;
+
+        IgniteCallable<Boolean> hasCache = () -> IgnitionEx.localIgnite().context().cache().internalCache(DEFAULT_CACHE_NAME) != null;
 
         IgniteCache<Integer, String> cache = cur.createCache(DEFAULT_CACHE_NAME);
 
