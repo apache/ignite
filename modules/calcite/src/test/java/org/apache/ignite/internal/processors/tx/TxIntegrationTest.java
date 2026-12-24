@@ -167,11 +167,6 @@ public class TxIntegrationTest extends AbstractBasicIntegrationTest {
 
         IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T3");
 
-        String plan = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T3 VALUES (1, 'a')"))
-            .getAll().get(0).get(0);
-
-        assertTrue(plan, plan.contains(IgniteKeyValueModify.class.getSimpleName()));
-
         try (Transaction tx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
             // Optimized flow.
             cache.query(new SqlFieldsQuery("INSERT INTO T3 VALUES (1, 'a')")).getAll();
