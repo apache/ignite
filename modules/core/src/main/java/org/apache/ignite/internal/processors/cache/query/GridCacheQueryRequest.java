@@ -514,19 +514,17 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         if (keyValFilter == null && trans == null)
             return false;
 
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
         if (keyValFilter != null && keyValFilterBytes == null)
-            deployObject(keyValFilter, cctx);
+            deployObject(keyValFilter, ctx);
 
         if (rdc != null && rdcBytes == null)
-            deployObject(rdc, cctx);
+            deployObject(rdc, ctx);
 
         if (trans != null && transBytes == null)
-            deployObject(trans, cctx);
+            deployObject(trans, ctx);
 
         if (idxQryDesc != null && idxQryDescBytes == null)
-            deployObject(idxQryDesc, cctx);
+            deployObject(idxQryDesc, ctx);
 
         return true;
     }

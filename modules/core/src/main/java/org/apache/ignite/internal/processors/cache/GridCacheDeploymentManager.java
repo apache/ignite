@@ -283,19 +283,11 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
             registerClass(p.deployClass(), p.classLoader());
         }
-        else
-            registerClass(obj instanceof Class ? (Class)obj : obj.getClass());
-    }
+        else {
+            Class<?> cls = obj instanceof Class ? (Class)obj : obj.getClass();
 
-    /**
-     * @param cls Class to register.
-     * @throws IgniteCheckedException If failed.
-     */
-    public void registerClass(Class<?> cls) throws IgniteCheckedException {
-        if (cls == null)
-            return;
-
-        registerClass(cls, null);
+            registerClass(cls, U.detectClassLoader(cls));
+        }
     }
 
     /**

@@ -155,4 +155,7 @@ public class CoreFeatureRegistry {
 
     /** Feature that lets servers report activation errors safely. */
     public static final IgniteFeature ACTIVATION_ERROR_REPORTING_FEATURE = new IgniteCoreFeature(15);
+
+    /** Primary-side data version validation for transactional locks. */
+    public static final IgniteFeature VERSIONED_TX_LOCK_FEATURE = new IgniteCoreFeature(16);
 }

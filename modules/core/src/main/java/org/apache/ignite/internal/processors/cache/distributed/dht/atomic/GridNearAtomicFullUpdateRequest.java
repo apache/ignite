@@ -32,7 +32,6 @@ import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheEntryPredicate;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
@@ -374,14 +373,12 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
         if (operation() != TRANSFORM)
             return false;
 
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
         // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
         if (entryProcessors != null)
-            deployCollection(entryProcessors, cctx);
+            deployCollection(entryProcessors, ctx);
 
         if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
-            deployInvokeArguments(invokeArgs, cctx);
+            deployInvokeArguments(invokeArgs, ctx);
 
         return true;
     }
