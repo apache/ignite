@@ -17,14 +17,11 @@
 
 package org.apache.ignite.internal.processors.cache.query;
 
-import java.util.Collection;
 import java.util.List;
-import java.util.UUID;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.query.GridQueryFieldMetadata;
 import org.apache.ignite.internal.util.future.GridFutureAdapter;
-import org.jetbrains.annotations.Nullable;
 
 /**
 * Local fields query future.
@@ -46,19 +43,6 @@ public class GridCacheLocalFieldsQueryFuture
 
         if (!qry.query().includeMetadata())
             metaFut.onDone();
-    }
-
-    /**
-     * @param nodeId Sender node ID.
-     * @param data Page data.
-     * @param err Error.
-     * @param finished Finished or not.
-     */
-    public void onFieldsPage(@Nullable UUID nodeId, @Nullable Collection<?> data, @Nullable Throwable err, boolean finished) {
-        onPage(nodeId, null, data, err, finished);
-
-        if (!metaFut.isDone())
-            metaFut.onDone((List)null);
     }
 
     /** {@inheritDoc} */

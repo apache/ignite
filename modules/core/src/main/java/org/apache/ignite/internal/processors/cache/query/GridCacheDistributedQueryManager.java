@@ -436,47 +436,6 @@ public class GridCacheDistributedQueryManager<K, V> extends GridCacheQueryManage
     }
 
     /** {@inheritDoc} */
-    @SuppressWarnings("ConstantConditions")
-    @Override protected boolean onFieldsPageReady(
-        boolean loc,
-        GridCacheQueryInfo qryInfo,
-        @Nullable Collection<?> entities,
-        @Nullable Collection<?> data,
-        boolean finished, @Nullable Throwable e
-    ) {
-        assert qryInfo != null;
-
-        if (e != null) {
-            if (loc) {
-                GridCacheLocalFieldsQueryFuture fut = (GridCacheLocalFieldsQueryFuture)qryInfo.localQueryFuture();
-
-                fut.onPage(null, null, null, e, true);
-            }
-            else
-                sendQueryResponse(qryInfo.senderId(),
-                    new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(), e),
-                    qryInfo.query().timeout());
-
-            return true;
-        }
-
-        if (loc) {
-            GridCacheLocalFieldsQueryFuture fut = (GridCacheLocalFieldsQueryFuture)qryInfo.localQueryFuture();
-
-            fut.onFieldsPage(null, data, null, finished);
-        }
-        else {
-            GridCacheQueryResponse res = new GridCacheQueryResponse(cctx.cacheId(), qryInfo.requestId(),
-                finished, qryInfo.reducer() == null, entities != null ? entities : data);
-
-            if (!sendQueryResponse(qryInfo.senderId(), res, qryInfo.query().timeout()))
-                return false;
-        }
-
-        return true;
-    }
-
-    /** {@inheritDoc} */
     @Override public CacheQueryFuture<?> queryDistributed(GridCacheQueryBean qry, final Collection<ClusterNode> nodes) {
         return queryDistributed(qry, nodes, false);
     }
