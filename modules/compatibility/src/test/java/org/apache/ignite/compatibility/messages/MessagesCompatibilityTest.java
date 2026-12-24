@@ -41,6 +41,7 @@ import org.apache.ignite.internal.managers.communication.GridIoMessage;
 import org.apache.ignite.internal.managers.communication.IgniteMessageFactoryImpl;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GroupPartitionIdPair;
 import org.apache.ignite.internal.processors.query.h2.twostep.messages.GridQueryNextPageResponse;
+import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.lang.IgniteRunnable;
 import org.apache.ignite.plugin.extensions.communication.Message;
 import org.apache.ignite.spi.communication.tcp.TcpCommunicationSpi;
@@ -112,6 +113,15 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
         super.afterTest();
     }
 
+    /**
+     * The closure is serialized for the old node, so it must not capture the test instance.
+     *
+     * @return Configuration closure for both nodes.
+     */
+    protected IgniteInClosure<IgniteConfiguration> configurator() {
+        return MessagesCompatibilityTest::configure;
+    }
+
     /** Sets the same network options on both nodes. */
     private static void configure(IgniteConfiguration cfg) {
         cfg.setLocalHost("127.0.0.1")
@@ -124,11 +134,11 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** Checks that the current version can read messages from the old version. */
     @Test
     public void testOldMessagesReadByCurrentVersion() throws Exception {
-        IgniteEx cur = startGrid(0, MessagesCompatibilityTest::configure);
+        IgniteInClosure<IgniteConfiguration> cfg = configurator();
 
-        startGrid(1, oldVer,
-            MessagesCompatibilityTest::configure,
-            MessagesCompatibilityTest::sendMessagesToNewNode);
+        IgniteEx cur = startGrid(0, cfg::apply);
+
+        startGrid(1, oldVer, cfg, MessagesCompatibilityTest::sendMessagesToNewNode);
 
         validateMessageBatch(receive(cur));
     }
@@ -136,11 +146,11 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** Checks that the old version can read messages from the current version. */
     @Test
     public void testCurrentMessagesReadByOldVersion() throws Exception {
-        IgniteEx cur = startGrid(0, MessagesCompatibilityTest::configure);
+        IgniteInClosure<IgniteConfiguration> cfg = configurator();
 
-        startGrid(1, oldVer,
-            MessagesCompatibilityTest::configure,
-            MessagesCompatibilityTest::receiveMessagesFromNewNode);
+        IgniteEx cur = startGrid(0, cfg::apply);
+
+        startGrid(1, oldVer, cfg, MessagesCompatibilityTest::receiveMessagesFromNewNode);
 
         String catalog = receive(cur).retryCause();
 
