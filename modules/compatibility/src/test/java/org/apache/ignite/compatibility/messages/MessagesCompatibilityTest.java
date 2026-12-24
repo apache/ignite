@@ -109,6 +109,19 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /** {@inheritDoc} */
+    @Override protected void beforeTest() throws Exception {
+        super.beforeTest();
+
+        IgniteInClosure<IgniteConfiguration> cfg = configurator();
+
+        startGrid(1, oldVer, cfg);
+
+        IgniteEx cur = startGrid(0, cfg::apply);
+
+        assertTrue(cur.context().rollingUpgrade().isVersionUpgradeEnabled());
+    }
+
+    /** {@inheritDoc} */
     @Override protected void afterTest() throws Exception {
         stopAllGrids();
 
@@ -134,23 +147,10 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
                 new TcpDiscoveryVmIpFinder().setAddresses(List.of("127.0.0.1:47500..47509"))));
     }
 
-    /** Starts the old server with rolling upgrade enabled, then starts the current server. */
-    private IgniteEx startNodes() throws Exception {
-        IgniteInClosure<IgniteConfiguration> cfg = configurator();
-
-        startGrid(1, oldVer, cfg);
-
-        IgniteEx cur = startGrid(0, cfg::apply);
-
-        assertTrue(cur.context().rollingUpgrade().isVersionUpgradeEnabled());
-
-        return cur;
-    }
-
     /** Checks that the current version can read messages from the old version. */
     @Test
     public void testOldMessagesReadByCurrentVersion() throws Exception {
-        IgniteEx cur = startNodes();
+        IgniteEx cur = grid(0);
 
         cur.compute(cur.cluster().forRemotes()).run(() -> {
             IgniteEx old = IgnitionEx.localIgnite();
@@ -164,7 +164,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** Checks that the old version can read messages from the current version. */
     @Test
     public void testCurrentMessagesReadByOldVersion() throws Exception {
-        IgniteEx cur = startNodes();
+        IgniteEx cur = grid(0);
         IgniteCompute old = cur.compute(cur.cluster().forRemotes());
 
         String catalog = old.call(() -> createMessageCatalog(IgnitionEx.localIgnite().context()));
