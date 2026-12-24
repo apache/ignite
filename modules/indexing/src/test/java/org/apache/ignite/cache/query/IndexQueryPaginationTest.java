@@ -138,6 +138,7 @@ public class IndexQueryPaginationTest extends GridCommonAbstractTest {
             int respData = resp.get(i).data().size();
 
             assertEquals(PAGE_SIZE, reqPage);
+            assertEquals(i == 0, resp.get(i).indexQueryMetadata() != null);
 
             if (i == reqsSize - 1 && remNodeLastPageEntries != 0)
                 assertEquals(remNodeLastPageEntries, respData);

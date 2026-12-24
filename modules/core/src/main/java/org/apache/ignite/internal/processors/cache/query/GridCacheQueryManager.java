@@ -86,7 +86,6 @@ import org.apache.ignite.internal.processors.query.GridQueryProcessor;
 import org.apache.ignite.internal.processors.query.GridQueryTypeDescriptor;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.task.GridInternal;
-import org.apache.ignite.internal.thread.context.concurrent.IgniteCompletableFuture;
 import org.apache.ignite.internal.util.GridBoundedPriorityQueue;
 import org.apache.ignite.internal.util.GridCloseableIteratorAdapter;
 import org.apache.ignite.internal.util.GridConcurrentHashSet;
@@ -1963,11 +1962,8 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
         /** */
         private final GridCacheQueryType type;
 
-        /** Future of query result metadata. Completed when query actually started. */
-        private final IgniteCompletableFuture<IndexQueryResultMeta> metadata;
-
-        /** Flag shows whether first result page was delivered to user. */
-        private volatile boolean sentFirst;
+        /** Index metadata until the first page is sent. */
+        private volatile IndexQueryResultMeta metadata;
 
         /** Guards against concurrent cleanup on cancellation and node departure. */
         private boolean closed;
@@ -1977,8 +1973,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
          */
         private QueryResult(GridCacheQueryType type) {
             this.type = type;
-
-            metadata = type == INDEX ? new IgniteCompletableFuture<>() : null;
         }
 
         /**
@@ -1990,35 +1984,25 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
         /** */
         public IndexQueryResultMeta metadata() {
-            if (sentFirst || metadata == null)
-                return null;
-
-            assert metadata.isDone() : "QueryResult metadata isn't completed yet.";
-
-            return metadata.getNow(null);
+            return metadata;
         }
 
         /** */
         public void metadata(IndexQueryResultMeta metadata) {
-            if (this.metadata != null)
-                this.metadata.complete(metadata);
+            this.metadata = metadata;
         }
 
         /** Callback to invoke, when next data page was delivered to user. */
         public void onPageSend() {
-            sentFirst = true;
+            if (metadata != null)
+                metadata = null;
         }
 
         /** {@inheritDoc} */
         @Override public boolean onDone(@Nullable IgniteSpiCloseableIterator<IgniteBiTuple<K, V>> res, @Nullable Throwable err) {
             assert !isDone();
 
-            boolean done = super.onDone(res, err);
-
-            if (done && err != null && metadata != null)
-                metadata.completeExceptionally(err);
-
-            return done;
+            return super.onDone(res, err);
         }
 
         /** Waits for an ongoing close to finish before a page can access the iterator. */
