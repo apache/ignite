@@ -84,6 +84,18 @@ public class IgniteCacheScanPredicateDeploymentSelfTest extends AbstractTransact
      */
     @Test
     public void testDeployScanPredicate() throws Exception {
+        // It is important that there are no too many keys.
+        doTestDeployScanPredicate(1, ScanQuery.DFLT_PAGE_SIZE);
+    }
+
+    /** Checks that a query with a peer deployed predicate can load several pages */
+    @Test
+    public void testDeployScanPredicateSeveralPages() throws Exception {
+        doTestDeployScanPredicate(100, 10);
+    }
+
+    /** */
+    private void doTestDeployScanPredicate(int cnt, int pageSize) throws Exception {
         startGrids(4);
 
         awaitPartitionMapExchange();
@@ -91,8 +103,7 @@ public class IgniteCacheScanPredicateDeploymentSelfTest extends AbstractTransact
         try {
             IgniteCache<Object, Object> cache = grid(3).cache(DEFAULT_CACHE_NAME);
 
-            // It is important that there are no too many keys.
-            for (int i = 0; i < 1; i++)
+            for (int i = 0; i < cnt; i++)
                 put(grid(3), cache, i, i);
 
             Class predCls = grid(3).configuration().getClassLoader().loadClass(TEST_PREDICATE);
@@ -100,9 +111,9 @@ public class IgniteCacheScanPredicateDeploymentSelfTest extends AbstractTransact
             IgniteBiPredicate<Object, Object> pred = (IgniteBiPredicate<Object, Object>)predCls.newInstance();
 
             RunnableX check = () -> {
-                List<Cache.Entry<Object, Object>> all = cache.query(new ScanQuery<>(pred)).getAll();
+                List<Cache.Entry<Object, Object>> all = cache.query(new ScanQuery<>(pred).setPageSize(pageSize)).getAll();
 
-                assertEquals(1, all.size());
+                assertEquals(cnt, all.size());
             };
 
             if (txMode == TestTransactionMode.NONE)
