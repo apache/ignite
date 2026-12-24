@@ -26,6 +26,7 @@ import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteCompute;
 import org.apache.ignite.IgniteException;
@@ -256,7 +257,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /** Waits for the next test wrapper. */
-    private static GridQueryNextPageResponse receive(IgniteEx ignite) {
+    private static GridQueryNextPageResponse receive(Ignite ignite) {
         MessageCompatibilityCommunicationSpi spi = (MessageCompatibilityCommunicationSpi)ignite.configuration().getCommunicationSpi();
 
         try {
