@@ -25,11 +25,6 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Compares the raw serialized bytes of a single field between two binary objects without deserializing the
  * field value.
- *
- * <p>The comparison is conservative: it returns {@code true} only when the field bytes are verified to be
- * identical. Any uncertainty (objects without schema or carrying raw data, unknown type, missing or
- * unresolvable field, out-of-bounds range) yields {@code false}, which the caller treats as "field
- * changed".</p>
  */
 public final class BinaryFieldBytes {
     /** */
@@ -78,16 +73,10 @@ public final class BinaryFieldBytes {
             byte[] a1 = o1.bytes();
             byte[] a2 = o2.bytes();
 
-            int start1 = o1.start();
-            int start2 = o2.start();
+            ValuePositions vp1 = new ValuePositions(a1, o1.start(), order1);
+            ValuePositions vp2 = new ValuePositions(a2, o2.start(), order2);
 
-            int pos1 = fieldPos(a1, start1, order1);
-            int end1 = valueEnd(a1, start1, order1);
-
-            int pos2 = fieldPos(a2, start2, order2);
-            int end2 = valueEnd(a2, start2, order2);
-
-            return Arrays.equals(a1, pos1, end1, a2, pos2, end2);
+            return Arrays.equals(a1, vp1.pos, vp1.end, a2, vp2.pos, vp2.end);
         }
         catch (Exception e) {
             return false;
@@ -99,15 +88,11 @@ public final class BinaryFieldBytes {
      * (field positions come from the footer) and must not carry raw data: raw values are written inline via
      * {@code rawWriter()} and their byte range cannot be derived from footer offsets alone.
      *
-     * @param o Object.
+     * @param obj Object.
      * @return {@code True} if byte-level field comparison is reliable for this object.
      */
-    private static boolean comparable(BinaryObjectEx o) {
-        byte[] bytes = o.bytes();
-
-        int start = o.start();
-
-        short flags = BinaryPrimitives.readShort(bytes, start + GridBinaryMarshaller.FLAGS_POS);
+    private static boolean comparable(BinaryObjectEx obj) {
+        short flags = BinaryPrimitives.readShort(obj.bytes(), obj.start() + GridBinaryMarshaller.FLAGS_POS);
 
         return BinaryImplUtils.hasSchema(flags) && !BinaryImplUtils.hasRaw(flags);
     }
@@ -118,86 +103,86 @@ public final class BinaryFieldBytes {
      *
      * @param typeId Type ID.
      * @param name Field name.
-     * @param o1 Object providing the owning context.
+     * @param obj Object providing the owning context.
      * @return The field, or {@code null} if it cannot be resolved.
      */
-    private static @Nullable BinaryField resolveField(int typeId, String name, BinaryObjectEx o1) {
+    private static @Nullable BinaryField resolveField(int typeId, String name, BinaryObjectEx obj) {
         try {
-            BinaryContext ctx = o1.context();
+            BinaryContext ctx = obj.context();
 
             ConcurrentHashMap<Integer, Map<String, BinaryField>> byType = ctx.fieldCache();
 
-            Map<String, BinaryField> byName = byType.get(typeId);
-
-            if (byName == null) {
-                byName = new ConcurrentHashMap<>();
-
-                Map<String, BinaryField> prev = byType.putIfAbsent(typeId, byName);
-
-                if (prev != null)
-                    byName = prev;
-            }
-
-            BinaryField res = byName.get(name);
-
-            if (res == null) {
-                BinaryType type = ctx.metadata(typeId);
-
-                res = type == null ? null : type.field(name);
-
-                if (res != null)
-                    byName.putIfAbsent(name, res);
-            }
-
-            return res;
+            return byType.computeIfAbsent(typeId, (id) -> new ConcurrentHashMap<>())
+                .computeIfAbsent(name, (key) -> ctx.metadata(typeId).field(name));
         }
         catch (Exception ignored) {
             // Fallback: resolve the field without the cache (e.g. when the context cache is not ready). A
             // failure here propagates to the caller's conservative catch.
-            BinaryType type = o1.rawType();
+            BinaryType type = obj.rawType();
 
             return type == null ? null : type.field(name);
         }
     }
 
-    /** Absolute position of the field value start, read from the object footer. */
-    private static int fieldPos(byte[] arr, int start, int order) {
-        int schemaOff = BinaryPrimitives.readInt(arr, start + GridBinaryMarshaller.SCHEMA_OR_RAW_OFF_POS);
+    /**
+     * Absolute byte range {@code [pos, end)} of a single field value inside a serialized object, resolved
+     * from the object footer in one pass.
+     */
+    private static class ValuePositions {
+        /** Value start, inclusive. */
+        private final int pos;
 
-        short flags = BinaryPrimitives.readShort(arr, start + GridBinaryMarshaller.FLAGS_POS);
+        /** Value end, exclusive. */
+        private final int end;
 
-        int fieldIdLen = BinaryImplUtils.isCompactFooter(flags) ? 0 : BinaryImplUtils.FIELD_ID_LEN;
-        int fieldOffLen = BinaryImplUtils.fieldOffsetLength(flags);
+        /**
+         * @param arr Backing array.
+         * @param start Object start position inside the array.
+         * @param order Field position in the footer.
+         */
+        private ValuePositions(byte[] arr, int start, int order) {
+            short flags = BinaryPrimitives.readShort(arr, start + GridBinaryMarshaller.FLAGS_POS);
 
-        int fieldOffsetPos = start + schemaOff + order * (fieldIdLen + fieldOffLen) + fieldIdLen;
+            int fieldIdLen = BinaryImplUtils.isCompactFooter(flags) ? 0 : BinaryImplUtils.FIELD_ID_LEN;
+            int fieldOffLen = BinaryImplUtils.fieldOffsetLength(flags);
 
-        if (fieldOffLen == BinaryImplUtils.OFFSET_1)
-            return start + ((int)BinaryPrimitives.readByte(arr, fieldOffsetPos) & 0xFF);
-        else if (fieldOffLen == BinaryImplUtils.OFFSET_2)
-            return start + ((int)BinaryPrimitives.readShort(arr, fieldOffsetPos) & 0xFFFF);
-        else
-            return start + BinaryPrimitives.readInt(arr, fieldOffsetPos);
+            int entry = fieldIdLen + fieldOffLen;
+
+            int footerStart = start + BinaryPrimitives.readInt(arr, start + GridBinaryMarshaller.SCHEMA_OR_RAW_OFF_POS);
+
+            int totalLen = BinaryPrimitives.readInt(arr, start + GridBinaryMarshaller.TOTAL_LEN_POS);
+
+            pos = valuePos(arr, start, footerStart + order * entry + fieldIdLen, fieldOffLen);
+
+            // The value ends where the next field's value starts; for the last field, at the raw offset
+            // or at the footer.
+            int footerEnd = start + totalLen - (BinaryImplUtils.hasRaw(flags) ? 4 : 0);
+
+            if (footerStart + (order + 1) * entry + entry <= footerEnd)
+                end = valuePos(arr, start, footerStart + (order + 1) * entry + fieldIdLen, fieldOffLen);
+            else if (BinaryImplUtils.hasRaw(flags))
+                end = start + BinaryPrimitives.readInt(arr, start + totalLen - 4);
+            else
+                end = footerStart;
+        }
     }
 
-    /** Absolute end position (exclusive) of the serialized value of the field at the given footer order. */
-    private static int valueEnd(byte[] arr, int start, int order) {
-        short flags = BinaryPrimitives.readShort(arr, start + GridBinaryMarshaller.FLAGS_POS);
+    /**
+     * Absolute position of a field value, read from the relative offset stored in a footer entry.
+     *
+     * @param arr Backing array.
+     * @param start Object start position inside the array.
+     * @param fieldOffsetPos Position of the relative offset inside the footer entry.
+     * @param fieldOffLen Length of the relative offset.
+     * @return Absolute position of the field value.
+     */
+    private static int valuePos(byte[] arr, int start, int fieldOffsetPos, int fieldOffLen) {
+        if (fieldOffLen == BinaryImplUtils.OFFSET_1)
+            return start + ((int)BinaryPrimitives.readByte(arr, fieldOffsetPos) & 0xFF);
 
-        int fieldIdLen = BinaryImplUtils.isCompactFooter(flags) ? 0 : BinaryImplUtils.FIELD_ID_LEN;
-        int fieldOffLen = BinaryImplUtils.fieldOffsetLength(flags);
+        if (fieldOffLen == BinaryImplUtils.OFFSET_2)
+            return start + ((int)BinaryPrimitives.readShort(arr, fieldOffsetPos) & 0xFFFF);
 
-        int entry = fieldIdLen + fieldOffLen;
-
-        int footerStart = start + BinaryPrimitives.readInt(arr, start + GridBinaryMarshaller.SCHEMA_OR_RAW_OFF_POS);
-        int totalLen = BinaryPrimitives.readInt(arr, start + GridBinaryMarshaller.TOTAL_LEN_POS);
-        int footerEnd = start + totalLen - (BinaryImplUtils.hasRaw(flags) ? 4 : 0);
-
-        if (footerStart + (order + 1) * entry + entry <= footerEnd)
-            return fieldPos(arr, start, order + 1);
-
-        if (BinaryImplUtils.hasRaw(flags))
-            return start + BinaryPrimitives.readInt(arr, start + totalLen - 4);
-
-        return start + BinaryPrimitives.readInt(arr, start + GridBinaryMarshaller.SCHEMA_OR_RAW_OFF_POS);
+        return start + BinaryPrimitives.readInt(arr, fieldOffsetPos);
     }
 }

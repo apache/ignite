@@ -1283,12 +1283,7 @@ public class BinaryContext {
         return new BinaryFieldImpl(this, typeId, schemaReg, fieldName, fieldId);
     }
 
-    /**
-     * Returns the cache of binary fields resolved by (type ID, field name). The cache is lazily created on
-     * first use and lives as long as this context, so it does not outlive the owning node.
-     *
-     * @return Field cache.
-     */
+    /** Returns the cache of binary fields resolved by (type ID, field name). */
     ConcurrentHashMap<Integer, Map<String, BinaryField>> fieldCache() {
         ConcurrentHashMap<Integer, Map<String, BinaryField>> res = fieldCache;
 

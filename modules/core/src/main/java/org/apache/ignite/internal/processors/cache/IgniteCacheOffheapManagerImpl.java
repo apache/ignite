@@ -1497,15 +1497,7 @@ public class IgniteCacheOffheapManagerImpl implements IgniteCacheOffheapManager 
             return true;
         }
 
-        /**
-         * Checks if any indexed field differs between old and new rows.
-         *
-         * @param cctx Cache context.
-         * @param oldRow Old row.
-         * @param dataRow New row.
-         * @return {@code True} if at least one indexed or affinity field changed (in-place update is unsafe).
-         * @throws IgniteCheckedException If failed.
-         */
+        /** Checks if any indexed field differs between old and new rows. */
         private boolean indexFieldsChanged(GridCacheContext<?, ?> cctx, CacheDataRow oldRow, DataRow dataRow)
             throws IgniteCheckedException {
             QueryTypeDescriptorImpl desc = cctx.kernalContext().query()
