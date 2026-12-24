@@ -48,6 +48,7 @@ import org.apache.ignite.internal.processors.metric.impl.HitRateMetric;
 import org.apache.ignite.internal.processors.metric.impl.MaxValueMetric;
 import org.apache.ignite.internal.processors.metric.impl.MetricUtils;
 import org.apache.ignite.internal.processors.timeout.GridTimeoutProcessor;
+import org.apache.ignite.internal.util.IgniteAssert;
 import org.apache.ignite.internal.util.future.GridCompoundFuture;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.T2;
@@ -123,6 +124,9 @@ public class GridMetricManager extends GridManagerAdapter<MetricExporterSpi> imp
 
     /** Daemon thread count metric name. */
     public static final String DAEMON_THREAD_CNT = "DaemonThreadCount";
+
+    /** Failed assertion count metric name. */
+    public static final String FAILED_ASSERTION_CNT = "FailedAssertionCount";
 
     /** PME duration metric name. */
     public static final String PME_DURATION = "Duration";
@@ -243,6 +247,8 @@ public class GridMetricManager extends GridManagerAdapter<MetricExporterSpi> imp
         sysreg.register(TOTAL_STARTED_THREAD_CNT, threads::getTotalStartedThreadCount,
             "Total number of threads created and started since the JVM started.");
         sysreg.register(DAEMON_THREAD_CNT, threads::getDaemonThreadCount, "Current number of live daemon threads.");
+        sysreg.register(FAILED_ASSERTION_CNT, IgniteAssert::failedAssertionCount,
+            "Number of failed Ignite assertions in the JVM.");
         sysreg.register("CurrentThreadCpuTime", threads::getCurrentThreadCpuTime,
             "CPU time of the thread that reads the metric, in nanoseconds.");
         sysreg.register("CurrentThreadUserTime", threads::getCurrentThreadUserTime,

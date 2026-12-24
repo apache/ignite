@@ -19,7 +19,9 @@ package org.apache.ignite.internal.metric;
 
 import org.apache.ignite.internal.processors.metric.GridMetricManager;
 import org.apache.ignite.internal.processors.metric.MetricRegistryImpl;
+import org.apache.ignite.internal.util.IgniteAssert;
 import org.apache.ignite.spi.metric.DoubleMetric;
+import org.apache.ignite.spi.metric.LongMetric;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
@@ -63,5 +65,58 @@ public class SystemMetricsTest extends GridCommonAbstractTest {
         long phyMem = getTotalMemoryAvailable();
 
         assertTrue("Total system memory size is negative: " + phyMem, phyMem >= 0);
+    }
+
+    /** Checks that a failed assertion is counted and exposed as a system metric. */
+    @Test
+    public void testFailedAssertionCountMetric() {
+        MetricRegistryImpl sysReg = grid(0).context().metric().registry(GridMetricManager.SYS_METRICS);
+
+        LongMetric cnt = sysReg.findMetric(GridMetricManager.FAILED_ASSERTION_CNT);
+
+        assertNotNull(cnt);
+
+        long cntBefore = cnt.value();
+
+        AssertionError err = null;
+
+        try {
+            IgniteAssert.assertTrue(() -> false, () -> "Expected assertion failure.");
+        }
+        catch (AssertionError e) {
+            err = e;
+        }
+
+        if (err == null)
+            throw new AssertionError("Assertion error is expected.");
+
+        assertEquals("Expected assertion failure.", err.getMessage());
+        assertEquals(cntBefore + 1, cnt.value());
+    }
+
+    /** Checks that assertions are skipped and the metric is not incremented when disabled. */
+    @Test
+    public void testAssertionsDisabledByProperty() {
+        boolean oldVal = IgniteAssert.IGNITE_EA;
+
+        try {
+            IgniteAssert.IGNITE_EA = false;
+
+            MetricRegistryImpl sysReg = grid(0).context().metric().registry(GridMetricManager.SYS_METRICS);
+
+            LongMetric cnt = sysReg.findMetric(GridMetricManager.FAILED_ASSERTION_CNT);
+
+            assertNotNull(cnt);
+
+            long cntBefore = cnt.value();
+
+            IgniteAssert.assertTrue(() -> false, () -> "Must be ignored.");
+            IgniteAssert.assertTrue(() -> false);
+
+            assertEquals(cntBefore, cnt.value());
+        }
+        finally {
+            IgniteAssert.IGNITE_EA = oldVal;
+        }
     }
 }
