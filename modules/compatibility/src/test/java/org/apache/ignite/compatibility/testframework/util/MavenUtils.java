@@ -32,6 +32,7 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
+import org.apache.maven.model.Repository;
 import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -57,6 +58,7 @@ public class MavenUtils {
      * @param artifactId Artifact id.
      * @param ver Version of ignite or 3rd party library artifact.
      * @param classifier Artifact classifier.
+     * @param repoUrl Additional Maven repository URL, or {@code null} to use only the configured repositories.
      * @return Path to the artifact.
      * @throws Exception In case of an error.
      */
@@ -64,7 +66,8 @@ public class MavenUtils {
         @NotNull String groupId,
         @NotNull String artifactId,
         @NotNull String ver,
-        @Nullable String classifier
+        @Nullable String classifier,
+        @Nullable String repoUrl
     ) throws Exception {
         Dependency dep = new Dependency();
 
@@ -84,7 +87,7 @@ public class MavenUtils {
             dep.getGroupId().replace('.', File.separatorChar), dep.getArtifactId(), dep.getVersion(), fileName);
 
         if (Files.notExists(pathToArtifact))
-            downloadArtifact(dep);
+            downloadArtifact(dep, repoUrl);
 
         return pathToArtifact.toString();
     }
@@ -122,9 +125,10 @@ public class MavenUtils {
      * Downloads and stores the given dependency in the local repository.
      *
      * @param dep Dependency to download.
+     * @param repoUrl Additional Maven repository URL, if any.
      * @throws Exception In case of an error.
      */
-    private static void downloadArtifact(Dependency dep) throws Exception {
+    private static void downloadArtifact(Dependency dep, @Nullable String repoUrl) throws Exception {
         X.println("Downloading artifact... Identifier: " + dep.getManagementKey() + ':' + dep.getVersion());
 
         Model pom = new Model();
@@ -134,6 +138,15 @@ public class MavenUtils {
         pom.setArtifactId(dep.getArtifactId() + "-dependencies");
         pom.setVersion(dep.getVersion());
         pom.addDependency(dep);
+
+        if (repoUrl != null) {
+            Repository repo = new Repository();
+
+            repo.setId("additional-repository");
+            repo.setUrl(repoUrl);
+
+            pom.addRepository(repo);
+        }
 
         Path pomPath = Files.createTempFile("ignite-dependency-", ".pom");
 
