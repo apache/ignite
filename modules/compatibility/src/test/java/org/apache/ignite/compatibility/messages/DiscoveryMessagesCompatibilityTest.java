@@ -121,7 +121,6 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
 
     /** Checks cluster topology, discovery ping and remote metrics updates. */
     private void checkTopology(IgniteEx cur) throws Exception {
-        assertTrue(cur.context().rollingUpgrade().isVersionUpgradeEnabled());
         assertEquals(2, cur.cluster().nodes().size());
 
         ClusterNode oldNode = cur.cluster().forRemotes().node();

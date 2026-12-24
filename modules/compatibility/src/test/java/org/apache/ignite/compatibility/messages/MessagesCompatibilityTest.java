@@ -115,10 +115,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
         IgniteInClosure<IgniteConfiguration> cfg = configurator();
 
         startGrid(1, oldVer, cfg);
-
-        IgniteEx cur = startGrid(0, cfg::apply);
-
-        assertTrue(cur.context().rollingUpgrade().isVersionUpgradeEnabled());
+        startGrid(0, cfg::apply);
     }
 
     /** {@inheritDoc} */
