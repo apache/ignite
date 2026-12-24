@@ -24,7 +24,6 @@ import org.apache.ignite.cache.affinity.rendezvous.RendezvousAffinityFunction;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
-import org.apache.ignite.configuration.SqlConfiguration;
 import org.apache.ignite.internal.benchmarks.jmh.runner.JmhIdeBenchmarkRunner;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -50,10 +49,6 @@ import static org.apache.ignite.internal.benchmarks.jmh.sql.JmhSqlInsertBenchmar
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
 public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
-    /** Calcite only. */
-    @Param({"CALCITE"})
-    protected String engine;
-
     /** Transactional mode. */
     @Param({"true", "false"})
     protected boolean transactional;
@@ -72,7 +67,6 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
         IgniteConfiguration cfg = super.configuration(igniteInstanceName);
 
         cfg.getTransactionConfiguration().setTxAwareQueriesEnabled(true);
-        cfg.setSqlConfiguration(new SqlConfiguration());
 
         return cfg;
     }
