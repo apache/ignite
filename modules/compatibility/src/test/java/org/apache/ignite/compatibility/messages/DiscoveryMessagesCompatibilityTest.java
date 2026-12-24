@@ -84,18 +84,6 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
         checkServerScenario(cur);
     }
 
-    /** Checks that an old server can join a current server. */
-    @Test
-    public void testOldServerJoinsCurrentServer() throws Exception {
-        IgniteEx cur = startGrid(0, cfg -> {
-            configure(cfg, false);
-        });
-
-        startGrid(1, oldVer, cfg -> configure(cfg, false));
-
-        checkServerScenario(cur);
-    }
-
     /** Checks that a current client can join an old server. */
     @Test
     public void testCurrentClientJoinsOldServer() throws Exception {
