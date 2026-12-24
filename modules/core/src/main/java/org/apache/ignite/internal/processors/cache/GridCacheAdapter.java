@@ -3081,6 +3081,9 @@ public abstract class GridCacheAdapter<K, V> implements IgniteInternalCache<K, V
             return new GridFinishedFuture<>(new IgniteTxRollbackCheckedException(
                 "Failed to acquire transactional lock because transaction has been completed: " + tx));
 
+        if (entries.isEmpty())
+            return new GridFinishedFuture<>(Collections.emptyMap());
+
         List<CacheEntry<K, V>> inputs = new ArrayList<>(entries);
         Map<CacheEntry<K, V>, Boolean> results = new HashMap<>();
         Map<KeyCacheObject, IgniteTxEntry> enlisted = new LinkedHashMap<>();

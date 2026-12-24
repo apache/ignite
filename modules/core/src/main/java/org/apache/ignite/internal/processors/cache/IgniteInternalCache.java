@@ -1374,7 +1374,7 @@ public interface IgniteInternalCache<K, V> extends Iterable<Cache.Entry<K, V>> {
      * by a failed attempt, regardless of {@code skipLocked}.
      * Infrastructure failures complete the operation exceptionally and are not per-entry rejections.
      *
-     * @param entries Entries whose keys, values and versions should be used.
+     * @param entries Entries whose keys, values and versions should be used. Keys must be unique within the collection.
      * @param waitTimeout Timeout in milliseconds to wait for locks to be acquired
      *      ({@code 0} to use the transaction timeout, {@code -1} for immediate failure if
      *      locks cannot be acquired immediately).
@@ -1408,7 +1408,7 @@ public interface IgniteInternalCache<K, V> extends Iterable<Cache.Entry<K, V>> {
     /**
      * Asynchronous counterpart of {@link #lockTxEntries(Collection, long, boolean)}.
      *
-     * @param entries Entries whose keys, values and versions should be used.
+     * @param entries Entries whose keys, values and versions should be used. Keys must be unique within the collection.
      * @param waitTimeout Timeout in milliseconds to wait for locks to be acquired
      *      ({@code 0} to use the transaction timeout, {@code -1} for immediate failure if
      *      locks cannot be acquired immediately).

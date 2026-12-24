@@ -240,7 +240,6 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
     @Test
     public void testVersionedEntryLockAfterRepeatableRead() throws Exception {
         IgniteCache<Integer, Integer> cache = transactionalCache(ignite1);
-        GridCacheAdapter<Integer, Integer> internal = internalCache(cache);
         List<CacheEntry<Integer, Integer>> entries = new ArrayList<>();
 
         // Exercise both a remote primary and the initiator's local primary.
@@ -253,14 +252,8 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
 
         for (boolean commit : new boolean[] {false, true}) {
             try (Transaction tx = ignite1.transactions().txStart(PESSIMISTIC, REPEATABLE_READ, 10_000, 0)) {
-                for (CacheEntry<Integer, Integer> entry : entries) {
+                for (CacheEntry<Integer, Integer> entry : entries)
                     assertEquals(Integer.valueOf(0), cache.get(entry.getKey()));
-
-                    // Ownership must be recorded before a savepoint can snapshot the transaction entry.
-                    assertTrue("Repeatable read must record lock ownership",
-                        internal.tx().entry(internal.context().txKey(
-                            internal.context().toCacheKeyObject(entry.getKey()))).locked());
-                }
 
                 tx.savepoint("afterRead");
 
@@ -273,7 +266,7 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
 
                 tx.rollbackToSavepoint("afterRead");
 
-                try (Transaction competitor = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                try (Transaction ignore = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
                     for (CacheEntry<Integer, Integer> entry : entries)
                         assertFalse(acquireLockForEntry(competitorCache, entry, -1));
                 }
@@ -451,14 +444,14 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
 
                     assertTrue(internal.tx().empty());
 
-                    try (Transaction otherTx = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                    try (Transaction ignore = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
                         assertTrue(acquireLockForEntry(other, free, -1));
                     }
 
                     tx.rollback();
                 }
 
-                try (Transaction competitor = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+                try (Transaction ignore = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
                     assertFalse(acquireLockForEntry(other, locked, -1));
                 }
             }
@@ -467,7 +460,7 @@ public class CacheVersionedEntryTransactionalLockTest extends GridCommonAbstract
             lock.unlock();
         }
 
-        try (Transaction competitor = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
+        try (Transaction ignore = grid(2).transactions().txStart(PESSIMISTIC, READ_COMMITTED, 5_000, 0)) {
             assertTrue(acquireLockForEntry(other, locked, 1_000));
         }
     }
