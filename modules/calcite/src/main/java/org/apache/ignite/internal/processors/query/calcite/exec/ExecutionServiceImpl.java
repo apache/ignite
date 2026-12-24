@@ -600,7 +600,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         IgniteCacheTable tbl = rel.getTable().unwrap(IgniteCacheTable.class);
         CacheTableDescriptor desc = rel.getTable().unwrap(CacheTableDescriptor.class);
 
-        A.ensure(tbl == null || desc == null, "Unexpected: table=" + tbl + ", descriptor=" + desc);
+        A.ensure(tbl != null && desc != null, "Unexpected: table=" + tbl + ", descriptor=" + desc);
 
         if (ctx.security().enabled())
             tbl.authorize(IgniteTable.Operation.PUT);

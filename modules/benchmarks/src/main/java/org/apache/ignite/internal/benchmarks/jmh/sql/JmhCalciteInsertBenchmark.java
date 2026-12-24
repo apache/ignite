@@ -25,6 +25,7 @@ import org.apache.ignite.cache.query.SqlFieldsQuery;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.benchmarks.jmh.runner.JmhIdeBenchmarkRunner;
+import org.apache.ignite.transactions.Transaction;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -39,6 +40,8 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import static org.apache.ignite.internal.benchmarks.jmh.sql.JmhSqlInsertBenchmark.createInsertStatement;
+import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
+import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED;
 
 /** Benchmark for calcite engine insert operations. */
 @State(Scope.Benchmark)
@@ -49,6 +52,10 @@ import static org.apache.ignite.internal.benchmarks.jmh.sql.JmhSqlInsertBenchmar
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
 public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
+    /** Calcite only. */
+    @Param({"CALCITE"})
+    protected String engine;
+
     /** Transactional mode. */
     @Param({"true", "false"})
     protected boolean transactional;
@@ -85,7 +92,15 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
      */
     @Benchmark
     public void sqlSimpleInsert(Blackhole bh) {
-        List<List<?>> res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(id++)).getAll();
+        List<List<?>> res;
+
+        if (transactional) {
+            try (Transaction ignored = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
+                res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(id++)).getAll();
+            }
+        }
+        else
+            res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(id++)).getAll();
 
         bh.consume(res);
     }
