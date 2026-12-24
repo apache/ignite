@@ -156,6 +156,9 @@ public class BinaryContext {
     /** Object schemas. */
     private volatile Map<Integer, BinarySchemaRegistry> schemas;
 
+    /** Cache of binary fields resolved by name, lazily created on first use. */
+    private volatile ConcurrentHashMap<Integer, Map<String, BinaryField>> fieldCache;
+
     /**
      * @param metaHnd Meta data handler.
      * @param marsh Binary marshaller.
@@ -1278,6 +1281,30 @@ public class BinaryContext {
         int fieldId = mapper.fieldId(typeId, fieldName);
 
         return new BinaryFieldImpl(this, typeId, schemaReg, fieldName, fieldId);
+    }
+
+    /**
+     * Returns the cache of binary fields resolved by (type ID, field name). The cache is lazily created on
+     * first use and lives as long as this context, so it does not outlive the owning node.
+     *
+     * @return Field cache.
+     */
+    ConcurrentHashMap<Integer, Map<String, BinaryField>> fieldCache() {
+        ConcurrentHashMap<Integer, Map<String, BinaryField>> res = fieldCache;
+
+        if (res == null) {
+            synchronized (this) {
+                res = fieldCache;
+
+                if (res == null) {
+                    res = new ConcurrentHashMap<>();
+
+                    fieldCache = res;
+                }
+            }
+        }
+
+        return res;
     }
 
     /**

@@ -329,6 +329,11 @@ public class InlineIndexImpl extends AbstractIndex implements InlineIndex {
             if (destroyed.get())
                 return;
 
+            // An in-place update (identical row link) is only possible when canUpdateOldRow verified that no
+            // indexed or affinity field changed, so the existing index entries (key, link) stay valid as-is.
+            if (oldRow != null && newRow != null && oldRow.link() == newRow.link())
+                return;
+
             ThreadLocalRowHandlerHolder.rowHandler(rowHnd);
 
             boolean replaced = false;

@@ -43,6 +43,8 @@ import org.apache.ignite.failure.FailureType;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.GridKernalState;
 import org.apache.ignite.internal.NodeStoppingException;
+import org.apache.ignite.internal.binary.BinaryFieldBytes;
+import org.apache.ignite.internal.binary.BinaryObjectEx;
 import org.apache.ignite.internal.pagemem.FullPageId;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.CachePartitionPartialCountersMap;
@@ -70,6 +72,8 @@ import org.apache.ignite.internal.processors.cache.tree.PendingRow;
 import org.apache.ignite.internal.processors.cache.tree.SearchRow;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.processors.query.GridQueryRowCacheCleaner;
+import org.apache.ignite.internal.processors.query.QueryIndexDescriptorImpl;
+import org.apache.ignite.internal.processors.query.QueryTypeDescriptorImpl;
 import org.apache.ignite.internal.util.GridAtomicLong;
 import org.apache.ignite.internal.util.GridCloseableIteratorAdapter;
 import org.apache.ignite.internal.util.GridEmptyCloseableIterator;
@@ -106,6 +110,13 @@ public class IgniteCacheOffheapManagerImpl implements IgniteCacheOffheapManager 
 
     /** Batch size for cache removals during destroy. */
     private static final int BATCH_SIZE = 1000;
+
+    /**
+     * Rollback toggle for the in-place update optimization: when disabled, caches with SQL enabled reject
+     * in-place updates entirely (pre-optimization behavior). Read once at class load.
+     */
+    private static final boolean ALLOW_INPLACE_UPDATE_INDEXED_FIELDS =
+        IgniteSystemProperties.getBoolean(IgniteSystemProperties.IGNITE_ALLOW_INPLACE_UPDATE_INDEXED_FIELDS, true);
 
     /** */
     protected GridCacheSharedContext ctx;
@@ -1445,7 +1456,7 @@ public class IgniteCacheOffheapManagerImpl implements IgniteCacheOffheapManager 
          */
         private boolean canUpdateOldRow(GridCacheContext cctx, @Nullable CacheDataRow oldRow, DataRow dataRow)
             throws IgniteCheckedException {
-            if (oldRow == null || cctx.queries().enabled())
+            if (oldRow == null)
                 return false;
 
             if (oldRow.expireTime() != dataRow.expireTime())
@@ -1462,7 +1473,111 @@ public class IgniteCacheOffheapManagerImpl implements IgniteCacheOffheapManager 
 
             int newLen = dataRow.size();
 
-            return oldLen == newLen;
+            if (oldLen != newLen)
+                return false;
+
+            // An in-place update keeps the row link, so the index entries (key, link) stay valid only while no
+            // indexed or affinity field changed. This is the expensive check, so it runs after the cheap ones.
+            if (cctx.queries().enabled()) {
+                // Rollback toggle: reject in-place updates entirely, as before the optimization was introduced.
+                if (!ALLOW_INPLACE_UPDATE_INDEXED_FIELDS)
+                    return false;
+
+                try {
+                    if (indexFieldsChanged(cctx, oldRow, dataRow))
+                        return false;
+                }
+                catch (Exception e) {
+                    log.trace("Failed to compare indexed fields, in-place update rejected [err=" + e + ']');
+
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /**
+         * Checks if any indexed field differs between old and new rows.
+         *
+         * @param cctx Cache context.
+         * @param oldRow Old row.
+         * @param dataRow New row.
+         * @return {@code True} if at least one indexed or affinity field changed (in-place update is unsafe).
+         * @throws IgniteCheckedException If failed.
+         */
+        private boolean indexFieldsChanged(GridCacheContext<?, ?> cctx, CacheDataRow oldRow, DataRow dataRow)
+            throws IgniteCheckedException {
+            QueryTypeDescriptorImpl desc = cctx.kernalContext().query()
+                    .typeByValue(cctx.name(), cctx.cacheObjectContext(), dataRow.key(), dataRow.value(), false);
+
+            if (desc == null)
+                return false;
+
+            Object oldVal = oldRow.value();
+            Object newVal = dataRow.value();
+
+            if (!(oldVal instanceof BinaryObjectEx oldBin) || !(newVal instanceof BinaryObjectEx newBin))
+                return true;
+
+            if (oldBin.typeId() != newBin.typeId())
+                return true;
+
+            // Index and affinity field names are SQL names (aliases when configured), while the binary context
+            // resolves fields by binary names only, so translate the name back before comparing.
+            Map<String, String> aliases = desc.aliases();
+
+            String affField = affinityColumn(desc);
+
+            if (affField != null && !BinaryFieldBytes.sameField(oldBin, newBin, binaryFieldName(aliases, affField)))
+                return true;
+
+            for (QueryIndexDescriptorImpl idx : desc.indexes0()) {
+                for (String field : idx.fields()) {
+                    if (!BinaryFieldBytes.sameField(oldBin, newBin, binaryFieldName(aliases, field)))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        /**
+         * Returns the value field that every sorted index key carries as its affinity column, or {@code null}
+         * when the index keys carry no such column.
+         *
+         * @param desc Type descriptor.
+         * @return Affinity column field name, or {@code null}.
+         */
+        @Nullable private static String affinityColumn(QueryTypeDescriptorImpl desc) {
+            if (desc.customAffinityKeyMapper())
+                return null;
+
+            String affField = desc.affinityKey();
+
+            if (affField == null || affField.equals(desc.keyFieldName()))
+                return null;
+
+            return desc.fields().containsKey(affField) ? affField : null;
+        }
+
+        /**
+         * Translates a SQL field name (an alias when configured) back to the binary field name.
+         *
+         * @param aliases Type descriptor aliases (binary field name to SQL name).
+         * @param sqlName SQL field name from an index or the affinity key.
+         * @return Binary field name, or the input name when no alias matches it.
+         */
+        private static String binaryFieldName(Map<String, String> aliases, String sqlName) {
+            if (aliases.isEmpty())
+                return sqlName;
+
+            for (Map.Entry<String, String> entry : aliases.entrySet()) {
+                if (entry.getValue().equals(sqlName))
+                    return entry.getKey();
+            }
+
+            return sqlName;
         }
 
         /** */

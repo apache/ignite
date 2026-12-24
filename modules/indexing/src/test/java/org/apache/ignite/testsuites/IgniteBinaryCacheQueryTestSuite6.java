@@ -35,6 +35,7 @@ import org.apache.ignite.internal.processors.cache.IgniteCacheSqlInsertValidatio
 import org.apache.ignite.internal.processors.cache.IgniteCacheSqlQueryErrorSelfTest;
 import org.apache.ignite.internal.processors.cache.IgniteClientReconnectCacheQueriesFailoverTest;
 import org.apache.ignite.internal.processors.cache.IgniteDynamicSqlRestoreTest;
+import org.apache.ignite.internal.processors.cache.InPlaceRowUpdateIndexTest;
 import org.apache.ignite.internal.processors.cache.IncorrectQueryEntityTest;
 import org.apache.ignite.internal.processors.cache.distributed.near.IgniteCacheAtomicNearEnabledQuerySelfTest;
 import org.apache.ignite.internal.processors.cache.distributed.near.IgniteCachePartitionedQueryP2PDisabledSelfTest;
@@ -122,6 +123,7 @@ import org.junit.runners.Suite;
     IgniteCacheDuplicateEntityConfigurationSelfTest.class,
     IncorrectQueryEntityTest.class,
     IgniteDynamicSqlRestoreTest.class,
+    InPlaceRowUpdateIndexTest.class,
     IgniteSqlSplitterSelfTest.class,
     IgniteSqlSegmentedIndexSelfTest.class,
     GridCacheQueryIndexDisabledSelfTest.class,

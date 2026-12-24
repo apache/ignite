@@ -1917,6 +1917,18 @@ public final class IgniteSystemProperties extends IgniteCommonsSystemProperties 
     public static final String IGNITE_MESSAGE_UNMARSHAL_ONCE_CHECK = "IGNITE_MESSAGE_UNMARSHAL_ONCE_CHECK";
 
     /**
+     * Allows in-place row updates for caches with SQL enabled by comparing the raw bytes of indexed and
+     * affinity fields, skipping the index maintenance when nothing changed. When set to {@code false},
+     * caches with SQL enabled reject in-place updates entirely (the pre-optimization behavior).
+     * The default value is {@code true}.
+     */
+    @SystemProperty(value = "Allows in-place row updates for caches with SQL enabled when indexed fields " +
+        "are unchanged; false restores the pre-optimization behavior of rejecting all in-place updates",
+        defaults = "true")
+    public static final String IGNITE_ALLOW_INPLACE_UPDATE_INDEXED_FIELDS =
+        "IGNITE_ALLOW_INPLACE_UPDATE_INDEXED_FIELDS";
+
+    /**
      * Enforces singleton.
      */
     private IgniteSystemProperties() {
