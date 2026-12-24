@@ -89,32 +89,26 @@ public class TxIntegrationTest extends AbstractBasicIntegrationTest {
         IgniteInternalFuture<Object> fut = GridTestUtils.runAsync(() -> {
             sql("CREATE TABLE T1 (id int primary key, val varchar) WITH atomicity=TRANSACTIONAL");
 
-            Transaction tx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED);
+            try (Transaction ignore = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
+                sql("INSERT INTO T1 VALUES (1, '');");
 
-            sql("INSERT INTO T1 VALUES (1, '');");
+                IgniteInternalFuture<?> chain = GridTestUtils.runAsync(() -> {
+                    try (Transaction cliTx = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
+                        IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T1");
 
-            IgniteInternalFuture<?> chain = GridTestUtils.runAsync(() -> {
-                Transaction txInner = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED);
+                        cache.query(new SqlFieldsQuery("INSERT INTO T1 VALUES (1, '');")
+                            .setTimeout(timeToWait / 4, TimeUnit.MILLISECONDS)).getAll();
+
+                        cliTx.commit();
+                    }
+                });
 
                 try {
-                    IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T1");
-
-                    cache.query(new SqlFieldsQuery("INSERT INTO T1 VALUES (1, '');")
-                        .setTimeout(timeToWait / 4, TimeUnit.MILLISECONDS)).getAll();
+                    chain.get(5 * timeToWait, TimeUnit.MILLISECONDS);
                 }
-                finally {
-                    txInner.rollback();
+                catch (Exception e) {
+                    assertTrue(X.hasCause(e, QRY_TIMEOUT_MSG, QueryCancelledException.class));
                 }
-            });
-
-            try {
-                chain.get(5 * timeToWait, TimeUnit.MILLISECONDS);
-            }
-            catch (Exception e) {
-                assertTrue(X.hasCause(e, QRY_TIMEOUT_MSG, QueryCancelledException.class));
-            }
-            finally {
-                tx.commit();
             }
         });
 
