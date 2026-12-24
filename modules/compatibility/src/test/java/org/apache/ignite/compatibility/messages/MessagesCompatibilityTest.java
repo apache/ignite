@@ -26,17 +26,19 @@ import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
-import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.IgniteCompute;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteInterruptedException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compatibility.RollingUpgradeTestVersions;
 import org.apache.ignite.compatibility.testframework.junits.Dependency;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
+import org.apache.ignite.compatibility.testframework.plugins.TestCompatibilityPluginProvider;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgnitionEx;
 import org.apache.ignite.internal.managers.communication.GridIoMessage;
 import org.apache.ignite.internal.managers.communication.IgniteMessageFactoryImpl;
 import org.apache.ignite.internal.processors.cache.distributed.dht.preloader.GroupPartitionIdPair;
@@ -125,20 +127,36 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** Sets the same network options on both nodes. */
     private static void configure(IgniteConfiguration cfg) {
         cfg.setLocalHost("127.0.0.1")
+            .setPluginProviders(new TestCompatibilityPluginProvider(true))
             .setClientConnectorConfiguration(null)
             .setCommunicationSpi(new MessageCompatibilityCommunicationSpi())
             .setDiscoverySpi(new TcpDiscoverySpi().setIpFinder(
                 new TcpDiscoveryVmIpFinder().setAddresses(List.of("127.0.0.1:47500..47509"))));
     }
 
-    /** Checks that the current version can read messages from the old version. */
-    @Test
-    public void testOldMessagesReadByCurrentVersion() throws Exception {
+    /** Starts the old server with rolling upgrade enabled, then starts the current server. */
+    private IgniteEx startNodes() throws Exception {
         IgniteInClosure<IgniteConfiguration> cfg = configurator();
+
+        startGrid(1, oldVer, cfg);
 
         IgniteEx cur = startGrid(0, cfg::apply);
 
-        startGrid(1, oldVer, cfg, MessagesCompatibilityTest::sendMessagesToNewNode);
+        assertTrue(cur.context().rollingUpgrade().isVersionUpgradeEnabled());
+
+        return cur;
+    }
+
+    /** Checks that the current version can read messages from the old version. */
+    @Test
+    public void testOldMessagesReadByCurrentVersion() throws Exception {
+        IgniteEx cur = startNodes();
+
+        cur.compute(cur.cluster().forRemotes()).run(() -> {
+            IgniteEx old = IgnitionEx.localIgnite();
+
+            send(old, createMessageBatch(old.context(), createMessageCatalog(old.context())));
+        });
 
         validateMessageBatch(receive(cur));
     }
@@ -146,17 +164,14 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     /** Checks that the old version can read messages from the current version. */
     @Test
     public void testCurrentMessagesReadByOldVersion() throws Exception {
-        IgniteInClosure<IgniteConfiguration> cfg = configurator();
+        IgniteEx cur = startNodes();
+        IgniteCompute old = cur.compute(cur.cluster().forRemotes());
 
-        IgniteEx cur = startGrid(0, cfg::apply);
-
-        startGrid(1, oldVer, cfg, MessagesCompatibilityTest::receiveMessagesFromNewNode);
-
-        String catalog = receive(cur).retryCause();
+        String catalog = old.call(() -> createMessageCatalog(IgnitionEx.localIgnite().context()));
 
         send(cur, createMessageBatch(cur.context(), catalog));
 
-        receive(cur);
+        old.run(() -> validateMessageBatch(receive(IgnitionEx.localIgnite())));
     }
 
     /** Builds a list of messages from the local message factory. */
@@ -185,7 +200,13 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
             msgs.add(new GroupPartitionIdPair(MARKER_MAGIC, i));
         }
 
-        return wrapper(msgs, catalog);
+        GridQueryNextPageResponse wrapper = new GridQueryNextPageResponse(
+            WRAPPER_MAGIC, 0, 0, 0, 0, 1, msgs, null, true
+        );
+
+        wrapper.retryCause(catalog);
+
+        return wrapper;
     }
 
     /** Checks a received batch and its markers. */
@@ -223,17 +244,6 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
         return entry.substring(entry.indexOf(' ') + 1);
     }
 
-    /** Creates a test wrapper. */
-    private static Message wrapper(Collection<Message> msgs, @Nullable String text) {
-        GridQueryNextPageResponse wrapper = new GridQueryNextPageResponse(
-            WRAPPER_MAGIC, 0, 0, 0, 0, 1, msgs, null, true
-        );
-
-        wrapper.retryCause(text);
-
-        return wrapper;
-    }
-
     /** Sends a test wrapper to the other node. */
     private static void send(IgniteEx ignite, Message wrapper) {
         ClusterNode remote = ignite.cluster().forRemotes().node();
@@ -249,7 +259,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
     }
 
     /** Waits for the next test wrapper. */
-    private static GridQueryNextPageResponse receive(Ignite ignite) {
+    private static GridQueryNextPageResponse receive(IgniteEx ignite) {
         MessageCompatibilityCommunicationSpi spi = (MessageCompatibilityCommunicationSpi)ignite.configuration().getCommunicationSpi();
 
         try {
@@ -265,24 +275,6 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
 
             throw new IgniteInterruptedException(e);
         }
-    }
-
-    /** Sends messages from the old node to the current node. */
-    private static void sendMessagesToNewNode(Ignite ignite) {
-        IgniteEx old = (IgniteEx)ignite;
-
-        send(old, createMessageBatch(old.context(), createMessageCatalog(old.context())));
-    }
-
-    /** Checks current messages on the old node. */
-    private static void receiveMessagesFromNewNode(Ignite ignite) {
-        IgniteEx old = (IgniteEx)ignite;
-
-        send(old, wrapper(List.of(), createMessageCatalog(old.context())));
-
-        validateMessageBatch(receive(old));
-
-        send(old, wrapper(List.of(), null));
     }
 
     /** Reads test messages after wire deserialization and before payload unmarshalling. */

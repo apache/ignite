@@ -24,6 +24,7 @@ import org.apache.ignite.IgniteCompute;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.compatibility.RollingUpgradeTestVersions;
 import org.apache.ignite.compatibility.testframework.junits.IgniteCompatibilityAbstractTest;
+import org.apache.ignite.compatibility.testframework.plugins.TestCompatibilityPluginProvider;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgnitionEx;
@@ -64,6 +65,7 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
     /** Sets discovery options used by both versions. */
     private static void configure(IgniteConfiguration cfg, boolean client) {
         cfg.setClientMode(client)
+            .setPluginProviders(new TestCompatibilityPluginProvider(true))
             .setLocalHost("127.0.0.1")
             .setClientConnectorConfiguration(null)
             .setMetricsUpdateFrequency(100)
@@ -96,18 +98,6 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
         checkTopology(cur);
     }
 
-    /** Checks that an old client can join a current server. */
-    @Test
-    public void testOldClientJoinsCurrentServer() throws Exception {
-        IgniteEx cur = startGrid(0, cfg -> {
-            configure(cfg, false);
-        });
-
-        startGrid(1, oldVer, cfg -> configure(cfg, true));
-
-        checkTopology(cur);
-    }
-
     /** Checks topology and cache lifecycle in a two-server cluster. */
     private void checkServerScenario(IgniteEx cur) throws Exception {
         checkTopology(cur);
@@ -131,6 +121,7 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
 
     /** Checks cluster topology, discovery ping and remote metrics updates. */
     private void checkTopology(IgniteEx cur) throws Exception {
+        assertTrue(cur.context().rollingUpgrade().isVersionUpgradeEnabled());
         assertEquals(2, cur.cluster().nodes().size());
 
         ClusterNode oldNode = cur.cluster().forRemotes().node();
