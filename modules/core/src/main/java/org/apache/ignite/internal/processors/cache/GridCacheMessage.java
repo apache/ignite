@@ -192,36 +192,27 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
      */
-    public final void deployObject(@Nullable Object o, @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (ctx != null)
-            deployObject(o, ctx.shared());
-    }
+    protected final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        if (skipPrepare || o == null)
+            return;
 
-    /**
-     * @param o Object to deploy.
-     * @param ctx Context.
-     * @throws IgniteCheckedException If failed.
-     */
-    final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (!skipPrepare && o != null) {
-            GridDeploymentInfoMessage d = ctx.deploy().globalDeploymentInfo();
+        GridDeploymentInfoMessage d = ctx.deploy().globalDeploymentInfo();
 
-            if (d != null) {
-                deploy(d);
+        if (d != null) {
+            deploy(d);
 
-                // Global deployment has been injected.
-                skipPrepare = true;
-            }
-            else {
-                Class<?> cls = U.detectClass(o);
+            // Global deployment has been injected.
+            skipPrepare = true;
+        }
+        else {
+            Class<?> cls = U.detectClass(o);
 
-                ctx.deploy().registerClass(cls);
+            ClassLoader ldr = U.detectClassLoader(cls);
 
-                ClassLoader ldr = U.detectClassLoader(cls);
+            ctx.deploy().registerClass(cls, ldr);
 
-                if (ldr instanceof GridDeploymentInfo)
-                    deploy(new GridDeploymentInfoMessage((GridDeploymentInfo)ldr, ctx.gridConfig().getDeploymentMode()));
-            }
+            if (ldr instanceof GridDeploymentInfo)
+                deploy(new GridDeploymentInfoMessage((GridDeploymentInfo)ldr, ctx.gridConfig().getDeploymentMode()));
         }
     }
 
@@ -294,13 +285,13 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
      */
-    public final void deployInvokeArguments(@Nullable Object[] args, @Nullable GridCacheContext<?, ?> ctx)
+    public final void deployInvokeArguments(@Nullable Object[] args, GridCacheSharedContext<?, ?> ctx)
         throws IgniteCheckedException {
         if (ctx == null || args == null)
             return;
 
         for (Object arg : args)
-            deployObject(arg, ctx.shared());
+            deployObject(arg, ctx);
     }
 
     /**
@@ -333,13 +324,12 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
      */
-    public final void deployCollection(@Nullable Collection<?> col,
-        @Nullable GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
-        if (ctx == null || col == null)
+    public final void deployCollection(@Nullable Collection<?> col, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        if (col == null)
             return;
 
         for (Object o : col)
-            deployObject(o, ctx.shared());
+            deployObject(o, ctx);
     }
 
     /**
