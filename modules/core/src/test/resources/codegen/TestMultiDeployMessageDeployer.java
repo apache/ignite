@@ -15,16 +15,26 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache.version;
+package org.apache.ignite.internal;
+
+import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.TestMultiDeployMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
+import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 
 /**
- * Interface implemented by classes that holds version related information.
+ * This class is generated automatically.
+ *
+ * @see org.apache.ignite.internal.MessageProcessor
  */
-public interface GridCacheVersionAware {
-    /**
-     * Gets version.
-     *
-     * @return Cache entry version.
-     */
-    public GridCacheVersion version();
+public final class TestMultiDeployMessageDeployer implements GridCacheMessageDeployer<TestMultiDeployMessage> {
+    /** */
+    @Override public boolean deploy(TestMultiDeployMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        boolean res = msg.deployTx(msg.reads, ctx);
+
+        res |= msg.deployTx(msg.writes, ctx);
+        res |= msg.deploy(ctx);
+
+        return res;
+    }
 }

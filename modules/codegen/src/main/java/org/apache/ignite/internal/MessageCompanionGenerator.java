@@ -250,11 +250,25 @@ public abstract class MessageCompanionGenerator implements MessageGenerator {
      * @return {@code true} if {@code bodyBuilder} produced any body lines, {@code false} for an empty method.
      */
     protected boolean emitMethod(List<String> target, String signature, Consumer<List<String>> bodyBuilder) {
+        return emitMethod(target, "void", signature, bodyBuilder);
+    }
+
+    /**
+     * Same as {@link #emitMethod(List, String, Consumer)}, but for a method that returns {@code retType}.
+     *
+     * @return {@code true} if {@code bodyBuilder} produced any body lines, {@code false} for an empty method.
+     */
+    protected boolean emitMethod(
+        List<String> target,
+        String retType,
+        String signature,
+        Consumer<List<String>> bodyBuilder
+    ) {
         if (!target.isEmpty())
             target.add(EMPTY);
 
         target.add(indentedLine(METHOD_JAVADOC));
-        target.add(indentedLine("@Override public void " + signature + " throws IgniteCheckedException {"));
+        target.add(indentedLine("@Override public " + retType + " " + signature + " throws IgniteCheckedException {"));
 
         indent++;
 

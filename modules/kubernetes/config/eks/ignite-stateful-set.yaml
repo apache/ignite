@@ -30,6 +30,10 @@ spec:
         app: ignite
     spec:
       serviceAccountName: ignite
+      # Match the fsGroup to the ignite user/group id (1001) inside the container image
+      # so that the mounted PVCs are writable by the unprivileged container user.
+      securityContext:
+        fsGroup: 1001
       containers:
       - name: ignite
         image: apacheignite/ignite:2.6.0

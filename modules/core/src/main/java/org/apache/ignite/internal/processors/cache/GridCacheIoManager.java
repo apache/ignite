@@ -790,12 +790,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
         else if (msg instanceof GridDhtTxPrepareRequest) {
             GridDhtTxPrepareRequest req = (GridDhtTxPrepareRequest)msg;
 
-            GridDhtTxPrepareResponse res = new GridDhtTxPrepareResponse(
-                req.stripeIdx(),
-                req.version(),
-                req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+            GridDhtTxPrepareResponse res = new GridDhtTxPrepareResponse(req, null);
 
             res.error(req.classError());
 
@@ -857,8 +852,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             GridNearGetResponse res = new GridNearGetResponse(
                 req.cacheId(),
                 req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+                req.miniId());
 
             res.error(req.classError());
 
@@ -909,8 +903,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 null,
                 null,
                 null,
-                false,
-                req.deployInfo() != null);
+                false);
 
             res.error(req.classError());
 
@@ -922,8 +915,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             GridCacheQueryResponse res = new GridCacheQueryResponse(
                 req.cacheId(),
                 req.id(),
-                req.classError(),
-                cctx.gridConfig().isPeerClassLoadingEnabled());
+                req.classError());
 
             ClusterNode node = cctx.node(nodeId);
 
@@ -948,8 +940,7 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
                 req.futureId(),
                 req.topologyVersion(),
                 null,
-                false,
-                req.deployInfo() != null);
+                false);
 
             res.error(req.classError());
 
@@ -1121,9 +1112,9 @@ public class GridCacheIoManager extends GridCacheSharedManagerAdapter {
             msg.messageId(idGen.incrementAndGet());
 
         if (destNodeId == null || !cctx.localNodeId().equals(destNodeId)) {
-            GridCacheMessageDeployer.deploy(cctx.kernalContext().messageFactory(), msg, cctx);
+            boolean addDepInfo = GridCacheMessageDeployer.deploy(cctx.kernalContext().messageFactory(), msg, cctx);
 
-            if (msg instanceof GridCacheDeployable && msg.addDeploymentInfo())
+            if (msg instanceof GridCacheDeployable && addDepInfo)
                 cctx.deploy().prepare((GridCacheDeployable)msg);
         }
 

@@ -51,9 +51,6 @@ class GridCacheQueryInfo {
     /** */
     private boolean all;
 
-    /** */
-    private Object[] args;
-
     /**
      * @param loc {@code true} if local query.
      * @param trans Transforming closure.
@@ -63,7 +60,6 @@ class GridCacheQueryInfo {
      * @param sndId Sender node id.
      * @param reqId Request id in case of distributed query.
      * @param all Whether to load all pages.
-     * @param args Arguments.
      */
     GridCacheQueryInfo(
         boolean loc,
@@ -73,8 +69,7 @@ class GridCacheQueryInfo {
         GridCacheLocalQueryFuture<?, ?, ?> locFut,
         UUID sndId,
         long reqId,
-        boolean all,
-        Object[] args
+        boolean all
     ) {
         this.loc = loc;
         this.trans = trans;
@@ -84,7 +79,6 @@ class GridCacheQueryInfo {
         this.sndId = sndId;
         this.reqId = reqId;
         this.all = all;
-        this.args = args;
     }
 
     /**
@@ -141,13 +135,6 @@ class GridCacheQueryInfo {
      */
     boolean allPages() {
         return all;
-    }
-
-    /**
-     * @return Arguments.
-     */
-    Object[] arguments() {
-        return args;
     }
 
     /** {@inheritDoc} */

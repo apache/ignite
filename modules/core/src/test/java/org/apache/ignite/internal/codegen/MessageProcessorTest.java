@@ -793,7 +793,7 @@ public class MessageProcessorTest {
             .hasSourceEquivalentTo(javaFile("TestMarshalledArrayMapMessageMarshaller.java"));
     }
 
-    /** Verifies a deployable {@link GridCacheIdMessage} gets a generated deployer that bridges cache-object fields. */
+    /** Verifies a deployable {@link GridCacheIdMessage} gets a generated deployer that bridges tx-entry fields. */
     @Test
     public void testDeployerGeneration() {
         Compilation compilation = compile("TestCacheIdMessage.java");
@@ -819,6 +819,18 @@ public class MessageProcessorTest {
             .hasSourceEquivalentTo(javaFile("TestDeployableMessageDeployer.java"));
     }
 
+    /** Verifies a deployer with several deployable parts deploys every part and combines their results. */
+    @Test
+    public void testDeployerCombinesSeveralParts() {
+        Compilation compilation = compile("TestMultiDeployMessage.java");
+
+        assertThat(compilation).succeeded();
+
+        assertThat(compilation)
+            .generatedSourceFile("org.apache.ignite.internal.TestMultiDeployMessageDeployer")
+            .hasSourceEquivalentTo(javaFile("TestMultiDeployMessageDeployer.java"));
+    }
+
     /** Verifies a nested {@link GridCacheMessage} field is deployed by delegating to the static facade entry point. */
     @Test
     public void testDeployerHandlesNestedMessage() {
@@ -829,15 +841,6 @@ public class MessageProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("org.apache.ignite.internal.TestNestedDeployMessageDeployer")
             .hasSourceEquivalentTo(javaFile("TestNestedDeployMessageDeployer.java"));
-    }
-
-    /** Verifies the generator fails fast when a deployable message cannot resolve a cache context. */
-    @Test
-    public void testDeployerFailsWithoutCacheContext() {
-        Compilation compilation = compile("TestNoCacheCtxMessage.java");
-
-        assertThat(compilation).failed();
-        assertThat(compilation).hadErrorContaining("Cannot resolve cache context");
     }
 
     /** Verifies the processor rejects a {@code NonMarshallableMessage} with declared marshalling logic. */

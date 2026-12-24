@@ -17,18 +17,26 @@
 
 package org.apache.ignite.internal;
 
-import org.apache.ignite.internal.processors.cache.CacheObject;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
+import java.util.Collection;
+import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.processors.cache.DeployableMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
+import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
+import org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry;
 
-public class TestNoCacheCtxMessage extends GridCacheMessage {
+public class TestMultiDeployMessage extends GridCacheIdMessage implements DeployableMessage {
     @Order(0)
-    CacheObject val;
+    Collection<IgniteTxEntry> reads;
+
+    @Order(1)
+    Collection<IgniteTxEntry> writes;
 
     public short directType() {
         return 0;
     }
 
-    @Override public boolean addDeploymentInfo() {
-        return true;
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        // Custom deployment that cannot be inferred from field types.
+        return false;
     }
 }

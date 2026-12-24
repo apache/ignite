@@ -40,13 +40,11 @@ import org.apache.ignite.internal.processors.cache.persistence.StorageException;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
 import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStoreManager;
 import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFileTree;
-import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryEx;
 import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemoryImpl;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.failure.FailureProcessor;
 import org.apache.ignite.internal.thread.pool.IgniteStripedExecutor;
 import org.apache.ignite.internal.util.lang.IgniteThrowableBiPredicate;
-import org.apache.ignite.internal.util.lang.IgniteThrowableFunction;
 import org.apache.ignite.internal.worker.WorkersRegistry;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.marshaller.jdk.JdkMarshaller;
@@ -104,7 +102,6 @@ public class CheckpointManager {
      * @param checkpointInapplicableChecker Checker of checkpoints.
      * @param dataRegions Data regions.
      * @param cacheGroupContexts Cache group contexts.
-     * @param pageMemoryGroupResolver Page memory resolver.
      * @param throttlingPolicy Throttling policy.
      * @param persStoreMetrics Persistence metrics.
      * @param longJvmPauseDetector Long JVM pause detector.
@@ -126,7 +123,6 @@ public class CheckpointManager {
         IgniteThrowableBiPredicate<Long, Integer> checkpointInapplicableChecker,
         Supplier<Collection<DataRegion>> dataRegions,
         Supplier<Collection<CacheGroupContext>> cacheGroupContexts,
-        IgniteThrowableFunction<Integer, PageMemoryEx> pageMemoryGroupResolver,
         PageMemoryImpl.ThrottlingPolicy throttlingPolicy,
         DataStorageMetricsImpl persStoreMetrics,
         LongJVMPauseDetector longJvmPauseDetector,
@@ -187,8 +183,8 @@ public class CheckpointManager {
             logger,
             (pageMemEx, fullPage, buf, tag) -> pageStoreManager.write(fullPage.groupId(), fullPage.pageId(), buf, tag, true),
             persStoreMetrics,
-            throttlingPolicy, threadBuf,
-            pageMemoryGroupResolver
+            throttlingPolicy,
+            threadBuf
         );
 
         checkpointRecoveryFileStorage = new CheckpointRecoveryFileStorage(cacheProcessor.context().kernalContext(),

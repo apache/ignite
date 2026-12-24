@@ -165,11 +165,6 @@ public class GridDhtAtomicNearResponse extends GridCacheIdMessage {
 
 
     /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
-    /** {@inheritDoc} */
     @Override public String toString() {
         StringBuilder flags = new StringBuilder();
 

@@ -154,7 +154,7 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
 
         this.expiryPlc = expiryPlc;
         this.invokeArgs = invokeArgs;
-        this.filter = filter;
+        this.filter = F.isEmpty(filter) ? null : filter;
 
         // By default, ArrayList expands to array of 10 elements on first add. We cannot guess how many entries
         // will be added to request because of unknown affinity distribution. However, we DO KNOW how many keys
@@ -370,22 +370,20 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
     }
 
     /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (filter != null && filter.length == 0)
-            filter = null;
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        if (operation() != TRANSFORM)
+            return false;
 
-        if (operation() == TRANSFORM) {
-            GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
+        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
 
-            forceDeploymentInfo(ctx);
+        // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
+        if (entryProcessors != null)
+            deployCollection(entryProcessors, cctx);
 
-            // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
-            if (entryProcessors != null)
-                deployCollection(entryProcessors, cctx);
+        if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
+            deployInvokeArguments(invokeArgs, cctx);
 
-            if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
-                deployInvokeArguments(invokeArgs, cctx);
-        }
+        return true;
     }
 
     /** {@inheritDoc} */
