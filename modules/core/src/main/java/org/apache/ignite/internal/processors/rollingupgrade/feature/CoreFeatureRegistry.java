@@ -135,4 +135,7 @@ public class CoreFeatureRegistry {
 
     /** Feature that introduces statuses of the snapshot check operations. */
     public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
+
+    /** Primary-side data version validation for transactional locks. */
+    public static final IgniteFeature VERSIONED_TX_LOCK_FEATURE = new IgniteCoreFeature(16);
 }
