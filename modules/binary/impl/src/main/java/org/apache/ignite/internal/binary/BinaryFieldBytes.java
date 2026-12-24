@@ -110,10 +110,9 @@ public final class BinaryFieldBytes {
         try {
             BinaryContext ctx = obj.context();
 
-            ConcurrentHashMap<Integer, Map<String, BinaryField>> byType = ctx.fieldCache();
-
-            return byType.computeIfAbsent(typeId, (id) -> new ConcurrentHashMap<>())
-                .computeIfAbsent(name, (key) -> ctx.metadata(typeId).field(name));
+            return ctx.fieldCache()
+                    .computeIfAbsent(typeId, (id) -> new ConcurrentHashMap<>())
+                    .computeIfAbsent(name, (key) -> ctx.metadata(typeId).field(name));
         }
         catch (Exception ignored) {
             // Fallback: resolve the field without the cache (e.g. when the context cache is not ready). A
