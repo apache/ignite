@@ -39,6 +39,9 @@ public class IgniteCacheScanPredicateDeploymentSelfTest extends AbstractTransact
     /** Test value. */
     protected static final String TEST_PREDICATE = "org.apache.ignite.tests.p2p.CacheDeploymentAlwaysTruePredicate";
 
+    /** Test key. */
+    protected static final String TEST_KEY = "org.apache.ignite.tests.p2p.CacheDeploymentTestKey";
+
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
@@ -85,17 +88,23 @@ public class IgniteCacheScanPredicateDeploymentSelfTest extends AbstractTransact
     @Test
     public void testDeployScanPredicate() throws Exception {
         // It is important that there are no too many keys.
-        doTestDeployScanPredicate(1, ScanQuery.DFLT_PAGE_SIZE);
+        doTestDeployScanPredicate(1, ScanQuery.DFLT_PAGE_SIZE, false);
     }
 
     /** Checks that a query with a peer deployed predicate can load several pages */
     @Test
     public void testDeployScanPredicateSeveralPages() throws Exception {
-        doTestDeployScanPredicate(100, 10);
+        doTestDeployScanPredicate(100, 10, false);
+    }
+
+    /** Checks that a query with a peer deployed predicate can skip keys of a class unknown to the other nodes. */
+    @Test
+    public void testDeployScanPredicateP2PKeys() throws Exception {
+        doTestDeployScanPredicate(10, ScanQuery.DFLT_PAGE_SIZE, true);
     }
 
     /** */
-    private void doTestDeployScanPredicate(int cnt, int pageSize) throws Exception {
+    private void doTestDeployScanPredicate(int cnt, int pageSize, boolean p2pKeys) throws Exception {
         startGrids(4);
 
         awaitPartitionMapExchange();
@@ -103,15 +112,20 @@ public class IgniteCacheScanPredicateDeploymentSelfTest extends AbstractTransact
         try {
             IgniteCache<Object, Object> cache = grid(3).cache(DEFAULT_CACHE_NAME);
 
+            Class keyCls = grid(3).configuration().getClassLoader().loadClass(TEST_KEY);
+
             for (int i = 0; i < cnt; i++)
-                put(grid(3), cache, i, i);
+                put(grid(3), cache, p2pKeys ? keyCls.getConstructor(String.class).newInstance(String.valueOf(i)) : i, i);
 
             Class predCls = grid(3).configuration().getClassLoader().loadClass(TEST_PREDICATE);
 
             IgniteBiPredicate<Object, Object> pred = (IgniteBiPredicate<Object, Object>)predCls.newInstance();
 
             RunnableX check = () -> {
-                List<Cache.Entry<Object, Object>> all = cache.query(new ScanQuery<>(pred).setPageSize(pageSize)).getAll();
+                // The key class is unknown to the other nodes, so the predicate must get binary objects.
+                IgniteCache<Object, Object> qryCache = p2pKeys ? cache.withKeepBinary() : cache;
+
+                List<Cache.Entry<Object, Object>> all = qryCache.query(new ScanQuery<>(pred).setPageSize(pageSize)).getAll();
 
                 assertEquals(cnt, all.size());
             };
