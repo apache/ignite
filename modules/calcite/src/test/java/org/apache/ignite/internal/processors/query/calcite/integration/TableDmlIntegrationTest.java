@@ -47,6 +47,8 @@ import org.apache.ignite.testframework.GridTestUtils;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.Test;
 
+import static org.apache.ignite.internal.processors.query.calcite.QueryChecker.containsSubPlan;
+
 /** */
 public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransactionalTest {
     /**
@@ -596,13 +598,10 @@ public class TableDmlIntegrationTest extends AbstractBasicIntegrationTransaction
         IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T1");
 
         // Cross through plan cache.
-        String res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(1))
-            .getAll().get(0).get(0);
+        assertQuery("INSERT INTO T1 VALUES (?, '')").withParams(1).matches(containsSubPlan(kvNodeName));
 
-        assertTrue(res.contains(kvNodeName));
-
-        res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(2)
-                .setPartitions(1)).getAll().get(0).get(0);
+        String res = (String)cache.query(new SqlFieldsQuery("EXPLAIN PLAN FOR INSERT INTO T1 VALUES (?, '')").setArgs(2)
+            .setPartitions(1)).getAll().get(0).get(0);
 
         assertFalse(res.contains(kvNodeName));
     }
