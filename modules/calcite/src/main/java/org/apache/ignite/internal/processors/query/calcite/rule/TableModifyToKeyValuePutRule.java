@@ -68,7 +68,6 @@ public class TableModifyToKeyValuePutRule extends RelRule<TableModifyToKeyValueP
         List<RexNode> expressions;
 
         if (call.getRelList().size() == 2) {
-            // Currently this branch is not involved, https://issues.apache.org/jira/browse/IGNITE-29382
             LogicalValues values = call.rel(1);
 
             expressions = cast(values.getTuples().get(0));

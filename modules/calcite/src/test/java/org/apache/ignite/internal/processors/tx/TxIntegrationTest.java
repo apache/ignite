@@ -93,7 +93,7 @@ public class TxIntegrationTest extends AbstractBasicIntegrationTest {
 
             sql("INSERT INTO T1 VALUES (1, '');");
 
-            CompletableFuture<Void> chain = CompletableFuture.runAsync(() -> {
+            IgniteInternalFuture<?> chain = GridTestUtils.runAsync(() -> {
                 Transaction txInner = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED);
 
                 try {
@@ -105,7 +105,7 @@ public class TxIntegrationTest extends AbstractBasicIntegrationTest {
                 finally {
                     txInner.rollback();
                 }
-            }, Executors.newSingleThreadExecutor());
+            });
 
             try {
                 chain.get(5 * timeToWait, TimeUnit.MILLISECONDS);
