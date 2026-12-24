@@ -94,7 +94,9 @@ public class SnapshotStatusCommand extends AbstractSnapshotCommand<NoArg, Serial
             if (separator)
                 printer.accept(U.nl());
 
-            if (s0.operation() == SnapshotStatusTask.SnapshotOperation.CREATE)
+            if (s0.dump())
+                printer.accept("Create cache dump operation is in progress.");
+            else if (s0.operation() == SnapshotStatusTask.SnapshotOperation.CREATE)
                 printer.accept("Create snapshot operation is in progress.");
             else if (s0.operation() == SnapshotStatusTask.SnapshotOperation.RESTORE)
                 printer.accept("Restore snapshot operation is in progress.");
@@ -107,8 +109,10 @@ public class SnapshotStatusCommand extends AbstractSnapshotCommand<NoArg, Serial
 
             boolean incremental = s0.incrementIndex() > 0;
 
-            s.a("Snapshot name: ").a(s0.name()).nl();
-            s.a("Incremental: ").a(incremental).nl();
+            s.a(s0.dump() ? "Dump name: " : "Snapshot name: ").a(s0.name()).nl();
+
+            if (!s0.dump())
+                s.a("Incremental: ").a(incremental).nl();
 
             if (incremental)
                 s.a("Increment index: ").a(s0.incrementIndex()).nl();
@@ -135,6 +139,12 @@ public class SnapshotStatusCommand extends AbstractSnapshotCommand<NoArg, Serial
                 .collect(Collectors.toList());
 
             SystemViewCommand.printTable(desc.titles(), desc.types(), rows, printer);
+
+            if (!F.isEmpty(s0.pendingNodes())) {
+                printer.accept("Coordinator: " + s0.coordinatorId());
+                printer.accept("Waiting for responses from: " + s0.pendingNodes().stream()
+                    .sorted().map(UUID::toString).collect(Collectors.joining(", ")));
+            }
 
             separator = true;
         }

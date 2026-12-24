@@ -354,6 +354,7 @@ public class JdbcMetadataSelfTest extends GridCommonAbstractTest {
             "PARTITION_STATES",
             "BINARY_METADATA",
             "DISTRIBUTED_METASTORAGE",
+            "DISTRIBUTED_PROCESS_PENDING_NODES",
             "METRICS",
             "DS_QUEUES",
             "DS_SETS",

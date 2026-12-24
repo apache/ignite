@@ -32,6 +32,8 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteComponentType;
 import org.apache.ignite.internal.managers.GridManagerAdapter;
+import org.apache.ignite.internal.systemview.DistributedProcessPendingNodeViewWalker;
+import org.apache.ignite.internal.util.distributed.DistributedProcess;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.spi.systemview.ReadOnlySystemViewRegistry;
 import org.apache.ignite.spi.systemview.SystemViewExporterSpi;
@@ -56,6 +58,9 @@ public class GridSystemViewManager extends GridManagerAdapter<SystemViewExporter
     /** System views creation listeners. */
     private final List<Consumer<SystemView<?>>> viewCreationLsnrs = new CopyOnWriteArrayList<>();
 
+    /** Sources of pending node rows for the distributed process view. */
+    private final List<DistributedProcess<?, ?>> distributedProcesses = new CopyOnWriteArrayList<>();
+
     /**
      * @param ctx Kernal context.
      */
@@ -68,7 +73,21 @@ public class GridSystemViewManager extends GridManagerAdapter<SystemViewExporter
         for (SystemViewExporterSpi spi : getSpis())
             spi.setSystemViewRegistry(this);
 
+        registerInnerCollectionView(
+            DistributedProcess.PENDING_NODES_VIEW,
+            "Nodes whose distributed process results are pending",
+            new DistributedProcessPendingNodeViewWalker(),
+            distributedProcesses,
+            DistributedProcess::pendingNodes,
+            (proc, row) -> row
+        );
+
         startSpi();
+    }
+
+    /** @param proc Distributed process to include in the pending nodes view. */
+    public void registerDistributedProcess(DistributedProcess<?, ?> proc) {
+        distributedProcesses.add(proc);
     }
 
     /** {@inheritDoc} */

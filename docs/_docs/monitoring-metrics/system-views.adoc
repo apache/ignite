@@ -89,6 +89,39 @@ control.bat --system-view NODE_METRICS --node-id a1b77663-b37f-4ddf-87a6-1e2d684
 
 :table_opts: cols="2,1,4",opts="header"
 
+== DISTRIBUTED_PROCESS_PENDING_NODES
+
+The coordinator exposes one row for each node whose result is pending.
+For example, an `END_SNAPSHOT` row with a client's node ID means the coordinator
+has yet to process that client's reply during cache dump finalization.
+Use the process ID to find the corresponding messages in the coordinator and client logs.
+
+[source,shell]
+----
+control.sh --system-view DISTRIBUTED_PROCESS_PENDING_NODES --all-nodes
+----
+
+The reply may already be queued on the coordinator.
+The row disappears when the coordinator processes the reply or learns that the node left.
+The coordinator logs the pending nodes after one minute and at five-minute intervals
+from the start of the process.
+
+During a rolling upgrade from 2.19 to 2.20, use the 2.19 control script with `--all-nodes`
+while any 2.19 nodes remain. The 2.20 script can fail when it targets a 2.19 node.
+Only upgraded coordinators report pending results. Nodes without this view contribute no rows.
+
+[{table_opts}]
+|===
+| Column | Type | Description
+| PROCESS_TYPE | string | Type of distributed process
+| PROCESS_ID | UUID | Process identifier
+| COORDINATOR_ID | UUID | Node collecting the results
+| ELAPSED_MILLIS | long | Time since this coordinator received the process initialization message, in milliseconds
+| NODE_ID | UUID | Node whose result is pending
+| CONSISTENT_ID | string | Consistent ID of the pending node
+| CLIENT | boolean | Whether the pending node is a client
+|===
+
 == CACHES
 
 [{table_opts}]

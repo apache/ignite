@@ -176,6 +176,10 @@ public class PoolProcessor extends GridProcessorAdapter {
     @GridToStringExclude
     private IgniteThreadPoolExecutor mgmtExecSvc;
 
+    /** Reports pending distributed process replies independently of the pools that run cluster operations. */
+    @GridToStringExclude
+    private IgniteThreadPoolExecutor processReportExec;
+
     /** Idle verify executor service. */
     @GridToStringExclude
     private IgniteThreadPoolExecutor idleVerifyExecSvc;
@@ -392,6 +396,19 @@ public class PoolProcessor extends GridProcessorAdapter {
             oomeHnd);
 
         mgmtExecSvc.allowCoreThreadTimeOut(true);
+
+        processReportExec = new IgniteThreadPoolExecutor(
+            "distributed-process-report",
+            cfg.getIgniteInstanceName(),
+            1,
+            1,
+            DFLT_THREAD_KEEP_ALIVE_TIME,
+            new LinkedBlockingQueue<>(),
+            GridIoPolicy.UNDEFINED,
+            oomeHnd
+        );
+
+        processReportExec.allowCoreThreadTimeOut(true);
 
         int idleVerifyPoolSz = IgniteSystemProperties.getInteger(IDLE_VERIFY_POOL_SIZE_PROPERTY, DFLT_IDLE_VERIFY_POOL_SIZE);
 
@@ -656,6 +673,7 @@ public class PoolProcessor extends GridProcessorAdapter {
         monitorExecutor("GridSystemExecutor", sysExecSvc);
         monitorExecutor("GridClassLoadingExecutor", p2pExecSvc);
         monitorExecutor("GridManagementExecutor", mgmtExecSvc);
+        monitorExecutor("GridDistributedProcessReportExecutor", processReportExec);
         monitorExecutor("GridIdleVerifyExecutor", idleVerifyExecSvc);
         monitorExecutor("GridAffinityExecutor", affExecSvc);
         monitorExecutor("GridCallbackExecutor", callbackExecSvc);
@@ -933,6 +951,11 @@ public class PoolProcessor extends GridProcessorAdapter {
         return mgmtExecSvc;
     }
 
+    /** @return Executor for distributed process waiting reports. */
+    public IgniteThreadPoolExecutor getDistributedProcessReportExecutor() {
+        return processReportExec;
+    }
+
     /**
      * Executor service that is in charge to run idle verify routines.
      *
@@ -1114,6 +1137,7 @@ public class PoolProcessor extends GridProcessorAdapter {
      */
     private void stopExecutors0(IgniteLogger log) {
         assert log != null;
+
         U.shutdownNow(getClass(), snpExecSvc, log);
 
         snpExecSvc = null;
@@ -1153,6 +1177,10 @@ public class PoolProcessor extends GridProcessorAdapter {
         U.shutdownNow(getClass(), mgmtExecSvc, log);
 
         mgmtExecSvc = null;
+
+        U.shutdownNow(getClass(), processReportExec, log);
+
+        processReportExec = null;
 
         U.shutdownNow(getClass(), idleVerifyExecSvc, log);
 

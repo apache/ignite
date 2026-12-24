@@ -190,6 +190,7 @@ import static org.apache.ignite.internal.util.distributed.DistributedProcess.Dis
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_PARTS;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.RESTORE_CACHE_GROUP_SNAPSHOT_PREPARE;
+import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.START_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 import static org.apache.ignite.testframework.GridTestUtils.assertNotContains;
 import static org.apache.ignite.testframework.GridTestUtils.runAsync;
@@ -3938,12 +3939,12 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
 
         TestRecordingCommunicationSpi spi = TestRecordingCommunicationSpi.spi(grid(1));
 
-        spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage);
-
         // Create snapshot.
+        spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm && snm.type() == START_SNAPSHOT.ordinal());
+
         IgniteFuture<Void> fut = srv.snapshot().createSnapshot(snapshotName);
 
-        spi.waitForBlocked();
+        assertTrue(spi.waitForBlocked(1, getTestTimeout()));
 
         checkSnapshotStatus(true, false, false, snapshotName);
 
@@ -3954,11 +3955,11 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
         checkSnapshotStatus(false, false, false, null);
 
         // Create incremental snapshot.
-        spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage);
+        spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm && snm.type() == START_SNAPSHOT.ordinal());
 
         fut = srv.snapshot().createIncrementalSnapshot(snapshotName);
 
-        spi.waitForBlocked();
+        assertTrue(spi.waitForBlocked(1, getTestTimeout()));
 
         checkSnapshotStatus(true, false, true, snapshotName);
 
@@ -4040,10 +4041,19 @@ public class GridCommandHandlerTest extends GridCommandHandlerClusterPerMethodAb
             return;
         }
 
-        if (isCreating)
+        if (isCreating) {
             assertContains(log, out, "Create snapshot operation is in progress.");
-        else
+            assertContains(log, out, "Coordinator: " + grid(0).localNode().id());
+
+            String pendingId = grid(1).localNode().id().toString();
+
+            assertTrue(out, out.lines().anyMatch(line ->
+                line.contains("Waiting for responses from: ") && line.contains(pendingId)));
+        }
+        else {
             assertContains(log, out, "Restore snapshot operation is in progress.");
+            assertNotContains(log, out, "Waiting for responses from:");
+        }
 
         assertContains(log, out, "Incremental: " + isIncremental);
         assertContains(log, out, "Snapshot name: " + expName);

@@ -23,6 +23,8 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteDataStreamer;
@@ -36,16 +38,28 @@ import org.apache.ignite.client.Config;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.compute.ComputeJobResult;
+import org.apache.ignite.compute.ComputeTaskFuture;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.ClientConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.internal.GridJobExecuteRequest;
 import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.TestRecordingCommunicationSpi;
+import org.apache.ignite.internal.management.SystemViewCommandArg;
+import org.apache.ignite.internal.management.SystemViewTask;
+import org.apache.ignite.internal.management.SystemViewTaskResult;
 import org.apache.ignite.internal.management.api.NoArg;
 import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask;
 import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperation;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperationStatus;
+import org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotPendingStatus;
 import org.apache.ignite.internal.processors.rollingupgrade.AbstractRollingUpgradeTest;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteCoreFeatureSet;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeatureSet;
+import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.distributed.SingleNodeMessage;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
@@ -56,11 +70,14 @@ import org.apache.ignite.lang.IgniteFuture;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.apache.ignite.testframework.ListeningTestLogger;
 import org.apache.ignite.testframework.LogListener;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static java.nio.file.Files.newDirectoryStream;
 import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
 import static org.apache.ignite.internal.processors.rollingupgrade.feature.AbstractRollingUpgradeManagementApiTest.withCoreVersion;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_CHECK_STATUS_FEATURE;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_PENDING_NODES_FEATURE;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.CHECK_SNAPSHOT_METAS;
 import static org.apache.ignite.internal.util.distributed.DistributedProcess.DistributedProcessType.END_SNAPSHOT;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
@@ -76,6 +93,9 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
     /** */
     private static final String SNP_NAME = "testSnapshot";
+
+    /** First release with the collection of six-field snapshot statuses. */
+    private static final String VER_2_19 = "2.19.0";
 
     /** */
     private static final LogListener DESERIALIZATION_FAILED_LSNR = LogListener.builder().andMatches(
@@ -109,7 +129,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName, String ver) throws Exception {
-        IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName, ver);
+        IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName, ver, snapshotFeatures(ver));
 
         cfg.setDataStorageConfiguration(
             new DataStorageConfiguration()
@@ -126,6 +146,18 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
         return cfg;
     }
 
+    /** The generic 2.19 fixture models only features 0 and 1. The release also includes snapshot check status. */
+    private static IgniteCoreFeatureSet snapshotFeatures(String ver) throws Exception {
+        if (!VER_2_19.equals(ver))
+            return createCoreFeatureSet(ver);
+
+        IgniteFeatureSet features = IgniteFeatureSet.buildFrom(readDeclaredCoreFeatures(MASTER_VER_REF).stream()
+            .filter(f -> f.id() <= SNAPSHOT_CHECK_STATUS_FEATURE.id())
+            .toList());
+
+        return new IgniteCoreFeatureSet(IgniteProductVersion.fromString(ver), features);
+    }
+
     /** */
     @Test
     public void testClientOfThePreviousVersionWithCreateInProgress() throws Exception {
@@ -136,7 +168,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
     @Test
     public void testClientOfTheNextVersionRejected() throws Exception {
         for (int i = 0; i < ALL_GRIDS - CLIENTS; i++)
-            startGrid(i, "2.18.0", false);
+            startGrid(i, VER_2_19, false);
 
         DESERIALIZATION_FAILED_LSNR.reset();
 
@@ -146,7 +178,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
             ClientConnectionException.class,
             "Channel is closed");
 
-        DESERIALIZATION_FAILED_LSNR.check(getTestTimeout());
+        assertTrue(DESERIALIZATION_FAILED_LSNR.check(getTestTimeout()));
     }
 
     /** */
@@ -180,6 +212,16 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
             assertEquals(SnapshotOperation.CREATE, status.operation());
             assertEquals(SNP_NAME, status.name());
             assertEquals(ALL_GRIDS - CLIENTS, status.progress().size());
+
+            Collection<SnapshotOperationStatus> statuses = snapshotStatusTaskWithClient(VER_2_19, nodeId(0));
+
+            assertEquals(2, statuses.size());
+            assertEquals(SnapshotOperationStatus.class, F.first(statuses).getClass());
+            assertEquals(SnapshotOperationStatus.class, F.last(statuses).getClass());
+            assertEquals(SnapshotOperation.CREATE, F.first(statuses).operation());
+            assertEquals(SnapshotOperation.CHECK, F.last(statuses).operation());
+            assertNull(F.first(statuses).coordinatorId());
+            assertNull(F.first(statuses).pendingNodes());
         }
         finally {
             for (int i = 0; i < ALL_GRIDS - CLIENTS; i++)
@@ -188,6 +230,120 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
         createFut.get(10_000L);
         checkFut.get(10_000L);
+    }
+
+    /** An in-flight status request keeps the feature set captured before the coordinator's job was dispatched. */
+    @Test
+    public void testPendingNodesDuringUpgrade() throws Exception {
+        startGrid(0, VER_2_19);
+        startGrid(1, VER_2_19);
+
+        grid(0).cluster().state(ClusterState.ACTIVE);
+
+        createCache(0);
+
+        ru(0).enableVersionUpgrade();
+
+        for (int idx : new int[] {1, 0}) {
+            stopGrid(idx);
+            startGrid(idx, MASTER_VER_REF);
+            awaitPartitionMapExchange();
+
+            int crdIdx = 1 - idx;
+
+            TestRecordingCommunicationSpi spi = spi(grid(idx));
+
+            spi.blockMessages((node, msg) -> msg instanceof SingleNodeMessage<?> snm &&
+                snm.type() == END_SNAPSHOT.ordinal());
+
+            IgniteFuture<Void> create = snp(crdIdx).createSnapshot(SNP_NAME + idx);
+
+            try {
+                assertTrue(spi.waitForBlocked(1, getTestTimeout()));
+                assertTrue(isFeatureActive(grid(idx), SNAPSHOT_CHECK_STATUS_FEATURE));
+                assertFalse(isFeatureActive(grid(idx), SNAPSHOT_PENDING_NODES_FEATURE));
+
+                UUID reqId = ((SingleNodeMessage<?>)spi.blockedMessages().get(0).ioMessage().message()).processId();
+
+                checkStatus(snapshotStatusTaskWithClient(VER_2_19, nodeId(crdIdx)), reqId, null, null);
+
+                if (idx == 0)
+                    checkActivationDuringStatus(idx, crdIdx, reqId);
+            }
+            finally {
+                spi.stopBlock();
+            }
+
+            create.get(getTestTimeout());
+        }
+    }
+
+    /** Delays the coordinator's job while the cluster activates the new feature. */
+    private void checkActivationDuringStatus(int idx, int crdIdx, UUID reqId) throws Exception {
+        VisorTaskArgument<NoArg> arg = new VisorTaskArgument<>(nodeId(idx), new NoArg(), false);
+
+        spi(grid(idx)).blockMessages(GridJobExecuteRequest.class, grid(crdIdx).name());
+
+        ComputeTaskFuture<VisorTaskResult<Serializable>> status =
+            grid(idx).compute().executeAsync(SnapshotStatusTask.class, arg);
+
+        // The first blocked message is the END_SNAPSHOT response.
+        assertTrue(spi(grid(idx)).waitForBlocked(2, getTestTimeout()));
+
+        ru(crdIdx).finalizeClusterVersion();
+
+        for (int i : new int[] {idx, crdIdx}) {
+            assertTrue(waitForCondition(
+                () -> isFeatureActive(grid(i), SNAPSHOT_PENDING_NODES_FEATURE), getTestTimeout()));
+        }
+
+        spi(grid(idx)).stopBlock(true, msg -> msg.ioMessage().message() instanceof GridJobExecuteRequest);
+
+        UUID crdId = nodeId(crdIdx);
+        UUID pendingId = nodeId(idx);
+
+        checkStatus(status.get(getTestTimeout()).result(), reqId, null, null);
+        checkStatus(snapshotStatusTaskWithClient(VER_2_19, crdId), reqId, null, null);
+        checkStatus(snapshotStatusTaskWithClient(MASTER_VER_REF, crdId), reqId, crdId, pendingId);
+        checkStatus(grid(idx).compute().execute(CoordinatorLastTask.class, arg).result(), reqId, crdId, pendingId);
+    }
+
+    /** */
+    private void checkStatus(Object res, UUID reqId, @Nullable UUID crdId, @Nullable UUID pendingId) {
+        assertTrue(res instanceof Collection<?>);
+
+        Collection<?> statuses = (Collection<?>)res;
+
+        assertEquals(1, statuses.size());
+
+        SnapshotOperationStatus status = (SnapshotOperationStatus)F.first(statuses);
+
+        assertEquals(crdId == null ? SnapshotOperationStatus.class : SnapshotPendingStatus.class, status.getClass());
+        assertEquals(SnapshotOperation.CREATE, status.operation());
+        assertEquals(reqId.toString(), status.requestId());
+        assertEquals(2, status.progress().size());
+        assertEquals(crdId, status.coordinatorId());
+
+        if (pendingId == null)
+            assertNull(status.pendingNodes());
+        else
+            assertEquals(List.of(pendingId), List.copyOf(status.pendingNodes()));
+    }
+
+    /** Exercises reduction with a non-coordinator result first, independently of message delivery order. */
+    @GridInternal
+    public static class CoordinatorLastTask extends SnapshotStatusTask {
+        /** */
+        private static final long serialVersionUID = 0L;
+
+        /** {@inheritDoc} */
+        @Override protected Serializable reduce0(List<ComputeJobResult> results) {
+            UUID crdId = ignite.context().discovery().discoCache().oldestAliveServerNode().id();
+
+            return super.reduce0(results.stream()
+                .sorted(Comparator.comparing(r -> crdId.equals(r.getNode().id())))
+                .toList());
+        }
     }
 
     /** */
@@ -235,6 +391,9 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
         assertTrue(waitForCondition(() -> spi(grid(blockNodeIdx)).hasBlockedMessages(), getTestTimeout()));
 
+        if (grid(0).cluster().node(coordinatorId).version().compareToIgnoreTimestamp(IGNITE_VERSION) == 0)
+            checkPendingNodeView(coordinatorId, nodeId(blockNodeIdx));
+
         for (Ignite ig : G.allGrids()) {
             IgniteProductVersion initiatorVer = ig.cluster().localNode().version();
 
@@ -263,6 +422,25 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
         checkFut.get(10_000L);
     }
 
+    /** Checks that an older command initiator can read pending nodes from an upgraded coordinator. */
+    private void checkPendingNodeView(UUID crdId, UUID pendingId) throws Exception {
+        SystemViewCommandArg cmd = new SystemViewCommandArg();
+
+        cmd.systemViewName("DISTRIBUTED_PROCESS_PENDING_NODES");
+
+        List<UUID> nodes = grid(0).cluster().nodes().stream().map(ClusterNode::id).toList();
+
+        SystemViewTaskResult res = withCoreVersion("2.18.0", () -> {
+            VisorTaskArgument<SystemViewCommandArg> arg = new VisorTaskArgument<>(nodes, cmd, false);
+
+            return grid(0).compute().execute(SystemViewTask.class, arg).result();
+        });
+
+        assertTrue(res.rows().get(crdId).stream().anyMatch(row ->
+            CHECK_SNAPSHOT_METAS.name().equals(row.get(res.attributes().indexOf("processType"))) &&
+            pendingId.equals(row.get(res.attributes().indexOf("nodeId")))));
+    }
+
     /** */
     private <T extends Serializable> T snapshotStatusTaskWithGrid(Ignite grid) throws Exception {
         Collection<UUID> nodes = grid.cluster().nodes().stream().map(ClusterNode::id).toList();
@@ -276,7 +454,7 @@ public class IgniteClusterSnapshotCheckStatusRollingUpgradeTest extends Abstract
 
     /** */
     private static <T> T snapshotStatusTaskWithClient(String cliVer, UUID connNode) throws Exception {
-        return withCoreVersion(cliVer, () -> {
+        return withCoreVersion(snapshotFeatures(cliVer), () -> {
             try (IgniteClient cli = Ignition.startClient(new ClientConfiguration().setAddresses(Config.SERVER))) {
                 VisorTaskResult<T> vtRes = cli.compute().execute(
                     SnapshotStatusTask.class.getName(),

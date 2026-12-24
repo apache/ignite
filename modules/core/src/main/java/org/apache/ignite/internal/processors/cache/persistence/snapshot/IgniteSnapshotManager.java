@@ -1602,6 +1602,16 @@ public class IgniteSnapshotManager extends GridCacheSharedManagerAdapter
     }
 
     /**
+     * @param reqId Snapshot or dump request ID.
+     * @return Nodes whose replies this coordinator is awaiting, or {@code null} if neither stage is coordinated here.
+     */
+    @Nullable public Collection<UUID> pendingNodeIds(UUID reqId) {
+        Collection<UUID> pending = endSnpProc.pendingNodeIds(reqId);
+
+        return pending != null ? pending : startSnpProc.pendingNodeIds(reqId);
+    }
+
+    /**
      * Check if snapshot restore process is currently running.
      *
      * @return {@code True} if the snapshot restore operation is in progress.

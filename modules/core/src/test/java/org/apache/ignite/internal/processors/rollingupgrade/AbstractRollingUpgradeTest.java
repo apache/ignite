@@ -183,6 +183,15 @@ public abstract class AbstractRollingUpgradeTest extends GridCommonAbstractTest 
 
     /** */
     protected IgniteConfiguration getConfiguration(String igniteInstanceName, String ver) throws Exception {
+        return getConfiguration(igniteInstanceName, ver, createCoreFeatureSet(TestVersions.parse(ver).coreVersion()));
+    }
+
+    /** Configures a node with a test-specific set of core features. */
+    protected IgniteConfiguration getConfiguration(
+        String igniteInstanceName,
+        String ver,
+        IgniteCoreFeatureSet testCoreFeatures
+    ) throws Exception {
         IgniteConfiguration cfg = super.getConfiguration(igniteInstanceName);
 
         cfg.setCommunicationSpi(new TestRecordingCommunicationSpi());
@@ -191,8 +200,6 @@ public abstract class AbstractRollingUpgradeTest extends GridCommonAbstractTest 
         TestVersions testVersions = TestVersions.parse(ver);
 
         boolean pluginDeclaresFeatures = testVersions.containsPlugin() && pluginDeclaresFeatures(testVersions.pluginVersion());
-
-        IgniteCoreFeatureSet testCoreFeatures = createCoreFeatureSet(testVersions.coreVersion());
 
         cfg.setPluginProviders(new AbstractTestPluginProvider() {
             @Override public String name() {
