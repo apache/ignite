@@ -83,23 +83,6 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
             configure(cfg, false);
         });
 
-        checkServerScenario(cur);
-    }
-
-    /** Checks that a current client can join an old server. */
-    @Test
-    public void testCurrentClientJoinsOldServer() throws Exception {
-        startGrid(1, oldVer, cfg -> configure(cfg, false));
-
-        IgniteEx cur = startGrid(0, cfg -> {
-            configure(cfg, true);
-        });
-
-        checkTopology(cur);
-    }
-
-    /** Checks topology and cache lifecycle in a two-server cluster. */
-    private void checkServerScenario(IgniteEx cur) throws Exception {
         checkTopology(cur);
 
         IgniteCompute old = cur.compute(cur.cluster().forRemotes());
@@ -117,6 +100,18 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
         cur.destroyCache(DEFAULT_CACHE_NAME);
 
         assertFalse("Old node still has the destroyed cache", old.call(hasCache));
+    }
+
+    /** Checks that a current client can join an old server. */
+    @Test
+    public void testCurrentClientJoinsOldServer() throws Exception {
+        startGrid(1, oldVer, cfg -> configure(cfg, false));
+
+        IgniteEx cur = startGrid(0, cfg -> {
+            configure(cfg, true);
+        });
+
+        checkTopology(cur);
     }
 
     /** Checks cluster topology, discovery ping and remote metrics updates. */
