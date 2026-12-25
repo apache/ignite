@@ -17,7 +17,6 @@
 package org.apache.ignite.internal.processors.query.calcite.externalize;
 
 import java.io.IOException;
-import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -45,6 +44,12 @@ import static org.apache.ignite.IgniteSystemProperties.IGNITE_CALCITE_REL_JSON_P
 public class RelJsonWriter implements RelWriter {
     /** */
     private static final boolean PRETTY_PRINT = IgniteSystemProperties.getBoolean(IGNITE_CALCITE_REL_JSON_PRETTY_PRINT, false);
+
+    /** Shared writer. {@link ObjectWriter} is immutable and thread-safe, its serializers cache is reused between calls. */
+    private static final ObjectWriter WRITER = new ObjectMapper().writer().withRootName("rels");
+
+    /** Shared pretty-printing writer. */
+    private static final ObjectWriter PRETTY_WRITER = WRITER.with(new DefaultPrettyPrinter());
 
     /** */
     private final RelJson relJson;
@@ -111,18 +116,7 @@ public class RelJsonWriter implements RelWriter {
     /** */
     public String asString() {
         try {
-            StringWriter writer = new StringWriter();
-            ObjectMapper mapper = new ObjectMapper();
-
-            ObjectWriter writer0 = pretty
-                ? mapper.writer(new DefaultPrettyPrinter())
-                : mapper.writer();
-
-            writer0
-                .withRootName("rels")
-                .writeValue(writer, relList);
-
-            return writer.toString();
+            return (pretty ? PRETTY_WRITER : WRITER).writeValueAsString(relList);
         }
         catch (IOException e) {
             throw new IgniteException(e);
