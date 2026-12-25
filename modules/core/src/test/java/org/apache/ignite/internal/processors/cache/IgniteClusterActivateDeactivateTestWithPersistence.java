@@ -38,9 +38,11 @@ import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.configuration.WALMode;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.cache.distributed.dht.IgniteClusterReadOnlyException;
+import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.util.GridConcurrentHashSet;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.CU;
@@ -67,6 +69,9 @@ public class IgniteClusterActivateDeactivateTestWithPersistence extends IgniteCl
 
     /** Persistent data region name. */
     private static final String ADDITIONAL_PERSISTENT_DATA_REGION = "additional-persistent-region";
+
+    /** WAL mode override for the test node. */
+    private WALMode walMode;
 
     /** {@inheritDoc} */
     @Override protected boolean persistenceEnabled() {
@@ -105,8 +110,58 @@ public class IgniteClusterActivateDeactivateTestWithPersistence extends IgniteCl
 
         if (cfg.isClientMode())
             cfg.setDataStorageConfiguration(null);
+        else if (walMode != null)
+            cfg.getDataStorageConfiguration().setWalMode(walMode);
 
         return cfg;
+    }
+
+    /** @throws Exception If failed. */
+    @Test
+    public void testCleanDeactivationSurvivesRestartAndIsResetOnActivation() throws Exception {
+        checkCleanDeactivation();
+    }
+
+    /** @throws Exception If failed. */
+    @Test
+    public void testCleanDeactivationWithWalDisabled() throws Exception {
+        walMode = WALMode.NONE;
+
+        checkCleanDeactivation();
+    }
+
+    /** @throws Exception If failed. */
+    private void checkCleanDeactivation() throws Exception {
+        IgniteEx node = startGrid(0);
+
+        assertFalse(cleanlyDeactivated(node));
+
+        node.cluster().state(ACTIVE);
+        node.getOrCreateCache(DEFAULT_CACHE_NAME).put(1, 2);
+        node.cluster().state(INACTIVE);
+
+        assertTrue(cleanlyDeactivated(node));
+
+        stopGrid(0);
+        node = startGrid(0);
+
+        assertEquals(INACTIVE, node.cluster().state());
+        assertTrue(cleanlyDeactivated(node));
+
+        node.cluster().state(ACTIVE);
+
+        assertFalse(cleanlyDeactivated(node));
+        assertEquals(2, node.cache(DEFAULT_CACHE_NAME).get(1));
+
+        stopGrid(0);
+        node = startGrid(0);
+
+        assertFalse(cleanlyDeactivated(node));
+    }
+
+    /** @return Whether the node confirmed clean deactivation. */
+    private boolean cleanlyDeactivated(IgniteEx node) {
+        return ((GridCacheDatabaseSharedManager)node.context().cache().context().database()).cleanlyDeactivated();
     }
 
     /**

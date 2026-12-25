@@ -26,7 +26,7 @@ public class DefragmentationStatusCommand
     implements ComputeCommand<DefragmentationStatusCommandArg, DefragmentationTaskResult> {
     /** {@inheritDoc} */
     @Override public String description() {
-        return "Prints status of running defragmentation operation";
+        return "Show defragmentation status";
     }
 
     /** {@inheritDoc} */

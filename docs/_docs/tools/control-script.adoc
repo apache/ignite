@@ -1508,6 +1508,15 @@ After completing all manipulations with the copied corrupted data backed up or i
 
 == Defragmentation
 
+=== Starting Defragmentation in an Inactive Cluster
+
+After deactivating the cluster, use `--defragmentation start` to start defragmentation in the background on all persistent servers. An optional `--caches` list limits the operation to the selected cache groups.
+
+[source,shell]
+----
+control.sh --defragmentation start [--caches cache1,cache2,cache3]
+----
+
 === Scheduling Defragmentation
 
 Use the `--defragmentation schedule` option to schedule Persistent Data Store (PDS) defragmentation:
@@ -1531,12 +1540,7 @@ To exit Maintenance Mode afterward, simply restart the node.
 
 === Checking Defragmentation Status
 
-[WARNING]
-====
-Available Exclusively in link:maintenance-mode[Maintenance Mode]
-====
-
-Use the `--defragmentation status` option to retrieve the status of ongoing defragmentation processes:
+Use `--defragmentation status` to retrieve the status from all persistent servers in an inactive cluster. In link:maintenance-mode[Maintenance Mode], connect directly to the node that is running defragmentation.
 
 [tabs]
 --
@@ -1554,12 +1558,7 @@ control.bat --defragmentation status
 
 === Canceling Defragmentation
 
-[WARNING]
-====
-Available Exclusively in link:maintenance-mode[Maintenance Mode]
-====
-
-Use the `--defragmentation cancel` option to cancel either a scheduled or active Persistent Data Store (PDS) defragmentation:
+Use `--defragmentation cancel` to cancel running operations on all persistent servers in an inactive cluster. To cancel work in link:maintenance-mode[Maintenance Mode], connect directly to that node. When the connected node is in normal mode and has no running local operation, the command cancels its scheduled task, if present.
 
 [tabs]
 --

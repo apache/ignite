@@ -26,6 +26,7 @@ public class DefragmentationCommand extends CommandRegistryImpl {
     public DefragmentationCommand() {
         super(
             new DefragmentationScheduleCommand(),
+            new DefragmentationStartCommand(),
             new DefragmentationStatusCommand(),
             new DefragmentationCancelCommand()
         );

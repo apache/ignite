@@ -158,4 +158,7 @@ public class CoreFeatureRegistry {
 
     /** Primary-side data version validation for transactional locks. */
     public static final IgniteFeature VERSIONED_TX_LOCK_FEATURE = new IgniteCoreFeature(16);
+
+    /** Enables idle-mode defragmentation on an inactive cluster. */
+    public static final IgniteFeature IDLE_MODE_DEFRAGMENTATION_FEATURE = new IgniteCoreFeature(17);
 }

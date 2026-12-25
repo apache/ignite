@@ -29,9 +29,22 @@ Defragmentation itself does not require link:data-rebalancing[historical rebalan
 
 == Performing Defragmentation
 
-Defragmentation is a costly operation in terms of disk IO. To avoid slowing down user operations, note that defragmentation cannot be executed on a regular node joined to the cluster. To perform defragmentation, you need to request it first on a particular node or set of nodes and then restart them.
+Defragmentation uses substantial disk I/O. You can run it on the persistent servers of an inactive cluster or schedule it on individual nodes for their next restart in Maintenance Mode.
 
-=== Starting Defragmentation
+=== Defragmenting an Inactive Cluster
+
+Deactivate the cluster and connect the control utility to any server in the cluster. Run the command below to start defragmentation in the background on all persistent servers. Omit `--caches` to process all persistent user caches.
+
+[source,shell]
+----
+control.sh --defragmentation start [--caches cache1,cache2]
+----
+
+Each server requires a confirmed clean deactivation. `start` reports which servers accepted the operation and which rejected it. Servers that accepted the operation continue their work even if another server rejected it.
+
+Use `control.sh --defragmentation status` to check progress on each persistent server and `control.sh --defragmentation cancel` to cancel running operations. Activate the cluster after every local operation has finished or been cancelled.
+
+=== Scheduling Defragmentation in Maintenance Mode
 
 To request defragmentation, use the following command:
 [tabs]
@@ -55,7 +68,7 @@ After the manual restart, the node with the requested defragmentation enters a s
 Nodes in maintenance mode do not participate in serving the regular workload. It is not recommended to execute defragmentation on several nodes simultaneously as it reduces the number of backups, thus increasing the risk of partition loss.
 ====
 
-=== Checking Defragmentation Status
+=== Checking Defragmentation Status in Maintenance Mode
 
 To check the status of an ongoing defragmentation operation, run the following command against the node in Maintenance Mode:
 [tabs]
@@ -72,7 +85,7 @@ control.bat --host <host> --port <port> --defragmentation status
 ----
 --
 
-=== Stopping Defragmentation
+=== Stopping Defragmentation in Maintenance Mode
 
 When a node executes defragmentation, it is possible to cancel it. To stop defragmentation, run the following command available in the control utility:
 [tabs]
