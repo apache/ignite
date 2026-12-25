@@ -46,7 +46,7 @@ import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED
 /** Benchmark for calcite engine insert operations. */
 @State(Scope.Benchmark)
 @Fork(1)
-@Threads(1)
+@Threads(2)
 @Warmup(iterations = 5, time = 2)
 @Measurement(iterations = 10, time = 2)
 @BenchmarkMode(Mode.AverageTime)
@@ -59,9 +59,6 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
     /** Transactional mode. */
     @Param({"true", "false"})
     protected boolean transactional;
-
-    /** */
-    private int id;
 
     /** */
     private static final String TABLE_NAME = "dept";
@@ -91,16 +88,16 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
      * Benchmark for SQL insert via embedded client.
      */
     @Benchmark
-    public void sqlSimpleInsert(Blackhole bh) {
+    public void sqlSimpleInsert(Blackhole bh, KeyGenerator gen) {
         List<List<?>> res;
 
         if (transactional) {
             try (Transaction ignored = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
-                res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(id++)).getAll();
+                res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(gen.nextId())).getAll();
             }
         }
         else
-            res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(id++)).getAll();
+            res = cliCache().query(new SqlFieldsQuery(insertStr).setArgs(gen.nextId())).getAll();
 
         bh.consume(res);
     }

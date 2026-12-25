@@ -45,6 +45,7 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
+import org.openjdk.jmh.infra.ThreadParams;
 
 /**
  * Abstract SQL queries benchmark.
@@ -180,6 +181,32 @@ public abstract class JmhSqlAbstractBenchmark {
             fldBatch = val / BATCH_SIZE;
             fldIdx = val;
             fldIdxBatch = val / BATCH_SIZE;
+        }
+    }
+
+    /** */
+    @State(Scope.Thread)
+    public static class KeyGenerator {
+        /** */
+        private int id;
+
+        /** */
+        private int step;
+
+        /** */
+        @Setup
+        public void setup(ThreadParams params) {
+            id = params.getThreadIndex();
+            step = params.getThreadCount();
+        }
+
+        /** */
+        public int nextId() {
+            int res = id;
+
+            id += step;
+
+            return res;
         }
     }
 }
