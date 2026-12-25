@@ -115,7 +115,7 @@ public class TransactionProxyImpl<K, V> implements TransactionProxy, Externaliza
         if (!resume && state() == SUSPENDED)
             throw new IgniteException("Tx in SUSPENDED state. All operations except resume are prohibited.");
 
-        if (cctx.deploymentEnabled())
+        if (cctx.gridConfig().isPeerClassLoadingEnabled())
             cctx.deploy().onEnter();
 
         tx.enterSystemSection();

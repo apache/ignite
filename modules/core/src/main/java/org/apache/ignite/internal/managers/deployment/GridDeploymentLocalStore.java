@@ -17,14 +17,20 @@
 
 package org.apache.ignite.internal.managers.deployment;
 
+import java.io.InputStream;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedList;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentMap;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.IgniteSystemProperties;
+import org.apache.ignite.SystemProperty;
 import org.apache.ignite.compute.ComputeTask;
 import org.apache.ignite.compute.ComputeTaskName;
 import org.apache.ignite.events.DeploymentEvent;
@@ -33,14 +39,12 @@ import org.apache.ignite.internal.IgniteDeploymentCheckedException;
 import org.apache.ignite.internal.marshaller.ClassLoaderUtils;
 import org.apache.ignite.internal.util.GridAnnotationsCache;
 import org.apache.ignite.internal.util.GridClassLoaderCache;
+import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteUuid;
-import org.apache.ignite.spi.IgniteSpiException;
-import org.apache.ignite.spi.deployment.DeploymentListener;
-import org.apache.ignite.spi.deployment.DeploymentResource;
-import org.apache.ignite.spi.deployment.DeploymentSpi;
 import org.jetbrains.annotations.Nullable;
+import org.jsr166.ConcurrentLinkedHashMap;
 
 import static org.apache.ignite.events.EventType.EVT_CLASS_DEPLOYED;
 import static org.apache.ignite.events.EventType.EVT_CLASS_DEPLOY_FAILED;
@@ -52,37 +56,43 @@ import static org.apache.ignite.events.EventType.EVT_TASK_UNDEPLOYED;
 /**
  * Storage for local deployments.
  */
-class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
+public class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
+    /** Enables additional check for resource name on resources removal. */
+    @SystemProperty(value = "Enables an additional check of a resource name on resources removal")
+    public static final String IGNITE_DEPLOYMENT_ADDITIONAL_CHECK = "IGNITE.DEPLOYMENT.ADDITIONAL.CHECK";
+
+    /** Value for additional check on resources removal. */
+    private static final boolean ENABLE_IGNITE_DEPLOYMENT_ADDITIONAL_CHECK =
+        IgniteSystemProperties.getBoolean(IGNITE_DEPLOYMENT_ADDITIONAL_CHECK);
+
+    /** Mutex. */
+    private final Object mux = new Object();
+
     /** Primary index: deployment by class loader. Not thread-safe, access must be guarded by {@link #mux}. */
     private final Map<ClassLoader, GridDeployment> depByLdr = new IdentityHashMap<>();
 
     /** Secondary index: deployments by alias or class name. Not thread-safe, access must be guarded by {@link #mux}. */
     private final Map<String, Map<ClassLoader, GridDeployment>> depsByAlias = new HashMap<>();
 
-    /** Mutex. */
-    private final Object mux = new Object();
+    /** Map of all resources. */
+    private volatile ConcurrentLinkedHashMap<ClassLoader, ConcurrentMap<String, String>> ldrRsrcs = new ConcurrentLinkedHashMap<>();
 
     /**
-     * @param spi Deployment SPI.
      * @param ctx Grid kernal context.
      * @param comm Deployment communication.
      */
-    GridDeploymentLocalStore(DeploymentSpi spi, GridKernalContext ctx, GridDeploymentCommunication comm) {
-        super(spi, ctx, comm);
+    GridDeploymentLocalStore(GridKernalContext ctx, GridDeploymentCommunication comm) {
+        super(ctx, comm);
     }
 
     /** {@inheritDoc} */
     @Override public void start() throws IgniteCheckedException {
-        spi.setListener(new LocalDeploymentListener());
-
         if (log.isDebugEnabled())
             log.debug(startInfo());
     }
 
     /** {@inheritDoc} */
     @Override public void stop() {
-        spi.setListener(null);
-
         Set<ClassLoader> ldrs = U.newIdentityHashSet();
 
         synchronized (mux) {
@@ -157,32 +167,29 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         }
 
         if (meta.classLoader() == null) {
-            DeploymentResource rsrc = spi.findResource(alias);
+            for (Entry<ClassLoader, ConcurrentMap<String, String>> e : ldrRsrcs.descendingEntrySet()) {
+                DeploymentResource rsrc = findResource0(e.getValue(), alias, e.getKey());
 
-            if (rsrc != null) {
-                dep = deploy(rsrc.getClassLoader(), rsrc.getResourceClass(), alias, meta.record());
+                if (rsrc != null) {
+                    dep = deploy(rsrc.getClassLoader(), rsrc.getResourceClass(), alias, meta.record());
 
-                assert dep != null;
+                    assert dep != null;
 
-                if (log.isDebugEnabled())
-                    log.debug("Acquired deployment class from SPI: " + dep);
+                    if (log.isDebugEnabled())
+                        log.debug("Acquired deployment class from registered class loaders: " + dep);
 
-                return dep;
+                    return dep;
+                }
             }
         }
 
         // Auto-deploy.
         ClassLoader ldr = meta.classLoader();
 
-        if (ldr == null) {
-            ldr = Thread.currentThread().getContextClassLoader();
+        if (ldr == null)
+            ldr = contextClassLoader();
 
-            // Safety.
-            if (ldr == null)
-                ldr = ctx.configClassLoader();
-        }
-
-        if (ldr instanceof GridDeploymentClassLoader) {
+        if (GridDeploymentProcessor.isGlobalLoader(ldr)) {
             if (log.isDebugEnabled())
                 log.debug("Skipping local auto-deploy (nested execution) [ldr=" + ldr + ", meta=" + meta + ']');
 
@@ -195,7 +202,7 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             Class<?> cls = ClassLoaderUtils.forName(clsName != null ? clsName : alias, ldr);
 
-            if (spi.register(ldr, cls)) {
+            if (register(ldr, cls)) {
                 if (log.isDebugEnabled()) {
                     log.debug("Resource registered automatically: [name=" + U.getResourceName(cls)
                         + ", class=" + cls.getName()
@@ -211,7 +218,7 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             return null;
         }
-        catch (IgniteSpiException e) {
+        catch (IgniteCheckedException e) {
             U.error(log, "Failed to deploy local class with meta: " + meta, e);
 
             return null;
@@ -265,12 +272,9 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
                 return dep;
             }
 
-            ClassLoader appLdr = Thread.currentThread().getContextClassLoader();
+            ClassLoader appLdr = contextClassLoader();
 
-            if (appLdr == null)
-                appLdr = ctx.configClassLoader();
-
-            appLdr = (appLdr instanceof GridDeploymentClassLoader) ? null : appLdr;
+            appLdr = GridDeploymentProcessor.isGlobalLoader(appLdr) ? null : appLdr;
 
             if (appLdr != null)
                 dep = deps.get(appLdr);
@@ -360,7 +364,7 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
             if (clsLdr.getClass().equals(GridDeploymentClassLoader.class))
                 clsLdr = clsLdr.getParent();
 
-            if (spi.register(clsLdr, cls)) {
+            if (register(clsLdr, cls)) {
                 if (log.isDebugEnabled()) {
                     log.debug("Resource registered automatically: [name=" + U.getResourceName(cls)
                         + ", class=" + cls.getName() + ", ldr=" + clsLdr + ']');
@@ -380,14 +384,10 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
 
             return dep;
         }
-        catch (IgniteSpiException e) {
+        catch (IgniteCheckedException e) {
             recordDeployFailed(cls, clsLdr, true);
 
-            // Avoid double wrapping.
-            if (e.getCause() instanceof IgniteCheckedException)
-                throw (IgniteCheckedException)e.getCause();
-
-            throw new IgniteDeploymentCheckedException("Failed to deploy class: " + cls.getName(), e);
+            throw e;
         }
     }
 
@@ -395,9 +395,16 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
     @Override public void explicitUndeploy(UUID nodeId, String rsrcName) {
         assert rsrcName != null;
 
-        // Simply delegate to SPI.
-        // Internal cache will be cleared once undeployment callback is received from SPI.
-        spi.unregister(rsrcName);
+        Collection<ClassLoader> rmvClsLdrs = new LinkedList<>();
+
+        Map<String, String> rsrcs = U.newHashMap(1);
+
+        rsrcs.put(rsrcName, rsrcName);
+
+        removeResources(null, rsrcs, rmvClsLdrs);
+
+        for (ClassLoader cldLdr : rmvClsLdrs)
+            undeploy(cldLdr);
     }
 
     /**
@@ -577,21 +584,292 @@ class GridDeploymentLocalStore extends GridDeploymentStoreAdapter {
         deps.put(ldr, dep);
     }
 
-    /** {@inheritDoc} */
-    @Override public String toString() {
-        return S.toString(GridDeploymentLocalStore.class, this);
+    /**
+     * Finds appropriate resource.
+     *
+     * @param rsrcs Resources.
+     * @param rsrcName Class name or class alias to find class loader for.
+     * @param clsLdr desired class loader.
+     * @return Deployed class loader, or {@code null} if not deployed.
+     */
+    @Nullable private DeploymentResource findResource0(Map<String, String> rsrcs, String rsrcName, ClassLoader clsLdr) {
+        String clsName = rsrcs.get(rsrcName);
+
+        // Return class if it was found in resources map.
+        if (clsName != null) {
+            // Recalculate resource name in case if access is performed by
+            // class name and not the resource name.
+            rsrcName = resourceName(clsName, rsrcs);
+
+            assert clsName != null;
+
+            try {
+                Class<?> cls = ClassLoaderUtils.forName(clsName, clsLdr);
+
+                assert cls != null;
+
+                // Return resource.
+                return new DeploymentResource(rsrcName, cls, clsLdr);
+            }
+            catch (ClassNotFoundException e) {
+                log.warning("Can`t find appropriate class. ", e);
+            }
+        }
+
+        return null;
     }
 
     /**
+     * Gets resource name for a given class name.
      *
+     * @param clsName Class name.
+     * @param rsrcs Map of resources.
+     * @return Resource name.
      */
-    private class LocalDeploymentListener implements DeploymentListener {
-        /** {@inheritDoc} */
-        @Override public void onUnregistered(ClassLoader ldr) {
-            if (log.isDebugEnabled())
-                log.debug("Received callback from SPI to unregister class loader: " + ldr);
+    private String resourceName(String clsName, Map<String, String> rsrcs) {
+        String rsrcName = clsName;
 
-            undeploy(ldr);
+        for (Entry<String, String> e : rsrcs.entrySet()) {
+            if (e.getValue().equals(clsName) && !e.getKey().equals(clsName)) {
+                rsrcName = e.getKey();
+
+                break;
+            }
         }
+
+        return rsrcName;
+    }
+
+    /**
+     * Registers a class loader with this store.
+     * <p>
+     * The array of classes passed in should be checked for presence of
+     * {@link org.apache.ignite.compute.ComputeTaskName} annotations. The classes that have this annotation
+     * should be accessible by this name from {@link #getDeployment(GridDeploymentMetadata)} method.
+     *
+     * @param ldr Class loader to register.
+     * @param rsrc Class that should be checked for aliases.
+     *      Currently the only alias in the system is {@link org.apache.ignite.compute.ComputeTaskName} for
+     *      task classes; in future, there may be others.
+     * @return {@code True} if resource was registered.
+     * @throws IgniteCheckedException If registration failed.
+     */
+    private boolean register(ClassLoader ldr, Class<?> rsrc) throws IgniteCheckedException {
+        assert ldr != null;
+        assert rsrc != null;
+
+        if (log.isDebugEnabled())
+            log.debug("Registering [ldrRsrcs=" + ldrRsrcs + ", ldr=" + ldr + ", rsrc=" + rsrc + ']');
+
+        Map<String, String> newRsrcs;
+
+        ConcurrentLinkedHashMap<ClassLoader, ConcurrentMap<String, String>> ldrRsrcs0 =
+            new ConcurrentLinkedHashMap<>(ldrRsrcs);
+
+        ConcurrentMap<String, String> clsLdrRsrcs = ldrRsrcs0.getSafe(ldr);
+
+        // move forward, localDeployTask compatibility issue.
+        if (clsLdrRsrcs != null) {
+            if (ldrRsrcs0.remove(ldr) != null) {
+                ldrRsrcs0.put(ldr, clsLdrRsrcs);
+
+                ldrRsrcs = ldrRsrcs0;
+            }
+        }
+        else {
+            ConcurrentMap<String, String> old = ldrRsrcs.putIfAbsent(ldr,
+                clsLdrRsrcs == null ? clsLdrRsrcs = new ConcurrentLinkedHashMap<>() : clsLdrRsrcs);
+
+            if (old != null)
+                clsLdrRsrcs = old;
+        }
+
+        newRsrcs = addResource(ldr, clsLdrRsrcs, rsrc);
+
+        return !F.isEmpty(newRsrcs);
+    }
+
+    /**
+     * Add new classes in class loader resource map.
+     * Note that resource map may contain two entries for one added class:
+     * task name -> class name and class name -> class name.
+     *
+     * @param ldr Registered class loader.
+     * @param ldrRsrcs Class loader resources.
+     * @param cls Registered classes collection.
+     * @return Map of new resources added for registered class loader.
+     * @throws IgniteCheckedException If resource already registered. Exception thrown
+     * if registered resources conflicts with rule when all task classes must be
+     * annotated with different task names.
+     */
+    @Nullable private Map<String, String> addResource(ClassLoader ldr, ConcurrentMap<String, String> ldrRsrcs,
+        Class<?> cls) throws IgniteCheckedException {
+        assert ldr != null;
+        assert ldrRsrcs != null;
+        assert cls != null;
+
+        // Maps resources to classes.
+        // Map may contain 2 entries for one class.
+        Map<String, String> regRsrcs = U.newHashMap(2);
+
+        // Check alias collision for added classes.
+        String alias = null;
+
+        if (ComputeTask.class.isAssignableFrom(cls)) {
+            ComputeTaskName nameAnn = GridAnnotationsCache.getAnnotation(cls, ComputeTaskName.class);
+
+            if (nameAnn != null)
+                alias = nameAnn.value();
+        }
+
+        if (alias != null)
+            regRsrcs.put(alias, cls.getName());
+
+        regRsrcs.put(cls.getName(), cls.getName());
+
+        if (log.isDebugEnabled())
+            log.debug("Resources to register: " + regRsrcs);
+
+        Map<String, String> newRsrcs = null;
+
+        // Check collisions for added classes.
+        for (Entry<String, String> entry : regRsrcs.entrySet()) {
+            String oldCls = ldrRsrcs.putIfAbsent(entry.getKey(), entry.getValue());
+
+            if (oldCls != null) {
+                if (!oldCls.equals(entry.getValue())) {
+                    throw new IgniteDeploymentCheckedException("Failed to register resources with given task name " +
+                        "(found another class with same task name in the same class loader) " +
+                        "[taskName=" + entry.getKey() + ", existingCls=" + oldCls +
+                        ", newCls=" + entry.getValue() + ", ldr=" + ldr + ']');
+                }
+            }
+            else {
+                // New resource was added.
+                if (newRsrcs == null)
+                    newRsrcs = U.newHashMap(regRsrcs.size());
+
+                newRsrcs.put(entry.getKey(), entry.getValue());
+            }
+        }
+
+        // New resources to register. Add it all.
+        if (newRsrcs != null)
+            ldrRsrcs.putAll(newRsrcs);
+
+        if (log.isDebugEnabled())
+            log.debug("New resources: " + newRsrcs);
+
+        return newRsrcs;
+    }
+
+    /**
+     * Remove resources for all class loaders except {@code ignoreClsLdr}.
+     *
+     * @param clsLdrToIgnore Ignored class loader or {@code null} to remove for all class loaders.
+     * @param rsrcs Resources that should be used in search for class loader to remove.
+     * @param rmvClsLdrs Class loaders to remove.
+     * @return {@code True} if resource was removed.
+     */
+    private boolean removeResources(@Nullable ClassLoader clsLdrToIgnore, Map<String, String> rsrcs, Collection<ClassLoader> rmvClsLdrs) {
+        assert rsrcs != null;
+
+        if (log.isDebugEnabled())
+            log.debug("Removing resources [clsLdrToIgnore=" + clsLdrToIgnore + ", rsrcs=" + rsrcs + ']');
+
+        boolean res = false;
+
+        for (Entry<ClassLoader, ConcurrentMap<String, String>> e : ldrRsrcs.descendingEntrySet()) {
+            ClassLoader ldr = e.getKey();
+
+            if (clsLdrToIgnore == null || !ldr.equals(clsLdrToIgnore)) {
+                Map<String, String> clsLdrRsrcs = e.getValue();
+
+                boolean isRmv = false;
+
+                // Check class loader registered resources.
+                for (String rsrcName : rsrcs.keySet()) {
+                    // Remove class loader if resource found.
+                    if (clsLdrRsrcs.containsKey(rsrcName) && ldrRsrcs.remove(ldr, clsLdrRsrcs)) {
+                        // Add class loaders in collection to notify listener outside synchronization block.
+                        rmvClsLdrs.add(ldr);
+
+                        isRmv = true;
+                        res = true;
+
+                        if (log.isDebugEnabled())
+                            log.debug("Removed resources [ldr=" + ldr + ", rsrcs=" + clsLdrRsrcs + ']');
+
+                        break;
+                    }
+                }
+
+                if (isRmv)
+                    continue;
+
+                // Check is possible to load resources with class loader.
+                for (Entry<String, String> entry : rsrcs.entrySet()) {
+                    // Check classes with class loader only when classes points to classes to avoid redundant check.
+                    // Resources map contains two entries for class with task name(alias).
+                    if (entry.getKey().equals(entry.getValue()) && isResourceExist(ldr, entry.getKey()) &&
+                        !U.hasParent(clsLdrToIgnore, ldr) &&
+                        (!ENABLE_IGNITE_DEPLOYMENT_ADDITIONAL_CHECK || clsLdrRsrcs.containsKey(entry.getKey())) &&
+                        ldrRsrcs.remove(ldr, clsLdrRsrcs)) {
+                        // Add class loaders in collection to notify listener outside synchronization block.
+                        rmvClsLdrs.add(ldr);
+
+                        if (log.isDebugEnabled())
+                            log.debug("Removed resources after checking existence [ldr=" + ldr +
+                                ", clsLdrRsrcs=" + clsLdrRsrcs + ", rsrcs=" + rsrcs + ']');
+
+                        res = true;
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return res;
+    }
+
+    /**
+     * Check is class can be reached.
+     *
+     * @param ldr Class loader.
+     * @param clsName Class name.
+     * @return {@code true} if class can be loaded.
+     */
+    private boolean isResourceExist(ClassLoader ldr, String clsName) {
+        assert ldr != null;
+        assert clsName != null;
+
+        String rsrcName = clsName.replaceAll("\\.", "/") + ".class";
+
+        InputStream in = null;
+
+        try {
+            in = ldr.getResourceAsStream(rsrcName);
+
+            return in != null;
+        }
+        finally {
+            U.closeQuiet(in);
+        }
+    }
+
+    /** */
+    private ClassLoader contextClassLoader() {
+        ClassLoader appLdr = Thread.currentThread().getContextClassLoader();
+
+        if (appLdr != null)
+            return appLdr;
+
+        return ctx.configClassLoader();
+    }
+
+    /** {@inheritDoc} */
+    @Override public String toString() {
+        return S.toString(GridDeploymentLocalStore.class, this);
     }
 }

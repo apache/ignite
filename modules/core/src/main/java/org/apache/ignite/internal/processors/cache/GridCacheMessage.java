@@ -242,7 +242,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
         throws IgniteCheckedException {
         assert ctx != null;
 
-        if (txEntries == null || !ctx.deploymentEnabled())
+        if (txEntries == null || !ctx.gridConfig().isPeerClassLoadingEnabled())
             return false;
 
         boolean addDepInfo = false;

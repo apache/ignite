@@ -4719,7 +4719,7 @@ public abstract class IgniteUtils extends CommonUtils {
      * @return Deployment class loader id or {@code null}.
      */
     public static IgniteUuid contextDeploymentClassLoaderId(GridKernalContext ctx) {
-        if (ctx == null || !ctx.deploy().enabled())
+        if (ctx == null || !ctx.config().isPeerClassLoadingEnabled())
             return null;
 
         if (ctx.job() != null && ctx.job().currentDeployment() != null)
@@ -4740,7 +4740,7 @@ public abstract class IgniteUtils extends CommonUtils {
      * @return Deployment class loader or {@code null}.
      */
     public static ClassLoader deploymentClassLoader(GridKernalContext ctx, IgniteUuid ldrId) {
-        if (ldrId == null || !ctx.deploy().enabled())
+        if (ldrId == null || !ctx.config().isPeerClassLoadingEnabled())
             return null;
 
         GridDeployment dep = ctx.deploy().getDeployment(ldrId);
@@ -4755,7 +4755,7 @@ public abstract class IgniteUtils extends CommonUtils {
      * @param ldrId Class loader id.
      */
     public static void restoreDeploymentContext(GridKernalContext ctx, IgniteUuid ldrId) {
-        if (ctx.deploy().enabled() && ldrId != null) {
+        if (ctx.config().isPeerClassLoadingEnabled() && ldrId != null) {
             GridDeployment dep = ctx.deploy().getDeployment(ldrId);
 
             if (dep != null) {
@@ -7720,11 +7720,11 @@ public abstract class IgniteUtils extends CommonUtils {
 
     /**
      * @param name Name of the class.
-     * @return {@code True} if locally excluded.
+     * @return {@code True} if class must be loaded with P2P always.
      */
-    public static boolean isLocallyExcluded(String[] p2pExclude, String name) {
-        if (p2pExclude != null) {
-            for (String path : p2pExclude) {
+    public static boolean isAlwaysP2p(String[] alwaysP2pClss, String name) {
+        if (alwaysP2pClss != null) {
+            for (String path : alwaysP2pClss) {
                 // Remove star (*) at the end.
                 if (path.endsWith("*"))
                     path = path.substring(0, path.length() - 1);

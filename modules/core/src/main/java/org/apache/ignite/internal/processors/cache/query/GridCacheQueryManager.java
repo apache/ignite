@@ -60,6 +60,7 @@ import org.apache.ignite.internal.IgniteKernal;
 import org.apache.ignite.internal.NodeStoppingException;
 import org.apache.ignite.internal.cache.query.index.IndexQueryResult;
 import org.apache.ignite.internal.cache.query.index.IndexQueryResultMeta;
+import org.apache.ignite.internal.managers.deployment.GridDeploymentProcessor;
 import org.apache.ignite.internal.managers.eventstorage.GridLocalEventListener;
 import org.apache.ignite.internal.metric.IoStatisticsHolder;
 import org.apache.ignite.internal.metric.IoStatisticsQueryHelper;
@@ -756,7 +757,7 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
         ClassLoader ldr = o.getClass().getClassLoader();
 
-        if (ctx.deploy().isGlobalLoader(ldr))
+        if (GridDeploymentProcessor.isGlobalLoader(ldr))
             ctx.resource().inject(ctx.deploy().getDeployment(ctx.deploy().getClassLoaderId(ldr)), o.getClass(), o);
         else
             ctx.resource().inject(ctx.deploy().getDeployment(o.getClass().getName()), o.getClass(), o);

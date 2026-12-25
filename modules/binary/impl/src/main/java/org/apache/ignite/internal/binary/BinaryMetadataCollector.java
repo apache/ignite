@@ -31,6 +31,7 @@ import java.util.UUID;
 import org.apache.ignite.binary.BinaryObjectException;
 import org.apache.ignite.binary.BinaryRawWriter;
 import org.apache.ignite.binary.BinaryWriter;
+import org.apache.ignite.internal.util.CommonUtils;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -252,7 +253,7 @@ class BinaryMetadataCollector implements BinaryWriter {
 
     /** {@inheritDoc} */
     @Override public BinaryRawWriter rawWriter() {
-        return (BinaryRawWriter)Proxy.newProxyInstance(getClass().getClassLoader(),
+        return (BinaryRawWriter)Proxy.newProxyInstance(CommonUtils.gridClassLoader(),
             new Class<?>[] { BinaryWriterEx.class },
             new InvocationHandler() {
                 @Override public Object invoke(Object proxy, Method mtd, Object[] args) throws Throwable {

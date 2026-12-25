@@ -1275,7 +1275,7 @@ public abstract class IgniteTxLocalAdapter extends IgniteTxAdapter implements Ig
 
         IgniteThread.onEntryProcessorEntered(true);
 
-        if (cctx.kernalContext().deploy().enabled() && deploymentLdrId != null)
+        if (cctx.kernalContext().config().isPeerClassLoadingEnabled() && deploymentLdrId != null)
             U.restoreDeploymentContext(cctx.kernalContext(), deploymentLdrId);
 
         try {
