@@ -510,6 +510,12 @@ public abstract class DynamicIndexAbstractConcurrentSelfTest extends DynamicInde
             GridTestUtils.assertThrows(log, (Callable<?>)idxFut::get, SchemaOperationException.class, null);
 
             assertTrue(desFut.get());
+
+            createSqlCache(cli);
+
+            queryProcessor(srv1).dynamicIndexCreate(CACHE_NAME, CACHE_NAME, TBL_NAME, idx, false, 0).get();
+
+            assertIndex(CACHE_NAME, TBL_NAME, IDX_NAME_1, QueryIndex.DFLT_INLINE_SIZE, field(FIELD_NAME_1));
         }
         finally {
             SchemaManager.unregisterIndexDescriptorFactory(QueryIndexType.SORTED);
