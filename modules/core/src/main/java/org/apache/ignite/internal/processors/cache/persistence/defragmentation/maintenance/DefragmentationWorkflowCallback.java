@@ -19,6 +19,7 @@ package org.apache.ignite.internal.processors.cache.persistence.defragmentation.
 
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.CachePartitionDefragmentationManager;
@@ -73,7 +74,7 @@ public class DefragmentationWorkflowCallback implements MaintenanceWorkflowCallb
     }
 
     /** {@inheritDoc} */
-    @Override public @Nullable MaintenanceAction<Boolean> automaticAction() {
+    @Override public @Nullable MaintenanceAction<CompletableFuture<Boolean>> automaticAction() {
         return new ExecuteDefragmentationAction(igniteInstanceName, logProvider, defrgMgr, failureProc);
     }
 }

@@ -1025,10 +1025,14 @@ public class IgniteKernal implements IgniteEx, Externalizable {
 
             if (mntcProc.isMaintenanceMode()) {
                 if (log.isInfoEnabled()) {
-                    log.info(
-                        "Node is being started in maintenance mode. " +
-                        "Starting IsolatedDiscoverySpi instead of configured discovery SPI."
-                    );
+                    String maintAttention = "ATTENTION! MAINTENANCE MODE IS ENABLED!";
+                    String dash = U.dash(maintAttention.length());
+
+                    SB sb = (SB)new SB(NL).a(">>> ").a(dash).a(NL)
+                        .a(">>> ").a(maintAttention).a(NL)
+                        .a(">>> ").a(dash);
+
+                    log.info(sb.toString());
                 }
 
                 cfg.setClusterStateOnStart(ClusterState.INACTIVE);
