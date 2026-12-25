@@ -59,8 +59,7 @@ public abstract class AbstractMessageFactoryProvider implements MessageFactoryPr
             marshaller = loadGenerated(cls, "Marshaller", required);
         }
 
-        // Deployers are generated for GridCacheMessage subclasses only, so the class lookup is skipped for the rest;
-        // a DeployableMessage left without a deployer is then rejected at registration.
+        // Deployers are generated for GridCacheMessage subclasses only, so the class lookup is skipped for the rest.
         GridCacheMessageDeployer<?> deployer = GridCacheMessage.class.isAssignableFrom(cls)
             ? loadGenerated(cls, "Deployer", false)
             : null;

@@ -30,6 +30,26 @@ import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 public final class TestDeployableMessageDeployer implements GridCacheMessageDeployer<TestDeployableMessage> {
     /** */
     @Override public boolean deploy(TestDeployableMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        return msg.deploy(ctx);
+        boolean res = false;
+
+        if (msg.obj != null && msg.objBytes == null) {
+            msg.deployObject(msg.obj, ctx);
+
+            res = true;
+        }
+
+        if (msg.col != null && msg.colBytes == null) {
+            msg.deployCollection(msg.col, ctx);
+
+            res = true;
+        }
+
+        if (msg.args != null && msg.argsBytes == null) {
+            msg.deployArray(msg.args, ctx);
+
+            res = true;
+        }
+
+        return res;
     }
 }

@@ -33,7 +33,12 @@ public final class TestMultiDeployMessageDeployer implements GridCacheMessageDep
         boolean res = msg.deployTx(msg.reads, ctx);
 
         res |= msg.deployTx(msg.writes, ctx);
-        res |= msg.deploy(ctx);
+
+        if (msg.obj != null && msg.objBytes == null) {
+            msg.deployObject(msg.obj, ctx);
+
+            res = true;
+        }
 
         return res;
     }
