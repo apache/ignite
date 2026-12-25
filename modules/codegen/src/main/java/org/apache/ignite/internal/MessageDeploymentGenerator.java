@@ -21,7 +21,10 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
@@ -29,6 +32,8 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.WildcardType;
+import javax.lang.model.util.ElementFilter;
+import org.apache.ignite.internal.systemview.SystemViewRowAttributeWalkerProcessor;
 import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.internal.MessageProcessor.IGNITE_CHECKED_EXCEPTION_CLS;
@@ -36,17 +41,13 @@ import static org.apache.ignite.internal.MessageProcessor.IGNITE_CHECKED_EXCEPTI
 /**
  * Generates a {@code *Deployer} class for messages whose {@code @Order} fields have a type that indicates deployment
  * need: {@code Iterable<IgniteTxEntry>}, or a nested {@code GridCacheMessage} (whose deployment is delegated).
- * The strategy is inferred entirely from the field type.
+ * The strategy of such a field is inferred entirely from the field type.
  *
- * <p>A message with deployment logic that cannot be inferred from field types implements {@code DeployableMessage};
- * the generated deployer then also delegates to its {@code deploy}, mirroring {@code marshal}.
+ * <p>A field that holds user objects is marked with {@link Deployable}: the generated deployer deploys it.
  */
 public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     /** */
     private static final String GRID_CACHE_MESSAGE_CLS = "org.apache.ignite.internal.processors.cache.GridCacheMessage";
-
-    /** */
-    private static final String DEPLOYABLE_MESSAGE_CLS = "org.apache.ignite.internal.processors.cache.DeployableMessage";
 
     /** */
     private static final String IGNITE_TX_ENTRY_CLS = "org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry";
@@ -61,13 +62,13 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     private final TypeMirror gridCacheMsgType;
 
     /** */
-    private final TypeMirror deployableMsgType;
-
-    /** */
     private final TypeMirror txEntryType;
 
     /** */
     private final TypeMirror iterableType;
+
+    /** */
+    private final TypeMirror collectionType;
 
     /** Accumulated source lines for the generated {@code GridCacheMessageDeployer#deploy} implementation. */
     private final List<String> deploy = new ArrayList<>();
@@ -77,9 +78,9 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
         super(env);
 
         gridCacheMsgType = type(GRID_CACHE_MESSAGE_CLS);
-        deployableMsgType = type(DEPLOYABLE_MESSAGE_CLS);
         txEntryType = type(IGNITE_TX_ENTRY_CLS);
         iterableType = erasedType(type(Iterable.class.getName()));
+        collectionType = erasedType(type(Collection.class.getName()));
     }
 
     /** {@inheritDoc} */
@@ -92,8 +93,8 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
         if (gridCacheMsgType == null || !assignableFrom(type.asType(), gridCacheMsgType))
             return true;
 
-        // Generate when the message carries custom deployment logic...
-        if (hasCustomDeployment(type))
+        // Generate when the message has fields marked as deployable...
+        if (!deployableFields(type).isEmpty())
             return false;
 
         // ...or has any field whose deployment can be inferred from its type.
@@ -105,9 +106,70 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
         return true;
     }
 
-    /** @return {@code true} if {@code type} implements {@code DeployableMessage} (has hand-written {@code deploy}). */
-    private boolean hasCustomDeployment(TypeElement type) {
-        return deployableMsgType != null && assignableFrom(type.asType(), deployableMsgType);
+    /** @return {@link Deployable} fields of {@code type} and its superclasses, subclass-first. */
+    private List<VariableElement> deployableFields(TypeElement type) {
+        List<VariableElement> res = new ArrayList<>();
+        Set<String> names = new HashSet<>();
+
+        SystemViewRowAttributeWalkerProcessor.superclasses(env, type).forEach(c -> {
+            for (VariableElement f : ElementFilter.fieldsIn(c.getEnclosedElements())) {
+                // A subclass field shadows an inherited one.
+                if (names.add(f.getSimpleName().toString()) && f.getAnnotation(Deployable.class) != null)
+                    res.add(f);
+            }
+        });
+
+        return res;
+    }
+
+    /** @return Name of the wire companion field of a {@link Deployable} {@code field}. */
+    private String companionName(VariableElement field) {
+        String name = field.getAnnotation(Deployable.class).value();
+
+        if (name.isEmpty()) {
+            Marshalled marshalled = field.getAnnotation(Marshalled.class);
+
+            if (marshalled != null)
+                name = marshalled.value();
+        }
+
+        if (name.isEmpty()) {
+            throw new IllegalStateException("@Deployable field '" + field.getSimpleName() + "' of " + type +
+                " must name its companion wire field or be @Marshalled with a single companion");
+        }
+
+        if (!enclosedFields().containsKey(name))
+            throw new IllegalStateException("@Deployable companion field '" + name + "' not found in " + type);
+
+        return name;
+    }
+
+    /** @return Name of the {@code GridCacheMessage} method that deploys a {@link Deployable} {@code field}. */
+    private String deployMethod(VariableElement field) {
+        TypeMirror fieldType = field.asType();
+
+        if (fieldType.getKind() == TypeKind.ARRAY)
+            return "deployArray";
+
+        return assignableFrom(erasedType(fieldType), collectionType) ? "deployCollection" : "deployObject";
+    }
+
+    /** Generates the deployment of a {@link Deployable} {@code field}, done only while the field is not marshalled. */
+    private void appendDeployable(List<String> body, VariableElement field) {
+        String acc = fieldAccessor(field);
+
+        body.add(EMPTY);
+        body.add(indentedLine("if (%s != null && msg.%s == null) {", acc, companionName(field)));
+
+        indent++;
+
+        body.add(indentedLine("msg.%s(%s, ctx);", deployMethod(field), acc));
+        body.add(EMPTY);
+        body.add(indentedLine("res = true;"));
+
+        indent--;
+
+        body.add(indentedLine("}"));
     }
 
     /** {@inheritDoc} */
@@ -126,22 +188,26 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
                 fieldStmts.add(String.format(kind.stmt, fieldAccessor(field)));
             }
 
-            // Delegate the non-inferable part to the message's own deploy, mirroring msg.marshal().
-            if (hasCustomDeployment(type))
-                fieldStmts.add("msg.deploy(ctx)");
+            List<VariableElement> deployable = deployableFields(type);
 
-            if (fieldStmts.size() == 1) {
+            if (deployable.isEmpty() && fieldStmts.size() == 1) {
                 body.add(indentedLine("return %s;", fieldStmts.get(0)));
 
                 return;
             }
 
             // Every part must be deployed whatever the others return, so the results are accumulated in a variable.
-            body.add(indentedLine("boolean res = %s;", fieldStmts.get(0)));
-            body.add(EMPTY);
+            body.add(indentedLine("boolean res = %s;", fieldStmts.isEmpty() ? "false" : fieldStmts.get(0)));
 
-            for (String stmt : fieldStmts.subList(1, fieldStmts.size()))
-                body.add(indentedLine("res |= %s;", stmt));
+            if (fieldStmts.size() > 1) {
+                body.add(EMPTY);
+
+                for (String stmt : fieldStmts.subList(1, fieldStmts.size()))
+                    body.add(indentedLine("res |= %s;", stmt));
+            }
+
+            for (VariableElement field : deployable)
+                appendDeployable(body, field);
 
             body.add(EMPTY);
             body.add(indentedLine("return res;"));

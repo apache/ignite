@@ -807,9 +807,9 @@ public class MessageProcessorTest {
             .hasSourceEquivalentTo(javaFile("TestCacheIdMessageDeployer.java"));
     }
 
-    /** Verifies a {@code DeployableMessage}'s generated deployer delegates to its custom {@code deploy}. */
+    /** Verifies {@code @Deployable} fields are deployed by the generated deployer while they are not marshalled. */
     @Test
-    public void testDeployerDelegatesToCustomDeployment() {
+    public void testDeployerHandlesDeployableFields() {
         Compilation compilation = compile("TestDeployableMessage.java");
 
         assertThat(compilation).succeeded();

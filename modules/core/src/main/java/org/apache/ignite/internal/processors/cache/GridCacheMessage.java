@@ -42,8 +42,6 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Parent of all cache messages.
- *
- * @see DeployableMessage
  */
 public abstract class GridCacheMessage extends AbstractMessage implements DeferredUnmarshalMessage, StripedMessage {
     /** Maximum number of cache lookup indexes. */
@@ -192,7 +190,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
      */
-    protected final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    public final void deployObject(@Nullable Object o, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         if (skipPrepare || o == null)
             return;
 
@@ -285,7 +283,7 @@ public abstract class GridCacheMessage extends AbstractMessage implements Deferr
      * @param ctx Context.
      * @throws IgniteCheckedException If failed.
      */
-    public final void deployInvokeArguments(@Nullable Object[] args, GridCacheSharedContext<?, ?> ctx)
+    public final void deployArray(@Nullable Object[] args, GridCacheSharedContext<?, ?> ctx)
         throws IgniteCheckedException {
         if (ctx == null || args == null)
             return;

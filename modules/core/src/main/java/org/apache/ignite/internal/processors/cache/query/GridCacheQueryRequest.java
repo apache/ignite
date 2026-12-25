@@ -19,14 +19,13 @@ package org.apache.ignite.internal.processors.cache.query;
 
 import java.util.Collection;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.Deployable;
 import org.apache.ignite.internal.Marshalled;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
 import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
@@ -44,7 +43,7 @@ import static org.apache.ignite.internal.processors.cache.query.GridCacheQueryTy
 /**
  * Query request.
  */
-public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCacheDeployable, DeployableMessage {
+public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCacheDeployable {
     /** */
     @Order(0)
     long id;
@@ -63,6 +62,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     String clause;
 
     /** */
+    @Deployable
     @Marshalled("idxQryDescBytes")
     IndexQueryDesc idxQryDesc;
 
@@ -79,6 +79,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     String clsName;
 
     /** */
+    @Deployable
     @Marshalled("keyValFilterBytes")
     IgniteBiPredicate<Object, Object> keyValFilter;
 
@@ -87,6 +88,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     byte[] keyValFilterBytes;
 
     /** */
+    @Deployable
     @Marshalled("rdcBytes")
     IgniteReducer<Object, Object> rdc;
 
@@ -95,6 +97,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     byte[] rdcBytes;
 
     /** */
+    @Deployable
     @Marshalled("transBytes")
     IgniteClosure<?, ?> trans;
 
@@ -508,26 +511,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         return part;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        // Deployment info is required only by a scan filter or a transformer.
-        if (keyValFilter == null && trans == null)
-            return false;
-
-        if (keyValFilter != null && keyValFilterBytes == null)
-            deployObject(keyValFilter, ctx);
-
-        if (rdc != null && rdcBytes == null)
-            deployObject(rdc, ctx);
-
-        if (trans != null && transBytes == null)
-            deployObject(trans, ctx);
-
-        if (idxQryDesc != null && idxQryDescBytes == null)
-            deployObject(idxQryDesc, ctx);
-
-        return true;
-    }
 
     /** {@inheritDoc} */
     @Override public String toString() {
