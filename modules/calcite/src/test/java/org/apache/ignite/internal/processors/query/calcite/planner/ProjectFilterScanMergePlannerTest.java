@@ -19,9 +19,16 @@ package org.apache.ignite.internal.processors.query.calcite.planner;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.Project;
+import org.apache.calcite.rel.rules.ProjectRemoveRule;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.ignite.internal.processors.query.calcite.prepare.IgnitePlanner;
+import org.apache.ignite.internal.processors.query.calcite.prepare.PlannerPhase;
+import org.apache.ignite.internal.processors.query.calcite.prepare.PlanningContext;
 import org.apache.ignite.internal.processors.query.calcite.prepare.bounds.SearchBounds;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteAggregate;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexScan;
@@ -245,6 +252,33 @@ public class ProjectFilterScanMergePlannerTest extends AbstractPlannerTest {
             .and(scan -> scan.condition() != null)
             .and(scan -> "=($t0, 1)".equals(scan.condition().toString()))
             .and(scan -> ImmutableBitSet.of(0).equals(scan.requiredColumns())));
+    }
+
+    /** Checks that trivial projects are removed before the main optimization phase. */
+    @Test
+    public void testTrivialProjectRemove() throws Exception {
+        Predicate<RelNode> trivialProject = byClass(Project.class, p -> ProjectRemoveRule.isTrivial((Project)p));
+
+        for (String sql : List.of(
+            "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS t(id, val)",
+            "SELECT * FROM tbl t1 JOIN tbl t2 ON t1.a = t2.a",
+            "SELECT * FROM (SELECT a, COUNT(*) FROM tbl GROUP BY a)",
+            "SELECT * FROM (SELECT a FROM tbl UNION ALL SELECT b FROM tbl)"
+        )) {
+            PlanningContext ctx = plannerCtx(sql, publicSchema);
+
+            try (IgnitePlanner planner = ctx.planner()) {
+                RelNode rel = planner.rel(planner.validate(planner.parse(sql))).rel;
+
+                assertFalse(findNodes(rel, trivialProject).isEmpty());
+
+                rel = planner.transform(PlannerPhase.HEP_PROJECT_PUSH_DOWN, rel.getTraitSet(), rel);
+
+                assertTrue(findNodes(rel, trivialProject).isEmpty());
+            }
+
+            assertPlan(sql, publicSchema, rel -> findNodes(rel, trivialProject).isEmpty());
+        }
     }
 
     /**
