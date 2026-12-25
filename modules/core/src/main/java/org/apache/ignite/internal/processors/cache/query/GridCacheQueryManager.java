@@ -21,7 +21,6 @@ import java.io.Externalizable;
 import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -87,12 +86,10 @@ import org.apache.ignite.internal.processors.query.GridQueryProcessor;
 import org.apache.ignite.internal.processors.query.GridQueryTypeDescriptor;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.task.GridInternal;
-import org.apache.ignite.internal.thread.context.concurrent.IgniteCompletableFuture;
 import org.apache.ignite.internal.util.GridBoundedPriorityQueue;
 import org.apache.ignite.internal.util.GridCloseableIteratorAdapter;
 import org.apache.ignite.internal.util.GridConcurrentHashSet;
 import org.apache.ignite.internal.util.GridEmptyCloseableIterator;
-import org.apache.ignite.internal.util.GridLeanMap;
 import org.apache.ignite.internal.util.GridSpinBusyLock;
 import org.apache.ignite.internal.util.future.GridFinishedFuture;
 import org.apache.ignite.internal.util.future.GridFutureAdapter;
@@ -199,10 +196,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
     private final GridConcurrentHashSet<ScanQueryIterator> locIters = new GridConcurrentHashSet<>();
 
     /** */
-    private final ConcurrentMap<UUID, Map<Long, GridFutureAdapter<FieldsResult>>> fieldsQryRes =
-        new ConcurrentHashMap<>();
-    
-    /** */
     private final GridSpinBusyLock busyLock = new GridSpinBusyLock();
 
     /** Event listener. */
@@ -240,31 +233,14 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
             @Override public void onEvent(Event evt) {
                 UUID nodeId = ((DiscoveryEvent)evt).eventNode().id();
 
-                Map<Long, GridFutureAdapter<QueryResult<K, V>>> futs = qryIters.remove(nodeId);
+                RequestFutureMap futs = qryIters.remove(nodeId);
 
                 if (futs != null) {
-                    for (Map.Entry<Long, GridFutureAdapter<QueryResult<K, V>>> entry : futs.entrySet()) {
-                        final Object rcpt = recipient(nodeId, entry.getKey());
-
-                        entry.getValue().listen(new CIX1<IgniteInternalFuture<QueryResult<K, V>>>() {
+                    for (IgniteInternalFuture<QueryResult<K, V>> fut : futs.values()) {
+                        fut.listen(new CIX1<IgniteInternalFuture<QueryResult<K, V>>>() {
                             @Override public void applyx(IgniteInternalFuture<QueryResult<K, V>> f)
                                 throws IgniteCheckedException {
-                                f.get().closeIfNotShared(rcpt);
-                            }
-                        });
-                    }
-                }
-
-                Map<Long, GridFutureAdapter<FieldsResult>> fieldsFuts = fieldsQryRes.remove(nodeId);
-
-                if (fieldsFuts != null) {
-                    for (Map.Entry<Long, GridFutureAdapter<FieldsResult>> entry : fieldsFuts.entrySet()) {
-                        final Object rcpt = recipient(nodeId, entry.getKey());
-
-                        entry.getValue().listen(new CIX1<IgniteInternalFuture<FieldsResult>>() {
-                            @Override public void applyx(IgniteInternalFuture<FieldsResult> f)
-                                throws IgniteCheckedException {
-                                f.get().closeIfNotShared(rcpt);
+                                f.get().close();
                             }
                         });
                     }
@@ -503,15 +479,15 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
      * Performs query.
      *
      * @param qry Query.
+     * @param transformer Transformer.
      * @param loc Local query or not.
      * @param taskName Task name.
-     * @param rcpt ID of the recipient.
-     * @return Collection of found keys.
+     * @return Query result containing the iterator or an error.
      * @throws IgniteCheckedException In case of error.
      */
     @SuppressWarnings("unchecked")
     private QueryResult<K, V> executeQuery(CacheQuery<?> qry,
-        IgniteClosure transformer, boolean loc, @Nullable String taskName, Object rcpt)
+        IgniteClosure transformer, boolean loc, @Nullable String taskName)
         throws IgniteCheckedException {
         if (qry.type() == null) {
             assert !loc;
@@ -521,7 +497,7 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
                 "CacheConfiguration.getMaxQueryIteratorsCount() configuration property).");
         }
 
-        QueryResult<K, V> res = new QueryResult<>(qry.type(), rcpt);
+        QueryResult<K, V> res = new QueryResult<>(qry.type());
 
         GridCloseableIterator<IgniteBiTuple<K, V>> iter;
 
@@ -808,18 +784,17 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
                 String taskName = cctx.kernalContext().task().resolveTaskName(qry.taskHash());
 
-                IgniteSpiCloseableIterator iter;
-                GridCacheQueryType type;
-
                 res = loc
-                    ? executeQuery(qry, qryInfo.transformer(), loc, taskName, recipient(qryInfo.senderId(), qryInfo.requestId()))
+                    ? executeQuery(qry, qryInfo.transformer(), loc, taskName)
                     : queryResult(qryInfo, taskName);
 
                 if (res == null)
                     return;
 
-                iter = res.iterator(recipient(qryInfo.senderId(), qryInfo.requestId()));
-                type = res.type();
+                IgniteSpiCloseableIterator<?> iter = res.iterator();
+                GridCacheQueryType type = res.type();
+
+                assert iter != null;
 
                 final GridCacheAdapter<K, V> cache = cctx.cache();
 
@@ -998,7 +973,7 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
                     // Local iterators are always removed.
                     if (res != null) {
                         try {
-                            res.closeIfNotShared(recipient(qryInfo.senderId(), qryInfo.requestId()));
+                            res.close();
                         }
                         catch (IgniteCheckedException e) {
                             if (!X.hasCause(e, GridDhtUnreservedPartitionException.class))
@@ -1201,7 +1176,7 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
                     if (rmv) {
                         try {
-                            e.getValue().get().closeIfNotShared(recipient(sndId, e.getKey()));
+                            e.getValue().get().close();
                         }
                         catch (IgniteCheckedException ex) {
                             U.error(log, "Failed to close query iterator.", ex);
@@ -1239,8 +1214,7 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
         if (exec) {
             try {
-                fut.onDone(executeQuery(qryInfo.query(), qryInfo.transformer(), false,
-                    taskName, recipient(qryInfo.senderId(), qryInfo.requestId())));
+                fut.onDone(executeQuery(qryInfo.query(), qryInfo.transformer(), false, taskName));
             }
             catch (Throwable e) {
                 fut.onDone(e);
@@ -1273,7 +1247,7 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
             if (fut != null) {
                 try {
-                    fut.get().closeIfNotShared(recipient(sndId, reqId));
+                    fut.get().close();
                 }
                 catch (IgniteCheckedException e) {
                     if (!X.hasCause(e, GridDhtUnreservedPartitionException.class))
@@ -1281,17 +1255,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
                 }
             }
         }
-    }
-
-    /**
-     * @param sndId Sender node ID.
-     * @param reqId Request ID.
-     * @return Recipient ID.
-     */
-    private static Object recipient(UUID sndId, long reqId) {
-        assert sndId != null;
-
-        return new IgniteBiTuple<>(sndId, reqId);
     }
 
     /**
@@ -1994,29 +1957,22 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
         }
     }
 
-    /**
-     *
-     */
-    public static class QueryResult<K, V> extends CachedResult<IgniteBiTuple<K, V>> {
+    /** Iterator and metadata for a single query request. */
+    public static class QueryResult<K, V> extends GridFutureAdapter<IgniteSpiCloseableIterator<IgniteBiTuple<K, V>>> {
         /** */
         private final GridCacheQueryType type;
 
-        /** Future of query result metadata. Completed when query actually started. */
-        private final IgniteCompletableFuture<IndexQueryResultMeta> metadata;
+        /** Index metadata until the first page is sent. */
+        private volatile IndexQueryResultMeta metadata;
 
-        /** Flag shows whether first result page was delivered to user. */
-        private volatile boolean sentFirst;
+        /** Guards against concurrent cleanup on cancellation and node departure. */
+        private boolean closed;
 
         /**
          * @param type Query type.
-         * @param rcpt ID of the recipient.
          */
-        private QueryResult(GridCacheQueryType type, Object rcpt) {
-            super(rcpt);
-
+        private QueryResult(GridCacheQueryType type) {
             this.type = type;
-
-            metadata = type == INDEX ? new IgniteCompletableFuture<>() : null;
         }
 
         /**
@@ -2028,359 +1984,41 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
         /** */
         public IndexQueryResultMeta metadata() {
-            if (sentFirst || metadata == null)
-                return null;
-
-            assert metadata.isDone() : "QueryResult metadata isn't completed yet.";
-
-            return metadata.getNow(null);
+            return metadata;
         }
 
         /** */
         public void metadata(IndexQueryResultMeta metadata) {
-            if (this.metadata != null)
-                this.metadata.complete(metadata);
+            this.metadata = metadata;
         }
 
         /** Callback to invoke, when next data page was delivered to user. */
         public void onPageSend() {
-            sentFirst = true;
+            if (metadata != null)
+                metadata = null;
         }
 
         /** {@inheritDoc} */
         @Override public boolean onDone(@Nullable IgniteSpiCloseableIterator<IgniteBiTuple<K, V>> res, @Nullable Throwable err) {
-            boolean done = super.onDone(res, err);
-
-            if (done && err != null && metadata != null)
-                metadata.completeExceptionally(err);
-
-            return done;
-        }
-    }
-
-    /**
-     * TODO: IGNITE-27326, remove
-     */
-    private static class FieldsResult<Q> extends CachedResult<Q> {
-        /**
-         * @param rcpt ID of the recipient.
-         */
-        FieldsResult(Object rcpt) {
-            super(rcpt);
-        }
-    }
-
-    /**
-     * Cached result.
-     */
-    private abstract static class CachedResult<R> extends GridFutureAdapter<IgniteSpiCloseableIterator<R>> {
-        /** Absolute position of each recipient. */
-        private final Map<Object, QueueIterator> recipients = new GridLeanMap<>(1);
-
-        /** */
-        private CircularQueue<R> queue;
-
-        /** */
-        private int pruned;
-
-        /**
-         * @param rcpt ID of the recipient.
-         */
-        protected CachedResult(Object rcpt) {
-            boolean res = addRecipient(rcpt);
-
-            assert res;
-        }
-
-        /**
-         * Close if this result does not have any other recipients.
-         *
-         * @param rcpt ID of the recipient.
-         * @throws IgniteCheckedException If failed.
-         */
-        public void closeIfNotShared(Object rcpt) throws IgniteCheckedException {
-            assert isDone();
-
-            synchronized (recipients) {
-                if (recipients.isEmpty())
-                    return;
-
-                recipients.remove(rcpt);
-
-                if (recipients.isEmpty() && error() == null)
-                    get().close();
-            }
-        }
-
-        /**
-         * @param rcpt ID of the recipient.
-         * @return {@code true} If the recipient successfully added.
-         */
-        public boolean addRecipient(Object rcpt) {
-            synchronized (recipients) {
-                if (isDone())
-                    return false;
-
-                assert !recipients.containsKey(rcpt) : rcpt + " -> " + recipients;
-
-                recipients.put(rcpt, new QueueIterator(rcpt));
-            }
-
-            return true;
-        }
-
-        /** {@inheritDoc} */
-        @Override public boolean onDone(@Nullable IgniteSpiCloseableIterator<R> res, @Nullable Throwable err) {
             assert !isDone();
 
-            synchronized (recipients) {
-                if (recipients.size() > 1) {
-                    queue = new CircularQueue<>(128);
-
-                    for (QueueIterator it : recipients.values())
-                        it.init();
-                }
-
-                return super.onDone(res, err);
-            }
+            return super.onDone(res, err);
         }
 
-        /**
-         *
-         */
-        private void pruneQueue() {
-            assert !recipients.isEmpty();
-            assert Thread.holdsLock(recipients);
-
-            int minPos = Collections.min(recipients.values()).pos;
-
-            if (minPos > pruned) {
-                queue.remove(minPos - pruned);
-
-                pruned = minPos;
-            }
+        /** Waits for an ongoing close to finish before a page can access the iterator. */
+        private synchronized IgniteSpiCloseableIterator<IgniteBiTuple<K, V>> iterator() throws IgniteCheckedException {
+            return get();
         }
 
-        /**
-         * @param rcpt ID of the recipient.
-         * @throws IgniteCheckedException If failed.
-         */
-        public IgniteSpiCloseableIterator<R> iterator(Object rcpt) throws IgniteCheckedException {
-            assert rcpt != null;
+        /** Closes the iterator at most once. */
+        private synchronized void close() throws IgniteCheckedException {
+            assert isDone();
 
-            IgniteSpiCloseableIterator<R> it = get();
+            if (!closed && error() == null) {
+                closed = true;
 
-            assert it != null;
-
-            synchronized (recipients) {
-                return queue == null ? it : recipients.get(rcpt);
+                get().close();
             }
-        }
-
-        /**
-         *
-         */
-        @SuppressWarnings("ComparableImplementedButEqualsNotOverridden")
-        private class QueueIterator implements IgniteSpiCloseableIterator<R>, Comparable<QueueIterator> {
-            /** */
-            private static final long serialVersionUID = 0L;
-
-            /** */
-            private static final int NEXT_SIZE = 64;
-
-            /** */
-            private final Object rcpt;
-
-            /** */
-            private int pos;
-
-            /** */
-            private Queue<R> next;
-
-            /**
-             * @param rcpt ID of the recipient.
-             */
-            private QueueIterator(Object rcpt) {
-                this.rcpt = rcpt;
-            }
-
-            /**
-             *
-             */
-            public void init() {
-                assert next == null;
-
-                next = new ArrayDeque<>(NEXT_SIZE);
-            }
-
-            /** {@inheritDoc} */
-            @Override public void close() throws IgniteCheckedException {
-                closeIfNotShared(rcpt);
-            }
-
-            /** {@inheritDoc} */
-            @Override public boolean hasNext() {
-                return !next.isEmpty() || fillNext();
-            }
-
-            /** {@inheritDoc} */
-            @SuppressWarnings("IteratorNextCanNotThrowNoSuchElementException") // It can actually.
-            @Override public R next() {
-                return next.remove();
-            }
-
-            /**
-             * @return {@code true} If elements were fetched into local queue of the iterator.
-             */
-            private boolean fillNext() {
-                assert next.isEmpty();
-
-                IgniteSpiCloseableIterator<R> it;
-
-                try {
-                    it = get();
-                }
-                catch (IgniteCheckedException e) {
-                    throw new IgniteException(e);
-                }
-
-                synchronized (recipients) {
-                    for (int i = 0; i < NEXT_SIZE; i++) {
-                        R res;
-
-                        int off = pos - pruned; // Offset of current iterator relative to queue begin.
-
-                        if (off == queue.size()) { // We are leading the race.
-                            if (!it.hasNext())
-                                break; // Happy end.
-
-                            res = it.next();
-
-                            queue.add(res);
-                        }
-                        else // Someone fetched result into queue before us.
-                            res = queue.get(off);
-
-                        assert res != null;
-
-                        pos++;
-                        next.add(res);
-                    }
-
-                    pruneQueue();
-                }
-
-                return !next.isEmpty();
-            }
-
-            /** {@inheritDoc} */
-            @Override public void remove() {
-                throw new UnsupportedOperationException();
-            }
-
-            /** {@inheritDoc} */
-            @Override public int compareTo(QueueIterator o) {
-                return Integer.compare(pos, o.pos);
-            }
-        }
-    }
-
-    /**
-     * Queue.
-     */
-    @SuppressWarnings("PackageVisibleInnerClass")
-    static class CircularQueue<R> {
-        /** */
-        private int off;
-
-        /** */
-        private int size;
-
-        /** */
-        private R[] arr;
-
-        /**
-         * @param cap Initial capacity.
-         */
-        CircularQueue(int cap) {
-            assert U.isPow2(cap);
-
-            arr = (R[])new Object[cap];
-        }
-
-        /**
-         * @param o Object to add.
-         */
-        public void add(R o) {
-            if (size == arr.length) { // Resize.
-                Object[] newArr = new Object[arr.length << 1];
-
-                int tailSize = arr.length - off;
-
-                System.arraycopy(arr, off, newArr, 0, tailSize);
-
-                if (off != 0) {
-                    System.arraycopy(arr, 0, newArr, tailSize, off);
-
-                    off = 0;
-                }
-
-                arr = (R[])newArr;
-            }
-
-            int idx = (off + size) & (arr.length - 1);
-
-            assert arr[idx] == null;
-
-            arr[idx] = o;
-
-            size++;
-        }
-
-        /**
-         * @param n Number of elements to remove.
-         */
-        public void remove(int n) {
-            assert n > 0 : n;
-            assert n <= size : n + " " + size;
-
-            int mask = arr.length - 1;
-
-            for (int i = 0; i < n; i++) {
-                int idx = (off + i) & mask;
-
-                assert arr[idx] != null;
-
-                arr[idx] = null;
-            }
-
-            size -= n;
-            off += n;
-
-            if (off >= arr.length)
-                off -= arr.length;
-        }
-
-        /**
-         * @param idx Index in queue.
-         * @return Element at the given index.
-         */
-        public R get(int idx) {
-            assert idx >= 0 : idx;
-            assert idx < size : idx + " " + size;
-
-            R res = arr[(idx + off) & (arr.length - 1)];
-
-            assert res != null;
-
-            return res;
-        }
-
-        /**
-         * @return Size.
-         */
-        public int size() {
-            return size;
         }
     }
 
