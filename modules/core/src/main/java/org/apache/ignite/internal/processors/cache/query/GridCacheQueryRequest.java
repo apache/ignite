@@ -511,7 +511,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         return part;
     }
 
-
     /** {@inheritDoc} */
     @Override public String toString() {
         return S.toString(GridCacheQueryRequest.class, this, super.toString());
