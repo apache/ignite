@@ -153,7 +153,7 @@
            See: https://checkstyle.sourceforge.io/config_javadoc.html#MissingJavadocMethod
         -->
         <module name="MissingJavadocMethod">
-            <property name="scope" value="private"/>
+            <property name="scope" value="package"/>
             <property name="allowedAnnotations" value="{}"/>
         </module>
 

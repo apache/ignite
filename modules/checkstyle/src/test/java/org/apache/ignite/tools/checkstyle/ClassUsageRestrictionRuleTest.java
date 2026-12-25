@@ -33,7 +33,6 @@ import static org.junit.Assert.assertNotNull;
 
 /** */
 public class ClassUsageRestrictionRuleTest {
-    /** */
     private static final String RESTRICTED_CLASS = "java.util.concurrent.ForkJoinPool";
 
     /** */
