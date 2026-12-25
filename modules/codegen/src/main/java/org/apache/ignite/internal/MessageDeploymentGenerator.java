@@ -43,7 +43,7 @@ import static org.apache.ignite.internal.MessageProcessor.IGNITE_CHECKED_EXCEPTI
  * need: {@code Iterable<IgniteTxEntry>}, or a nested {@code GridCacheMessage} (whose deployment is delegated).
  * The strategy of such a field is inferred entirely from the field type.
  *
- * <p>A field that holds user objects is marked with {@link Deployable}: the generated deployer deploys it.
+ * <p>A deployer is also generated for a message with {@link Deployable} fields, which hold user objects to deploy.
  */
 public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     /** */
@@ -90,11 +90,17 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
     /** {@inheritDoc} */
     @Override protected boolean shouldSkip(TypeElement type, List<VariableElement> fields) {
-        if (gridCacheMsgType == null || !assignableFrom(type.asType(), gridCacheMsgType))
+        boolean hasDeployable = !deployableFields(type).isEmpty();
+
+        if (gridCacheMsgType == null || !assignableFrom(type.asType(), gridCacheMsgType)) {
+            if (hasDeployable)
+                throw new IllegalStateException("@Deployable is supported only for GridCacheMessage subclasses: " + type);
+
             return true;
+        }
 
         // Generate when the message has fields marked as deployable...
-        if (!deployableFields(type).isEmpty())
+        if (hasDeployable)
             return false;
 
         // ...or has any field whose deployment can be inferred from its type.

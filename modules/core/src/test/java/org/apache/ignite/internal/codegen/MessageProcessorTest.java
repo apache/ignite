@@ -850,6 +850,15 @@ public class MessageProcessorTest {
         assertThat(compilation).hadErrorContaining("@Deployable companion field 'noSuchField' not found in ");
     }
 
+    /** Verifies a {@code @Deployable} field of a message that is not a {@link GridCacheMessage} is rejected. */
+    @Test
+    public void testDeployableFieldOfNotCacheMessageRejected() {
+        Compilation compilation = compile("TestDeployableNotCacheMessage.java");
+
+        assertThat(compilation).failed();
+        assertThat(compilation).hadErrorContaining("@Deployable is supported only for GridCacheMessage subclasses: ");
+    }
+
     /** Verifies a deployer with several deployable parts deploys every part and combines their results. */
     @Test
     public void testDeployerCombinesSeveralParts() {
