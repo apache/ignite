@@ -51,6 +51,7 @@ import org.apache.ignite.internal.processors.cache.index.DynamicIndexClientBasic
 import org.apache.ignite.internal.processors.cache.index.DynamicIndexServerCoordinatorBasicSelfTest;
 import org.apache.ignite.internal.processors.cache.index.DynamicIndexServerNodeFilterCoordinatorBasicSelfTest;
 import org.apache.ignite.internal.processors.cache.index.ErroneousQueryEntityConfigurationTest;
+import org.apache.ignite.internal.processors.cache.index.FullRowReadMetricTest;
 import org.apache.ignite.internal.processors.cache.index.H2DynamicColumnsServerBasicSelfTest;
 import org.apache.ignite.internal.processors.cache.index.H2DynamicIndexAtomicPartitionedSelfTest;
 import org.apache.ignite.internal.processors.cache.index.H2DynamicIndexTransactionalPartitionedNearSelfTest;
@@ -111,6 +112,7 @@ import org.junit.runners.Suite;
     BasicIndexMultinodeTest.class,
     IndexMetricsTest.class,
     BPlusTreeMetricsTest.class,
+    FullRowReadMetricTest.class,
     QueryEntityValidationSelfTest.class,
     DuplicateKeyValueClassesSelfTest.class,
     GridCacheQueryPartitionsReleaseTest.class,
