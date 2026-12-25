@@ -20,6 +20,7 @@ package org.apache.ignite.internal.processors.rest.protocols.tcp.redis;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.processors.rest.client.message.GridClientMessage;
@@ -121,7 +122,7 @@ public class GridRedisMessage implements GridClientMessage {
      * @return {@link GridRedisCommand}.
      */
     public GridRedisCommand command() {
-        return GridRedisCommand.valueOf(msgParts.get(CMD_POS).toUpperCase());
+        return GridRedisCommand.valueOf(msgParts.get(CMD_POS).toUpperCase(Locale.ROOT));
     }
 
     /**
