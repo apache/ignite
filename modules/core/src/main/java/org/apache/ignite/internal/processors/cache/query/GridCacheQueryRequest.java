@@ -62,7 +62,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     String clause;
 
     /** */
-    @Deployable
     @Marshalled("idxQryDescBytes")
     IndexQueryDesc idxQryDesc;
 
