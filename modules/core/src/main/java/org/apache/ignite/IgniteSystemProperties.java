@@ -673,6 +673,14 @@ public final class IgniteSystemProperties extends IgniteCommonsSystemProperties 
     public static final String IGNITE_TEST_FEATURES_ENABLED = "IGNITE_TEST_FEATURES_ENABLED";
 
     /**
+     * If property is set to {@code true}, then Ignite assertions are checked and failed assertions are counted.
+     *
+     * Default is {@code true}.
+     */
+    @SystemProperty(value = "Enables Ignite assertions", defaults = "true")
+    public static final String IGNITE_EA = "IGNITE_EA";
+
+    /**
      * Property controlling size of buffer holding last exception. Default value of {@code 1000}.
      */
     @SystemProperty(value = "Size of buffer holding last exception", type = Integer.class,
