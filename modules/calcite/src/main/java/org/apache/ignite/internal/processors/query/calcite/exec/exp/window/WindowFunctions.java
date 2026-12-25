@@ -419,13 +419,15 @@ public final class WindowFunctions {
 
         /** {@inheritDoc} */
         @Override public Object call(Row row, int rowIdx, int peerIdx, WindowPartitionFrame<Row> frame) {
+            int startIdx = frame.getFrameStart(rowIdx, peerIdx);
             int endIdx = frame.getFrameEnd(rowIdx, peerIdx);
-            if (endIdx < 0)
+
+            if (endIdx < startIdx)
+                // empty frame
                 return null;
-            else {
-                Row lastRow = frame.get(endIdx);
-                return get(0, lastRow);
-            }
+
+            Row lastRow = frame.get(endIdx);
+            return get(0, lastRow);
         }
 
         /** {@inheritDoc} */
