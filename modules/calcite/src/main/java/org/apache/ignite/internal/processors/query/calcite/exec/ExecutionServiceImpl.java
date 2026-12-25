@@ -1147,7 +1147,9 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
             qry.run(ectx, execPlan, plan.fieldsMetadata(), node);
 
-            Map<UUID, Long> fragmentsPerNode = fragments.stream()
+            Map<UUID, Long> fragmentsPerNode = fragments.size() == 1
+                ? Collections.emptyMap()
+                : fragments.stream()
                 .skip(1)
                 .flatMap(f -> f.mapping().nodeIds().stream())
                 .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
