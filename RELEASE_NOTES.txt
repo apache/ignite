@@ -66,7 +66,7 @@ Ignite:
 
 SQL:
 * Added kill lock SQL command.
-* Added IgniteSqlSemantics, a unified extension point for fine-grained SQL behavior customization through plugins. It currently supports configuring FETCH/OFFSET rounding.
+* Added IgniteSqlSemantics, a unified extension point for fine-grained SQL behavior customization through plugins. It currently supports configuring rounding for FETCH, OFFSET, and LIMIT.
 * Added SQL function REGEXP_SUBSTR.
 * Added support for custom Java types in UDF and UDTF parameters and results.
 * Added support for scalar subqueries in table function arguments.
@@ -83,7 +83,6 @@ SQL:
 * Fixed key fields wrapping in primary index for tables created with DDL on existing cache.
 * Fixed loss of column default values on remote nodes when a query entity is added dynamically.
 * Fixed query errors to report missing tables, columns, indexes, and schemas instead of generic parsing errors.
-* Fractional values in FETCH, OFFSET, and LIMIT are now rounded down (RoundingMode.DOWN).
 * Heavy SQL query warnings now include query parameter values when IGNITE_TO_STRING_INCLUDE_SENSITIVE is enabled.
 
 SQL Calcite:
@@ -96,7 +95,7 @@ SQL Calcite:
 * Added the ability to add aggregate functions to the Calcite engine via the Ignite plugin.
 * Added the ability to define a custom accumulator implementation for an aggregate function used with DISTINCT.
 * Added the ability to execute a query with "where" in the Calcite SQL engine using "_key" for a composite primary key and "keepBinary" mode.
-* Added the ability to override value rounding for FETCH, LIMIT, and OFFSET in Calcite via plugins.
+* Added the ability to override value rounding for FETCH, LIMIT, and OFFSET in Calcite via plugins. Changed the default rounding mode from RoundingMode.DOWN to RoundingMode.HALF_UP.
 * Added UNION DISTINCT support for recursive common table expressions.
 * Added deadlock detection for queries initiated by UDF.
 * Added support for Java temporal types in user-defined function and table function parameters and results.
