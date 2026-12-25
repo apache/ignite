@@ -59,11 +59,26 @@ function diffLine(sign, f, val, last, lineChars) {
 }
 
 /**
- * @param limits Most lines, characters in a line and UTF-8 bytes of the diff. Each is unlimited if not set.
- * @param runUrl Link to the run with the check summary, or undefined.
- * @return Detected changes as a diff, with the number of changes that are not shown.
+ * @return Diff block with its heading, or wrapped in `<details>` when `collapse` is set.
  */
-function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = Infinity }, runUrl) {
+function formatChanges(block, shown, collapse) {
+    if (!collapse)
+        return `Detected changes (\`-\` target branch, \`+\` this PR):\n\n${block}`;
+
+    // Inside <details>, CommonMark keeps a raw HTML block open until a blank line: use <code> in <summary> instead of
+    // backticks, and leave a blank line after </summary> so the diff fence is parsed as code rather than raw HTML.
+    return `<details>\n<summary>Detected changes (${shown} shown; <code>-</code> target branch, <code>+</code> this PR)</summary>\n\n`
+        + `${block}\n</details>`;
+}
+
+/**
+ * @param options Most lines, characters in a line and UTF-8 bytes of the changes section, and whether to collapse the diff
+ *      under `<details>`. Each limit is unlimited if not set.
+ * @param runUrl Link to the run with the check summary, or undefined.
+ * @return Detected changes section, with the number of changes that are not shown and the summary link.
+ */
+function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = Infinity, collapse = false }, runUrl) {
+    const diffBudget = bytes - Buffer.byteLength(formatChanges('', res.findings.length, collapse));
     const diff = [];
     let size = 0;
     let shown = 0;
@@ -79,7 +94,7 @@ function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = I
 
         const addBytes = Buffer.byteLength(add.join('\n')) + 1;
 
-        if (diff.length + add.length > lines || size + addBytes > bytes)
+        if (diff.length + add.length > lines || size + addBytes > diffBudget)
             break;
 
         diff.push(...add);
@@ -87,7 +102,7 @@ function renderFindings(res, { lines = Infinity, lineChars = Infinity, bytes = I
         shown++;
     }
 
-    const out = [diffBlock(diff.join('\n'))];
+    const out = [formatChanges(diffBlock(diff.join('\n')), shown, collapse)];
     const notShown = res.findings.length + (res.moreFindings || 0) - shown;
 
     if (notShown > 0)
@@ -137,10 +152,10 @@ function failure(step) {
 /**
  * @param res Result: validated in the comment, or with all findings in the job summary.
  * @param links Head repository URL, head SHA, base repository URL, base ref and, in the comment, the run URL.
- * @param limits Most lines, characters in a line and UTF-8 bytes of the report, see {@link renderFindings}.
+ * @param options Formatting and size options of the report, see {@link renderFindings}.
  * @return Markdown report.
  */
-function render(res, links, limits = {}) {
+function render(res, links, options = {}) {
     const out = [`### Public behavior changes: ${title(res)}`, ''];
 
     if (res.outcome === 'clean') {
@@ -198,11 +213,11 @@ function render(res, links, limits = {}) {
     if (res.notShown)
         out.push('', `This comment shows only part of the RFC list (${res.notShown} more).`);
 
-    out.push('', 'Detected changes (`-` target branch, `+` this PR):', '');
+    out.push('');
 
-    const bytes = (limits.bytes ?? Infinity) - Buffer.byteLength(out.join('\n'));
+    const bytes = (options.bytes ?? Infinity) - Buffer.byteLength(out.join('\n')) - 1;
 
-    out.push(renderFindings(res, { ...limits, bytes }, links.runUrl));
+    out.push(renderFindings(res, { ...options, bytes }, links.runUrl));
 
     return out.join('\n').trimEnd();
 }
