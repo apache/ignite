@@ -41,6 +41,7 @@ public class CacheCommand extends CommandRegistryImpl<NoArg, Void> {
             new CacheFindGarbageCommand(),
             new CacheIndexesListCommand(),
             new CacheIndexesRebuildStatusCommand(),
+            new CacheRebalanceStatusCommand(),
             new CacheIndexesForceRebuildCommand(),
             new CacheMetricsCommand(),
             new CacheScheduleIndexesRebuildCommand(),
