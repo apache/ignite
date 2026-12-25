@@ -53,7 +53,6 @@ import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.Re
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.SegmentHeader;
 import org.apache.ignite.internal.processors.cacheobject.IgniteCacheObjectProcessor;
 import org.apache.ignite.internal.util.typedef.T2;
-import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
 import org.apache.ignite.lang.IgniteBiTuple;
@@ -129,18 +128,34 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
             FILE_INPUT_FACTORY
         );
 
-        if (strictBoundsCheck)
-            strictCheck(walFiles, lowBound, highBound);
+        boolean ok = false;
 
-        this.lowBound = lowBound;
+        try {
+            if (strictBoundsCheck)
+                strictCheck(walFiles, lowBound, highBound);
 
-        this.keepBinary = keepBinary;
+            this.lowBound = lowBound;
 
-        walFileDescriptors = walFiles;
+            this.keepBinary = keepBinary;
 
-        init(walFiles);
+            walFileDescriptors = walFiles;
 
-        advance();
+            init(walFiles);
+
+            advance();
+
+            ok = true;
+        }
+        finally {
+            if (!ok) {
+                try {
+                    closeReaderResources();
+                }
+                catch (Exception closeEx) {
+                    log.warning("Failed to close WAL iterator resources after initialization error", closeEx);
+                }
+            }
+        }
     }
 
     /**
@@ -366,7 +381,8 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
         @Nullable WALPointer ptr
     ) {
         if (e instanceof IgniteCheckedException)
-            if (X.hasCause(e, IgniteDataIntegrityViolationException.class))
+            // Closing a partially read record can add a suppressed CRC error to a key lookup failure.
+            if (e.getCause() instanceof IgniteDataIntegrityViolationException)
                 // "curIdx" is an index in walFileDescriptors list.
                 if (curIdx == walFileDescriptors.size() - 1)
                     // This means that there is no explicit last sengment, so we stop as if we reached the end
@@ -487,6 +503,11 @@ class StandaloneWalRecordsIterator extends AbstractWalRecordsIterator {
 
     /** {@inheritDoc} */
     @Override protected void onClose() throws IgniteCheckedException {
+        closeReaderResources();
+    }
+
+    /** Calling {@code onClose()} from the constructor would stop the factory's components twice on failure. */
+    private void closeReaderResources() throws IgniteCheckedException {
         super.onClose();
 
         curRec = null;
