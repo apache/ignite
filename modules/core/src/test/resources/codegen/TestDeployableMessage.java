@@ -31,11 +31,8 @@ public class TestDeployableMessage extends GridCacheIdMessage implements Deploya
         return 0;
     }
 
-    @Override public boolean addDeploymentInfo() {
-        return true;
-    }
-
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
         // Custom deployment that cannot be inferred from field types.
+        return false;
     }
 }

@@ -1865,7 +1865,6 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
                                 log,
                                 cacheName,
                                 entries,
-                                false,
                                 skipStore,
                                 keepBinary,
                                 receiver()),
@@ -1975,7 +1974,7 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
 
                 if (ctx.deploy().enabled() && jobPda0 != null) {
                     try {
-                        dep = ctx.deploy().deploy(jobPda0.deployClass(), jobPda0.classLoader());
+                        dep = ctx.deploy().maybeDeploy(jobPda0.deployClass(), jobPda0.classLoader());
 
                         GridCacheAdapter<Object, Object> cache = ctx.cache().internalCache(cacheName);
 
@@ -2011,7 +2010,6 @@ public class DataStreamerImpl<K, V> implements IgniteDataStreamer<K, V>, Delayed
                     cacheName,
                     rcvrMsg0,
                     entries,
-                    true,
                     skipStore,
                     keepBinary,
                     dep != null ? new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode()) : null,

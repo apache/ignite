@@ -23,7 +23,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
-import org.apache.ignite.internal.managers.deployment.GridDeployment;
 import org.apache.ignite.internal.managers.deployment.GridDeploymentInfoMessage;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.continuous.GridContinuousBatch;
@@ -161,12 +160,10 @@ public final class GridMessageListenHandler extends AbstractMessage implements G
 
         clsName = pda.deployClass().getName();
 
-        GridDeployment dep = ctx.deploy().deploy(pda.deployClass(), pda.classLoader());
-
-        if (dep == null)
-            throw new IgniteDeploymentCheckedException("Failed to deploy message listener.");
-
-        predDepInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
+        predDepInfo = new GridDeploymentInfoMessage(
+            ctx.deploy().deploy(pda.deployClass(), pda.classLoader(), "message listener"),
+            ctx.config().getDeploymentMode()
+        );
     }
 
     /** {@inheritDoc} */

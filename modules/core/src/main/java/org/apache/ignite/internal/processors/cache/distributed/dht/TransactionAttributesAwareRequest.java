@@ -54,10 +54,4 @@ public class TransactionAttributesAwareRequest extends GridCacheMessage {
     public Map<String, String> applicationAttributes() {
         return appAttrs;
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
 }

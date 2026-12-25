@@ -401,10 +401,7 @@ public final class GridEventConsumeHandler extends AbstractMessage implements Gr
 
             clsName = cls.getName();
 
-            GridDeployment dep = ctx.deploy().deploy(cls, U.detectClassLoader(cls));
-
-            if (dep == null)
-                throw new IgniteDeploymentCheckedException("Failed to deploy event filter: " + filter);
+            GridDeployment dep = ctx.deploy().deploy(cls, "event filter");
 
             depInfo = new GridDeploymentInfoMessage(dep, ctx.config().getDeploymentMode());
 

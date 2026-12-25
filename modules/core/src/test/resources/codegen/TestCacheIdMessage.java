@@ -40,8 +40,4 @@ public class TestCacheIdMessage extends GridCacheIdMessage {
     public short directType() {
         return 0;
     }
-
-    @Override public boolean addDeploymentInfo() {
-        return true;
-    }
 }

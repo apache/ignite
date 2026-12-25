@@ -15,32 +15,39 @@
 # limitations under the License.
 #
 
-# Start from Java 17 based on Ubuntu Focal Linux image (there is no Alpine Linux image with Java 17 on ARM64)
-ARG JDK_VERSION=17
-FROM eclipse-temurin:${JDK_VERSION}-jre-focal
+# Start from Ubuntu Noble Linux image (Java 17 JRE headless is installed below)
+FROM ubuntu:24.04
 
 # Settings
-ENV IGNITE_HOME /opt/ignite/apache-ignite
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+ENV IGNITE_HOME=/opt/ignite/apache-ignite
+ENV PATH=${IGNITE_HOME}/bin:$JAVA_HOME/bin:$PATH
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 WORKDIR /opt/ignite
 
-# Copy main binary archive
-COPY apache-ignite* apache-ignite
+# wget is used by run.sh for EXTERNAL_LIBS
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends openjdk-17-jre-headless wget ca-certificates && \
+    ln -sn "/usr/lib/jvm/java-17-openjdk-$(dpkg --print-architecture)" /usr/lib/jvm/java-17-openjdk && \
+    test -x "${JAVA_HOME}/bin/java" && \
+    apt-get -y autoremove && apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
-# Copy sh files and set permission
-COPY run.sh $IGNITE_HOME/
+RUN groupadd -g 1001 --system ignite && \
+    useradd -u 1001 --system --gid ignite --home-dir ${IGNITE_HOME} ignite
 
-# Grant permission to copy optional libs
-RUN chmod 777 ${IGNITE_HOME}/libs
+COPY --chown=ignite:ignite apache-ignite* apache-ignite/
 
-# Grant permission to create work directory
-RUN chmod 777 ${IGNITE_HOME}
+COPY --chown=ignite:ignite run.sh ${IGNITE_HOME}/
 
-# Grant permission to execute entry point
-RUN chmod 555 $IGNITE_HOME/run.sh
+RUN chmod 755 ${IGNITE_HOME} && \
+    chmod 755 ${IGNITE_HOME}/libs && \
+    chmod 555 ${IGNITE_HOME}/run.sh
+
+USER ignite
 
 # Entry point
-CMD $IGNITE_HOME/run.sh
+CMD ["/bin/bash", "-c", "exec ${IGNITE_HOME}/run.sh"]
 
 # Container port exposure
 EXPOSE 11211 47100 47500 49112 10800 8080
-

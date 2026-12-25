@@ -18,25 +18,19 @@
 package org.apache.ignite.internal.processors.cache.query;
 
 import java.util.Collection;
-import java.util.Map;
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.Marshalled;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.cache.query.index.IndexQueryResultMeta;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
 import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.util.ErrorMessage;
-import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * Page of cache query response.
  */
-public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCacheDeployable, DeployableMessage {
+public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCacheDeployable {
     /** */
     @Order(0)
     boolean finished;
@@ -77,32 +71,27 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
      * @param reqId Request id.
      * @param finished Last response or not.
      * @param fields Fields query or not.
+     * @param data Query data.
      */
-    public GridCacheQueryResponse(int cacheId, long reqId, boolean finished, boolean fields) {
+    public GridCacheQueryResponse(int cacheId, long reqId, boolean finished, boolean fields, @Nullable Collection<?> data) {
         this.cacheId = cacheId;
         this.reqId = reqId;
         this.finished = finished;
         this.fields = fields;
+        this.data = (Collection<Object>)data;
     }
 
     /**
      * @param cacheId Cache ID.
      * @param reqId Request id.
      * @param err Error.
-     * @param addDepInfo Deployment info flag.
      */
-    public GridCacheQueryResponse(int cacheId, long reqId, Throwable err, boolean addDepInfo) {
+    public GridCacheQueryResponse(int cacheId, long reqId, Throwable err) {
         this.cacheId = cacheId;
         this.reqId = reqId;
         errMsg = new ErrorMessage(err);
-        this.addDepInfo = addDepInfo;
 
         finished = true;
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
     }
 
     /**
@@ -124,13 +113,6 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
      */
     public Collection<Object> data() {
         return data;
-    }
-
-    /**
-     * @param data Query data.
-     */
-    public void data(Collection<?> data) {
-        this.data = (Collection<Object>)data;
     }
 
     /** @return If this is last response for this request or not. */
@@ -155,25 +137,6 @@ public class GridCacheQueryResponse extends GridCacheIdMessage implements GridCa
      */
     public boolean fields() {
         return fields;
-    }
-
-    /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
-        if (dataBytes == null && data != null)
-            deployCollection(data, cctx);
-
-        if (addDepInfo && !F.isEmpty(data)) {
-            for (Object o : data) {
-                if (o instanceof Map.Entry) {
-                    Map.Entry<?, ?> e = (Map.Entry<?, ?>)o;
-
-                    deployObject(e.getKey(), cctx);
-                    deployObject(e.getValue(), cctx);
-                }
-            }
-        }
     }
 
     /** {@inheritDoc} */

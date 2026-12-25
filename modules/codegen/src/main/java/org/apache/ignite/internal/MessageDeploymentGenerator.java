@@ -21,7 +21,6 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.TypeElement;
@@ -32,13 +31,12 @@ import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.WildcardType;
 import org.jetbrains.annotations.Nullable;
 
-import static org.apache.ignite.internal.MessageProcessor.CACHE_OBJECT_CLS;
 import static org.apache.ignite.internal.MessageProcessor.IGNITE_CHECKED_EXCEPTION_CLS;
 
 /**
  * Generates a {@code *Deployer} class for messages whose {@code @Order} fields have a type that indicates deployment
- * need: {@code CacheObject} subtypes, {@code Collection<? extends CacheObject>}, {@code Iterable<IgniteTxEntry>}, or a
- * nested {@code GridCacheMessage} (whose deployment is delegated). The strategy is inferred entirely from the field type.
+ * need: {@code Iterable<IgniteTxEntry>}, or a nested {@code GridCacheMessage} (whose deployment is delegated).
+ * The strategy is inferred entirely from the field type.
  *
  * <p>A message with deployment logic that cannot be inferred from field types implements {@code DeployableMessage};
  * the generated deployer then also delegates to its {@code deploy}, mirroring {@code marshal}.
@@ -60,22 +58,13 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     private static final String GRID_CACHE_SHARED_CONTEXT_CLS = "org.apache.ignite.internal.processors.cache.GridCacheSharedContext";
 
     /** */
-    private static final String GRID_CACHE_CONTEXT_CLS = "org.apache.ignite.internal.processors.cache.GridCacheContext";
-
-    /** */
     private final TypeMirror gridCacheMsgType;
 
     /** */
     private final TypeMirror deployableMsgType;
 
     /** */
-    private final TypeMirror cacheObjType;
-
-    /** */
     private final TypeMirror txEntryType;
-
-    /** */
-    private final TypeMirror colType;
 
     /** */
     private final TypeMirror iterableType;
@@ -84,17 +73,12 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
     private final List<String> deploy = new ArrayList<>();
 
     /** */
-    private boolean needsCctx;
-
-    /** */
     MessageDeploymentGenerator(ProcessingEnvironment env) {
         super(env);
 
         gridCacheMsgType = type(GRID_CACHE_MESSAGE_CLS);
         deployableMsgType = type(DEPLOYABLE_MESSAGE_CLS);
-        cacheObjType = type(CACHE_OBJECT_CLS);
         txEntryType = type(IGNITE_TX_ENTRY_CLS);
-        colType = erasedType(type(Collection.class.getName()));
         iterableType = erasedType(type(Iterable.class.getName()));
     }
 
@@ -128,7 +112,9 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
     /** {@inheritDoc} */
     @Override protected void generateBody(List<VariableElement> fields) {
-        emitMethod(deploy, "deploy(" + simpleNameWithGeneric(type) + " msg, GridCacheSharedContext<?, ?> ctx)", body -> {
+        String signature = "deploy(" + simpleNameWithGeneric(type) + " msg, GridCacheSharedContext<?, ?> ctx)";
+
+        emitMethod(deploy, "boolean", signature, body -> {
             List<String> fieldStmts = new ArrayList<>();
 
             for (VariableElement field : fields) {
@@ -137,25 +123,28 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
                 if (kind == null)
                     continue;
 
-                needsCctx |= kind.needsCctx;
-
-                appendBlock(fieldStmts, List.of(indentedLine(kind.stmt, fieldAccessor(field))));
+                fieldStmts.add(String.format(kind.stmt, fieldAccessor(field)));
             }
-
-            if (needsCctx) {
-                body.add(indentedLine(cctxResolutionLine()));
-                body.add(EMPTY);
-            }
-
-            body.addAll(fieldStmts);
 
             // Delegate the non-inferable part to the message's own deploy, mirroring msg.marshal().
-            if (hasCustomDeployment(type)) {
-                if (!fieldStmts.isEmpty())
-                    body.add(EMPTY);
+            if (hasCustomDeployment(type))
+                fieldStmts.add("msg.deploy(ctx)");
 
-                body.add(indentedLine("msg.deploy(ctx);"));
+            if (fieldStmts.size() == 1) {
+                body.add(indentedLine("return %s;", fieldStmts.get(0)));
+
+                return;
             }
+
+            // Every part must be deployed whatever the others return, so the results are accumulated in a variable.
+            body.add(indentedLine("boolean res = %s;", fieldStmts.get(0)));
+            body.add(EMPTY);
+
+            for (String stmt : fieldStmts.subList(1, fieldStmts.size()))
+                body.add(indentedLine("res |= %s;", stmt));
+
+            body.add(EMPTY);
+            body.add(indentedLine("return res;"));
         });
     }
 
@@ -166,9 +155,6 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
             imports.add(IGNITE_CHECKED_EXCEPTION_CLS);
             imports.add(GRID_CACHE_MESSAGE_DEPLOYER_CLS);
             imports.add(GRID_CACHE_SHARED_CONTEXT_CLS);
-
-            if (needsCctx)
-                imports.add(GRID_CACHE_CONTEXT_CLS);
 
             writeClassHeader(writer, "GridCacheMessageDeployer", deployerClsName);
 
@@ -183,24 +169,12 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
         }
     }
 
-    /** Returns the line that resolves {@code cctx} from {@code ctx} based on the message type hierarchy. */
-    private String cctxResolutionLine() {
-        if (isCacheIdAwareMessage(type))
-            return "GridCacheContext<?, ?> cctx = ctx.cacheContext(msg.cacheId());";
-
-        throw new IllegalStateException("Cannot resolve cache context for " + type.getQualifiedName()
-            + ": CacheObject deployment fields are supported for CacheIdAware messages only.");
-    }
-
     /** Returns the deployment strategy for {@code field} based on its Java type, or {@code null} if not deployable. */
     private @Nullable DeployKind deployKind(VariableElement field) {
         TypeMirror fieldType = field.asType();
 
         if (fieldType.getKind() == TypeKind.ARRAY || fieldType.getKind().isPrimitive())
             return null;
-
-        if (assignableFrom(fieldType, cacheObjType))
-            return DeployKind.CACHE_OBJECT;
 
         if (!(fieldType instanceof DeclaredType))
             return null;
@@ -210,10 +184,6 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
         if (!args.isEmpty()) {
             TypeMirror elemType = erasedType(elementBound(args.get(0)));
-
-            if (assignableFrom(erased, colType)
-                && assignableFrom(elemType, cacheObjType))
-                return DeployKind.CACHE_OBJECTS;
 
             if (txEntryType != null && iterableType != null
                 && assignableFrom(erased, iterableType)
@@ -240,28 +210,18 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
 
     /** Deployment strategy inferred from a field's type. */
     private enum DeployKind {
-        /** Single {@code CacheObject} field. */
-        CACHE_OBJECT("msg.deployCacheObject(%s, cctx);", true),
-
-        /** {@code Collection} of {@code CacheObject}s. */
-        CACHE_OBJECTS("msg.deployCacheObjects(%s, cctx);", true),
-
         /** {@code Iterable<IgniteTxEntry>}. */
-        TX_ENTRIES("msg.deployTx(%s, ctx);", false),
+        TX_ENTRIES("msg.deployTx(%s, ctx)"),
 
         /** Nested {@code GridCacheMessage} delegating its own deployment. */
-        NESTED("GridCacheMessageDeployer.deploy(ctx.kernalContext().messageFactory(), %s, ctx);", false);
+        NESTED("GridCacheMessageDeployer.deploy(ctx.kernalContext().messageFactory(), %s, ctx)");
 
         /** Statement template with {@code %s} placeholder for the field accessor. */
         private final String stmt;
 
-        /** Whether the statement requires the resolved {@code cctx}. */
-        private final boolean needsCctx;
-
         /** */
-        DeployKind(String stmt, boolean needsCctx) {
+        DeployKind(String stmt) {
             this.stmt = stmt;
-            this.needsCctx = needsCctx;
         }
     }
 }

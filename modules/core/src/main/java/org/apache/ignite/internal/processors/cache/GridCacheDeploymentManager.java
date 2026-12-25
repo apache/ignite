@@ -67,13 +67,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     private final AtomicReference<GridDeployment> locDep = new AtomicReference<>();
 
     /** */
-    private final ThreadLocal<Boolean> ignoreOwnership = new ThreadLocal<Boolean>() {
-        @Override protected Boolean initialValue() {
-            return false;
-        }
-    };
-
-    /** */
     private boolean depEnabled;
 
     /** Class loader id for local thread. */
@@ -147,17 +140,6 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      */
     public void onEnter() {
         // No-op.
-    }
-
-    /**
-     * @param ignore {@code True} to ignore.
-     */
-    public boolean ignoreOwnership(boolean ignore) {
-        boolean old = ignoreOwnership.get();
-
-        ignoreOwnership.set(ignore);
-
-        return old;
     }
 
     /**
@@ -297,19 +279,11 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
             registerClass(p.deployClass(), p.classLoader());
         }
-        else
-            registerClass(obj instanceof Class ? (Class)obj : obj.getClass());
-    }
+        else {
+            Class<?> cls = obj instanceof Class ? (Class)obj : obj.getClass();
 
-    /**
-     * @param cls Class to register.
-     * @throws IgniteCheckedException If failed.
-     */
-    public void registerClass(Class<?> cls) throws IgniteCheckedException {
-        if (cls == null)
-            return;
-
-        registerClass(cls, U.detectClassLoader(cls));
+            registerClass(cls, U.detectClassLoader(cls));
+        }
     }
 
     /**
@@ -354,25 +328,20 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
                         break;
                 }
 
-                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr);
+                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
 
-                if (newDep != null) {
-                    if (dep != null) {
-                        // Check new deployment.
-                        if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
-                            if (locDep.compareAndSet(dep, newDep))
-                                break; // While loop.
-                        }
-                        else
-                            throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
-                                "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
+                if (dep != null) {
+                    // Check new deployment.
+                    if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
+                        if (locDep.compareAndSet(dep, newDep))
+                            break; // While loop.
                     }
-                    else if (locDep.compareAndSet(null, newDep))
-                        break; // While loop.
+                    else
+                        throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
+                            "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
                 }
-                else
-                    throw new IgniteCheckedException("Failed to deploy class for local deployment [clsName=" + cls.getName() +
-                        ", ldr=" + ldr + ']');
+                else if (locDep.compareAndSet(null, newDep))
+                    break; // While loop.
             }
         }
     }

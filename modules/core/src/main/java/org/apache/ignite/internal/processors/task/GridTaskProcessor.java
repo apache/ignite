@@ -571,11 +571,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
 
             try {
                 // Implicit deploy.
-                dep = ctx.deploy().deploy(taskCls, U.detectClassLoader(taskCls));
-
-                if (dep == null)
-                    throw new IgniteDeploymentCheckedException("Failed to auto-deploy task " +
-                        "(was task (re|un)deployed?): " + taskCls);
+                dep = ctx.deploy().deploy(taskCls, "task (was task (re|un)deployed?)");
 
                 taskName = taskName(dep, taskCls, opts);
             }
@@ -611,11 +607,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
                 }
 
                 // Explicit deploy.
-                dep = ctx.deploy().deploy(cls, ldr);
-
-                if (dep == null)
-                    throw new IgniteDeploymentCheckedException("Failed to auto-deploy task " +
-                        "(was task (re|un)deployed?): " + cls);
+                dep = ctx.deploy().deploy(cls, ldr, "task (was task (re|un)deployed?)");
 
                 taskName = taskName(dep, taskCls, opts);
             }
