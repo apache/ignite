@@ -42,7 +42,7 @@ public class Dependency {
     private final String artifactId;
 
     /** Version. {@code null} means default Ignite version is to be used. May be used for 3rd party dependencies. */
-    @Nullable private final String ver;
+    private final @Nullable String ver;
 
     /** Test flag. Test jar should have {@code true} value. */
     private final boolean test;
@@ -99,7 +99,7 @@ public class Dependency {
      * @return Template of artifact's path in Maven repository.
      */
     public String artifactPathTemplate() {
-        return "repository/" + groupId.replaceAll("\\.", "/") + "/" + artifactId + "/";
+        return "/" + groupId.replace('.', '/') + "/" + artifactId + "/";
     }
 
     /**
@@ -112,14 +112,14 @@ public class Dependency {
     /**
      * @return Classifier or {@code null} depending on {@link #test} flag.
      */
-    @Nullable public String classifier() {
+    public @Nullable String classifier() {
         return test ? "tests" : null;
     }
 
     /**
      * @return Dependency version.
      */
-    @Nullable public String version() {
+    public @Nullable String version() {
         return ver;
     }
 
