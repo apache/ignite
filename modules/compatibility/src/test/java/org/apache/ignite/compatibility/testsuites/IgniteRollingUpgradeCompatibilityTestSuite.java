@@ -30,7 +30,13 @@ import org.junit.runners.Suite;
 
 /**
  * Tests rolling upgrades and rollbacks under load from the previous Ignite minor version to the current build.
- * Requires Ignite 2.19 or later because 2.18 uses an incompatible discovery protocol.
+ * The minimum source version is Ignite 2.19.0.
+ * <p>
+ * Ignite 2.18.0 accepts 2.19.0 as a rolling upgrade target without {@code --force}. However, 2.19.0 changed
+ * TCP discovery message serialization and the {@code IGNITE_HEADER} value from {@code 0x0049474E} to {@code 0x0149474E}.
+ * A 2.18.0 server rejects the new header before checking the joining node's version. Even with version validation
+ * disabled, neither a 2.19.0 server nor a 2.19.0 thick client can join a 2.18.0 cluster.
+ * <p>
  * Override the defaults with {@code ru.source.version} and {@code ru.target.version}.
  * The 2.19 to 2.20 pair has no identified new SQL syntax or control command that requires RU finalization.
  * Run from the repository root with unpublished snapshots installed locally:
