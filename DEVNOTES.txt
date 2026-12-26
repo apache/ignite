@@ -17,7 +17,7 @@ Apache Ignite Maven Build Instructions
         ./mvnw clean install -Pall-java,licenses -DskipTests
 
    or if you have to build .NET part as well, use the following command:
-   (Note that 'doxygen', `docfx`, '.NET 6 SDK', 'PowerShell' should be installed before running this command.)
+   (Note that 'doxygen', `docfx`, '.NET 10 SDK', 'PowerShell' should be installed before running this command.)
 
         ./mvnw clean install -Pall-java,licenses,build-dotnet -DskipTests -DclientDocs
 
@@ -48,7 +48,7 @@ Do not publish the resulting archive as an Apache Software Foundation release.
         ./mvnw clean install -Pall-java,licenses -DskipTests
 
    or if you have to build .NET part as well, use the following command:
-   (Note that 'doxygen', `docfx`, '.NET 6 SDK', 'PowerShell' should be installed before running this command.)
+   (Note that 'doxygen', `docfx`, '.NET 10 SDK', 'PowerShell' should be installed before running this command.)
 
         ./mvnw clean install -Pall-java,licenses,build-dotnet -DskipTests -DclientDocs
 
