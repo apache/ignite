@@ -66,6 +66,7 @@ import org.apache.ignite.binary.BinaryBasicNameMapper;
 import org.apache.ignite.binary.BinaryCollectionFactory;
 import org.apache.ignite.binary.BinaryField;
 import org.apache.ignite.binary.BinaryIdMapper;
+import org.apache.ignite.binary.BinaryInvalidTypeException;
 import org.apache.ignite.binary.BinaryMapFactory;
 import org.apache.ignite.binary.BinaryNameMapper;
 import org.apache.ignite.binary.BinaryObject;
@@ -3151,6 +3152,76 @@ public class BinaryMarshallerSelfTest extends AbstractBinaryArraysTest {
         Class cls1 = portObj.field("cls1");
 
         assertEquals(obj.cls1, cls1);
+    }
+
+    /**
+     * Verifies that {@link BinaryReaderEx#readObjectDetached(boolean)} with {@code deserialize == false}
+     * skips an unresolvable unregistered {@code CLASS} inside a map by returning {@code null} without
+     * desynchronizing the underlying stream position, while {@code deserialize == true} still fails with
+     * {@link BinaryInvalidTypeException}.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testReadDetachedUnresolvableClassPreservesStreamPosition() throws Exception {
+        BinaryMarshaller marsh = binaryMarshaller();
+
+        BinaryOutputStream os = BinaryStreams.outputStream(1024);
+
+        try (BinaryWriterEx writer = BinaryUtils.writer(marsh.binaryMarshaller().context(), os)) {
+            // Write a binary map with 2 entries:
+            //   "cls" -> unregistered CLASS whose class name cannot be loaded
+            //   "afterCls" -> "ok"
+            os.writeByte(GridBinaryMarshaller.MAP);
+            os.writeInt(2);
+            os.writeByte(GridBinaryMarshaller.HASH_MAP);
+
+            writer.writeString("cls");
+            os.writeByte(GridBinaryMarshaller.CLASS);
+            os.writeInt(GridBinaryMarshaller.UNREGISTERED_TYPE_ID);
+            writer.writeString("org.apache.ignite.nonexistent.UnresolvableSerializer");
+
+            writer.writeString("afterCls");
+            writer.writeString("ok");
+
+            // Write subsequent fields in the stream to verify exact stream alignment.
+            writer.writeCollection(Arrays.asList("addr1", "addr2"));
+            writer.writeString("tail");
+        }
+
+        byte[] data = os.arrayCopy();
+
+        try (BinaryReaderEx reader = BinaryUtils.reader(
+            marsh.binaryMarshaller().context(),
+            BinaryStreams.inputStream(data),
+            null,
+            true
+        )) {
+            Map<?, ?> map = (Map<?, ?>)reader.readObjectDetached(false);
+
+            assertNotNull(map);
+            assertEquals(2, map.size());
+            assertTrue(map.containsKey("cls"));
+            assertNull(map.get("cls"));
+            assertEquals("ok", map.get("afterCls"));
+
+            assertEquals(Arrays.asList("addr1", "addr2"), reader.readCollection());
+            assertEquals("tail", reader.readString());
+        }
+
+        try (BinaryReaderEx reader = BinaryUtils.reader(
+            marsh.binaryMarshaller().context(),
+            BinaryStreams.inputStream(data),
+            null,
+            true
+        )) {
+            GridTestUtils.assertThrows(
+                log,
+                () -> reader.readObjectDetached(true),
+                BinaryInvalidTypeException.class,
+                "Failed to load the class: org.apache.ignite.nonexistent.UnresolvableSerializer"
+            );
+        }
     }
 
     /**

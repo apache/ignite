@@ -49,6 +49,7 @@ import org.apache.ignite.internal.util.CommonUtils;
 import org.apache.ignite.internal.util.GridUnsafe;
 import org.apache.ignite.internal.util.MutableSingletonList;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.SB;
 import org.apache.ignite.marshaller.Marshallers;
@@ -3569,13 +3570,29 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                 }
 
             case GridBinaryMarshaller.CLASS:
-                return doReadClass(in, ctx, ldr);
+                try {
+                    return doReadClass(in, ctx, ldr);
+                }
+                catch (BinaryInvalidTypeException e) {
+                    if (deserialize)
+                        throw e;
+
+                    return null;
+                }
 
             case GridBinaryMarshaller.PROXY:
                 return doReadProxy(in, ctx, ldr, handles);
 
             case GridBinaryMarshaller.OPTM_MARSH:
-                return BinaryImplUtils.doReadOptimized(in, ctx, ldr);
+                try {
+                    return BinaryImplUtils.doReadOptimized(in, ctx, ldr);
+                }
+                catch (BinaryObjectException e) {
+                    if (deserialize || !X.hasCause(e, ClassNotFoundException.class))
+                        throw e;
+
+                    return null;
+                }
 
             default:
                 throw new BinaryObjectException("Invalid flag value: " + flag);
