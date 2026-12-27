@@ -44,9 +44,11 @@ import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.managers.GridManagerAdapter;
 import org.apache.ignite.internal.managers.discovery.GridDiscoveryManager;
+import org.apache.ignite.internal.thread.pool.IgniteThreadPoolExecutor;
 import org.apache.ignite.internal.util.GridConcurrentHashSet;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.spi.IgniteSpiOperationTimeoutHelper;
 import org.apache.ignite.spi.discovery.tcp.internal.TcpDiscoveryNode;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
@@ -61,6 +63,7 @@ import org.junit.Test;
 
 import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_SEGMENTED;
+import static org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi.DFLT_UTLITY_POOL_SIZE;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /**
@@ -235,6 +238,33 @@ public class TcpDiscoveryNetworkIssuesTest extends GridCommonAbstractTest {
 
         assertTrue(String.format("Failed nodes is expected to be empty, but contains %s nodes.", failedNodes.size()),
             failedNodes.isEmpty());
+    }
+
+    /** Checks that discovery utility tasks can run in parallel and idle workers terminate. */
+    @Test
+    public void testUtilityPoolParallelism() throws Exception {
+        ServerImpl srv = (ServerImpl)spi(startGrid(0)).impl;
+        IgniteThreadPoolExecutor pool = srv.utilityPool();
+
+        CountDownLatch started = new CountDownLatch(DFLT_UTLITY_POOL_SIZE);
+        CountDownLatch release = new CountDownLatch(1);
+
+        try {
+            for (int i = 0; i < DFLT_UTLITY_POOL_SIZE; i++) {
+                pool.execute(() -> {
+                    started.countDown();
+
+                    U.awaitQuiet(release);
+                });
+            }
+
+            assertTrue("Discovery utility tasks did not start in parallel", started.await(10, TimeUnit.SECONDS));
+        }
+        finally {
+            release.countDown();
+        }
+
+        assertTrue("Idle discovery workers did not terminate", waitForCondition(() -> pool.getPoolSize() == 0, 10_000));
     }
 
     /**
