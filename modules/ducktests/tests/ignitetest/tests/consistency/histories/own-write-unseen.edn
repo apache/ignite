@@ -1,0 +1,2 @@
+{:time 0, :type :invoke, :process 0, :f :txn, :value [[:append :x 1] [:r :x nil]]}
+{:time 1, :type :ok, :process 0, :f :txn, :value [[:append :x 1] [:r :x []]]}
