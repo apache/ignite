@@ -305,7 +305,7 @@ public class IndexScan<Row> extends AbstractCacheColumnsScan<IndexRow, Row> {
             int idx
         ) throws IgniteCheckedException {
             if (useCacheRow)
-                return io.getLookupRow(tree, pageAddr, idx);
+                return ((InlineIndexTree)tree).getRowForSearch(io, pageAddr, idx);
 
             int inlineSize = ((InlineIO)io).inlineSize();
             int rowOffset = io.offset(idx);
@@ -322,7 +322,7 @@ public class IndexScan<Row> extends AbstractCacheColumnsScan<IndexRow, Row> {
                     // key type is not fully inlined, so fallback to cache index row.
                     useCacheRow = true;
 
-                    return io.getLookupRow(tree, pageAddr, idx);
+                    return ((InlineIndexTree)tree).getRowForSearch(io, pageAddr, idx);
                 }
 
                 keys[keyIdx] = keyType.get(pageAddr, rowOffset + keyOffset, inlineSize - keyOffset);
@@ -355,8 +355,10 @@ public class IndexScan<Row> extends AbstractCacheColumnsScan<IndexRow, Row> {
                 long pageAddr,
                 int idx
             ) throws IgniteCheckedException {
+                Boolean keyIsNull = null;
+
                 if (!checkExpired && keyType != null && io instanceof InlineIO) {
-                    Boolean keyIsNull = keyType.isNull(pageAddr, io.offset(idx), ((InlineIO)io).inlineSize());
+                    keyIsNull = keyType.isNull(pageAddr, io.offset(idx), ((InlineIO)io).inlineSize());
 
                     if (keyIsNull == Boolean.TRUE) {
                         idxRow = null;
@@ -365,7 +367,9 @@ public class IndexScan<Row> extends AbstractCacheColumnsScan<IndexRow, Row> {
                     }
                 }
 
-                idxRow = io.getLookupRow(tree, pageAddr, idx);
+                idxRow = !checkExpired && keyIsNull == null
+                    ? ((InlineIndexTree)tree).getRowForSearch(io, pageAddr, idx)
+                    : io.getLookupRow(tree, pageAddr, idx);
 
                 if (checkExpired &&
                     idxRow.cacheDataRow().expireTime() > 0 &&

@@ -24,7 +24,9 @@ import org.apache.ignite.internal.processors.metric.MetricRegistryImpl;
 import org.apache.ignite.internal.processors.metric.impl.LongAdderMetric;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.jetbrains.annotations.Nullable;
 
+import static org.apache.ignite.internal.metric.IoStatisticsType.SORTED_INDEX;
 import static org.apache.ignite.internal.processors.metric.impl.MetricUtils.metricName;
 
 /**
@@ -46,6 +48,9 @@ public class IoStatisticsHolderIndex implements IoStatisticsHolder {
     /** */
     public static final String PHYSICAL_READS_INNER = "PHYSICAL_READS_INNER";
 
+    /** Cache row lookups by queries caused by insufficient index inline data. */
+    public static final String FULL_ROW_READS = "FULL_ROW_READS";
+
     /** */
     private final LongAdderMetric logicalReadLeafCtr;
 
@@ -57,6 +62,9 @@ public class IoStatisticsHolderIndex implements IoStatisticsHolder {
 
     /** */
     private final LongAdderMetric physicalReadInnerCtr;
+
+    /** Cache row lookups caused by insufficient inline data, for sorted indexes only. */
+    @Nullable private final LongAdderMetric fullRowReadCtr;
 
     /** */
     private final String grpName;
@@ -94,6 +102,16 @@ public class IoStatisticsHolderIndex implements IoStatisticsHolder {
         logicalReadInnerCtr = mreg.longAdderMetric(LOGICAL_READS_INNER, "Number of logical reads for inner tree node.");
         physicalReadLeafCtr = mreg.longAdderMetric(PHYSICAL_READS_LEAF, "Number of physical reads for leaf tree node.");
         physicalReadInnerCtr = mreg.longAdderMetric(PHYSICAL_READS_INNER, "Number of physical reads for inner tree node.");
+
+        fullRowReadCtr = type == SORTED_INDEX ? mreg.longAdderMetric(FULL_ROW_READS,
+            "Number of cache row lookups by queries because index inline data was insufficient. " +
+                "Index updates, rebuild and validation are not counted.") : null;
+    }
+
+    /** {@inheritDoc} */
+    @Override public void trackFullRowRead() {
+        if (fullRowReadCtr != null)
+            fullRowReadCtr.increment();
     }
 
     /** {@inheritDoc} */

@@ -22,6 +22,11 @@ package org.apache.ignite.internal.metric;
  * Holder of IO statistics.
  */
 public interface IoStatisticsHolder {
+    /** Tracks a cache row lookup by a query because index inline data was insufficient. */
+    public default void trackFullRowRead() {
+        // No-op.
+    }
+
     /**
      * Track logical read of given page.
      *

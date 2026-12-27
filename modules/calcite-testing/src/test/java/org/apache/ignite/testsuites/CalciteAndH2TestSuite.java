@@ -18,6 +18,7 @@
 package org.apache.ignite.testsuites;
 
 import org.apache.ignite.internal.processors.query.calcite.integration.CacheStoreTest;
+import org.apache.ignite.internal.processors.query.calcite.integration.FullRowReadMetricSqlTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.KeyClassChangeIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.QueryEngineConfigurationIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.ResultSetSizeMetricsTest;
@@ -45,6 +46,7 @@ import org.junit.platform.suite.api.Suite;
     KeyClassChangeIntegrationTest.class,
     ViewsIntegrationTest.class,
     ResultSetSizeMetricsTest.class,
+    FullRowReadMetricSqlTest.class,
     QueryEngineConfigurationIntegrationTest.class,
     SqlPlanHistoryIntegrationTest.class,
 })
