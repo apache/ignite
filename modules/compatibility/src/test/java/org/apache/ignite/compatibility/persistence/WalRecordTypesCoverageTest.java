@@ -22,18 +22,15 @@ import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
-import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.compatibility.persistence.WalRecordSamples.ReadRecord;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
@@ -49,10 +46,8 @@ import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
 
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
-import static org.apache.ignite.compatibility.persistence.WalRecordFields.PARTITION_STATE;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
 import static org.apache.ignite.compatibility.persistence.WalRecordSamples.NOT_WRITTEN;
-import static org.apache.ignite.compatibility.persistence.WalRecordSamples.NOT_WRITTEN_OPS;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.persistent;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.readWal;
 import static org.apache.ignite.compatibility.persistence.WalRecordSerializationCompatibilityTest.writeToWal;
@@ -74,8 +69,11 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
     /** The WAL serializer chooses these types when writing the encrypted compatibility samples. */
     private static final Set<RecordType> ENCRYPTED = EnumSet.of(RecordType.ENCRYPTED_RECORD_V2, RecordType.ENCRYPTED_DATA_RECORD_V3);
 
-    /** Both coverage checks inspect the same records read back from WAL, grouped by filter type. */
-    private static Map<String, List<Map<String, String>>> readByType;
+    /** Discovered writable record classes from the generated sample run. */
+    private static Map<RecordType, Class<? extends WALRecord>> recordClasses;
+
+    /** Filter types observed when reading the generated WAL segments back from disk. */
+    private static Set<RecordType> readTypes;
 
     /** {@inheritDoc} */
     @Override protected IgniteConfiguration getConfiguration(String igniteInstanceName) throws Exception {
@@ -93,7 +91,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         cleanPersistenceDir();
 
         try {
-            readByType = writeAndReadSamples();
+            writeAndReadSamples();
         }
         finally {
             stopAllGrids();
@@ -104,7 +102,8 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
     /** {@inheritDoc} */
     @Override protected void afterTestsStopped() throws Exception {
-        readByType = null;
+        readTypes = null;
+        recordClasses = null;
 
         super.afterTestsStopped();
     }
@@ -114,7 +113,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
     public void testAllRecordTypesAreCovered() {
         for (RecordType type : RecordType.values()) {
             boolean covered = type == RecordType.HEADER_RECORD || type == RecordType.SWITCH_SEGMENT_RECORD
-                || readByType.containsKey(type.name());
+                || readTypes.contains(type);
             boolean excluded = NOT_WRITTEN.contains(type.name()) || NO_CLASS.contains(type) || ENCRYPTED.contains(type);
 
             assertFalse("Covered WAL record type is also listed as excluded [type=" + type + ']',
@@ -125,91 +124,53 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Checks direct enum fields and requires explicit coverage of nested enums and encoded partition states. */
+    /** Detects nested or ordinal-encoded enums that the sample generator does not yet populate directly. */
     @Test
-    public void testAllRecordEnumsAreCovered() throws Exception {
-        Set<String> expectedOps = EnumSet.complementOf(NOT_WRITTEN_OPS).stream()
-            .map(Enum::name)
-            .collect(Collectors.toSet());
+    public void testNestedEnumTypesAreKnown() {
+        for (Class<?> recCls : recordClasses.values()) {
+            Set<Class<?>> uncovered = nestedAndCtorEnums(recCls);
 
-        for (Map.Entry<RecordType, Class<? extends WALRecord>> e : WalRecordSamples.sampleRecordClasses().entrySet()) {
-            RecordType type = e.getKey();
-            Class<? extends WALRecord> recCls = e.getValue();
-            List<Map<String, String>> recs = readByType.getOrDefault(type.name(), List.of());
-            Set<Class<?>> uncovered = recordEnums(recCls);
-
-            assertFalse("No WAL records read for sample type [type=" + type + ']', recs.isEmpty());
-
-            for (Field fld : instanceFields(recCls)) {
-                if (!fld.getType().isEnum())
-                    continue;
-
-                assertEnumFieldCovered(recCls, recs, fld.getType(), fld.getName());
-                uncovered.remove(fld.getType());
-            }
-
-            if (DataRecord.class.isAssignableFrom(recCls)) {
-                Set<String> actualOps = recs.stream()
-                    .flatMap(m -> m.entrySet().stream())
-                    .filter(fld -> fld.getKey().endsWith(".op"))
-                    .map(Map.Entry::getValue)
-                    .collect(Collectors.toSet());
-
-                assertEquals("Unexpected WAL coverage of GridCacheOperation [record=" +
-                    recCls.getSimpleName() + ']', expectedOps, actualOps);
-
+            if (DataRecord.class.isAssignableFrom(recCls))
                 uncovered.remove(GridCacheOperation.class);
-            }
 
-            if (recCls == PartitionMetaStateRecord.class) {
-                assertEnumFieldCovered(recCls, recs, GridDhtPartitionState.class, PARTITION_STATE);
+            if (recCls == PartitionMetaStateRecord.class)
                 uncovered.remove(GridDhtPartitionState.class);
-            }
 
-            assertTrue("Uncovered enums on WAL record: cover their constants in WalRecordSamples, " +
+            assertTrue("Uncovered enums on WAL record: check their representation in WalRecordSamples, " +
                 "or exclude them in this test if they are not stored in the WAL " +
                 "[record=" + recCls.getSimpleName() + ", enums=" + uncovered + ']', uncovered.isEmpty());
         }
     }
 
-    /** Checks that the read records for {@code recCls} cover every constant of {@code enumCls} at {@code fieldName}. */
-    private static void assertEnumFieldCovered(
-        Class<?> recCls,
-        List<Map<String, String>> recs,
-        Class<?> enumCls,
-        String fieldName
-    ) {
-        Set<String> actual = recs.stream()
-            .map(m -> m.get(fieldName))
-            .filter(Objects::nonNull)
-            .collect(Collectors.toSet());
+    /**
+     * Collects enums nested inside non-enum fields and constructor parameters not backed by a direct enum field,
+     * so even a nested field reusing a direct enum's type is flagged.
+     */
+    private static Set<Class<?>> nestedAndCtorEnums(Class<?> recCls) {
+        Set<Class<?>> nested = new LinkedHashSet<>();
+        Set<Class<?>> visited = new HashSet<>();
+        visited.add(recCls);
 
-        Set<String> missing = new TreeSet<>();
+        Set<Class<?>> directEnums = new HashSet<>();
 
-        for (Object raw : enumCls.getEnumConstants()) {
-            String name = ((Enum<?>)raw).name();
-
-            if (!actual.contains(name))
-                missing.add(name);
+        for (Field fld : instanceFields(recCls)) {
+            if (fld.getType().isEnum())
+                directEnums.add(fld.getType());
+            else
+                collectEnums(fld.getGenericType(), visited, nested);
         }
 
-        assertTrue("Missing enum constants in read WAL records [record=" + recCls.getSimpleName() +
-            ", field=" + fieldName + ", missing=" + missing + ']', missing.isEmpty());
-    }
-
-    /** Constructor parameters also reveal enums stored as ordinals or hidden behind Object fields. */
-    private static Set<Class<?>> recordEnums(Class<?> recCls) {
-        Set<Class<?>> enums = new LinkedHashSet<>();
-        Set<Class<?>> visited = new HashSet<>();
-
-        collectEnums(recCls, visited, enums);
+        Set<Class<?>> ctorEnums = new LinkedHashSet<>();
 
         for (Constructor<?> ctor : recCls.getDeclaredConstructors()) {
             for (Type paramType : ctor.getGenericParameterTypes())
-                collectEnums(paramType, visited, enums);
+                collectEnums(paramType, visited, ctorEnums);
         }
 
-        return enums;
+        ctorEnums.removeAll(directEnums);
+        nested.addAll(ctorEnums);
+
+        return nested;
     }
 
     /** Walks nested field types once per record class, including array elements and generic arguments. */
@@ -259,8 +220,8 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
             collectEnums(fld.getGenericType(), visited, enums);
     }
 
-    /** Writes generated samples, reads them back offline, and groups snapshots by WAL filter type. */
-    private Map<String, List<Map<String, String>>> writeAndReadSamples() throws Exception {
+    /** Writes generated samples, reads them back offline, verifies obligations, and records observed filter types. */
+    private void writeAndReadSamples() throws Exception {
         IgniteEx node = startGrid(0);
 
         node.cluster().state(ClusterState.ACTIVE);
@@ -270,15 +231,13 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
         writeToWal(node, samples.records());
 
-        List<Map<String, String>> read = readWal();
+        List<ReadRecord> read = readWal();
 
         samples.verifyRead(read, false);
 
-        Map<String, List<Map<String, String>>> byType = new HashMap<>();
-
-        for (Map<String, String> fields : read)
-            byType.computeIfAbsent(fields.get("filterType"), k -> new ArrayList<>()).add(fields);
-
-        return byType;
+        recordClasses = samples.recordClasses();
+        readTypes = read.stream()
+            .map(ReadRecord::filterType)
+            .collect(Collectors.toCollection(() -> EnumSet.noneOf(RecordType.class)));
     }
 }

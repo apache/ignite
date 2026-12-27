@@ -20,16 +20,21 @@ package org.apache.ignite.compatibility.persistence;
 import java.io.File;
 import java.io.Serializable;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import com.google.common.collect.MapDifference;
+import com.google.common.collect.Maps;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.compatibility.persistence.WalRecordSamples.NamedRecord;
+import org.apache.ignite.compatibility.persistence.WalRecordSamples.ObservedFormat;
+import org.apache.ignite.compatibility.persistence.WalRecordSamples.ReadRecord;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
@@ -104,7 +109,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             return samples.verifyRead(readWal(), false);
         });
 
-        List<Map<String, String>> readByCur = readWal();
+        List<ReadRecord> readByCur = readWal();
 
         assertSameRecords(readByOld, readByCur);
     }
@@ -122,7 +127,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             return samples.verifyRead(readWal(), true);
         });
 
-        List<Map<String, String>> readByCur = readWal();
+        List<ReadRecord> readByCur = readWal();
 
         assertSameRecords(readByOld, readByCur);
     }
@@ -142,15 +147,18 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             return new EncryptedWalRead(read, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });
 
-        List<Map<String, String>> readByCur = readWalWithKeys(oldWal.groupKey());
+        List<ReadRecord> readByCur = readWalWithKeys(oldWal.groupKey());
 
         assertSameRecords(oldWal.records(), readByCur);
     }
 
-    /** Compares records in WAL order and reports all field differences with each sample's variant name. */
+    /**
+     * Compares records in WAL order and reports all field differences with each sample's variant name.
+     * The new reader may expose extra fields but must preserve every field the old reader returned.
+     */
     private static void assertSameRecords(
         List<NamedRecord> readByOld,
-        List<Map<String, String>> readByCur
+        List<ReadRecord> readByCur
     ) {
         assertFalse("No WAL records were read on the old node", readByOld.isEmpty());
 
@@ -158,33 +166,33 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             fail("Record count read by current version differs from old node [expected=" + readByOld.size() +
                 ", actual=" + readByCur.size() +
                 ", oldSamples=" + readByOld.stream().map(NamedRecord::name).toList() +
-                ", curTypes=" + readByCur.stream().map(m -> m.get("filterType")).toList() + ']');
+                ", curTypes=" + readByCur.stream().map(rec -> rec.filterType().name()).toList() + ']');
         }
 
         List<String> diffs = new ArrayList<>();
 
         for (int i = 0; i < readByOld.size(); i++) {
             NamedRecord oldRec = readByOld.get(i);
-            List<String> diff = fieldsDiff(oldRec.fields(), readByCur.get(i));
+            Map<String, String> expected = oldRec.fields();
+            Map<String, String> actual = readByCur.get(i).fields();
 
-            if (!diff.isEmpty())
-                diffs.add("#" + i + " (" + oldRec.name() + "): " + diff);
+            if (actual.entrySet().containsAll(expected.entrySet()))
+                continue;
+
+            MapDifference<String, String> diff = Maps.difference(expected, actual);
+            List<String> changes = new ArrayList<>();
+
+            diff.entriesOnlyOnLeft().forEach((path, val) ->
+                changes.add(path + " [expected=" + val + ", actual=no such field]"));
+            diff.entriesDiffering().forEach((path, valDiff) ->
+                changes.add(path + " [expected=" + valDiff.leftValue() + ", actual=" + valDiff.rightValue() + ']'));
+
+            changes.sort(null);
+            diffs.add("#" + i + " (" + oldRec.name() + "): " + changes);
         }
 
         if (!diffs.isEmpty())
             fail("Fields of WAL records read by current version differ from old node:\n" + String.join("\n", diffs));
-    }
-
-    /** The new reader may expose extra fields but must preserve every field the old reader returned. */
-    private static List<String> fieldsDiff(Map<String, String> expected, Map<String, String> actual) {
-        List<String> diff = new ArrayList<>();
-
-        expected.forEach((path, val) -> {
-            if (!val.equals(actual.get(path)))
-                diff.add(path + " [expected=" + val + ", actual=" + actual.getOrDefault(path, "no such field") + ']');
-        });
-
-        return diff;
     }
 
     /** Roll over before the first sample and after the last to keep startup and shutdown records out of the test. */
@@ -232,12 +240,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /** Reads the sample segments without an encryption key. */
-    static List<Map<String, String>> readWal() throws Exception {
+    static List<ReadRecord> readWal() throws Exception {
         return readSegments("WAL without keys", offlineSegments());
     }
 
     /** Older releases need a running node's context to decrypt WAL records. */
-    private static List<Map<String, String>> readWalWithKeys(Ignite node) throws Exception {
+    private static List<ReadRecord> readWalWithKeys(Ignite node) throws Exception {
         IgniteEx nodeEx = (IgniteEx)node;
         NodeFileTree ft = nodeEx.context().pdsFolderResolver().fileTree();
 
@@ -245,7 +253,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     }
 
     /** The current reader uses the exported group key without starting a node. */
-    private static List<Map<String, String>> readWalWithKeys(ExportedGroupKey exportedKey) throws Exception {
+    private static List<ReadRecord> readWalWithKeys(ExportedGroupKey exportedKey) throws Exception {
         KeystoreEncryptionSpi encSpi = encryptionSpi();
 
         encSpi.onBeforeStart();
@@ -284,34 +292,38 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         return new ExportedGroupKey(grpId, grpKey.unsignedId(), encKey);
     }
 
-    /** @return Decoded fields and the type and purpose seen by the WAL filter, in record order. */
-    private static List<Map<String, String>> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
-        List<Map<String, String>> res = new ArrayList<>();
-        List<WALRecord.RecordType> types = new ArrayList<>();
+    /** @return Decoded fields, observed storage formats, and the type and purpose seen by the WAL filter, in record order. */
+    private static List<ReadRecord> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
+        List<ReadRecord> res = new ArrayList<>();
+        Deque<WALRecord.RecordType> filterTypes = new ArrayDeque<>();
 
         // Recovery filters records by purpose. DATA_RECORD_V2 and CDC_DATA_RECORD both decode to DataRecord.
         params.filter((type, ptr) -> {
-            types.add(type);
+            filterTypes.addLast(type);
 
             return true;
         });
 
         try (WALIterator it = new IgniteWalIteratorFactory().iterator(params)) {
-            for (IgniteBiTuple<WALPointer, WALRecord> tup : it)
-                res.add(WalRecordFields.snapshot(tup.get2()));
+            for (IgniteBiTuple<WALPointer, WALRecord> tup : it) {
+                WALRecord rec = tup.get2();
+                WALRecord.RecordType type = filterTypes.pollFirst();
+
+                assertNotNull("Missing WAL filter type at record #" + res.size(), type);
+
+                Map<String, String> fields = WalRecordFields.snapshot(rec);
+
+                fields.put("filterType", type.name());
+                fields.put("purpose", type.purpose().name());
+
+                res.add(new ReadRecord(type, fields, ObservedFormat.of(rec)));
+            }
         }
         catch (Exception e) {
             throw new IgniteCheckedException(mode + " failed after reading " + res.size() + " records", e);
         }
 
-        assertEquals("Unexpected number of WAL types", res.size(), types.size());
-
-        for (int i = 0; i < res.size(); i++) {
-            WALRecord.RecordType type = types.get(i);
-
-            res.get(i).put("filterType", type.name());
-            res.get(i).put("purpose", type.purpose().name());
-        }
+        assertTrue("Unconsumed WAL filter types: " + filterTypes, filterTypes.isEmpty());
 
         return res;
     }
@@ -340,7 +352,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         IgniteInClosure<IgniteConfiguration> cfgClo,
         TestIgniteCallable<T> action
     ) throws Exception {
-        String resFile = tmp.newFile().getPath();
+        File resFile = tmp.newFile();
 
         try {
             startGrid(1, oldVer, cfgClo, remoteAction(resFile, action));
@@ -349,7 +361,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             stopAllGrids();
         }
 
-        Object res = U.fromBytes(Files.readAllBytes(Paths.get(resFile)));
+        Object res = U.fromBytes(Files.readAllBytes(resFile.toPath()));
 
         if (res instanceof Error err)
             throw err;
@@ -362,7 +374,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
     /** Wraps {@code action} into a serializable closure without capturing the test instance. */
     private static IgniteInClosure<Ignite> remoteAction(
-        String resFile,
+        File resFile,
         TestIgniteCallable<?> action
     ) {
         return node -> {
@@ -378,7 +390,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             }
 
             try {
-                Files.write(Paths.get(resFile), U.toBytes(res));
+                Files.write(resFile.toPath(), U.toBytes(res));
             }
             catch (Exception e) {
                 throw new IgniteException(e);

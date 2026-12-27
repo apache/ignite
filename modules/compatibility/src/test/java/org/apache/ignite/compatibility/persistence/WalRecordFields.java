@@ -43,11 +43,11 @@ import org.springframework.util.CollectionUtils;
 
 /** Converts decoded records to field paths and values that both Ignite versions can exchange. */
 class WalRecordFields {
-    /** Whether a data record contains entries the reader could not decrypt. */
-    static final String HAS_ENCRYPTED_ENTRIES = "hasEncryptedEntries";
+    /** Number of entries the reader could not decrypt. */
+    private static final String ENCRYPTED_ENTRY_COUNT = "encryptedEntryCount";
 
     /** Partition state name decoded from the ordinal stored in WAL. */
-    static final String PARTITION_STATE = "partitionState()";
+    private static final String PARTITION_STATE = "partitionState()";
 
     /** */
     static final String IGNITE_PKG = "org.apache.ignite.";
@@ -66,9 +66,9 @@ class WalRecordFields {
             res.put(PARTITION_STATE, String.valueOf(GridDhtPartitionState.fromOrdinal(partRec.state())));
 
         if (rec instanceof DataRecord dataRec) {
-            boolean encrypted = dataRec.writeEntries().stream().anyMatch(EncryptedDataEntry.class::isInstance);
+            long encrypted = dataRec.writeEntries().stream().filter(EncryptedDataEntry.class::isInstance).count();
 
-            res.put(HAS_ENCRYPTED_ENTRIES, Boolean.toString(encrypted));
+            res.put(ENCRYPTED_ENTRY_COUNT, Long.toString(encrypted));
         }
 
         addFields(rec, "", res);
