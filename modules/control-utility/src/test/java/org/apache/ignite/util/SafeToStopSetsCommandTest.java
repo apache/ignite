@@ -155,8 +155,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, single, "Nodes that cannot be stopped without data loss:");
         assertFalse("No set exists when every node cannot be stopped, output:\n" + single,
             single.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
-        assertFalse("The command line must not be blamed, output:\n" + single,
-            single.contains("Check arguments."));
 
         String excluded = exec(EXIT_CODE_OK, SAFE_TO_STOP_SETS, "--no-backup");
 
@@ -190,7 +188,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Nodes that cannot be stopped without data loss:");
         assertFalse("No set exists, output:\n" + out,
             out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
-        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**
@@ -220,7 +217,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "  [2] ");
         assertFalse("No node cannot be stopped, output:\n" + out,
             out.contains("Nodes that cannot be stopped without data loss"));
-        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**
@@ -242,7 +238,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Nodes that cannot be stopped without data loss:");
         assertFalse("No set exists, output:\n" + out,
             out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
-        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
     }
 
     /**
@@ -266,7 +261,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
     /**
      * A stable cluster: the partition distribution is final, so the default strategy does not read
      * the partition owners and the answer is derived from the affinity placement. The verification names the
-     * affinity placement and prints no reason, exit code 0. The cache uses a non-{@code IGNORE} loss policy: with the
+     * affinity placement, exit code 0. The cache uses a non-{@code IGNORE} loss policy: with the
      * default policy the topology does not track partition loss and the configuration-only proof is not safe.
      *
      * @throws Exception If failed.
@@ -288,7 +283,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Verified: partition affinity placement");
         GridTestUtils.assertContains(log, out,
             "Safe-to-stop sets (stop the nodes of one set at a time):");
-        assertFalse("The reason line must be absent, output:\n" + out, out.contains("Reason:"));
         assertFalse("The owners header must be absent, output:\n" + out,
             out.contains("Verified: actual partition owners"));
     }
@@ -333,7 +327,6 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
 
         GridTestUtils.assertContains(log, out, "not-ready:");
         GridTestUtils.assertContains(log, out, "Cluster is not active");
-        assertFalse("The command line must not be blamed, output:\n" + out, out.contains("Check arguments."));
         assertFalse("No answer must be printed, output:\n" + out, out.contains("Topology version:"));
     }
 

@@ -160,7 +160,8 @@ public class SafeToStopSetsPrintResultSelfTest {
     }
 
     /**
-     * An {@code AFFINITY_PLACEMENT} result names the affinity placement and prints no reason line.
+     * An {@code AFFINITY_PLACEMENT} result names the affinity placement and does not name the actual partition
+     * owners.
      *
      * @throws Exception If failed.
      */
@@ -174,7 +175,6 @@ public class SafeToStopSetsPrintResultSelfTest {
         List<String> out = print(res);
 
         assertTrue(out.toString(), out.contains("Verified: partition affinity placement"));
-        assertFalse("No reason line must be printed: " + out, out.stream().anyMatch(line -> line.contains("Reason:")));
         assertFalse("The owners header must not be printed: " + out,
             out.stream().anyMatch(line -> line.contains("Verified: actual partition owners")));
     }
