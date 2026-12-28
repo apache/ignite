@@ -33,7 +33,6 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.cluster.ClusterState;
 import org.apache.ignite.compatibility.persistence.WalRecordSamples.NamedRecord;
-import org.apache.ignite.compatibility.persistence.WalRecordSamples.ObservedFormat;
 import org.apache.ignite.compatibility.persistence.WalRecordSamples.ReadRecord;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
@@ -106,7 +105,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             writeToWal(oldNode, samples.records());
 
-            return samples.verifyRead(readWal(), false);
+            return samples.verifyRead(readWal(samples), false);
         });
 
         List<ReadRecord> readByCur = readWal();
@@ -142,7 +141,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             writeToWal(oldNode, samples.records());
 
-            List<NamedRecord> read = samples.verifyRead(readWalWithKeys(oldNode), false);
+            List<NamedRecord> read = samples.verifyRead(readWalWithKeys(oldNode, samples), false);
 
             return new EncryptedWalRead(read, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });
@@ -239,17 +238,24 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         assertEquals("Unexpected end segment", LAST_SEGMENT, lastPtr.index());
     }
 
-    /** Reads the sample segments without an encryption key. */
-    static List<ReadRecord> readWal() throws Exception {
-        return readSegments("WAL without keys", offlineSegments());
+    /** Reads the snapshots used for comparison without decrypting the WAL. */
+    private static List<ReadRecord> readWal() throws Exception {
+        return readWal(null);
+    }
+
+    /** The writer also checks the formats of its own unencrypted samples. */
+    static List<ReadRecord> readWal(@Nullable WalRecordSamples writer) throws Exception {
+        return readSegments("WAL without keys", offlineSegments(), writer);
     }
 
     /** Older releases need a running node's context to decrypt WAL records. */
-    private static List<ReadRecord> readWalWithKeys(Ignite node) throws Exception {
+    private static List<ReadRecord> readWalWithKeys(Ignite node, WalRecordSamples writer) throws Exception {
         IgniteEx nodeEx = (IgniteEx)node;
         NodeFileTree ft = nodeEx.context().pdsFolderResolver().fileTree();
 
-        return readSegments("Encrypted WAL with keys", segments(ft).sharedContext(nodeEx.context().cache().context()));
+        IteratorParametersBuilder params = segments(ft).sharedContext(nodeEx.context().cache().context());
+
+        return readSegments("Encrypted WAL with keys", params, writer);
     }
 
     /** The current reader uses the exported group key without starting a node. */
@@ -272,7 +278,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 }
             };
 
-            return readSegments("Encrypted WAL with keys", offlineSegments().decryption(encSpi, keyProvider));
+            return readSegments("Encrypted WAL with keys", offlineSegments().decryption(encSpi, keyProvider), null);
         }
         finally {
             encSpi.spiStop();
@@ -292,8 +298,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         return new ExportedGroupKey(grpId, grpKey.unsignedId(), encKey);
     }
 
-    /** @return Decoded fields, observed storage formats, and the type and purpose seen by the WAL filter, in record order. */
-    private static List<ReadRecord> readSegments(String mode, IteratorParametersBuilder params) throws Exception {
+    /** Only the writer checks format coverage, and only when it can read the payload. */
+    private static List<ReadRecord> readSegments(
+        String mode,
+        IteratorParametersBuilder params,
+        @Nullable WalRecordSamples writer
+    ) throws Exception {
         List<ReadRecord> res = new ArrayList<>();
         Deque<WALRecord.RecordType> filterTypes = new ArrayDeque<>();
 
@@ -316,7 +326,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
                 fields.put("filterType", type.name());
                 fields.put("purpose", type.purpose().name());
 
-                res.add(new ReadRecord(type, fields, ObservedFormat.of(rec)));
+                res.add(writer == null ? new ReadRecord(type, fields) : writer.recordWithFormats(type, fields, rec));
             }
         }
         catch (Exception e) {

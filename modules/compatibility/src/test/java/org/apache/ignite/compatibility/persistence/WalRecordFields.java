@@ -43,11 +43,14 @@ import org.springframework.util.CollectionUtils;
 
 /** Converts decoded records to field paths and values that both Ignite versions can exchange. */
 class WalRecordFields {
+    /** Record type after decoding, which may differ from the type seen by the WAL filter. */
+    static final String DECODED_TYPE = "type()";
+
     /** Number of entries the reader could not decrypt. */
-    private static final String ENCRYPTED_ENTRY_COUNT = "encryptedEntryCount";
+    static final String ENCRYPTED_ENTRY_COUNT = "encryptedEntryCount";
 
     /** Partition state name decoded from the ordinal stored in WAL. */
-    private static final String PARTITION_STATE = "partitionState()";
+    static final String PARTITION_STATE = "partitionState()";
 
     /** */
     static final String IGNITE_PKG = "org.apache.ignite.";
@@ -60,7 +63,7 @@ class WalRecordFields {
     static Map<String, String> snapshot(WALRecord rec) throws Exception {
         Map<String, String> res = new TreeMap<>();
 
-        res.put("type()", String.valueOf(rec.type()));
+        res.put(DECODED_TYPE, String.valueOf(rec.type()));
 
         if (rec instanceof PartitionMetaStateRecord partRec)
             res.put(PARTITION_STATE, String.valueOf(GridDhtPartitionState.fromOrdinal(partRec.state())));
@@ -81,10 +84,7 @@ class WalRecordFields {
         List<Field> res = new ArrayList<>();
         Set<String> names = new HashSet<>();
 
-        // Compare by name because Ignite 2.18.0 has no AbstractMessage class.
-        for (Class<?> cur = cls;
-             cur != null && cur != WALRecord.class && cur != Object.class && !"AbstractMessage".equals(cur.getSimpleName());
-             cur = cur.getSuperclass()) {
+        for (Class<?> cur = cls; cur != null && cur != Object.class && !isBaseClass(cur); cur = cur.getSuperclass()) {
             for (Field fld : cur.getDeclaredFields()) {
                 if (!Modifier.isStatic(fld.getModifiers()) && names.add(fld.getName())) {
                     fld.setAccessible(true);
@@ -95,6 +95,11 @@ class WalRecordFields {
         }
 
         return res;
+    }
+
+    /** Ignore WAL bookkeeping and network metadata. Ignite 2.18 has no AbstractMessage class to link against. */
+    static boolean isBaseClass(Class<?> cls) {
+        return cls == WALRecord.class || "AbstractMessage".equals(cls.getSimpleName());
     }
 
     /** Flattens nested values into paths such as {@code writeEntries[0].key}. */

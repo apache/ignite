@@ -18,11 +18,9 @@
 package org.apache.ignite.compatibility.persistence;
 
 import java.io.Serializable;
-import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
@@ -43,8 +41,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import com.google.common.collect.ImmutableBiMap;
 import com.google.common.collect.Maps;
@@ -73,22 +69,28 @@ import org.apache.ignite.internal.processors.cache.persistence.tree.io.CacheVers
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.IOVersions;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
-import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordDataV1Serializer.EncryptedDataEntry;
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordSerializer;
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordSerializerFactoryImpl;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.util.GridUnsafe;
-import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteProductVersion;
+import org.instancio.Instancio;
+import org.instancio.Select;
+import org.instancio.settings.InstantiationStrategies;
+import org.instancio.settings.InstantiationStrategy;
+import org.instancio.settings.Keys;
+import org.instancio.settings.OnSetFieldError;
+import org.instancio.settings.Settings;
 import org.jetbrains.annotations.Nullable;
 
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.ENCRYPTED_ENTRY_COUNT;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
 import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /** Builds WAL samples on the writing node and verifies the records read back from the resulting segments. */
 class WalRecordSamples {
@@ -100,16 +102,12 @@ class WalRecordSamples {
         "BTREE_FORWARD_PAGE_SPLIT", "BTREE_PAGE_INNER_REPLACE", "BTREE_PAGE_MERGE", "ENCRYPTED_RECORD", "MASTER_KEY_CHANGE_RECORD");
 
     /** Cache operations that {@link DataEntry} forbids in the WAL. */
-    private static final Set<GridCacheOperation> NOT_WRITTEN_OPS = Sets.immutableEnumSet(
+    private static final EnumSet<GridCacheOperation> NOT_WRITTEN_OPS = EnumSet.of(
         GridCacheOperation.TRANSFORM, GridCacheOperation.RELOAD, GridCacheOperation.NOOP);
 
-    /** All cache operations allowed in WAL {@link DataEntry} records. */
-    private static final Set<GridCacheOperation> WAL_OPS = Sets.immutableEnumSet(
-        EnumSet.complementOf(EnumSet.copyOf(NOT_WRITTEN_OPS)));
-
-    /** Non-delete WAL operations cycled across value-carrying {@link DataEntry} samples. */
-    private static final List<GridCacheOperation> NON_DELETE_OPS = WAL_OPS.stream()
-        .filter(op -> op != GridCacheOperation.DELETE)
+    /** Non-delete operations cycled across entries with values. */
+    private static final List<GridCacheOperation> NON_DELETE_OPS = Arrays.stream(GridCacheOperation.values())
+        .filter(op -> op != GridCacheOperation.DELETE && !NOT_WRITTEN_OPS.contains(op))
         .toList();
 
     /** Entries per generated collection, map, or array. */
@@ -121,11 +119,18 @@ class WalRecordSamples {
     /** {@link WALRecord#position(WALPointer)} rejects {@code null}, so probing clears the field directly. */
     private static final Field WAL_POS_FIELD = Objects.requireNonNull(U.findField(WALRecord.class, "pos"));
 
-    /** Cached format-bearing fields per decoded {@link WALRecord} class. */
-    private static final Map<Class<?>, List<Field>> FORMAT_FIELDS = new ConcurrentHashMap<>();
-
-    /** Cached direct enum fields per decoded {@link WALRecord} class. */
-    private static final Map<Class<?>, List<Field>> ENUM_FIELDS = new ConcurrentHashMap<>();
+    /** Fill fields directly, including records that have no usable constructor. */
+    private static final Settings SETTINGS = Settings.create()
+        .set(Keys.INSTANTIATION_STRATEGIES, InstantiationStrategies.of(InstantiationStrategy.BYPASS_CONSTRUCTOR))
+        .set(Keys.FAIL_ON_ERROR, true)
+        .set(Keys.FAIL_ON_MAX_DEPTH_REACHED, true)
+        .set(Keys.ON_SET_FIELD_ERROR, OnSetFieldError.FAIL)
+        .set(Keys.ARRAY_MIN_SIZE, ELEM_CNT)
+        .set(Keys.ARRAY_MAX_SIZE, ELEM_CNT)
+        .set(Keys.MAP_MIN_SIZE, ELEM_CNT)
+        .set(Keys.MAP_MAX_SIZE, ELEM_CNT)
+        .set(Keys.COLLECTION_MIN_SIZE, ELEM_CNT)
+        .set(Keys.COLLECTION_MAX_SIZE, ELEM_CNT);
 
     /** Placeholder used because {@link org.apache.ignite.testframework.GridTestUtils#cartesianProduct} rejects {@code null}. */
     private enum Choice {
@@ -148,17 +153,20 @@ class WalRecordSamples {
     /** Cached editable fields below {@link WALRecord} and network message base classes. */
     private final Map<Class<?>, List<Field>> fieldsByCls = new HashMap<>();
 
-    /** Fixed-seed generator for full-range primitives and reproducible enum choices. */
+    /** Format fields of the record classes loaded by the writing node. */
+    private final Map<Class<?>, List<Field>> formatFields = new HashMap<>();
+
+    /** Fixed seed keeps the samples reproducible. */
     private final Random rnd = new Random(29339L);
 
     /** Bidirectional mapping between {@link CacheVersionIO} protocol codes and canonical decoded {@link GridCacheVersion} classes. */
     private final ImmutableBiMap<Byte, Class<? extends GridCacheVersion>> vers;
 
     /** Discovered {@link KeyCacheObject#cacheObjectType()} format codes on the writing node. */
-    private final Set<Byte> expectedKeys = new TreeSet<>();
+    private final Set<Byte> expectedKeys = new LinkedHashSet<>();
 
     /** Discovered {@link CacheObject} {@code TYPE_*} format codes on the writing node. */
-    private final Set<Byte> expectedVals = new TreeSet<>();
+    private final Set<Byte> expectedVals = new LinkedHashSet<>();
 
     /** Writable record classes for the active mode, determined before generating samples. */
     private final Map<RecordType, Class<? extends WALRecord>> recordClasses;
@@ -218,40 +226,42 @@ class WalRecordSamples {
     List<NamedRecord> verifyRead(List<ReadRecord> read, boolean encryptedWithoutKeys) {
         assertEquals("WAL reader returned a different number of records than were written", samples.size(), read.size());
 
-        Map<RecordType, List<ObservedFormat>> byFilterType = new EnumMap<>(RecordType.class);
+        Map<RecordType, List<ReadRecord>> byFilterType = new EnumMap<>(RecordType.class);
         List<NamedRecord> named = new ArrayList<>(samples.size());
 
         for (int i = 0; i < samples.size(); i++) {
             Sample sample = samples.get(i);
             ReadRecord rec = read.get(i);
-            ObservedFormat fmt = rec.format();
             String sampleRef = "#" + i + " (" + sample.name() + ")";
+            Map<String, String> fields = rec.fields();
 
             assertEquals("Unexpected WAL filter type at " + sampleRef, sample.type(), rec.filterType());
+            assertEquals("Unexpected whole-record encryption at " + sampleRef, encryptedWithoutKeys && sample.wholeRecordEncrypted(),
+                RecordType.ENCRYPTED_RECORD.name().equals(fields.get(WalRecordFields.DECODED_TYPE)));
 
-            assertEquals("Unexpected whole-record encryption at " + sampleRef,
-                encryptedWithoutKeys && sample.wholeRecordEncrypted(), fmt.wholeRecordEncrypted());
-            assertEquals("Unexpected encrypted entry count at " + sampleRef,
-                encryptedWithoutKeys ? sample.encryptedEntries() : 0, fmt.encryptedEntries());
+            int hidden = encryptedWithoutKeys ? sample.encryptedEntries() : 0;
+            String expected = sample.record() instanceof DataRecord ? Integer.toString(hidden) : null;
 
-            byFilterType.computeIfAbsent(rec.filterType(), k -> new ArrayList<>()).add(fmt);
-            named.add(new NamedRecord(sample.name(), rec.fields()));
+            assertEquals("Unexpected encrypted entry count at " + sampleRef, expected, fields.get(ENCRYPTED_ENTRY_COUNT));
+
+            byFilterType.computeIfAbsent(rec.filterType(), k -> new ArrayList<>()).add(rec);
+            named.add(new NamedRecord(sample.name(), fields));
         }
 
         for (Map.Entry<RecordType, Class<? extends WALRecord>> entry : recordClasses.entrySet()) {
             RecordType type = expectedFilterType(entry.getKey());
             Class<? extends WALRecord> cls = entry.getValue();
-            List<ObservedFormat> fmts = byFilterType.get(type);
+            List<ReadRecord> records = byFilterType.get(type);
 
-            assertNotNull("No sample read for " + type, fmts);
+            assertNotNull("No sample read for " + type, records);
 
             if (!encryptedWithoutKeys) {
-                checkRecordEnums(cls, fmts);
+                checkRecordEnums(cls, records);
 
                 if (DataRecord.class.isAssignableFrom(cls))
-                    checkDataRecordFormats(type, fmts);
+                    checkDataRecordFormats(type, records);
                 else
-                    checkRecordFormats(cls, fmts);
+                    checkRecordFormats(cls, records);
             }
         }
 
@@ -451,8 +461,10 @@ class WalRecordSamples {
     private List<EnumAxis> recordEnumAxes(Class<? extends WALRecord> cls) {
         List<EnumAxis> axes = new ArrayList<>();
 
-        for (Field fld : enumFields(cls))
-            axes.add(new EnumAxis(fld, fld.getType().getEnumConstants(), false));
+        for (Field fld : fields(cls)) {
+            if (fld.getType().isEnum())
+                axes.add(new EnumAxis(fld, fld.getType().getEnumConstants(), false));
+        }
 
         if (cls == PartitionMetaStateRecord.class) {
             Field stateFld = Objects.requireNonNull(U.findField(PartitionMetaStateRecord.class, "state"));
@@ -491,8 +503,10 @@ class WalRecordSamples {
         int maxEnums = enumAxes.stream().mapToInt(a -> a.values().length).max().orElse(0);
         int total = Math.max(formatRows.size(), maxEnums);
 
+        List<? extends WALRecord> records = generate(cls, baseFlds, total);
+
         for (int sampleIdx = 0; sampleIdx < total; sampleIdx++) {
-            WALRecord rec = generate(cls, baseFlds);
+            WALRecord rec = records.get(sampleIdx);
             Object[] row = formatRows.get(sampleIdx % formatRows.size());
             int idx = 0;
             StringBuilder name = new StringBuilder(rec.type().name());
@@ -544,11 +558,19 @@ class WalRecordSamples {
         for (EnumAxis axis : enumAxes)
             baseFlds.remove(axis.field());
 
-        List<DataEntry> entries = new ArrayList<>();
-        int nonDelIdx = 0;
-        int sampleIdx = 0;
+        Collection<Object[]> rows = cartesianProduct(keys, withNull(vals), withNull(vers.keySet()), vers.keySet());
+        // The last record holds two distinct entries.
+        List<? extends DataRecord> records = generate(cls, baseFlds, rows.size() + 1);
 
-        for (Object[] row : cartesianProduct(keys, withNull(vals), withNull(vers.keySet()), vers.keySet())) {
+        for (EnumAxis axis : enumAxes) {
+            for (int i = 0; i < records.size(); i++)
+                axis.field().set(records.get(i), axis.values()[i % axis.values().length]);
+        }
+
+        List<DataEntry> entries = new ArrayList<>(rows.size());
+        int nonDelIdx = 0;
+
+        for (Object[] row : rows) {
             KeyCacheObject key = (KeyCacheObject)row[0];
             CacheObject val = row[1] == Choice.ABSENT ? null : (CacheObject)row[1];
             GridCacheOperation op = val == null
@@ -568,14 +590,8 @@ class WalRecordSamples {
                 (byte)rnd.nextInt()
             );
 
+            DataRecord rec = records.get(entries.size()).setWriteEntries(List.of(entry));
             entries.add(entry);
-
-            DataRecord rec = generate(cls, baseFlds).setWriteEntries(List.of(entry));
-
-            for (EnumAxis axis : enumAxes)
-                axis.field().set(rec, axis.values()[sampleIdx % axis.values().length]);
-
-            sampleIdx++;
 
             emit(cls.getSimpleName() + ' ' + key.cacheObjectType() + '/' + (val == null ? "-" : val.cacheObjectType()) +
                 '/' + row[2] + '/' + row[3], rec);
@@ -587,10 +603,7 @@ class WalRecordSamples {
             .findFirst()
             .orElseThrow();
 
-        DataRecord pairRec = generate(cls, baseFlds).setWriteEntries(List.of(first, second));
-
-        for (EnumAxis axis : enumAxes)
-            axis.field().set(pairRec, axis.values()[sampleIdx % axis.values().length]);
+        DataRecord pairRec = records.get(rows.size()).setWriteEntries(List.of(first, second));
 
         emit(cls.getSimpleName() + " pair", pairRec);
     }
@@ -638,112 +651,43 @@ class WalRecordSamples {
 
     /** Allocates {@code cls} without running constructors and fills all editable fields once. */
     private <T> T generate(Class<T> cls) throws Exception {
-        return generate(cls, fields(cls));
+        return generate(cls, fields(cls), 1).get(0);
     }
 
-    /** Allocates {@code cls} without running constructors and fills {@code flds} with full-range values and format invariants. */
-    private <T> T generate(Class<T> cls, List<Field> flds) throws Exception {
-        T obj = cls.cast(GridUnsafe.allocateInstance(cls));
+    /** Build one model per batch. Only a subset of the shared selectors applies to any given record class. */
+    private <T> List<T> generate(Class<T> cls, List<Field> flds, int cnt) throws Exception {
+        List<T> objects = Instancio.<T>ofList(() -> cls).size(cnt).withSettings(SETTINGS).withSeed(rnd.nextLong())
+            .lenient()
+            .ignore(Select.fields(f -> WalRecordFields.isBaseClass(f.getDeclaringClass())
+                || f.getDeclaringClass().isAssignableFrom(cls) && !flds.contains(f)))
+            .supply(Select.all(byte[].class), () -> bytes(BYTES_LEN))
+            .supply(Select.fields(f -> f.getDeclaringClass() == PageSnapshot.class && f.getType() == byte[].class),
+                () -> bytes(ctx.dataRegion().pageMemory().pageSize()))
+            .supply(Select.allInts(), () -> rnd.nextInt())
+            .supply(Select.allShorts(), () -> (short)rnd.nextInt())
+            .supply(Select.allBytes(), () -> (byte)rnd.nextInt())
+            .supply(Select.allLongs(), () -> rnd.nextLong())
+            // CacheVersionIO calls a constructor that rejects negative versions.
+            .supply(Select.field(GridCacheVersion.class, "topVer"), () -> rnd.nextInt() & Integer.MAX_VALUE)
+            .supply(Select.field(GridCacheVersion.class, "order"), () -> rnd.nextLong() & Long.MAX_VALUE)
+            // Only records in the test cache group will be encrypted.
+            .set(Select.fields(f -> f.getType() == int.class && f.getName().equals("grpId")), ctx.cacheId())
+            .set(Select.all(IgniteProductVersion.class), node.version())
+            .supply(Select.all(CacheState.class), this::cacheState)
+            .create();
 
+        // Instancio may leave a field unset when it cannot resolve an interface.
         for (Field fld : flds) {
-            Class<?> fldType = fld.getType();
-            Object val;
+            if (fld.getType().isPrimitive())
+                continue;
 
-            // Bind group-aware records and FullPageId to the target cache so encrypted WAL tests encrypt them.
-            if (fldType == int.class && "grpId".equals(fld.getName()))
-                val = ctx.cacheId();
-            else if (obj instanceof PageSnapshot && fldType == byte[].class)
-                val = bytes(ctx.dataRegion().pageMemory().pageSize());
-            // CacheVersionIO reconstructs GridCacheVersion on read via constructors that assert non-negative topVer and order.
-            else if (obj instanceof GridCacheVersion && "topVer".equals(fld.getName()))
-                val = rnd.nextInt() & Integer.MAX_VALUE;
-            else if (obj instanceof GridCacheVersion && "order".equals(fld.getName()))
-                val = rnd.nextLong() & Long.MAX_VALUE;
-            else
-                val = randomValue(fld.getGenericType());
-
-            fld.set(obj, val);
-        }
-
-        return obj;
-    }
-
-    /** @return Random value satisfying WAL structural constraints for {@code type}. */
-    private Object randomValue(Type type) throws Exception {
-        if (type instanceof ParameterizedType paramType) {
-            Class<?> raw = (Class<?>)paramType.getRawType();
-            Type[] args = paramType.getActualTypeArguments();
-
-            if (raw == Map.class) {
-                Map<Object, Object> map = new LinkedHashMap<>();
-
-                for (int i = 0; i < ELEM_CNT; i++)
-                    map.put(randomValue(args[0]), randomValue(args[1]));
-
-                return map;
+            for (T obj : objects) {
+                if (fld.get(obj) == null)
+                    fail("No sample value for " + fld);
             }
-
-            if (raw == Collection.class || raw == List.class || raw == Set.class) {
-                Collection<Object> col = raw == Set.class ? new LinkedHashSet<>() : new ArrayList<>();
-
-                for (int i = 0; i < ELEM_CNT; i++)
-                    col.add(randomValue(args[0]));
-
-                return col;
-            }
-
-            if (IgniteBiTuple.class.isAssignableFrom(raw))
-                return new T2<>(randomValue(args[0]), randomValue(args[1]));
-
-            type = raw;
         }
 
-        Class<?> cls = (Class<?>)type;
-
-        if (cls == byte[].class)
-            return bytes(BYTES_LEN);
-
-        if (cls.isArray()) {
-            Class<?> comp = cls.getComponentType();
-            Object arr = Array.newInstance(comp, ELEM_CNT);
-
-            for (int i = 0; i < ELEM_CNT; i++)
-                Array.set(arr, i, randomValue(comp));
-
-            return arr;
-        }
-
-        Class<?> boxed = U.box(cls);
-
-        if (boxed == Boolean.class)
-            return rnd.nextBoolean();
-        if (boxed == Byte.class)
-            return (byte)rnd.nextInt();
-        if (boxed == Short.class)
-            return (short)rnd.nextInt();
-        if (boxed == Integer.class)
-            return rnd.nextInt();
-        if (boxed == Long.class)
-            return rnd.nextLong();
-        if (cls == String.class)
-            return "str-" + rnd.nextInt();
-        if (cls == UUID.class)
-            return new UUID(rnd.nextLong(), rnd.nextLong());
-
-        if (cls.isEnum()) {
-            Object[] consts = cls.getEnumConstants();
-
-            return consts[rnd.nextInt(consts.length)];
-        }
-
-        if (cls == IgniteProductVersion.class)
-            return node.version();
-        if (cls == CacheState.class)
-            return cacheState();
-        if (cls.getName().startsWith(IGNITE_PKG) && !Modifier.isAbstract(cls.getModifiers()))
-            return generate(cls);
-
-        throw new IgniteException("No value for a field of such type [type=" + cls.getName() + ']');
+        return objects;
     }
 
     /** {@link CacheState#addPartitionState} keeps the three internal arrays and increasing partition IDs in sync. */
@@ -758,6 +702,9 @@ class WalRecordSamples {
 
     /** Verifies exact serialized size in an isolated buffer before reserving space in a real WAL segment. */
     private void emit(String name, WALRecord rec) throws Exception {
+        if (rec instanceof PageSnapshot page)
+            assertEquals("Unexpected sample page length", ctx.dataRegion().pageMemory().pageSize(), page.pageData().length);
+
         int size = probeSerializer.size(rec);
 
         if (probeBuf.capacity() < size)
@@ -792,37 +739,27 @@ class WalRecordSamples {
     }
 
     /** Independently checks that every direct enum constant and partition state for {@code cls} was read back. */
-    private static void checkRecordEnums(Class<? extends WALRecord> cls, List<ObservedFormat> fmts) {
+    private static void checkRecordEnums(Class<? extends WALRecord> cls, List<ReadRecord> records) {
         for (Field fld : WalRecordFields.instanceFields(cls)) {
-            if (!fld.getType().isEnum())
-                continue;
-
-            Set<Object> expected = Set.of(fld.getType().getEnumConstants());
-            Set<Object> observed = fmts.stream()
-                .map(fmt -> fmt.enums().get(fld.getName()))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-            Set<Object> missing = Sets.difference(expected, observed);
-
-            assertTrue("Missing enum constants in read WAL records [record=" + cls.getSimpleName() +
-                ", field=" + fld.getName() + ", missing=" + missing + ']', missing.isEmpty());
+            if (fld.getType().isEnum())
+                checkEnumField(records, fld.getName(), (Enum<?>[])fld.getType().getEnumConstants());
         }
 
-        if (cls == PartitionMetaStateRecord.class) {
-            Set<Object> expected = Set.of(GridDhtPartitionState.values());
-            Set<Object> observed = fmts.stream()
-                .map(fmt -> fmt.enums().get("state"))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-            Set<Object> missing = Sets.difference(expected, observed);
+        if (cls == PartitionMetaStateRecord.class)
+            checkEnumField(records, WalRecordFields.PARTITION_STATE, GridDhtPartitionState.values());
+    }
 
-            assertTrue("Missing partition states in read WAL records [record=" + cls.getSimpleName() +
-                ", missing=" + missing + ']', missing.isEmpty());
-        }
+    /** Check the enum names included in the cross-version comparison. */
+    private static void checkEnumField(List<ReadRecord> records, String field, Enum<?>[] constants) {
+        Set<String> expected = Arrays.stream(constants).map(Enum::name).collect(Collectors.toSet());
+        Set<String> actual = records.stream().map(rec -> rec.fields().get(field)).collect(Collectors.toSet());
+        Set<String> missing = Sets.difference(expected, actual);
+
+        assertTrue("Missing constants for " + records.get(0).filterType() + '.' + field + ": " + missing, missing.isEmpty());
     }
 
     /** Independently builds expected B+tree and cache-version combinations and subtracts observed decoded tuples. */
-    private void checkRecordFormats(Class<? extends WALRecord> cls, List<ObservedFormat> fmts) {
+    private void checkRecordFormats(Class<? extends WALRecord> cls, List<ReadRecord> records) {
         List<Set<Object>> expectedAxes = new ArrayList<>();
 
         for (Field fld : formatFields(cls)) {
@@ -833,7 +770,7 @@ class WalRecordSamples {
                     .collect(Collectors.toCollection(LinkedHashSet::new)));
             }
             else if (fld.getType() == GridCacheVersion.class)
-                expectedAxes.add(Sets.union(Set.<Object>copyOf(vers.keySet()), Set.of(Choice.ABSENT)));
+                expectedAxes.add(Sets.union(vers.keySet(), Set.of(Choice.ABSENT)));
             else
                 expectedAxes.add(vers.keySet().stream().map(Set::<Object>of).collect(Collectors.toCollection(LinkedHashSet::new)));
         }
@@ -841,55 +778,119 @@ class WalRecordSamples {
         if (expectedAxes.isEmpty())
             return;
 
-        Set<List<Object>> expected = Sets.cartesianProduct(expectedAxes);
-        Set<List<Object>> observed = fmts.stream()
-            .map(fmt -> fmt.formats().stream().map(this::toVersionCodes).toList())
-            .collect(Collectors.toSet());
-        Set<List<Object>> missing = Sets.difference(expected, observed);
-
-        assertTrue("Missing formats for " + cls.getSimpleName() + ": " + missing, missing.isEmpty());
+        checkFormats(cls.getSimpleName(), records, Sets.cartesianProduct(expectedAxes));
     }
 
     /** Independently checks key/value/version combinations, allowed WAL operations, and the two-entry pair. */
-    private void checkDataRecordFormats(RecordType type, List<ObservedFormat> fmts) {
-        Set<List<Object>> expected = Sets.cartesianProduct(List.of(
+    private void checkDataRecordFormats(RecordType type, List<ReadRecord> records) {
+        checkFormats(type.name(), records, Sets.cartesianProduct(
             expectedKeys,
-            Sets.union(Set.<Object>copyOf(expectedVals), Set.of(Choice.ABSENT)),
-            Sets.union(Set.<Object>copyOf(vers.keySet()), Set.of(Choice.ABSENT)),
+            Sets.union(expectedVals, Set.of(Choice.ABSENT)),
+            Sets.union(vers.keySet(), Set.of(Choice.ABSENT)),
             vers.keySet()
         ));
 
-        Set<List<Object>> observed = fmts.stream()
-            .map(ObservedFormat::formats)
-            .filter(f -> !f.isEmpty())
-            .map(f -> f.stream().map(this::toVersionCodes).toList())
-            .collect(Collectors.toSet());
-        Set<List<Object>> missing = Sets.difference(expected, observed);
-
-        assertTrue("Missing data-entry format combinations for " + type + ": " + missing, missing.isEmpty());
         assertTrue("Missing two-entry sample with distinct keys, values, and operations for " + type,
-            fmts.stream().anyMatch(ObservedFormat::distinctPair));
+            records.stream().anyMatch(ReadRecord::distinctPair));
 
-        Set<GridCacheOperation> observedOps = fmts.stream()
-            .flatMap(fmt -> fmt.ops().stream())
+        Set<GridCacheOperation> ops = records.stream()
+            .flatMap(rec -> rec.fields().entrySet().stream())
+            .filter(e -> e.getKey().startsWith("writeEntries") && e.getKey().endsWith(".op"))
+            .map(e -> GridCacheOperation.valueOf(e.getValue()))
             .collect(Collectors.toCollection(() -> EnumSet.noneOf(GridCacheOperation.class)));
 
-        assertEquals("Unexpected WAL coverage of GridCacheOperation for " + type, WAL_OPS, observedOps);
+        assertEquals("Unexpected WAL coverage of GridCacheOperation for " + type, EnumSet.complementOf(NOT_WRITTEN_OPS), ops);
     }
 
-    /** Maps observed {@link GridCacheVersion} classes (or sets of classes) to their discovered protocol codes. */
-    private Object toVersionCodes(@Nullable Object observed) {
-        if (observed instanceof Class<?> verCls) {
-            Byte code = vers.inverse().get(verCls);
-            assertNotNull("Unknown GridCacheVersion class: " + verCls.getName(), code);
+    /** Repeating a combination must not compensate for omitting a different one. */
+    private static void checkFormats(String type, List<ReadRecord> records, Set<List<Object>> expected) {
+        Set<List<Object>> observed = records.stream().map(ReadRecord::formats).collect(Collectors.toSet());
+        Set<List<Object>> missing = Sets.difference(expected, observed);
 
-            return code;
+        if (!missing.isEmpty())
+            fail("Missing formats for " + type + ": " + missing);
+    }
+
+    /** Collect the format codes while the writer still has the decoded objects and its version registry. */
+    ReadRecord recordWithFormats(RecordType type, Map<String, String> snapshot, WALRecord rec) throws Exception {
+        if (rec instanceof DataRecord data) {
+            if (!"0".equals(snapshot.get(ENCRYPTED_ENTRY_COUNT)))
+                return new ReadRecord(type, snapshot);
+
+            List<DataEntry> entries = data.writeEntries();
+
+            if (entries.size() == 1) {
+                DataEntry entry = entries.get(0);
+
+                for (Field fld : fields(DataEntry.class))
+                    checkSnapshotField(snapshot, "writeEntries[0]." + fld.getName());
+
+                return new ReadRecord(type, snapshot, List.of(
+                    entry.key().cacheObjectType(),
+                    entry.value() == null ? Choice.ABSENT : entry.value().cacheObjectType(),
+                    versionCode(entry.nearXidVersion()),
+                    versionCode(entry.writeVersion())
+                ), false);
+            }
+
+            return new ReadRecord(type, snapshot, List.of(), entries.size() == 2 && distinct(entries.get(0), entries.get(1)));
         }
 
-        if (observed instanceof Set<?> clss)
-            return clss.stream().map(this::toVersionCodes).collect(Collectors.toSet());
+        List<Field> flds = formatFields(rec.getClass());
 
-        return observed;
+        if (flds.isEmpty())
+            return new ReadRecord(type, snapshot);
+
+        List<Object> codes = new ArrayList<>(flds.size());
+
+        for (Field fld : flds) {
+            checkSnapshotField(snapshot, fld.getName());
+
+            Object val = fld.get(rec);
+
+            if (val instanceof BPlusIO<?> io)
+                codes.add(pageFormat(io));
+            else if (val instanceof Set<?> set)
+                codes.add(set.stream().map(this::versionCode).collect(Collectors.toSet()));
+            else
+                codes.add(versionCode(val));
+        }
+
+        return new ReadRecord(type, snapshot, codes, false);
+    }
+
+    /** A format seen in memory is only tested across versions if its fields reach the snapshot. */
+    private static void checkSnapshotField(Map<String, String> fields, String path) {
+        assertTrue("Missing field in WAL snapshot: " + path, fields.containsKey(path)
+            || fields.keySet().stream().anyMatch(key -> key.startsWith(path + '.')));
+    }
+
+    /** */
+    private Object versionCode(@Nullable Object ver) {
+        if (ver == null)
+            return Choice.ABSENT;
+
+        Byte code = vers.inverse().get(ver.getClass());
+
+        assertNotNull("Unknown GridCacheVersion class: " + ver.getClass().getName(), code);
+
+        return code;
+    }
+
+    /** */
+    private static boolean distinct(DataEntry first, DataEntry second) throws IgniteCheckedException {
+        return first.key() != null && second.key() != null && second.value() != null
+            && first.op() != second.op()
+            && !sameCacheObject(first.key(), second.key())
+            && !sameCacheObject(first.value(), second.value());
+    }
+
+    /** */
+    private static boolean sameCacheObject(@Nullable CacheObject a, @Nullable CacheObject b) throws IgniteCheckedException {
+        if (a == null || b == null)
+            return a == b;
+
+        return a.cacheObjectType() == b.cacheObjectType() && Arrays.equals(a.valueBytes(null), b.valueBytes(null));
     }
 
     /** */
@@ -904,18 +905,11 @@ class WalRecordSamples {
     }
 
     /** @return Cached format-bearing fields of {@code recCls} in declaration hierarchy order. */
-    private static List<Field> formatFields(Class<?> recCls) {
-        return FORMAT_FIELDS.computeIfAbsent(recCls, cls -> WalRecordFields.instanceFields(cls).stream()
+    private List<Field> formatFields(Class<?> recCls) {
+        return formatFields.computeIfAbsent(recCls, cls -> fields(cls).stream()
             .filter(fld -> BPlusIO.class.isAssignableFrom(fld.getType())
                 || fld.getType() == GridCacheVersion.class
                 || isVersionSetField(fld))
-            .toList());
-    }
-
-    /** @return Cached direct enum fields of {@code recCls} in declaration hierarchy order. */
-    private static List<Field> enumFields(Class<?> recCls) {
-        return ENUM_FIELDS.computeIfAbsent(recCls, cls -> WalRecordFields.instanceFields(cls).stream()
-            .filter(fld -> fld.getType().isEnum())
             .toList());
     }
 
@@ -938,132 +932,13 @@ class WalRecordSamples {
         int encryptedEntries
     ) { }
 
-    /** Storage-format and enum metadata extracted directly from one decoded {@link WALRecord} during WAL iteration. */
-    record ObservedFormat(
-        boolean wholeRecordEncrypted,
-        int encryptedEntries,
-        boolean distinctPair,
-        List<Object> formats,
-        Set<GridCacheOperation> ops,
-        Map<String, Enum<?>> enums
-    ) {
-        /** Shared instance for plain records without polymorphic storage-format or enum fields. */
-        private static final ObservedFormat PLAIN = new ObservedFormat(false, 0, false, List.of(), Set.of(), Map.of());
-
-        /** Shared instance for undecrypted whole-record placeholders. */
-        private static final ObservedFormat WHOLE_ENCRYPTED = new ObservedFormat(true, 0, false, List.of(), Set.of(), Map.of());
-
-        /** Extracts format metadata from {@code rec} without retaining the record instance or touching encrypted placeholders. */
-        static ObservedFormat of(WALRecord rec) throws Exception {
-            if (rec.type() == RecordType.ENCRYPTED_RECORD)
-                return WHOLE_ENCRYPTED;
-
-            Map<String, Enum<?>> enums = observedEnums(rec);
-
-            if (rec instanceof DataRecord dataRec) {
-                List<DataEntry> entries = dataRec.writeEntries();
-                int encCnt = (int)entries.stream().filter(EncryptedDataEntry.class::isInstance).count();
-
-                if (encCnt > 0)
-                    return new ObservedFormat(false, encCnt, false, List.of(), Set.of(), Map.of());
-
-                Set<GridCacheOperation> ops = entries.isEmpty()
-                    ? Set.of()
-                    : Sets.immutableEnumSet(entries.stream().map(DataEntry::op).toList());
-
-                if (entries.size() == 1) {
-                    DataEntry entry = entries.get(0);
-
-                    return new ObservedFormat(false, 0, false, List.of(
-                        entry.key().cacheObjectType(),
-                        entry.value() == null ? Choice.ABSENT : entry.value().cacheObjectType(),
-                        versionOrAbsent(entry.nearXidVersion()),
-                        versionOrAbsent(entry.writeVersion())
-                    ), ops, enums);
-                }
-
-                if (entries.size() == 2) {
-                    DataEntry first = entries.get(0);
-                    DataEntry second = entries.get(1);
-                    boolean distinct = first.key() != null && second.key() != null && second.value() != null
-                        && first.op() != second.op()
-                        && !sameCacheObject(first.key(), second.key())
-                        && !sameCacheObject(first.value(), second.value());
-
-                    return new ObservedFormat(false, 0, distinct, List.of(), ops, enums);
-                }
-
-                return new ObservedFormat(false, 0, false, List.of(), ops, enums);
-            }
-
-            List<Field> fmtFlds = formatFields(rec.getClass());
-
-            if (fmtFlds.isEmpty() && enums.isEmpty())
-                return PLAIN;
-
-            List<Object> fmts = new ArrayList<>(fmtFlds.size());
-
-            for (Field fld : fmtFlds) {
-                Object val = fld.get(rec);
-
-                if (BPlusIO.class.isAssignableFrom(fld.getType()))
-                    fmts.add(val instanceof BPlusIO<?> io ? pageFormat(io) : null);
-                else if (fld.getType() == GridCacheVersion.class)
-                    fmts.add(versionOrAbsent((GridCacheVersion)val));
-                else if (val instanceof Set<?> set) {
-                    Set<Object> clss = new HashSet<>();
-
-                    for (Object elem : set)
-                        clss.add(elem == null ? Choice.ABSENT : elem.getClass());
-
-                    fmts.add(clss);
-                }
-                else
-                    fmts.add(null);
-            }
-
-            return new ObservedFormat(false, 0, false, fmts, Set.of(), enums);
-        }
-
-        /** @return Direct enum values and decoded partition state observed on {@code rec}. */
-        private static Map<String, Enum<?>> observedEnums(WALRecord rec) throws IllegalAccessException {
-            List<Field> flds = enumFields(rec.getClass());
-            boolean partRec = rec instanceof PartitionMetaStateRecord;
-
-            if (flds.isEmpty() && !partRec)
-                return Map.of();
-
-            Map<String, Enum<?>> res = new LinkedHashMap<>();
-
-            for (Field fld : flds) {
-                Enum<?> val = (Enum<?>)fld.get(rec);
-
-                if (val != null)
-                    res.put(fld.getName(), val);
-            }
-
-            if (partRec)
-                res.put("state", GridDhtPartitionState.fromOrdinal(((PartitionMetaStateRecord)rec).state()));
-
-            return res;
-        }
-
+    /** Only the writing version needs the format combination and the multi-entry check. */
+    record ReadRecord(RecordType filterType, Map<String, String> fields, List<Object> formats, boolean distinctPair) {
         /** */
-        private static Object versionOrAbsent(@Nullable GridCacheVersion ver) {
-            return ver == null ? Choice.ABSENT : ver.getClass();
-        }
-
-        /** */
-        private static boolean sameCacheObject(@Nullable CacheObject a, @Nullable CacheObject b) throws IgniteCheckedException {
-            if (a == null || b == null)
-                return a == b;
-
-            return a.cacheObjectType() == b.cacheObjectType() && Arrays.equals(a.valueBytes(null), b.valueBytes(null));
+        ReadRecord(RecordType filterType, Map<String, String> fields) {
+            this(filterType, fields, List.of(), false);
         }
     }
-
-    /** Single-pass WAL read entry combining filter type, cross-version field snapshot, and local format metadata. */
-    record ReadRecord(RecordType filterType, Map<String, String> fields, ObservedFormat format) { }
 
     /** Snapshot of one decoded WAL record paired with its unique sample name. */
     record NamedRecord(String name, Map<String, String> fields) implements Serializable { }

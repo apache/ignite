@@ -231,7 +231,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
 
         writeToWal(node, samples.records());
 
-        List<ReadRecord> read = readWal();
+        List<ReadRecord> read = readWal(samples);
 
         samples.verifyRead(read, false);
 
