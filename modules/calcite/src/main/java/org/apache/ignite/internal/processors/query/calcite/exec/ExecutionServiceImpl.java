@@ -630,9 +630,17 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
 
         Row row;
         ModifyTuple tuple;
+        boolean allLiterals = true;
+
+        for (RexNode exp : expressions) {
+            if (!(exp instanceof RexLiteral)) {
+                allLiterals = false;
+                break;
+            }
+        }
 
         try {
-            if (expressions.stream().allMatch(e -> e instanceof RexLiteral)) {
+            if (allLiterals) {
                 // Literals don't require expressions compilation.
                 RelDataType rowType = RexUtil.createStructType(ectx.getTypeFactory(), expressions);
 
