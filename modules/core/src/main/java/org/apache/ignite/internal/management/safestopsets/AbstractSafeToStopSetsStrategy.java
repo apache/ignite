@@ -20,7 +20,6 @@ package org.apache.ignite.internal.management.safestopsets;
 import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.lang.IgniteExperimental;
 
 /**
  * Base class for the strategies that read the partition owners and build the answer from them with the common
@@ -28,7 +27,6 @@ import org.apache.ignite.lang.IgniteExperimental;
  * constraint, the node order, the maximum set size, and whether the local search is enabled. A strategy that does
  * not fit this shape implements {@link SafeToStopSetsStrategy} directly.
  */
-@IgniteExperimental
 public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsStrategy {
     /**
      * Builds the answer from the actual partition owners: reads them once, builds the hypergraph, runs the

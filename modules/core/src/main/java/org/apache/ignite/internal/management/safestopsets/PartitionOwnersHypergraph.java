@@ -30,7 +30,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.internal.util.typedef.internal.S;
-import org.apache.ignite.lang.IgniteExperimental;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -50,7 +49,6 @@ import org.jetbrains.annotations.Nullable;
  * </ul>
  * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}.
  */
-@IgniteExperimental
 public final class PartitionOwnersHypergraph {
     /** Snapshot nodes; an edge is a bit set over these indices. */
     private final List<ClusterNode> nodes;

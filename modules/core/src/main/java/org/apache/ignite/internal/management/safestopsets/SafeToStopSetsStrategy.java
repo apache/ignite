@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.apache.ignite.lang.IgniteExperimental;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -46,7 +45,6 @@ import org.jetbrains.annotations.NotNull;
  *
  * @see SafeToStopSetsCommandArg#strategy()
  */
-@IgniteExperimental
 public interface SafeToStopSetsStrategy {
     /** Unique name, referred from the command line option. */
     String name();

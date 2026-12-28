@@ -32,7 +32,6 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.lang.IgniteExperimental;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -40,7 +39,6 @@ import org.jetbrains.annotations.Nullable;
  * owner hypergraph, the greedy pass, the local search and the verification. The class has no state, its methods
  * are static, and the same snapshot always produces the same result.
  */
-@IgniteExperimental
 public final class SafeToStopSetsSupport {
     /** Characters of an option name: letters, digits, {@code '.'}, {@code '_'} and {@code '-'}. */
     private static final Pattern OPTION_NAME = Pattern.compile("[A-Za-z0-9._-]+");

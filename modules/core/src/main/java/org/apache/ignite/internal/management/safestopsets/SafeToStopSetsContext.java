@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
-import org.apache.ignite.lang.IgniteExperimental;
 
 /**
  * Read-only topology snapshot of the cluster state that a strategy builds its answer from: the cluster is never
@@ -30,7 +29,6 @@ import org.apache.ignite.lang.IgniteExperimental;
  * makes it stale. The members are abstract on purpose: the answer is always known here, so a missing input fails
  * compilation instead of silently degrading the typical run to the expensive path.
  */
-@IgniteExperimental
 public interface SafeToStopSetsContext {
     /**
      * @return Topology version of the topology snapshot; the result is valid only for it.

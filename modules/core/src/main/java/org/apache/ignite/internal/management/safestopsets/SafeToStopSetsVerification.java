@@ -21,7 +21,6 @@ import java.util.Collections;
 import java.util.List;
 import org.apache.ignite.internal.util.typedef.internal.A;
 import org.apache.ignite.internal.util.typedef.internal.S;
-import org.apache.ignite.lang.IgniteExperimental;
 
 /**
  * Result of {@link SafeToStopSetsSupport#verify}. Immutable.
@@ -33,7 +32,6 @@ import org.apache.ignite.lang.IgniteExperimental;
  * "NOT_READY", "UNSTABLE" and "SPLIT_REJECTED" are failures, the command must not print any sets. "NOT_READY" and
  * "UNSTABLE" are cluster faults, "SPLIT_REJECTED" is a strategy fault.
  */
-@IgniteExperimental
 public final class SafeToStopSetsVerification {
     /**
      * How the verification ended: the basis of a successful answer, or the reason why the answer was refused. Only
