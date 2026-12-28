@@ -32,7 +32,7 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Tests the user-facing output of {@link SafeToStopSetsCommand#printResult}: the diagnostics header (topology
- * version, strategy identity, the basis of the verification), the set listing with the node that cannot be
+ * version, strategy identity, the verification mode), the set listing with the node that cannot be
  * stopped without data loss separated and the graceful-shutdown block, the sections printed only when the
  * result declares them, and the order of the groups and of the named sections.
  */
@@ -67,7 +67,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         assertTrue(out.toString(), out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(out.toString(), out.contains("  [1] a, b"));
         assertTrue(out.toString(), out.contains("  [2] c"));
-        assertFalse("No node cannot be stopped, output: " + out,
+        assertFalse("Every node can be stopped, output: " + out,
             out.contains("Nodes that cannot be stopped without data loss"));
 
         for (String hdr : Arrays.asList("Excluded caches or cache groups", "Partition distribution warnings",
@@ -127,7 +127,7 @@ public class SafeToStopSetsPrintResultSelfTest {
         assertTrue(text, out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
         assertTrue(text, out.contains("  [1] a"));
         assertTrue(text, out.contains("  [2] b"));
-        assertFalse("No node cannot be stopped, output: " + text,
+        assertFalse("Every node can be stopped, output: " + text,
             text.contains("Nodes that cannot be stopped without data loss"));
     }
 

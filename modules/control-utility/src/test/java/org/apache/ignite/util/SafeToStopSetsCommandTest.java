@@ -134,7 +134,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         }
 
         assertEquals("Expected two sets of two nodes, output:\n" + out, 2, setLines);
-        assertFalse("No node cannot be stopped, output:\n" + out,
+        assertFalse("Every node can be stopped, output:\n" + out,
             out.contains("Nodes that cannot be stopped without data loss"));
 
         SafeToStopSetsTaskResult res = (SafeToStopSetsTaskResult)lastOperationResult;
@@ -215,7 +215,7 @@ public class SafeToStopSetsCommandTest extends GridCommandHandlerAbstractTest {
         GridTestUtils.assertContains(log, out, "Safe-to-stop sets (stop the nodes of one set at a time):");
         GridTestUtils.assertContains(log, out, "  [1] ");
         GridTestUtils.assertContains(log, out, "  [2] ");
-        assertFalse("No node cannot be stopped, output:\n" + out,
+        assertFalse("Every node can be stopped, output:\n" + out,
             out.contains("Nodes that cannot be stopped without data loss"));
     }
 

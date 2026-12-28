@@ -635,13 +635,13 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * A rejection without a reason and a reason on a successful outcome are both refused: the result must not be
-     * able to carry {@code violations()} that contradict {@code failed()}.
+     * A rejection without a violation and a violation on a successful outcome are both refused: the result must not
+     * be able to carry {@code violations()} that contradict {@code failed()}.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerificationRejectsInconsistentOutcomeAndReasons() throws Exception {
+    public void testVerificationRejectsInconsistentOutcomeAndViolations() throws Exception {
         assertThrowsMsg(IllegalArgumentException.class, () -> {
             new SafeToStopSetsVerification(
                 SafeToStopSetsVerification.Outcome.SPLIT_REJECTED, Collections.emptyList());
@@ -655,12 +655,12 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     // ---------------------------------------------------------------------
-    // Verification: configuration-only (D24)
+    // Verification: affinity placement
     // ---------------------------------------------------------------------
 
     /**
      * When the owners were not read, the configuration allows a configuration-only answer, and every group fits
-     * into the configuration's size bound, the answer is marked {@code AFFINITY_PLACEMENT} with a reason.
+     * into the configuration's size bound, the answer is marked {@code AFFINITY_PLACEMENT}.
      *
      * @throws Exception If failed.
      */

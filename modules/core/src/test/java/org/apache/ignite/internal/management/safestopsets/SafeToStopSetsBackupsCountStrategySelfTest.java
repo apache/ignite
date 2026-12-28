@@ -262,8 +262,7 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
 
     /**
      * The state guard is not a refusal: when the partition distribution is not final the
-     * strategy reads the partition owners and computes from them. The engine itself is wired by
-     * the next stage, so the read is observed here and the computation is not.
+     * strategy reads the partition owners and computes from them.
      *
      * @throws Exception If failed.
      */

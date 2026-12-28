@@ -468,7 +468,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Invokes the task on the coordinator only (the behavior of the command since 6.1).
+     * Invokes the task on the coordinator only: the command maps the computation to the coordinator.
      *
      * @return The task result.
      * @throws Exception If failed.
@@ -478,7 +478,7 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
     }
 
     /**
-     * Invokes the task on the coordinator only (the behavior of the command since 6.1).
+     * Invokes the task on the coordinator only: the command maps the computation to the coordinator.
      *
      * @param arg Task argument.
      * @return The task result.
