@@ -349,6 +349,11 @@ public class MemoryQuotasIntegrationTest extends AbstractBasicIntegrationTest {
             .resultSize(800)
             .check();
 
+        assertQuery("SELECT ANY_VALUE(b) FROM tbl GROUP BY MOD(id, 100)")
+            .matches(QueryChecker.containsSubPlan("IgniteColocatedHashAggregate"))
+            .resultSize(100)
+            .check();
+
         assertThrows("SELECT ANY_VALUE(b) FROM tbl GROUP BY id",
             IgniteSQLException.class, "Query quota exceeded");
 
