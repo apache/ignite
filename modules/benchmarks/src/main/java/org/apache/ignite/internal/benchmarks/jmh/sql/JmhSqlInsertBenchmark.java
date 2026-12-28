@@ -69,7 +69,7 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
         insertStr = createInsertStatement();
         multiInsertStr = createMultiInsertStatement();
 
-        executeSql(createTxAwareTable(false, TABLE_NAME));
+        executeSql(createTxAwareTable(false));
     }
 
     /**
@@ -125,8 +125,8 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
     }
 
     /** */
-    static String createTxAwareTable(boolean transactional, String tableName) {
-        return "CREATE TABLE " + tableName +
+    static String createTxAwareTable(boolean transactional) {
+        return "CREATE TABLE " + TABLE_NAME +
             "(ycsb_key int PRIMARY KEY," +
             "field1   varchar(100)," +
             "field2   varchar(100)," +

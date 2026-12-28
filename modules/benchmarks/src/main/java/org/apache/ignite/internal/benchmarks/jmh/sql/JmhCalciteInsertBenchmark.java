@@ -79,7 +79,7 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
 
         insertStr = createInsertStatement();
 
-        executeSql(createTxAwareTable(transactional, "dept"));
+        executeSql(createTxAwareTable(transactional));
     }
 
     /**
