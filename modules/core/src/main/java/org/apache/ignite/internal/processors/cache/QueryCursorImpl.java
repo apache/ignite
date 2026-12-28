@@ -30,7 +30,6 @@ import org.apache.ignite.internal.processors.cache.query.QueryCursorEx;
 import org.apache.ignite.internal.processors.query.GridQueryCancel;
 import org.apache.ignite.internal.processors.query.GridQueryFieldMetadata;
 import org.apache.ignite.internal.sql.optimizer.affinity.PartitionResult;
-import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.internal.processors.cache.QueryCursorImpl.State.CLOSED;
 import static org.apache.ignite.internal.processors.cache.QueryCursorImpl.State.COMPLETED;
@@ -58,7 +57,7 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
     private volatile State state = IDLE;
 
     /** */
-    private @Nullable Supplier<List<GridQueryFieldMetadata>> fieldsMeta;
+    private Supplier<List<GridQueryFieldMetadata>> fieldsMeta;
 
     /** */
     private final GridQueryCancel cancel;
@@ -179,7 +178,7 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
      * @param fieldsMeta SQL Fields query result metadata.
      */
     public void fieldsMeta(List<GridQueryFieldMetadata> fieldsMeta) {
-        this.fieldsMeta = fieldsMeta == null ? null : () -> fieldsMeta;
+        this.fieldsMeta = () -> fieldsMeta;
     }
 
     /** @param fieldsMeta SQL Fields query result metadata supplier. */
@@ -188,8 +187,8 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
     }
 
     /** @return SQL Fields query result metadata. */
-    @Override public @Nullable List<GridQueryFieldMetadata> fieldsMeta() {
-        return fieldsMeta == null ? null : fieldsMeta.get();
+    @Override public List<GridQueryFieldMetadata> fieldsMeta() {
+        return fieldsMeta.get();
     }
 
     /** {@inheritDoc} */
