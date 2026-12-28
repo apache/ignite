@@ -25,15 +25,14 @@ import javax.cache.expiry.ExpiryPolicy;
 import javax.cache.processor.EntryProcessor;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cache.CacheWriteSynchronizationMode;
+import org.apache.ignite.internal.Deployable;
 import org.apache.ignite.internal.MarshallableMessage;
 import org.apache.ignite.internal.Marshalled;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheEntryPredicate;
 import org.apache.ignite.internal.processors.cache.CacheObject;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.processors.cache.distributed.IgniteExternalizableExpiryPolicy;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
@@ -54,7 +53,7 @@ import static org.apache.ignite.internal.processors.cache.GridCacheOperation.UPD
 /**
  * Lite DHT cache update request sent from near node to primary node.
  */
-public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdateRequest implements MarshallableMessage, DeployableMessage {
+public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdateRequest implements MarshallableMessage {
     /** Keys to update. */
     @Order(0)
     @GridToStringInclude
@@ -65,6 +64,7 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
     List<CacheObject> vals;
 
     /** Entry processors. */
+    @Deployable
     @Marshalled("entryProcessorsBytes")
     List<Object> entryProcessors;
 
@@ -85,7 +85,8 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
     GridLongList conflictExpireTimes;
 
     /** Optional arguments for entry processor. */
-    private @Nullable Object[] invokeArgs;
+    @Deployable("invokeArgsBytes")
+    @Nullable Object[] invokeArgs;
 
     /** Entry processor arguments bytes. */
     @Order(6)
@@ -366,21 +367,6 @@ public class GridNearAtomicFullUpdateRequest extends GridNearAtomicAbstractUpdat
 
         if (operation() == TRANSFORM && invokeArgsBytes != null && invokeArgs == null)
             invokeArgs = unmarshalInvokeArguments(invokeArgsBytes, marsh, clsLdr);
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (operation() != TRANSFORM)
-            return false;
-
-        // Gated on the object, not on the bytes: the generated unmarshal nulls the companion once it is done.
-        if (entryProcessors != null)
-            deployCollection(entryProcessors, ctx);
-
-        if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
-            deployInvokeArguments(invokeArgs, ctx);
-
-        return true;
     }
 
     /** {@inheritDoc} */

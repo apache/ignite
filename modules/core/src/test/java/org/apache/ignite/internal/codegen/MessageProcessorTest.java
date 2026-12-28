@@ -807,9 +807,9 @@ public class MessageProcessorTest {
             .hasSourceEquivalentTo(javaFile("TestCacheIdMessageDeployer.java"));
     }
 
-    /** Verifies a {@code DeployableMessage}'s generated deployer delegates to its custom {@code deploy}. */
+    /** Verifies {@code @Deployable} fields are deployed by the generated deployer while they are not marshalled. */
     @Test
-    public void testDeployerDelegatesToCustomDeployment() {
+    public void testDeployerHandlesDeployableFields() {
         Compilation compilation = compile("TestDeployableMessage.java");
 
         assertThat(compilation).succeeded();
@@ -817,6 +817,46 @@ public class MessageProcessorTest {
         assertThat(compilation)
             .generatedSourceFile("org.apache.ignite.internal.TestDeployableMessageDeployer")
             .hasSourceEquivalentTo(javaFile("TestDeployableMessageDeployer.java"));
+    }
+
+    /** Verifies a deployer of a subclass deploys its own {@code @Deployable} fields first, then the inherited ones. */
+    @Test
+    public void testDeployerHandlesInheritedDeployableFields() {
+        Compilation compilation = compile("TestDeployableMessage.java", "TestDeployableChildMessage.java");
+
+        assertThat(compilation).succeeded();
+
+        assertThat(compilation)
+            .generatedSourceFile("org.apache.ignite.internal.TestDeployableChildMessageDeployer")
+            .hasSourceEquivalentTo(javaFile("TestDeployableChildMessageDeployer.java"));
+    }
+
+    /** Verifies a {@code @Deployable} field that names no companion and is not {@code @Marshalled} is rejected. */
+    @Test
+    public void testDeployableFieldWithoutCompanionRejected() {
+        Compilation compilation = compile("TestDeployableNoCompanionMessage.java");
+
+        assertThat(compilation).failed();
+        assertThat(compilation).hadErrorContaining("@Deployable field 'obj' of ");
+        assertThat(compilation).hadErrorContaining(" must name its companion wire field or be @Marshalled with a single companion");
+    }
+
+    /** Verifies a {@code @Deployable} field that names a companion the message does not have is rejected. */
+    @Test
+    public void testDeployableFieldWithUnknownCompanionRejected() {
+        Compilation compilation = compile("TestDeployableUnknownCompanionMessage.java");
+
+        assertThat(compilation).failed();
+        assertThat(compilation).hadErrorContaining("@Deployable companion field 'noSuchField' not found in ");
+    }
+
+    /** Verifies a {@code @Deployable} field of a message that is not a {@link GridCacheMessage} is rejected. */
+    @Test
+    public void testDeployableFieldOfNotCacheMessageRejected() {
+        Compilation compilation = compile("TestDeployableNotCacheMessage.java");
+
+        assertThat(compilation).failed();
+        assertThat(compilation).hadErrorContaining("@Deployable is supported only for GridCacheMessage subclasses: ");
     }
 
     /** Verifies a deployer with several deployable parts deploys every part and combines their results. */

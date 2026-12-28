@@ -18,25 +18,24 @@
 package org.apache.ignite.internal;
 
 import java.util.Collection;
-import org.apache.ignite.IgniteCheckedException;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.transactions.IgniteTxEntry;
 
-public class TestMultiDeployMessage extends GridCacheIdMessage implements DeployableMessage {
+public class TestMultiDeployMessage extends GridCacheIdMessage {
     @Order(0)
     Collection<IgniteTxEntry> reads;
 
     @Order(1)
     Collection<IgniteTxEntry> writes;
 
+    @Deployable
+    @Marshalled("objBytes")
+    Object obj;
+
+    @Order(2)
+    byte[] objBytes;
+
     public short directType() {
         return 0;
-    }
-
-    @Override public boolean deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        // Custom deployment that cannot be inferred from field types.
-        return false;
     }
 }
