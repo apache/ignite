@@ -115,7 +115,9 @@ namespace Apache.Ignite.Core.Tests.Common
             Assert.GreaterOrEqual(nodeVersion.Major, 2);
             Assert.GreaterOrEqual(nodeVersion.Minor, 0);
             Assert.GreaterOrEqual(nodeVersion.Maintenance, 0);
-            Assert.GreaterOrEqual(nodeVersion.Stage, "SNAPSHOT");
+
+            // Stage is "SNAPSHOT" for dev builds and empty for release versions.
+            Assert.That(nodeVersion.Stage, Is.Empty.Or.EqualTo("SNAPSHOT"));
         }
 
         [Test]
