@@ -76,7 +76,7 @@ final class RowWindowPartitionFrame<Row> extends WindowPartitionFrame<Row> {
         if (cachedStartOffset == null)
             return 0;
         else {
-            int idx = applyOffset(rowIdx, cachedStartOffset, size() - 1);
+            int idx = applyOffset(rowIdx, cachedStartOffset, size());
             return Math.max(idx, 0);
         }
     }

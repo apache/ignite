@@ -615,3 +615,15 @@ ORDER BY id;
 1	NULL
 2	NULL
 3	10
+
+# Frame past end of partition
+query IIIII
+SELECT id,
+    FIRST_VALUE(id) OVER w, LAST_VALUE(id) OVER w,
+    COUNT(*) OVER w, SUM(id) OVER w
+FROM (VALUES (1), (2)) AS t(id)
+WINDOW w AS (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING)
+ORDER BY id;
+----
+1	2	2	1	2
+2	NULL	NULL	0	NULL
