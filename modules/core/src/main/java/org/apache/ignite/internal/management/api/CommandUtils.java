@@ -20,6 +20,7 @@ package org.apache.ignite.internal.management.api;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -32,6 +33,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -343,26 +345,64 @@ public class CommandUtils {
      * @param positionalParamVisitor Visitor of positional parameters.
      * @param namedParamVisitor Visitor of named parameters.
      * @param argumentGroupVisitor Visitor of "one of" parameters.
-     * @param <A> Argument type.
      */
-    public static <A extends IgniteDataTransferObject> void visitCommandParams(
-        Class<A> argCls,
+    public static void visitCommandParams(
+        Class<?> argCls,
         Consumer<Field> positionalParamVisitor,
         Consumer<Field> namedParamVisitor,
         BiConsumer<ArgumentGroup, List<Field>> argumentGroupVisitor
     ) {
-        Class<? extends IgniteDataTransferObject> clazz0 = argCls;
+        visitArgumentObjects(argCls, null, new HashSet<>(), (cls, obj) ->
+            visitParameters(cls, positionalParamVisitor, namedParamVisitor, argumentGroupVisitor));
+    }
 
-        List<Class<? extends IgniteDataTransferObject>> classes = new ArrayList<>();
+    /** Visits the root argument type and its nested types, passing their instances when available. */
+    private static void visitArgumentObjects(
+        Class<?> cls,
+        @Nullable Object obj,
+        Set<Class<?>> path,
+        BiFunction<Class<?>, Object, List<Field>> visitor
+    ) {
+        if (!path.add(cls))
+            throw new IllegalArgumentException("Circular nested arguments: " + cls.getName());
 
-        while (clazz0 != IgniteDataTransferObject.class) {
-            classes.add(clazz0);
+        for (Field fld : visitor.apply(cls, obj)) {
+            Object child = null;
 
-            clazz0 = (Class<? extends IgniteDataTransferObject>)clazz0.getSuperclass();
+            if (obj != null) {
+                try {
+                    fld.setAccessible(true);
+                    child = fld.get(obj);
+                }
+                catch (IllegalAccessException e) {
+                    throw new IgniteException(e);
+                }
+
+                if (child == null)
+                    throw new IllegalArgumentException("Nested arguments must be initialized: " + fld);
+            }
+
+            visitArgumentObjects(fld.getType(), child, path, visitor);
         }
+
+        path.remove(cls);
+    }
+
+    /** Visits the parameters and groups of one object and returns its nested argument fields in declaration order. */
+    private static List<Field> visitParameters(
+        Class<?> argCls,
+        Consumer<Field> positionalParamVisitor,
+        Consumer<Field> namedParamVisitor,
+        BiConsumer<ArgumentGroup, List<Field>> argGrpVisitor
+    ) {
+        List<Class<?>> classes = new ArrayList<>();
+
+        for (Class<?> c = argCls; c != null && c != Object.class; c = c.getSuperclass())
+            classes.add(c);
 
         List<Field> positionalParams = new ArrayList<>();
         List<Field> namedParams = new ArrayList<>();
+        List<Field> nested = new ArrayList<>();
 
         List<ArgumentGroup> argGprs = argumentGroups(argCls);
 
@@ -389,6 +429,8 @@ public class CommandUtils {
                     positionalParams.add(fld);
                 else if (fld.isAnnotationPresent(Argument.class))
                     namedParams.add(fld);
+                else if (fld.isAnnotationPresent(NestedArguments.class))
+                    nested.add(fld);
             }
         }
 
@@ -397,7 +439,9 @@ public class CommandUtils {
         namedParams.forEach(namedParamVisitor);
 
         for (int i = 0; i < grpFlds.size(); ++i)
-            argumentGroupVisitor.accept(argGprs.get(i), grpFlds.get(i));
+            argGrpVisitor.accept(argGprs.get(i), grpFlds.get(i));
+
+        return nested;
     }
 
     /**
@@ -714,7 +758,7 @@ public class CommandUtils {
     }
 
     /**
-     * Fill and vaildate command argument.
+     * Creates, fills and validates a command argument.
      *
      * @param argCls Argument class.
      * @param positionalParamProvider Provider of positional parameters.
@@ -728,32 +772,58 @@ public class CommandUtils {
         Function<Field, Object> paramProvider
     ) {
         try {
-            ArgumentState<A> arg = new ArgumentState<>(argCls);
-
-            visitCommandParams(
-                argCls,
-                fld -> arg.accept(fld, positionalParamProvider.apply(fld, arg.nextIdx())),
-                fld -> arg.accept(fld, paramProvider.apply(fld)),
-                (argGrp, flds) -> flds.forEach(fld -> {
-                    if (fld.isAnnotationPresent(Positional.class))
-                        arg.accept(fld, positionalParamProvider.apply(fld, arg.nextIdx()));
-                    else
-                        arg.accept(fld, paramProvider.apply(fld));
-                })
-            );
-
-            for (int grpIdx = 0; grpIdx < arg.argGrps.size(); ++grpIdx) {
-                if (!arg.argGrps.get(grpIdx).optional() && !arg.grpFldExists[grpIdx]) {
-                    throw new IllegalArgumentException("One of " + toFormattedNames(argCls, arg.grpdFlds.get(grpIdx))
-                        + " required");
-                }
-            }
-
-            return arg.res;
+            // JMX clients may supply DTO defaults for unselected alternatives, e.g. typeId=0 alongside typeName.
+            return fillArgument(argCls.newInstance(), positionalParamProvider, paramProvider, true);
         }
         catch (InstantiationException | IllegalAccessException e) {
             throw new IgniteException(e);
         }
+    }
+
+    /**
+     * Applies supplied arguments to an existing object, preserving omitted settings and nested instances.
+     *
+     * @param target Object to update.
+     * @param positionalParamProvider Provider of positional parameters.
+     * @param paramProvider Provider of named parameters. A {@code null} value means the option was omitted.
+     * @return Updated object.
+     */
+    public static <A> A fillArgument(
+        A target,
+        BiFunction<Field, Integer, Object> positionalParamProvider,
+        Function<Field, Object> paramProvider
+    ) {
+        return fillArgument(target, positionalParamProvider, paramProvider, false);
+    }
+
+    /** Fills the target and its nested objects with the supplied values and validates each object's argument groups. */
+    private static <A> A fillArgument(
+        A target,
+        BiFunction<Field, Integer, Object> positionalParamProvider,
+        Function<Field, Object> paramProvider,
+        boolean newCommandArg
+    ) {
+        AtomicInteger idx = new AtomicInteger();
+
+        visitArgumentObjects(target.getClass(), target, new HashSet<>(), (cls, obj) -> {
+            ArgumentState arg = new ArgumentState(cls, obj, newCommandArg && obj == target);
+
+            Consumer<Field> apply = fld -> arg.accept(fld, fld.isAnnotationPresent(Positional.class)
+                ? positionalParamProvider.apply(fld, idx.getAndIncrement()) : paramProvider.apply(fld));
+
+            List<Field> nested = visitParameters(cls, apply, apply, (grp, flds) -> flds.forEach(apply));
+
+            for (int grpIdx = 0; grpIdx < arg.argGrps.size(); ++grpIdx) {
+                if (!arg.argGrps.get(grpIdx).optional() && !arg.grpFldExists[grpIdx]) {
+                    throw new IllegalArgumentException("One of " + toFormattedNames(cls, arg.grpdFlds.get(grpIdx))
+                        + " required");
+                }
+            }
+
+            return nested;
+        });
+
+        return target;
     }
 
     /** */
@@ -786,9 +856,12 @@ public class CommandUtils {
     }
 
     /** */
-    private static class ArgumentState<A extends IgniteDataTransferObject> implements BiConsumer<Field, Object> {
+    private static class ArgumentState {
         /** */
-        private final A res;
+        private final Object res;
+
+        /** Whether to use public command accessors and ignore values equal to the command defaults. */
+        private final boolean newCommandArg;
 
         /** */
         private final List<ArgumentGroup> argGrps;
@@ -797,14 +870,12 @@ public class CommandUtils {
         private final @Nullable boolean[] grpFldExists;
 
         /** */
-        private int idx;
-
-        /** */
         private final List<Set<String>> grpdFlds;
 
         /** */
-        public ArgumentState(Class<A> argCls) throws InstantiationException, IllegalAccessException {
-            res = argCls.newInstance();
+        private ArgumentState(Class<?> argCls, Object res, boolean newCommandArg) {
+            this.res = res;
+            this.newCommandArg = newCommandArg;
 
             argGrps = argumentGroups(argCls);
 
@@ -813,17 +884,8 @@ public class CommandUtils {
             grpFldExists = argGrps.isEmpty() ? null : new boolean[argGrps.size()];
         }
 
-        /** */
-        private int nextIdx() {
-            int idx0 = idx;
-
-            idx++;
-
-            return idx0;
-        }
-
-        /** {@inheritDoc} */
-        @Override public void accept(Field fld, Object val) {
+        /** Validates a supplied argument against its local group before assigning it. */
+        private void accept(Field fld, Object val) {
             int argGrpIdx = argumentGroupIdx(grpdFlds, fld.getName());
 
             assert argGrpIdx < argGrps.size();
@@ -841,7 +903,7 @@ public class CommandUtils {
                 throw new IllegalArgumentException("Argument " + name + " required.");
             }
 
-            if (Objects.equals(val, get(fld)))
+            if (newCommandArg && Objects.equals(val, get(fld)))
                 return;
 
             if (argGrp != null) {
@@ -859,7 +921,7 @@ public class CommandUtils {
             set(fld, val);
         }
 
-        /** */
+        /** Reads a command argument's current value through its public accessor. */
         private Object get(Field fld) {
             try {
                 return res.getClass().getMethod(fld.getName()).invoke(res);
@@ -875,10 +937,27 @@ public class CommandUtils {
             }
         }
 
-        /** */
+        /** Assigns the value through a setter or directly to the field if the configuration has no setter. */
         private void set(Field fld, Object val) {
             try {
-                res.getClass().getMethod(fld.getName(), fld.getType()).invoke(res, val);
+                String name = fld.getName();
+
+                Method setter = newCommandArg
+                    ? res.getClass().getMethod(name, fld.getType())
+                    : U.findNonPublicMethod(res.getClass(), name, fld.getType());
+
+                if (setter == null) {
+                    String beanSetter = "set" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+
+                    setter = U.findNonPublicMethod(res.getClass(), beanSetter, fld.getType());
+                }
+
+                if (setter != null)
+                    setter.invoke(res, val);
+                else {
+                    fld.setAccessible(true);
+                    fld.set(res, val);
+                }
             }
             catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IgniteException(e);

@@ -60,8 +60,10 @@ public class CLIArgumentParser {
     ) {
         this.positionalArgCfg = positionalArgCfg;
 
-        for (CLIArgument<?> cliArg : argConfiguration)
-            this.argConfiguration.put(cliArg.name(), cliArg);
+        for (CLIArgument<?> cliArg : argConfiguration) {
+            if (this.argConfiguration.putIfAbsent(cliArg.name(), cliArg) != null)
+                throw new IllegalArgumentException("Duplicate argument: " + cliArg.name());
+        }
 
         this.console = console;
     }
