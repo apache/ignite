@@ -40,6 +40,7 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
 import static org.apache.ignite.internal.benchmarks.jmh.sql.JmhSqlInsertBenchmark.createInsertStatement;
+import static org.apache.ignite.internal.benchmarks.jmh.sql.JmhSqlInsertBenchmark.createTxAwareTable;
 import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
 import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED;
 
@@ -61,9 +62,6 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
     protected boolean transactional;
 
     /** */
-    private static final String TABLE_NAME = "dept";
-
-    /** */
     private String insertStr;
 
     /** {@inheritDoc} */
@@ -81,7 +79,7 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
 
         insertStr = createInsertStatement();
 
-        createTxAwareTable(transactional);
+        executeSql(createTxAwareTable(transactional, "dept"));
     }
 
     /**
@@ -109,24 +107,6 @@ public class JmhCalciteInsertBenchmark extends JmhSqlAbstractBenchmark {
         JmhIdeBenchmarkRunner.create()
             .benchmarks(JmhCalciteInsertBenchmark.class.getSimpleName())
             .run();
-    }
-
-    /** */
-    private void createTxAwareTable(boolean transactional) {
-        executeSql("CREATE TABLE " + TABLE_NAME +
-            "(ycsb_key int PRIMARY KEY," +
-            "field1   varchar(100)," +
-            "field2   varchar(100)," +
-            "field3   varchar(100)," +
-            "field4   varchar(100)," +
-            "field5   varchar(100)," +
-            "field6   varchar(100)," +
-            "field7   varchar(100)," +
-            "field8   varchar(100)," +
-            "field9   varchar(100)," +
-            "field10  varchar(100))" +
-            (transactional ? " WITH ATOMICITY=TRANSACTIONAL" : "")
-        );
     }
 
     /** {@inheritDoc} */
