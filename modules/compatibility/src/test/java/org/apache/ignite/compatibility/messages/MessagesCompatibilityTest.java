@@ -126,11 +126,7 @@ public class MessagesCompatibilityTest extends IgniteCompatibilityAbstractTest {
         super.afterTest();
     }
 
-    /**
-     * The closure is serialized for the old node, so it must not capture the test instance.
-     *
-     * @return Configuration closure for both nodes.
-     */
+    /** Returns a serializable node configurator. */
     protected IgniteInClosure<IgniteConfiguration> configurator() {
         return MessagesCompatibilityTest::configure;
     }

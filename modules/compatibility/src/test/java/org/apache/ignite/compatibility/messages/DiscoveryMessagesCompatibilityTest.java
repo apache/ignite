@@ -63,12 +63,7 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
         super.afterTest();
     }
 
-    /**
-     * The closure is serialized for the old server, so it must not capture the test instance.
-     *
-     * @param client Whether to start a client node.
-     * @return Configuration closure for the node.
-     */
+    /** Returns a serializable node configurator. */
     protected IgniteInClosure<IgniteConfiguration> configurator(boolean client) {
         return cfg -> configure(cfg, client);
     }
