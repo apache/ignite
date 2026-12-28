@@ -601,7 +601,7 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
         IgniteCacheTable tbl = rel.getTable().unwrap(IgniteCacheTable.class);
         CacheTableDescriptor desc = rel.getTable().unwrap(CacheTableDescriptor.class);
 
-        A.ensure(tbl != null && desc != null, "Unexpected: table=" + tbl + ", descriptor=" + desc);
+        A.ensure(tbl != null && desc != null, () -> "Unexpected: table=" + tbl + ", descriptor=" + desc);
 
         if (ctx.security().enabled())
             tbl.authorize(IgniteTable.Operation.PUT);
@@ -684,7 +684,8 @@ public class ExecutionServiceImpl<Row> extends AbstractService implements Execut
                 try {
                     // The key can be already enlisted to the transaction by an entry processor of the previous DML
                     // statement (for example, DELETE), plain update of such entry is not allowed by the transaction,
-                    // so the same entry processor as in the regular flow is used here.
+                    // so the same entry processor as in the regular flow is used here. Need to be changed for putIfAbsentAsync
+                    // after https://issues.apache.org/jira/browse/IGNITE-29454
                     insertFut = cache.invokeAsync(tuple.getKey(), new ModifyNode.InsertOperation<>(tuple.getValue()));
                 }
                 finally {

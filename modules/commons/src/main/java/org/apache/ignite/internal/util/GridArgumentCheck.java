@@ -19,7 +19,7 @@ package org.apache.ignite.internal.util;
 
 import java.util.Collection;
 import java.util.Map;
-
+import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -109,6 +109,18 @@ public class GridArgumentCheck {
     public static void ensure(boolean cond, String desc) {
         if (!cond)
             throw new IllegalArgumentException(INVALID_ARG_MSG_PREFIX + desc);
+    }
+
+    /**
+     * Checks if given argument's condition is equal to {@code true}, otherwise
+     * throws {@link IllegalArgumentException} exception.
+     *
+     * @param cond Argument's value condition to check.
+     * @param desc Description supplier of the condition to be used in error message.
+     */
+    public static void ensure(boolean cond, Supplier<String> desc) {
+        if (!cond)
+            throw new IllegalArgumentException(INVALID_ARG_MSG_PREFIX + desc.get());
     }
 
     /**
