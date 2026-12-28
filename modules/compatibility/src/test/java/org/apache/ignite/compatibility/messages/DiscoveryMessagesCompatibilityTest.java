@@ -29,6 +29,7 @@ import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.IgnitionEx;
 import org.apache.ignite.lang.IgniteCallable;
+import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 import org.apache.ignite.testframework.GridTestUtils;
@@ -62,6 +63,16 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
         super.afterTest();
     }
 
+    /**
+     * The closure is serialized for the old server, so it must not capture the test instance.
+     *
+     * @param client Whether to start a client node.
+     * @return Configuration closure for the node.
+     */
+    protected IgniteInClosure<IgniteConfiguration> configurator(boolean client) {
+        return cfg -> configure(cfg, client);
+    }
+
     /** Sets discovery options used by both versions. */
     private static void configure(IgniteConfiguration cfg, boolean client) {
         cfg.setClientMode(client)
@@ -77,11 +88,9 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
     /** Checks that a current server can join an old server. */
     @Test
     public void testCurrentServerJoinsOldServer() throws Exception {
-        startGrid(1, oldVer, cfg -> configure(cfg, false));
+        startGrid(1, oldVer, configurator(false));
 
-        IgniteEx cur = startGrid(0, cfg -> {
-            configure(cfg, false);
-        });
+        IgniteEx cur = startGrid(0, configurator(false)::apply);
 
         checkTopology(cur);
 
@@ -105,11 +114,9 @@ public class DiscoveryMessagesCompatibilityTest extends IgniteCompatibilityAbstr
     /** Checks that a current client can join an old server. */
     @Test
     public void testCurrentClientJoinsOldServer() throws Exception {
-        startGrid(1, oldVer, cfg -> configure(cfg, false));
+        startGrid(1, oldVer, configurator(false));
 
-        IgniteEx cur = startGrid(0, cfg -> {
-            configure(cfg, true);
-        });
+        IgniteEx cur = startGrid(0, configurator(true)::apply);
 
         checkTopology(cur);
     }
