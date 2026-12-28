@@ -437,14 +437,12 @@ tab:C++[unsupported]
 == Transactions in SUSPENDED state
 === Overview
 
-Apache Ignite implements a mechanism for suspending user transactions.
+Apache Ignite implements a mechanism for suspending user transactions. When a transaction is active, it's bound to a thread. Ignite can suspend the transaction in the current thread and resume its execution in a new thread (suspend/resume mechanism).
 
-A transaction is suspended in two cases:
+A transaction is suspended in following cases:
 * Explicitly by user request as a result of calling the tx.suspend() method on the ClientTransaction object.
-* When the transaction is started via a thin client. In this case, the transaction is immediately transitioned to the SUSPENDED status after creation and leaves this status upon receiving subsequent requests from the client.
-
-In both cases, at the moment of suspension, the transaction is transitioned to the SUSPENDED status.
-This mechanism allows for more optimal use of server node resources – when a transaction is suspended, the thread responsible for client connections will not wait for the next message from the client but can switch to other work. This scenario eliminates situations in which threads on the server may wait for a long time for a slow client (e.g., in case of network connectivity issues), during which other tasks may be idle.
+* When the transaction is started via a thin client. In this case, the transaction is immediately transitioned to the SUSPENDED status after creation and leaves this status upon receiving subsequent requests from the client. This mechanism allows for more optimal use of server node resources – when a transaction is suspended, the thread responsible for client connections will not wait for the next message from the client but can switch to other work. This scenario eliminates situations in which threads on the server may wait for a long time for a slow client (e.g., in case of network connectivity issues), during which other tasks may be idle.
+* In transaction-aware SQL user transactions are also suspended before transitioning to query thread pool.
 
 Consider the following example of starting a transaction from a thin client:
 
