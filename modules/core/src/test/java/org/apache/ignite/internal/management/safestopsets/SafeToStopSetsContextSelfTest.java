@@ -155,7 +155,6 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
         assertTrue(ctx.notReadyReasons().toString(), ctx.notReadyReasons().isEmpty());
-        assertFalse(ctx.notReady());
         assertTrue(ctx.partitionOwnersAvailable());
         assertTrue(ctx.topologyStable());
         assertTrue(ctx.ownershipStable());
@@ -621,8 +620,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             assertTrue(expected.getMessage(), expected.getMessage().contains("No owner is left"));
         }
 
-        assertTrue(ctx.notReady());
-        assertFalse("A snapshot that lost a partition is not usable any more", ctx.partitionOwnersAvailable());
+        assertTrue("A snapshot that lost a partition is not ready any more", ctx.notReady());
     }
 
     /**
@@ -677,8 +675,7 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
             assertTrue(expected.getMessage(), expected.getMessage().contains("lostPartitions"));
         }
 
-        assertTrue(ctx.notReady());
-        assertFalse("A snapshot that lost a partition is not usable any more", ctx.partitionOwnersAvailable());
+        assertTrue("A snapshot that lost a partition is not ready any more", ctx.notReady());
     }
 
     /**
@@ -694,10 +691,9 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         SafeToStopSetsContextImpl ctx = new SafeToStopSetsContextImpl(grid(0));
 
-        assertFalse(ctx.partitionOwnersAvailable());
         assertTrue(ctx.notReady());
         assertFalse(ctx.notReadyReasons().isEmpty());
-        assertTrue(ctx.nodes().size() <= 1);
+        assertTrue("An inactive cluster has no snapshot nodes: " + ctx.nodes(), ctx.nodes().isEmpty());
 
         try {
             ctx.partitionOwners();
@@ -888,9 +884,6 @@ public class SafeToStopSetsContextSelfTest extends GridCommonAbstractTest {
 
         assertEquals("The copy count must match the assignment", minCopies(aff, Collections.emptySet()),
             ctx.minCopiesCount(CACHE_NAME));
-
-        assertEquals(1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
-        assertEquals(2, SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
 
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 

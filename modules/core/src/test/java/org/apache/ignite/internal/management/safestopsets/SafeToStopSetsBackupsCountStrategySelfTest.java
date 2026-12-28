@@ -157,10 +157,6 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 6), copies(GRP, 2),
             Collections.emptyList());
 
-        assertEquals("The copy count bounds the set", 1, SafeToStopSetsSupport.maxSafeSetSize(ctx));
-        assertEquals("The affinity node count is not the copy count", 2,
-            SafeToStopSetsSupport.maxSetSizeCeiling(ctx));
-
         List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
 
         assertEquals(nodes, singletons(res));

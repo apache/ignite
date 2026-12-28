@@ -88,7 +88,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
 
         assertNotNull(res);
         assertEquals(3, res.nodes().size());
-        assertFalse("The result must contain at least one set of size > 1", res.safeToStopSets().isEmpty());
+        assertTrue("The result must contain at least one set of size > 1: " + res.safeToStopSets(),
+            res.safeToStopSets().stream().anyMatch(grp -> grp.size() > 1));
         assertEquals(BackupsCountStrategy.NAME, res.strategyName());
         assertEquals(BackupsCountStrategy.class.getSimpleName(), res.strategyClass());
         assertTrue("A healthy cluster has no node that cannot be stopped, got: " + res.soleOwnerNodeIds(),
@@ -207,7 +208,8 @@ public class SafeToStopSetsTaskSelfTest extends GridCommonAbstractTest {
         SafeToStopSetsTaskResult res = executeTask();
 
         assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP.name(), res.outcome());
-        assertFalse("The owners allow a set of more than one node", res.safeToStopSets().isEmpty());
+        assertTrue("The owners allow a set of more than one node: " + res.safeToStopSets(),
+            res.safeToStopSets().stream().anyMatch(grp -> grp.size() > 1));
 
         for (List<UUID> grp : res.safeToStopSets())
             assertTrue("Sets are bounded by the configuration ceiling: " + grp, grp.size() <= 2);
