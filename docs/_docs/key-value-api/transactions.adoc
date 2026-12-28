@@ -455,9 +455,9 @@ include::{javaFile}[tags=suspend,indent=0]
 ----
 --
 
-. When the transaction is started, the thin client sends a ClientTxStartRequest to the server. Immediately after creation, the transaction has the ACTIVE status, but is transitioned to the SUSPENDED status, after which the suspended transaction is stored in the client's transactional context on the server.
-. The client performs cache.put(), and a ClientCachePutRequest is sent to the cluster. On the server, the method GridNearTxLocal#resume is called, and the transaction is transitioned back to the ACTIVE state. After cache.put() is executed, the transactional context is released, and the transaction is transitioned to SUSPENDED again.
-. The client performs cache.get(), and the transaction is transitioned to ACTIVE again. The trigger is ClientCacheGetRequest. Similar to step 2, after cache.get() is executed, the transactional context is released, and the transaction is transitioned back to SUSPENDED.
+. When the transaction is started, the thin client sends a request to the server. Immediately after creation, the transaction has the ACTIVE status, but is transitioned to the SUSPENDED status, after which the suspended transaction is stored in the client's transactional context on the server.
+. The client performs cache.put(). On the server side transaction is transitioned back to the ACTIVE state. After cache.put() is executed, the transactional context is released, and the transaction is transitioned to SUSPENDED again.
+. The client performs cache.get(), and the transaction is transitioned to ACTIVE again. Similar to step 2, after cache.get() is executed, the context is released, and the transaction become SUSPENDED.
 . After calling tx.commit(), the transaction exits the SUSPENDED status and its commit is performed.
 
 Thus, during its lifecycle, a transaction may enter and exit the SUSPENDED status multiple times.
