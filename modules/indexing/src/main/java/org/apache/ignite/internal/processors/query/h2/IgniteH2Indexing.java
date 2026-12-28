@@ -413,7 +413,7 @@ public class IgniteH2Indexing implements GridQueryIndexing {
                     // Convert parameters into BinaryObjects.
                     BinaryMarshaller m = ctx.marshaller();
                     byte[] paramsBytes = U.marshal(m, qryParams.arguments());
-                    final ClassLoader ldr = U.resolveClassLoader(ctx.config());
+                    final ClassLoader ldr = ctx.configClassLoader();
 
                     Object[] params = BinaryUtils.rawArrayFromBinary(m.binaryMarshaller()
                         .unmarshal(paramsBytes, ldr));

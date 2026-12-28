@@ -26,8 +26,11 @@ import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 
 /** Reusable system tests configuration. */
 public class Config {
+    /** */
+    public static final String HOST = "127.0.0.1";
+
     /** Host. */
-    public static final String SERVER = "127.0.0.1:10800";
+    public static final String SERVER = HOST + ":10800";
 
     /** Name of the cache created by default in the cluster. */
     public static final String DEFAULT_CACHE_NAME = "default";

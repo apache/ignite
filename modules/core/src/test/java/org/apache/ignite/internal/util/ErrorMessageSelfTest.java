@@ -20,7 +20,6 @@ package org.apache.ignite.internal.util;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.util.typedef.X;
-import org.apache.ignite.internal.util.typedef.internal.U;
 import org.junit.Test;
 
 import static org.apache.ignite.marshaller.Marshallers.jdk;
@@ -49,7 +48,7 @@ public class ErrorMessageSelfTest {
         ErrorMessage msg1 = new ErrorMessage();
         msg1.errBytes = errBytes;
 
-        msg1.unmarshal(jdk(), U.gridClassLoader());
+        msg1.unmarshal(jdk(), null);
 
         Throwable t = msg1.error();
         

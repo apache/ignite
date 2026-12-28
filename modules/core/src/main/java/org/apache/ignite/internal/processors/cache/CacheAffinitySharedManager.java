@@ -1074,7 +1074,7 @@ public class CacheAffinitySharedManager<K, V> extends GridCacheSharedManagerAdap
      *
      */
     public void clearGroupHoldersAndRegistry() {
-        grpHolders.clear();
+        removeGroupHolders();
 
         cachesRegistry.unregisterAll();
     }

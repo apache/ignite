@@ -3298,13 +3298,7 @@ public class GridDhtPartitionTopologyImpl implements GridDhtPartitionTopology {
     private boolean isParitionLossIgnored() {
         GridClusterStateProcessor state = grp.shared().kernalContext().state();
 
-        boolean isInMemoryCluster = CU.isInMemoryCluster(
-            grp.shared().kernalContext().discovery().allNodes(),
-            grp.shared().kernalContext().marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(grp.shared().kernalContext().config())
-        );
-
-        boolean isIgnorePlcSupported = isInMemoryCluster
+        boolean isIgnorePlcSupported = CU.isInMemoryCluster(grp.shared().kernalContext())
             && state.isBaselineAutoAdjustEnabled()
             && state.baselineAutoAdjustTimeout() == 0L;
 

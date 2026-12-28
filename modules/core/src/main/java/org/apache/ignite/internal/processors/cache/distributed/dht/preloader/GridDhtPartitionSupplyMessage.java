@@ -30,7 +30,6 @@ import org.apache.ignite.internal.processors.cache.CacheObjectContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryInfo;
 import org.apache.ignite.internal.processors.cache.GridCacheGroupIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.util.ErrorMessage;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
@@ -74,37 +73,31 @@ public class GridDhtPartitionSupplyMessage extends GridCacheGroupIdMessage imple
      * @param rebalanceId Rebalance id.
      * @param grpId Cache group ID.
      * @param topVer Topology version.
-     * @param addDepInfo Deployment info flag.
      */
     GridDhtPartitionSupplyMessage(
         long rebalanceId,
         int grpId,
-        AffinityTopologyVersion topVer,
-        boolean addDepInfo
+        AffinityTopologyVersion topVer
     ) {
         this.grpId = grpId;
         this.rebalanceId = rebalanceId;
         this.topVer = topVer;
-        this.addDepInfo = addDepInfo;
     }
 
     /**
      * @param rebalanceId Rebalance id.
      * @param grpId Cache group ID.
      * @param topVer Topology version.
-     * @param addDepInfo Deployment info flag.
      */
     GridDhtPartitionSupplyMessage(
         long rebalanceId,
         int grpId,
         AffinityTopologyVersion topVer,
-        boolean addDepInfo,
         Throwable err
     ) {
         this.grpId = grpId;
         this.rebalanceId = rebalanceId;
         this.topVer = topVer;
-        this.addDepInfo = addDepInfo;
 
         if (err != null)
             errMsg = new ErrorMessage(err);
@@ -203,18 +196,14 @@ public class GridDhtPartitionSupplyMessage extends GridCacheGroupIdMessage imple
      * @param p Partition.
      * @param historical {@code True} if partition rebalancing using WAL history.
      * @param info Entry to add.
-     * @param ctx Cache shared context.
      * @param cacheObjCtx Cache object context.
      * @throws IgniteCheckedException If failed.
      */
-    void addEntry0(int p, boolean historical, GridCacheEntryInfo info, GridCacheSharedContext<?, ?> ctx,
-        CacheObjectContext cacheObjCtx) throws IgniteCheckedException {
+    void addEntry0(int p, boolean historical, GridCacheEntryInfo info, CacheObjectContext cacheObjCtx)
+        throws IgniteCheckedException {
         assert info != null;
         assert info.key() != null : info;
         assert info.value() != null || historical : info;
-
-        // Need to call this method to initialize info properly.
-        deployInfo(info, ctx, cacheObjCtx);
 
         msgSize += info.marshalledSize(cacheObjCtx);
 
@@ -227,11 +216,6 @@ public class GridDhtPartitionSupplyMessage extends GridCacheGroupIdMessage imple
         }
 
         infoCol.add(info);
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
     }
 
     /**

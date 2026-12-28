@@ -60,31 +60,23 @@ public abstract class GridDistributedBaseMessage extends GridCacheIdMessage impl
 
     /**
      * @param cnt Count of keys references in list of candidates.
-     * @param addDepInfo Deployment info flag.
      */
-    protected GridDistributedBaseMessage(int cnt, boolean addDepInfo) {
+    protected GridDistributedBaseMessage(int cnt) {
         assert cnt >= 0;
 
         this.cnt = cnt;
-        this.addDepInfo = addDepInfo;
     }
 
     /**
      * @param ver Either lock or transaction version.
      * @param cnt Key count.
-     * @param addDepInfo Deployment info flag.
      */
-    protected GridDistributedBaseMessage(GridCacheVersion ver, int cnt, boolean addDepInfo) {
-        this(cnt, addDepInfo);
+    protected GridDistributedBaseMessage(GridCacheVersion ver, int cnt) {
+        this(cnt);
 
         assert ver != null;
 
         this.ver = ver;
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
     }
 
     /**

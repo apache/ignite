@@ -350,8 +350,7 @@ public class IgniteTxHandler {
                     null,
                     e,
                     null,
-                    req.onePhaseCommit(),
-                    req.deployInfo() != null);
+                    req.onePhaseCommit());
             }
         });
     }
@@ -521,8 +520,7 @@ public class IgniteTxHandler {
                             null,
                             null,
                             top.lastTopologyChangeVersion(),
-                            req.onePhaseCommit(),
-                            req.deployInfo() != null);
+                            req.onePhaseCommit());
 
                         try {
                             ctx.io().send(nearNode, res, req.policy());
@@ -729,8 +727,7 @@ public class IgniteTxHandler {
             null,
             e,
             null,
-            req.onePhaseCommit(),
-            req.deployInfo() != null);
+            req.onePhaseCommit());
 
         try {
             ctx.io().send(node.id(), res, req.policy());
@@ -1182,12 +1179,7 @@ public class IgniteTxHandler {
         GridDhtTxPrepareResponse res;
 
         try {
-            res = new GridDhtTxPrepareResponse(
-                req.stripeIdx(),
-                req.version(),
-                req.futureId(),
-                req.miniId(),
-                req.deployInfo() != null);
+            res = new GridDhtTxPrepareResponse(req, null);
 
             // Start near transaction first.
             nearTx = !F.isEmpty(req.nearWrites()) ? startNearRemoteTx(ctx.deploy().globalLoader(), nodeId, req) : null;
@@ -1271,13 +1263,7 @@ public class IgniteTxHandler {
                     e.addSuppressed(e1);
                 }
 
-            res = new GridDhtTxPrepareResponse(
-                req.stripeIdx(),
-                req.version(),
-                req.futureId(),
-                req.miniId(),
-                e,
-                req.deployInfo() != null);
+            res = new GridDhtTxPrepareResponse(req, e);
         }
 
         if (req.onePhaseCommit()) {
@@ -2021,8 +2007,7 @@ public class IgniteTxHandler {
         GridCacheTxRecoveryResponse res = new GridCacheTxRecoveryResponse(req.version(),
             req.futureId(),
             req.miniId(),
-            prepared,
-            req.deployInfo() != null);
+            prepared);
 
         try {
             ctx.io().send(nodeId, res, req.system() ? UTILITY_CACHE_POOL : SYSTEM_POOL);

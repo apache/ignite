@@ -341,7 +341,7 @@ public class GridCheckpointManager extends GridManagerAdapter<CheckpointSpi> {
 
             // Always deserialize with task/session class loader.
             if (data != null)
-                state = U.unmarshal(marsh, data, U.resolveClassLoader(ses.getClassLoader(), ctx.config()));
+                state = U.unmarshal(marsh, data, ctx.orConfigLoader(ses.getClassLoader()));
 
             record(EVT_CHECKPOINT_LOADED, key);
 

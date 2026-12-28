@@ -59,10 +59,4 @@ public class GridDhtTxOnePhaseCommitAckRequest extends GridCacheMessage {
     @Override public String toString() {
         return S.toString(GridDhtTxOnePhaseCommitAckRequest.class, this, super.toString());
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
 }

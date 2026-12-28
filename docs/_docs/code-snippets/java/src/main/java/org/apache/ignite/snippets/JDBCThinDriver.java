@@ -93,6 +93,22 @@ public class JDBCThinDriver {
         conn.close();
     }
 
+    void explainPlanWithParameter(Connection conn) throws SQLException {
+        // tag::explain-plan-with-parameter[]
+        String sql = "EXPLAIN PLAN FOR SELECT * FROM events "
+                + "WHERE status = 1 AND created_at >= CAST(? AS DATE)";
+
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setDate(1, java.sql.Date.valueOf("2025-12-31"));
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next())
+                    System.out.println(rs.getString(1));
+            }
+        }
+        // end::explain-plan-with-parameter[]
+    }
+
     void insert() throws ClassNotFoundException, SQLException {
 
         Connection conn = getConnection();

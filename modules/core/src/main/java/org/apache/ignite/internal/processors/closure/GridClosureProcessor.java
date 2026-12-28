@@ -992,7 +992,7 @@ public class GridClosureProcessor extends GridProcessorAdapter {
                 if (hadLocNode) {
                     Marshaller marsh = ctx.marshaller();
 
-                    job = U.unmarshal(marsh, U.marshal(marsh, job), U.resolveClassLoader(ctx.config()));
+                    job = U.unmarshal(marsh, U.marshal(marsh, job), ctx.configClassLoader());
                 }
                 else
                     hadLocNode = true;

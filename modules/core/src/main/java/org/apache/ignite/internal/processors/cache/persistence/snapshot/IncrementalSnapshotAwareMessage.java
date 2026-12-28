@@ -78,9 +78,4 @@ public class IncrementalSnapshotAwareMessage extends GridCacheMessage {
     public long snapshotTopologyVersion() {
         return topVer;
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
 }

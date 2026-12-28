@@ -75,9 +75,4 @@ public class TxLocksRequest extends GridCacheMessage {
     @Override public String toString() {
         return S.toString(TxLocksRequest.class, this);
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
 }

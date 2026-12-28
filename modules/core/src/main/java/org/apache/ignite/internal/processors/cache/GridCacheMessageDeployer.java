@@ -29,8 +29,12 @@ import org.jetbrains.annotations.Nullable;
  * factory and dispatches, mirroring the static {@code MessageMarshaller#marshal}.
  */
 public interface GridCacheMessageDeployer<M extends GridCacheMessage> {
-    /** Deploys all deployable fields of {@code msg}. */
-    void deploy(M msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException;
+    /**
+     * Deploys all deployable fields of {@code msg}.
+     *
+     * @return {@code True} if deployment info must be added to {@code msg}, {@code false} otherwise.
+     */
+    boolean deploy(M msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException;
 
     /**
      * Resolves {@code msg}'s deployer from the message factory and deploys the message's fields. A no-op when the
@@ -38,18 +42,14 @@ public interface GridCacheMessageDeployer<M extends GridCacheMessage> {
      * here without null checks. Called both when sending a message and from a generated deployer for a nested message.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    static void deploy(MessageFactory factory, @Nullable GridCacheMessage msg, GridCacheSharedContext<?, ?> ctx)
+    static boolean deploy(MessageFactory factory, @Nullable GridCacheMessage msg, GridCacheSharedContext<?, ?> ctx)
         throws IgniteCheckedException {
-        if (msg == null)
-            return;
-
         // Deployment info is collected only when peer class loading may need it; skip the field scans otherwise.
-        if (!msg.addDeploymentInfo() && !ctx.deploymentEnabled())
-            return;
+        if (msg == null || !ctx.deploymentEnabled())
+            return false;
 
         GridCacheMessageDeployer deployer = ((IgniteMessageFactory)factory).deployer(msg.directType());
 
-        if (deployer != null)
-            deployer.deploy(msg, ctx);
+        return deployer != null && deployer.deploy(msg, ctx);
     }
 }

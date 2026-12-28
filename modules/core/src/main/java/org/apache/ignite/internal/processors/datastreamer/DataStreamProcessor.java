@@ -230,7 +230,7 @@ public class DataStreamProcessor extends GridProcessorAdapter {
             StreamReceiver<?, ?> updater;
 
             try {
-                CommunicationMarshalling.unmarshal(req, ctx, null, U.resolveClassLoader(clsLdr, ctx.config()));
+                CommunicationMarshalling.unmarshal(req, ctx, null, ctx.orConfigLoader(clsLdr));
 
                 updater = req.updater();
 
@@ -315,7 +315,6 @@ public class DataStreamProcessor extends GridProcessorAdapter {
                         log,
                         req.cacheName(),
                         req.entries(),
-                        req.ignoreDeploymentOwnership(),
                         req.skipStore(),
                         req.keepBinary(),
                         updater);

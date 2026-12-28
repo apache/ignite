@@ -24,7 +24,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { RFC_NAME } = require('./rfc.js');
 
-const KINDS = ['contract', 'deprecated-removal'];
+const KINDS = ['contract', 'deprecated-removal', 'experimental'];
 const OUTCOMES = ['clean', 'review', 'check', 'rfc-found', 'rfc-name', 'rfc-missing', 'error'];
 const NEEDS_RFC = ['rfc-found', 'rfc-name', 'rfc-missing'];
 const STEPS = ['checkout', 'tests', 'java', 'base', 'merge', 'report', 'result'];
@@ -38,7 +38,7 @@ const SHOWN_FILES = 20;
 const SHOWN_FINDINGS = 100;
 
 /** Longest texts of a finding in result.json. A longer text is cut, because a PR may declare a value of any length. */
-const TEXT_CHARS = { key: 250, value: 250, location: 300 };
+const TEXT_CHARS = { key: 250, value: 250, location: 300, hint: 100 };
 
 /** Largest result.json. The comment job checks the size before it reads the file. */
 const RESULT_BYTES = 1 << 20;
@@ -89,7 +89,7 @@ function cutLists(res) {
 
 /** Source locations can move while the same changes still need review. */
 function digest(res) {
-    const text = JSON.stringify(res, (key, value) => key === 'location' ? undefined : value);
+    const text = JSON.stringify(res, (key, value) => key === 'location' || key === 'deprecation' ? undefined : value);
 
     return crypto.createHash('sha256').update(text).digest('hex');
 }
@@ -118,6 +118,7 @@ function shorten(res) {
         before: text(f.before, TEXT_CHARS.value),
         after: text(f.after, TEXT_CHARS.value),
         location: end(f.location, TEXT_CHARS.location),
+        ...(f.hint === undefined ? {} : { hint: text(f.hint, TEXT_CHARS.hint) }),
     }));
 
     return more > 0 ? { ...cut, moreFindings: more } : cut;
@@ -150,7 +151,8 @@ function validate(res) {
 
     if (!Array.isArray(res.findings) || res.findings.length === 0 || res.findings.length > SHOWN_FINDINGS || !res.findings.every(f => f
         && str(f.key, TEXT_CHARS.key) && opt(f.before) && opt(f.after)
-        && (f.before !== null || f.after !== null) && KINDS.includes(f.kind) && str(f.location, TEXT_CHARS.location)))
+        && (f.before !== null || f.after !== null) && KINDS.includes(f.kind) && str(f.location, TEXT_CHARS.location)
+        && (f.hint === undefined || str(f.hint, TEXT_CHARS.hint))))
         fail('findings');
 
     const contract = res.findings.some(f => f.kind === 'contract');
@@ -176,7 +178,8 @@ function validate(res) {
 
     return {
         outcome: res.outcome,
-        findings: res.findings.map(({ key, before, after, kind, location }) => ({ key, before, after, kind, location })),
+        findings: res.findings.map(({ key, before, after, kind, location, hint }) =>
+            ({ key, before, after, kind, location, ...(hint === undefined ? {} : { hint }) })),
         rfcs: res.rfcs.map(({ path, source }) => ({ path, source })),
         invalidNames: res.invalidNames,
         badLinks: res.badLinks.map(({ path, reason }) => ({ path, reason })),

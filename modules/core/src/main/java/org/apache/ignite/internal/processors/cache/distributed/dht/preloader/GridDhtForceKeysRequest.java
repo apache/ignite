@@ -110,11 +110,6 @@ public class GridDhtForceKeysRequest extends GridCacheIdMessage implements GridC
         return topVer;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
-    }
-
     /**
      * @return Key count.
      */

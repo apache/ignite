@@ -15,21 +15,25 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache;
+package org.apache.ignite.internal;
 
-import org.apache.ignite.IgniteCheckedException;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
 /**
- * A {@link GridCacheMessage} with custom deployment logic that cannot be inferred from field types (conditional
- * deployment, non-standard accessors, etc.). The generated {@code *Deployer} calls {@link #deploy} after
- * its inferred field deployment, mirroring how a generated marshaller calls {@code MarshallableMessage#marshal}.
+ * Marks a field of a cache message whose value is a user object (or an array or a collection of user objects) that
+ * must be deployed before the message is sent.
+ *
+ * @see Marshalled
  */
-public interface DeployableMessage {
+@Retention(RetentionPolicy.CLASS)
+@Target(ElementType.FIELD)
+public @interface Deployable {
     /**
-     * Prepares deployment info for fields whose handling cannot be inferred from their type.
-     *
-     * @param ctx Cache shared context.
-     * @throws IgniteCheckedException If failed.
+     * Name of the companion wire field. Can be omitted for a {@link Marshalled} field with a single companion: the
+     * companion named by {@link Marshalled#value()} is used then.
      */
-    void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException;
+    String value() default "";
 }

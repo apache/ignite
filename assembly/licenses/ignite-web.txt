@@ -1,0 +1,8 @@
+
+==============================================================================
+For tomcat-servlet-api (https://tomcat.apache.org/) org.apache.tomcat:tomcat-servlet-api:jar:11.0.26
+==============================================================================
+This product bundles tomcat-servlet-api which is available under the following:
+Apache License, Version 2.0 and Common Development And Distribution License (CDDL) Version 1.0 and Eclipse Public License - v 2.0.
+For details, see META-INF/LICENSE in libs/optional/ignite-web/tomcat-servlet-api-11.0.26.jar.
+Source code is available at https://github.com/apache/tomcat/tree/11.0.26.

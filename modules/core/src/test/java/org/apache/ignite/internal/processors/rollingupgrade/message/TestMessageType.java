@@ -36,7 +36,10 @@ public enum TestMessageType {
     DEFAULT_REGISTRY_MSG("TestDefaultRegistryMessage"),
 
     /** */
-    CONTAINER_MSG("TestContainerMessage");
+    CONTAINER_MSG("TestContainerMessage"),
+
+    /** */
+    EMPTY_MSG("TestEmptyMessage");
 
     /** */
     private final String clsName;
@@ -48,6 +51,9 @@ public enum TestMessageType {
 
     /** */
     @Nullable private Class<? extends Message> resolveClass(String cmpVers) {
+        if (this == EMPTY_MSG)
+            return TestEmptyMessage.class;
+
         TestVersions vers = TestVersions.parse(cmpVers);
 
         if (this == PLUGIN_MSG && !vers.containsPlugin())

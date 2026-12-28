@@ -12,7 +12,7 @@
 #
 
 Name:             apache-ignite
-Version:          2.18.0
+Version:          2.19.0
 Release:          1
 Summary:          Apache Ignite In-Memory Computing, Database and Caching Platform
 Group:            Development/System
@@ -196,7 +196,7 @@ mkdir -p %{buildroot}%{_sysconfdir}/systemd/system
 mkdir -p %{buildroot}%{_bindir}
 
 # Copy nessessary files and remove *.bat files
-cp -rf benchmarks bin platforms %{buildroot}%{_datadir}/%{name}
+cp -rf bin platforms %{buildroot}%{_datadir}/%{name}
 cp -rf docs/* examples %{buildroot}%{_datadir}/doc/%{name}-%{version}
 find %{buildroot}%{_datadir}/%{name}/ -name *.bat -exec rm -rf {} \;
 
@@ -235,7 +235,6 @@ ln -sf %{_log}/%{name} %{buildroot}%{_sharedstatedir}/%{name}/log
 %dir %{_sharedstatedir}/%{name}
 %dir %{_log}/%{name}
 
-%{_datadir}/%{name}/benchmarks
 %{_datadir}/%{name}/bin
 %{_datadir}/%{name}/config
 %{_datadir}/%{name}/libs
@@ -260,6 +259,8 @@ ln -sf %{_log}/%{name} %{buildroot}%{_sharedstatedir}/%{name}/log
 #
 # Changelog
 #
+* Fri Dec 11 2026 Aleksandr Nikolaev <nikolaev_ao@live.com> - 2.19.0-1
+- Updated Apache Ignite to version 2.19
 
 * Mon Apr 06 2026 Evgeniy Stanilovskiy <zstan@apache.org> - 2.18.0-1
 - Updated Apache Ignite to version 2.18

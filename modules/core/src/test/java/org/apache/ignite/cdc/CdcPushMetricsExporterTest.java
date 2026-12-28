@@ -21,17 +21,21 @@ import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.management.DynamicMBean;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
+import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.Ignition;
 import org.apache.ignite.configuration.BinaryConfiguration;
 import org.apache.ignite.configuration.DataRegionConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cdc.CdcMain;
 import org.apache.ignite.internal.processors.metric.PushMetricsExporterAdapter;
 import org.apache.ignite.metric.MetricRegistry;
+import org.apache.ignite.resources.LoggerResource;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
 import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
 import org.apache.ignite.spi.metric.MetricExporterSpi;
@@ -42,8 +46,11 @@ import org.apache.ignite.testframework.junits.multijvm.IgniteProcessProxy;
 import org.junit.Test;
 
 import static java.util.Collections.emptyList;
+import static org.apache.ignite.internal.cdc.CdcMain.cdcInstanceName;
+import static org.apache.ignite.internal.processors.cache.GridCacheUtils.cacheId;
 import static org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi.DFLT_PORT_RANGE;
 import static org.apache.ignite.testframework.GridTestUtils.runAsync;
+import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
 
 /** */
 public class CdcPushMetricsExporterTest extends AbstractCdcTest {
@@ -104,6 +111,8 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
 
     /** {@inheritDoc} */
     @Override protected void beforeTest() throws Exception {
+        super.beforeTest();
+
         lsnrLog = new ListeningTestLogger(log);
     }
 
@@ -170,6 +179,46 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
         targetIgn.kill();
     }
 
+    /** CDC exports its own log counters independently from the source node in the same JVM. */
+    @Test
+    public void testLogCountMetrics() throws Exception {
+        IgniteConfiguration cfg = getSrcClusterCfg("ignite-0");
+        Ignite ignite = startGrid(cfg);
+
+        ignite.getOrCreateCache(DEFAULT_CACHE_NAME);
+
+        LoggingConsumer consumer = new LoggingConsumer();
+        CdcMain cdc = createCdc(consumer, cfg);
+        IgniteInternalFuture<?> fut = runAsync(cdc);
+
+        try {
+            assertTrue(waitForCondition(() -> consumer.caches.containsKey(cacheId(DEFAULT_CACHE_NAME)) || fut.isDone(),
+                getTestTimeout()));
+
+            assertFalse("CDC stopped before the test logged any messages", fut.isDone());
+
+            DynamicMBean nodeBean = metricRegistry(ignite.name(), null, "logging");
+            DynamicMBean cdcBean = metricRegistry(cdcInstanceName(ignite.name()), null, "logging");
+
+            long nodeWarnings = (long)nodeBean.getAttribute("WarningCount");
+            long cdcWarnings = (long)cdcBean.getAttribute("WarningCount");
+            long nodeErrors = (long)nodeBean.getAttribute("ErrorCount");
+            long cdcErrors = (long)cdcBean.getAttribute("ErrorCount");
+
+            consumer.log.warning("Test CDC log counter");
+            ignite.log().error("Test Ignite log counter");
+
+            assertEquals(nodeWarnings, (long)nodeBean.getAttribute("WarningCount"));
+            assertEquals(cdcWarnings + 1, (long)cdcBean.getAttribute("WarningCount"));
+            assertEquals(nodeErrors + 1, (long)nodeBean.getAttribute("ErrorCount"));
+            assertEquals(cdcErrors, (long)cdcBean.getAttribute("ErrorCount"));
+        }
+        finally {
+            cdc.stop();
+            fut.get(getTestTimeout());
+        }
+    }
+
     /**
      * @param destClusterCfg destination cluster config.
      * @return Ignite proxy for destination cluster started in another JVM.
@@ -188,6 +237,13 @@ public class CdcPushMetricsExporterTest extends AbstractCdcTest {
     public static void addData(IgniteCache<Integer, User> cache, int from, int to) {
         for (int i = from; i < to; i++)
             cache.put(i, createUser(i));
+    }
+
+    /** */
+    private static class LoggingConsumer extends UserCdcConsumer {
+        /** */
+        @LoggerResource
+        private IgniteLogger log;
     }
 
     /** Test CDC consumer invoking the ignite client node. */

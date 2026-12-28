@@ -64,13 +64,12 @@ public class GridCacheQueryResponseUnmarshalTest extends GridCommonAbstractTest 
 
         key.marshal(cctx.cacheObjectContext());
 
-        GridCacheQueryResponse res = new GridCacheQueryResponse(cctx.cacheId(), 0, true, false);
-
-        res.data(List.of(new T2<>(key, "row")));
+        GridCacheQueryResponse res = new GridCacheQueryResponse(cctx.cacheId(), 0, true, false,
+            List.of(new T2<>(key, "row")));
 
         CommunicationMarshalling.marshal(res, kctx, null);
 
-        GridCacheQueryResponse rcvd = new GridCacheQueryResponse(cctx.cacheId(), 0, true, false);
+        GridCacheQueryResponse rcvd = new GridCacheQueryResponse(cctx.cacheId(), 0, true, false, null);
 
         rcvd.dataBytes = res.dataBytes;
 

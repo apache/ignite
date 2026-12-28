@@ -46,6 +46,9 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
     /** */
     private static final int NEAR_CACHE_FLAG_MASK = 0x08;
 
+    /** Continue a conditional lock request after a per-key rejection. */
+    private static final int SKIP_LOCKED_FLAG_MASK = 0x10;
+
     /** Topology version. */
     @Order(0)
     AffinityTopologyVersion topVer;
@@ -83,6 +86,20 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
     @Order(8)
     long waitTimeout;
 
+    /** Expected data versions for conditional locks, indexed in the same order as keys. */
+    @Order(value = 9, introducedBy = "VERSIONED_TX_LOCK_FEATURE")
+    GridCacheVersion[] expectedVers;
+
+    /** @return Whether the request permits partial lock acquisition. */
+    public boolean skipLocked() {
+        return isFlag(SKIP_LOCKED_FLAG_MASK);
+    }
+
+    /** @return Expected data versions, or {@code null} for unconditional locks. */
+    @Nullable public GridCacheVersion[] expectedVersions() {
+        return expectedVers;
+    }
+
     /**
      * Empty constructor.
      */
@@ -113,6 +130,7 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
      * @param skipStore Skip store flag.
      * @param firstClientReq {@code True} if first lock request for lock operation sent from client node.
      * @param txLbl Transaction label.
+     * @param skipLocked Whether the request permits partial lock acquisition.
      */
     public GridNearLockRequest(
         int cacheId,
@@ -139,7 +157,8 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
         boolean keepBinary,
         boolean firstClientReq,
         boolean nearCache,
-        @Nullable String txLbl
+        @Nullable String txLbl,
+        boolean skipLocked
     ) {
         super(
             cacheId,
@@ -175,6 +194,7 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
         setFlag(firstClientReq, FIRST_CLIENT_REQ_FLAG_MASK);
         setFlag(retVal, NEED_RETURN_VALUE_FLAG_MASK);
         setFlag(nearCache, NEAR_CACHE_FLAG_MASK);
+        setFlag(skipLocked, SKIP_LOCKED_FLAG_MASK);
     }
 
     /**
@@ -279,13 +299,25 @@ public class GridNearLockRequest extends GridDistributedLockRequest {
      *
      * @param key Key.
      * @param retVal Flag indicating whether value should be returned.
-     * @param dhtVer DHT version.
+     * @param dhtVer DHT version to match the remote DHT entry.
+     * @param expectedVer Expected data version for a conditional lock, or {@code null} for an unconditional lock.
      */
-    public void addKeyBytes(KeyCacheObject key, boolean retVal, @Nullable GridCacheVersion dhtVer) {
+    public void addKeyBytes(
+        KeyCacheObject key,
+        boolean retVal,
+        @Nullable GridCacheVersion dhtVer,
+        @Nullable GridCacheVersion expectedVer
+    ) {
         dhtVers[idx] = dhtVer;
 
-        // Delegate to super.
-        addKeyBytes(key, retVal);
+        if (expectedVer != null) {
+            if (expectedVers == null)
+                expectedVers = new GridCacheVersion[dhtVers.length];
+
+            expectedVers[idx] = expectedVer;
+        }
+
+        super.addKeyBytes(key, retVal);
     }
 
     /**

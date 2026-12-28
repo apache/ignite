@@ -24,6 +24,7 @@ import java.util.Map;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.SystemProperty;
 import org.apache.ignite.internal.util.typedef.internal.U;
+import org.apache.ignite.lang.IgniteExperimental;
 import org.apache.ignite.startup.cmdline.CommandLineStartup;
 import framework.BuiltTree;
 import framework.Collector;
@@ -64,12 +65,16 @@ public class SystemProperties implements Collector {
         for (Map.Entry<String, Field> e : props.entrySet()) {
             Field f = e.getValue();
             SystemProperty prop = f.getAnnotation(SystemProperty.class);
-            boolean deprecated = f.isAnnotationPresent(Deprecated.class);
+            Deprecated dep = f.getAnnotation(Deprecated.class);
+            boolean deprecated = dep != null;
+            boolean experimental = f.isAnnotationPresent(IgniteExperimental.class);
             String dflt = prop.type() == Boolean.class && prop.defaults().isEmpty() ? "false" : prop.defaults();
 
             out.add("Configuration", "system property " + e.getKey(), prop.type().getSimpleName()
-                + (dflt.isEmpty() ? "" : ", default " + dflt) + (deprecated ? ", deprecated" : ""),
-                deprecated ? Declarations.DEPRECATED : "", tree.where(f));
+                + (dflt.isEmpty() ? "" : ", default " + dflt)
+                + (dep == null ? "" : dep.forRemoval() ? ", deprecated for removal" : ", deprecated")
+                + (experimental ? ", experimental" : ""),
+                Declarations.flags(deprecated, experimental), tree.where(f), deprecated ? tree.deprecationWhere(f) : "");
         }
     }
 }

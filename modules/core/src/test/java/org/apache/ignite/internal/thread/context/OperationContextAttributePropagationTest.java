@@ -18,6 +18,9 @@
 package org.apache.ignite.internal.thread.context;
 
 import java.io.Serializable;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,6 +38,7 @@ import org.apache.ignite.internal.managers.communication.GridMessageListener;
 import org.apache.ignite.internal.managers.communication.IgniteIoTestMessage;
 import org.apache.ignite.internal.processors.authentication.User;
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeature;
 import org.apache.ignite.internal.processors.security.TestDiscoveryAcknowledgeMessage;
 import org.apache.ignite.internal.processors.security.TestDiscoveryMessage;
 import org.apache.ignite.internal.util.typedef.G;
@@ -60,6 +64,7 @@ import static org.apache.ignite.internal.thread.context.OperationContextAttribut
 import static org.apache.ignite.internal.thread.context.OperationContextAttributePropagationTest.TestIgniteComponent.discoveryDataExchangeStartedLatch;
 import static org.apache.ignite.internal.thread.context.OperationContextAttributePropagationTest.TestIgniteComponent.discoveryDataExchangeUnblockedLatch;
 import static org.apache.ignite.internal.thread.context.OperationContextSnapshotMessage.MAX_ATTRS_CNT;
+import static org.apache.ignite.internal.thread.context.TestOperationContextSnapshotMessageSerializer.injectTestOperationContextSerializer;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrowsAnyCause;
 import static org.apache.ignite.testframework.GridTestUtils.waitForCondition;
@@ -72,12 +77,6 @@ public class OperationContextAttributePropagationTest extends GridCommonAbstract
     public static final LogListener MSG_DELAYED_LSNR = LogListener.builder().andMatches(
         "Delay custom message processing, there are joining nodes"
     ).build();
-
-    /** */
-    public static final DistributedAttributeKey PTR_KEY = new DistributedAttributeKey(0);
-
-    /** */
-    public static final DistributedAttributeKey USR_KEY = new DistributedAttributeKey(MAX_ATTRS_CNT - 1);
 
     /** */
     private volatile Consumer<Integer> discoMsgLsnr;
@@ -229,7 +228,7 @@ public class OperationContextAttributePropagationTest extends GridCommonAbstract
 
         assertThrows(
             null,
-            () -> grid(0).context().distributedOperationContext().register(PTR_KEY, null),
+            () -> grid(0).context().distributedOperationContext().register(createTestKey(0), null),
             IgniteException.class,
             "Initialization of distributed operation context attributes has already finished"
         );
@@ -360,6 +359,27 @@ public class OperationContextAttributePropagationTest extends GridCommonAbstract
     }
 
     /** */
+    public static DistributedAttributeKey createTestKey(int id) {
+        return createTestKey(id, null);
+    }
+
+    /** */
+    public static DistributedAttributeKey createTestKey(int id, @Nullable IgniteFeature introducedBy) {
+        try {
+            MethodHandle ctor = MethodHandles.privateLookupIn(DistributedAttributeKey.class, MethodHandles.lookup())
+                .findConstructor(
+                    DistributedAttributeKey.class,
+                    MethodType.methodType(void.class, String.class, int.class, int.class, IgniteFeature.class)
+                );
+
+            return (DistributedAttributeKey)ctor.invoke("TEST_" + id, id, id, introducedBy);
+        }
+        catch (Throwable e) {
+            throw new IgniteException(e);
+        }
+    }
+
+    /** */
     static class TestIgniteComponent extends AbstractTestPluginProvider {
         /** */
         public static CountDownLatch discoveryDataExchangeUnblockedLatch;
@@ -410,13 +430,17 @@ public class OperationContextAttributePropagationTest extends GridCommonAbstract
         @Override public void start(PluginContext ctx) {
             kctx = ((IgniteEx)ctx.grid()).context();
 
-            kctx.distributedOperationContext().register(USR_KEY, USR_ATTR);
-            kctx.distributedOperationContext().register(PTR_KEY, PTR_ATTR);
+            injectTestOperationContextSerializer(kctx);
+
+            DistributedAttributeKey usrKey = createTestKey(MAX_ATTRS_CNT - 1);
+
+            kctx.distributedOperationContext().register(usrKey, USR_ATTR);
+            kctx.distributedOperationContext().register(createTestKey(0), PTR_ATTR);
 
             assertThrowsAnyCause(
                 log,
                 () -> {
-                    kctx.distributedOperationContext().register(USR_KEY, PTR_ATTR);
+                    kctx.distributedOperationContext().register(usrKey, PTR_ATTR);
                     return null;
 
                 }, IgniteException.class,

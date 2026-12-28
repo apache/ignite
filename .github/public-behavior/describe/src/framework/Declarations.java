@@ -19,17 +19,15 @@ package framework;
 
 import java.io.PrintStream;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.TreeMap;
 
 /**
  * Public declarations of a tree, printed in the format that README.md describes: one declaration per line with its area, key,
- * value, flags and location, separated by tabs. Texts are written without losses: two declarations that differ in any
- * character stay different. A collector that knows that some whitespace does not matter normalizes it itself.
+ * value, flags, location and deprecation, separated by tabs. Texts are written without losses: two declarations that differ in
+ * any character stay different. A collector that knows that some whitespace does not matter normalizes it itself.
  */
 public class Declarations {
-    /** Flag of a deprecated declaration. */
-    public static final String DEPRECATED = "deprecated";
-
     /** Printed lines of the declarations by area and key. */
     private final Map<String, String> decls = new TreeMap<>();
 
@@ -39,13 +37,29 @@ public class Declarations {
      *
      * @param flags Flags separated by commas, or an empty string.
      * @param location Where the declaration is.
+     * @param deprecation Where the annotation that deprecates the declaration is: its own, or that of the type that contains it.
+     *      An empty string if the declaration is not deprecated. The hint of a removed deprecated declaration uses it.
      * @throws IllegalStateException If the area already has a declaration with the key.
      */
-    public void add(String area, String key, String val, String flags, String location) {
+    public void add(String area, String key, String val, String flags, String location, String deprecation) {
         String k = escape(key);
+        String line = String.join("\t", area, k, escape(val), flags, escape(location), escape(deprecation));
 
-        if (decls.putIfAbsent(area + '\t' + k, String.join("\t", area, k, escape(val), flags, escape(location))) != null)
+        if (decls.putIfAbsent(area + '\t' + k, line) != null)
             throw new IllegalStateException("Two declarations of " + area + " have the key " + k);
+    }
+
+    /** @return Flags of a declaration. */
+    public static String flags(boolean deprecated, boolean experimental) {
+        StringJoiner res = new StringJoiner(",");
+
+        if (deprecated)
+            res.add("deprecated");
+
+        if (experimental)
+            res.add("experimental");
+
+        return res.toString();
     }
 
     /** Prints the declarations. */

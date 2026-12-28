@@ -182,15 +182,24 @@ public class DmsDataWriter extends IgniteAsyncObjectHandler<RunnableFuture<?>> {
                 ((Runnable)suspendFut).run();
         }
 
-        addToQueue(new FutureTask<>(() -> STOP));
         latch.countDown();
 
         isCancelled.set(true);
 
-        Thread runner = runner();
+        Thread worker = workerThread();
 
-        if (runner != null)
-            runner.join();
+        if (worker == null)
+            return;
+
+        FutureTask<Object> stopTask = new FutureTask<>(() -> STOP);
+
+        addToQueue(stopTask);
+
+        if (worker.isAlive())
+            worker.join();
+
+        // The worker may exit on error before it takes the stop task.
+        removeQueuedElement(stopTask);
     }
 
     /** {@inheritDoc} */

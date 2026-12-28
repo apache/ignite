@@ -50,19 +50,15 @@ jobs:
         working-directory: merge
         run: |
           git worktree add ../base HEAD^1
-          # The files that the builds and the collectors read, and the files of the check. A collector that reads another path
-          # adds it here.
-          if git diff --quiet HEAD^1 HEAD -- modules pom.xml parent parent-internal mvnw .mvn bin .github/public-behavior \
-              .github/workflows/public-behavior-changes.yml; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          fi
+          build=$(bash .github/public-behavior/describe/should-build.sh ../base .)
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Test the check
         id: tests
         working-directory: merge
-        run: node --test .github/public-behavior/check/*.test.js .github/public-behavior/check/jobs/*.test.js
+        run: |
+          node --test .github/public-behavior/check/*.test.js .github/public-behavior/check/jobs/*.test.js
+          bash .github/public-behavior/describe/test.sh
 
       - name: Setup java
         id: java

@@ -50,9 +50,6 @@ class DataStreamerUpdateJob implements GridPlainCallable<Object> {
     /** Entries to put. */
     private final Collection<DataStreamerEntry> col;
 
-    /** {@code True} to ignore deployment ownership. */
-    private final boolean ignoreDepOwnership;
-
     /** */
     private final boolean skipStore;
 
@@ -67,7 +64,6 @@ class DataStreamerUpdateJob implements GridPlainCallable<Object> {
      * @param log Log.
      * @param cacheName Cache name.
      * @param col Entries to put.
-     * @param ignoreDepOwnership {@code True} to ignore deployment ownership.
      * @param skipStore Skip store flag.
      * @param rcvr Updater.
      */
@@ -76,7 +72,6 @@ class DataStreamerUpdateJob implements GridPlainCallable<Object> {
         IgniteLogger log,
         @Nullable String cacheName,
         Collection<DataStreamerEntry> col,
-        boolean ignoreDepOwnership,
         boolean skipStore,
         boolean keepBinary,
         StreamReceiver<?, ?> rcvr) {
@@ -88,7 +83,6 @@ class DataStreamerUpdateJob implements GridPlainCallable<Object> {
 
         this.cacheName = cacheName;
         this.col = col;
-        this.ignoreDepOwnership = ignoreDepOwnership;
         this.skipStore = skipStore;
         this.keepBinary = keepBinary;
         this.rcvr = rcvr;
@@ -109,9 +103,6 @@ class DataStreamerUpdateJob implements GridPlainCallable<Object> {
 
         if (keepBinary)
             cache = (IgniteCacheProxy<?, ?>)cache.withKeepBinary();
-
-        if (ignoreDepOwnership)
-            cache.context().deploy().ignoreOwnership(true);
 
         try {
             final GridCacheContext cctx = cache.context();
@@ -150,9 +141,6 @@ class DataStreamerUpdateJob implements GridPlainCallable<Object> {
             throw wrapWithP2PFailure(e);
         }
         finally {
-            if (ignoreDepOwnership)
-                cache.context().deploy().ignoreOwnership(false);
-
             if (log.isDebugEnabled())
                 log.debug("Update job finished on node: " + ctx.localNodeId());
         }

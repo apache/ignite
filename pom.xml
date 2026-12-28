@@ -365,6 +365,24 @@
                                             <substitution expression="${project.version}" />
                                         </replaceregexp>
 
+                                        <concat destfile="${basedir}/target/release-package-${ignite.edition}/LICENSE" encoding="UTF-8">
+                                            <file file="${basedir}/assembly/LICENSE_IGNITE" />
+                                            <fileset dir="${basedir}/assembly/licenses">
+                                                <present targetdir="${basedir}/target/release-package-${ignite.edition}/libs/optional">
+                                                    <globmapper from="*.txt" to="*" />
+                                                </present>
+                                            </fileset>
+                                        </concat>
+
+                                        <concat destfile="${basedir}/target/release-package-${ignite.edition}/NOTICE" encoding="UTF-8">
+                                            <file file="${basedir}/assembly/NOTICE_IGNITE" />
+                                            <fileset dir="${basedir}/assembly/notices">
+                                                <present targetdir="${basedir}/target/release-package-${ignite.edition}/libs/optional">
+                                                    <globmapper from="NOTICE-*.txt" to="*" />
+                                                </present>
+                                            </fileset>
+                                        </concat>
+
                                         <chmod dir="${basedir}/target/release-package-${ignite.edition}" perm="755" includes="**/*.sh" />
 
                                         <!--

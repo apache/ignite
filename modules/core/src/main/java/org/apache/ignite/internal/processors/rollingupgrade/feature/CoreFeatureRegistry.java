@@ -136,9 +136,26 @@ public class CoreFeatureRegistry {
     /** Feature that introduces statuses of the snapshot check operations. */
     public static final IgniteFeature SNAPSHOT_CHECK_STATUS_FEATURE = new IgniteCoreFeature(11);
 
+    /** Feature that deprecates unused p2p fields. */
+    public static final IgniteFeature P2P_FIELDS_DEPRECATION = new IgniteCoreFeature(12);
+
     /**
-     * Feature that deprecates {@code GridDeploymentInfoMessage#depMode}.
-     * Deployment mode is the same on all nodes, so a receiver uses its own configuration instead of the value sent.
+     * Feature that makes distributed operation context attributes Rolling Upgrade-compatible. It introduces:
+     *
+     * <ul>
+     *     <li>The ability to specify the feature that introduced a distributed attribute.</li>
+     *     <li>Delivery of a distributed attribute through nodes that do not know it to the nodes that do.</li>
+     *     <li>A more compact serialized form of the operation context snapshot.</li>
+     * </ul>
      */
-    public static final IgniteFeature DEPLOYMENT_INFO_MODE_DEPRECATED_FEATURE = new IgniteCoreFeature(12);
+    public static final IgniteFeature RU_AWARE_DISTRIBUTED_OP_CTX_FEATURE = new IgniteCoreFeature(13);
+
+    /** Feature that introduces a dedicated distributed attribute carrying the operation initiator's features. */
+    public static final IgniteFeature OP_FEATURES_PROPAGATION_FEATURE = new IgniteCoreFeature(14);
+
+    /** Feature that lets servers report activation errors safely. */
+    public static final IgniteFeature ACTIVATION_ERROR_REPORTING_FEATURE = new IgniteCoreFeature(15);
+
+    /** Primary-side data version validation for transactional locks. */
+    public static final IgniteFeature VERSIONED_TX_LOCK_FEATURE = new IgniteCoreFeature(16);
 }

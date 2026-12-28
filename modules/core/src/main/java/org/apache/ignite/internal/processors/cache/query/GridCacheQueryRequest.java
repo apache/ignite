@@ -19,17 +19,15 @@ package org.apache.ignite.internal.processors.cache.query;
 
 import java.util.Collection;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.Deployable;
 import org.apache.ignite.internal.Marshalled;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
 import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
-import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiPredicate;
@@ -45,7 +43,7 @@ import static org.apache.ignite.internal.processors.cache.query.GridCacheQueryTy
 /**
  * Query request.
  */
-public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCacheDeployable, DeployableMessage {
+public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCacheDeployable {
     /** */
     @Order(0)
     long id;
@@ -80,6 +78,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     String clsName;
 
     /** */
+    @Deployable
     @Marshalled("keyValFilterBytes")
     IgniteBiPredicate<Object, Object> keyValFilter;
 
@@ -88,6 +87,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     byte[] keyValFilterBytes;
 
     /** */
+    @Deployable
     @Marshalled("rdcBytes")
     IgniteReducer<Object, Object> rdc;
 
@@ -96,6 +96,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     byte[] rdcBytes;
 
     /** */
+    @Deployable
     @Marshalled("transBytes")
     IgniteClosure<?, ?> trans;
 
@@ -103,12 +104,9 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     @Order(9)
     byte[] transBytes;
 
-    /** */
-    @Marshalled("argsBytes")
-    Object[] args;
-
-    /** */
-    @Order(10)
+    /** Query arguments bytes. Not used, kept for wire compatibility. */
+    @Deprecated
+    @Order(value = 10, deprecatedBy = "P2P_FIELDS_DEPRECATION")
     byte[] argsBytes;
 
     /** */
@@ -174,9 +172,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         GridCacheQueryBean bean = fut.query();
         CacheQuery<?> qry = bean.query();
 
-        boolean deployFilterOrTransformer = (qry.scanFilter() != null || qry.transform() != null)
-            && cctx.gridDeploy().enabled();
-
         return new GridCacheQueryRequest(
             cctx.cacheId(),
             reqId,
@@ -193,13 +188,10 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             qry.transform(),
             qry.pageSize(),
             qry.includeBackups(),
-            bean.arguments(),
             qry.includeMetadata(),
             qry.keepBinary(),
             qry.taskHash(),
             cctx.affinity().affinityTopologyVersion(),
-            // Force deployment anyway if scan query is used.
-            deployFilterOrTransformer,
             qry.skipKeys());
     }
 
@@ -220,9 +212,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
             false,
             qry.keepBinary(),
             qry.taskHash(),
-            cctx.affinity().affinityTopologyVersion(),
-            // Force deployment anyway if scan query is used.
-            qry.scanFilter() != null && cctx.gridDeploy().enabled());
+            cctx.affinity().affinityTopologyVersion());
     }
 
     /**
@@ -268,7 +258,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
      * @param keepBinary Whether to keep binary.
      * @param taskHash Task name hash code.
      * @param topVer Topology version.
-     * @param addDepInfo Deployment info flag.
      */
     private GridCacheQueryRequest(
         int cacheId,
@@ -279,8 +268,7 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         boolean all,
         boolean keepBinary,
         int taskHash,
-        AffinityTopologyVersion topVer,
-        boolean addDepInfo
+        AffinityTopologyVersion topVer
     ) {
         this.cacheId = cacheId;
         this.id = id;
@@ -291,7 +279,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         this.keepBinary = keepBinary;
         this.taskHash = taskHash;
         this.topVer = topVer;
-        this.addDepInfo = addDepInfo;
     }
 
     /**
@@ -311,12 +298,10 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
      * @param trans Transformer.
      * @param pageSize Page size.
      * @param incBackups {@code true} if need to include backups.
-     * @param args Query arguments.
      * @param incMeta Include meta data or not.
      * @param keepBinary Keep binary flag.
      * @param taskHash Task name hash code.
      * @param topVer Topology version.
-     * @param addDepInfo Deployment info flag.
      * @param skipKeys Set of keys that must be skipped during iteration.
      */
     private GridCacheQueryRequest(
@@ -335,12 +320,10 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         IgniteClosure<?, ?> trans,
         int pageSize,
         boolean incBackups,
-        Object[] args,
         boolean incMeta,
         boolean keepBinary,
         int taskHash,
         AffinityTopologyVersion topVer,
-        boolean addDepInfo,
         @Nullable Collection<KeyCacheObject> skipKeys
     ) {
         assert type != null || fields;
@@ -361,23 +344,16 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
         this.trans = trans;
         this.pageSize = pageSize;
         this.incBackups = incBackups;
-        this.args = args;
         this.incMeta = incMeta;
         this.keepBinary = keepBinary;
         this.taskHash = taskHash;
         this.topVer = topVer;
-        this.addDepInfo = addDepInfo;
         this.skipKeys = skipKeys;
     }
 
     /** {@inheritDoc} */
     @Override public AffinityTopologyVersion topologyVersion() {
         return topVer != null ? topVer : AffinityTopologyVersion.NONE;
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
     }
 
     /**
@@ -387,12 +363,15 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     void beforeLocalExecution(GridCacheContext<?, ?> ctx) throws IgniteCheckedException {
         Marshaller marsh = ctx.marshaller();
 
-        rdc = rdc != null ? U.unmarshal(marsh, U.marshal(marsh, rdc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
-        trans = trans != null ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
-        idxQryDesc = idxQryDesc != null ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc),
-            U.resolveClassLoader(ctx.gridConfig())) : null;
+        rdc = rdc != null
+            ? U.unmarshal(marsh, U.marshal(marsh, rdc), ctx.kernalContext().configClassLoader())
+            : null;
+        trans = trans != null
+            ? U.<IgniteClosure<Object, Object>>unmarshal(marsh, U.marshal(marsh, trans), ctx.kernalContext().configClassLoader())
+            : null;
+        idxQryDesc = idxQryDesc != null
+            ? U.unmarshal(marsh, U.marshal(marsh, idxQryDesc), ctx.kernalContext().configClassLoader())
+            : null;
     }
 
     /**
@@ -487,13 +466,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     }
 
     /**
-     * @return Arguments.
-     */
-    public Object[] arguments() {
-        return args;
-    }
-
-    /**
      * @return Include meta data or not.
      */
     public boolean includeMetaData() {
@@ -536,38 +508,6 @@ public class GridCacheQueryRequest extends GridCacheIdMessage implements GridCac
     /** {@inheritDoc} */
     @Override public int stripeIdx() {
         return part;
-    }
-
-    /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
-        if (keyValFilter != null && keyValFilterBytes == null) {
-            if (addDepInfo)
-                deployObject(keyValFilter, cctx);
-        }
-
-        if (rdc != null && rdcBytes == null) {
-            if (addDepInfo)
-                deployObject(rdc, cctx);
-        }
-
-        if (trans != null && transBytes == null) {
-            if (addDepInfo)
-                deployObject(trans, cctx);
-        }
-
-        if (!F.isEmpty(args) && argsBytes == null) {
-            if (addDepInfo) {
-                for (Object arg : args)
-                    deployObject(arg, cctx);
-            }
-        }
-
-        if (idxQryDesc != null && idxQryDescBytes == null) {
-            if (addDepInfo)
-                deployObject(idxQryDesc, cctx);
-        }
     }
 
     /** {@inheritDoc} */

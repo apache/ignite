@@ -4088,7 +4088,7 @@ public class ZookeeperDiscoveryImpl {
 
         InflaterInputStream in = new InflaterInputStream(new ByteArrayInputStream(zipBytes));
 
-        return marsh.unmarshal(in, U.resolveClassLoader(spi.ignite().configuration()));
+        return marsh.unmarshal(in, ((IgniteEx)spi.ignite()).context().configClassLoader());
     }
 
     /**

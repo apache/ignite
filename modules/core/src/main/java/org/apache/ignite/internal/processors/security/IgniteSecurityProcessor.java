@@ -152,7 +152,7 @@ public class IgniteSecurityProcessor extends IgniteSecurityAdapter {
             ? null
             : secCtxs.computeIfAbsent(
                 node.id(),
-                uuid -> nodeSecurityContext(marsh, U.resolveClassLoader(ctx.config()), node)
+                uuid -> nodeSecurityContext(marsh, ctx.configClassLoader(), node)
             );
     }
 
@@ -421,7 +421,7 @@ public class IgniteSecurityProcessor extends IgniteSecurityAdapter {
     @Override public void onLocalJoin() {
         dfltSecCtx = nodeSecurityContext(
             marsh,
-            U.resolveClassLoader(ctx.config()),
+            ctx.configClassLoader(),
             ctx.discovery().localNode());
     }
 
@@ -456,7 +456,7 @@ public class IgniteSecurityProcessor extends IgniteSecurityAdapter {
 
         SecurityContext secCtx = nodeSecurityContext(
             marsh,
-            U.resolveClassLoader(ctx.config()),
+            ctx.configClassLoader(),
             node
         );
 

@@ -16,6 +16,8 @@
 # limitations under the License.
 #
 
+set -euo pipefail
+
 # Get the absolute path to the project root directory
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../../" && pwd)"
 
@@ -26,28 +28,15 @@ cd "$PROJECT_ROOT" || exit 1
 ORIGINAL_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
 ORIGINAL_COMMIT=$(git rev-parse HEAD)
 
-# Track whether Dockerfiles were patched (for cleanup on exit)
-DOCKERFILES_PATCHED=0
-PATCHED_DOCKERFILES=""
-
-# Function to restore original Dockerfiles
-restore_dockerfiles() {
-    if [ "$DOCKERFILES_PATCHED" -eq 1 ] && [ -n "$PATCHED_DOCKERFILES" ]; then
-        echo -e "\nRestoring patched Dockerfiles"
-        git checkout "$ORIGINAL_COMMIT" -- $PATCHED_DOCKERFILES
-    fi
-}
-
 # Function to restore original git state
 restore_git_state() {
     if [ -n "$ORIGINAL_BRANCH" ]; then
         echo -e "\nRestoring git state to branch: $ORIGINAL_BRANCH"
-        git checkout "$ORIGINAL_BRANCH" 2>/dev/null
+        git checkout --quiet "$ORIGINAL_BRANCH"
     else
         echo -e "\nRestoring git state to detached commit: $ORIGINAL_COMMIT"
-        git checkout "$ORIGINAL_COMMIT" 2>/dev/null
+        git checkout --quiet "$ORIGINAL_COMMIT"
     fi
-    restore_dockerfiles
 }
 
 # Set trap to restore git state on exit (success or failure)
@@ -76,21 +65,9 @@ else
     echo -e "\nBuilding the project: ./mvnw clean install -T1C -Pall-java,licenses -DskipTests"
     ./mvnw clean install -T1C -Pall-java,licenses -DskipTests
 
-    # Check success of previous command
-    if [ $? -ne 0 ]; then
-        echo -e "\nError during project build"
-        exit 1
-    fi
-
     # Initialize the release
     echo -e "\nInitializing release: ./mvnw initialize -Prelease"
     ./mvnw initialize -Prelease
-
-    # Check success of previous command
-    if [ $? -ne 0 ]; then
-        echo -e "\nError during release initialization"
-        exit 1
-    fi
 fi
 
 # Copy and unpack the release archive
@@ -110,21 +87,30 @@ case "$ARCH" in
         ;;
 esac
 
-# Remove previously unpacked distribution directory (if any)
+# Remove previously unpacked distribution directory and archives (if any)
 rm -rf "$TARGET_DIR/apache-ignite-"*-bin
+rm -f "$TARGET_DIR"/apache-ignite-*.zip
 
-# Check if archive exists
-if [ ! -f $(echo $SOURCE_ARCHIVE) ]; then
+# Resolve the distribution archive path (the glob must match exactly one file)
+mapfile -t ARCHIVES < <(ls $SOURCE_ARCHIVE 2>/dev/null)
+if [ ${#ARCHIVES[@]} -eq 0 ]; then
     echo -e "\nArchive not found: $SOURCE_ARCHIVE"
     exit 1
+elif [ ${#ARCHIVES[@]} -gt 1 ]; then
+    echo -e "\nMultiple archives found in target/bin, expected exactly one:"
+    printf '  %s\n' "${ARCHIVES[@]}"
+    echo -e "\nRemove the extra or stale archive and rerun."
+    exit 1
 fi
+ARCHIVE_PATH="${ARCHIVES[0]}"
 
 # Copy archive to target directory
-cp $(echo $SOURCE_ARCHIVE) "$TARGET_DIR/"
+cp "$ARCHIVE_PATH" "$TARGET_DIR/"
 
-# Unpack the archive
+# Unpack the archive and remove it so that it does not get into the build context
 cd "$TARGET_DIR"
-unzip -o "$(basename $(echo $SOURCE_ARCHIVE))"
+unzip -o "$(basename "$ARCHIVE_PATH")"
+rm -f "$(basename "$ARCHIVE_PATH")"
 
 # Return to project root directory
 cd "$PROJECT_ROOT"
@@ -133,46 +119,68 @@ cd "$PROJECT_ROOT"
 echo -e "\nCopying startup script"
 cp "$PROJECT_ROOT/deliveries/docker/apache-ignite/run.sh" "$TARGET_DIR/"
 
-# Patch Dockerfiles: switch apk repos to HTTP (bypasses TLS cert issues in corporate networks)
-PATCHED_DOCKERFILES=$(find "$PROJECT_ROOT/deliveries/docker/apache-ignite" -name Dockerfile)
-for DF in $PATCHED_DOCKERFILES; do
-    echo -e "\nPatching $DF (Debian base image instead of Alpine)"
-    awk '{
-        # Replace Alpine base image with Debian (avoids TLS cert issues in corporate networks)
+# Adapt the Dockerfile for corporate networks with apk TLS issues without changing the checkout.
+patch_dockerfile() {
+    awk '
+    BEGIN { alpine = 0; skip = 0 }
+    {
+        # Historical style: drop the Alpine Temurin variant in favor of the Debian one
         if (/jre-alpine/) {
             sub(/jre-alpine/, "jre")
             print
             next
         }
-        # Skip the apk block entirely (Debian has bash built-in)
+        # Replace a plain Alpine base image with Debian (avoids TLS cert issues in corporate networks)
+        if (/^FROM alpine:[0-9.]+$/) {
+            sub(/^FROM alpine:[0-9.]+$/, "FROM eclipse-temurin:17-jre")
+            alpine = 1
+            print
+            next
+        }
+        # The replacement base image (eclipse-temurin) keeps the JVM at /opt/java/openjdk
+        if (alpine && /^ENV JAVA_HOME=/) {
+            print "ENV JAVA_HOME=/opt/java/openjdk"
+            next
+        }
+        # Busybox user/group tools do not exist on Debian: replace with passwd tools
+        if (/addgroup/ && /ignite/) {
+            sub(/addgroup .*-S[[:space:]]+ignite/, "groupadd -g 1001 --system ignite")
+            print
+            next
+        }
+        if (/adduser/ && /ignite/) {
+            # ${IGNITE_HOME} is expanded by the Dockerfile shell at RUN time (see the ENV above)
+            sub(/adduser .*-G[[:space:]]+ignite[[:space:]]+ignite/, "useradd -u 1001 --system --gid ignite --home-dir ${IGNITE_HOME} ignite")
+            print
+            next
+        }
+        # The replacement base image already contains the JVM and bash: reinstall only the auxiliary packages
         if (/^RUN apk/) {
             skip = 1
+            print "RUN apt-get update && \\"
+            print "    apt-get install -y --no-install-recommends wget ca-certificates && \\"
+            print "    rm -rf /var/lib/apt/lists/*"
             next
         }
-        if (skip && /^[[:space:]]*add bash/) {
-            skip = 0
+        if (skip) {
+            # The apk block ends with the "bash" package line
+            if (/^[[:space:]]*(add[[:space:]]+)?bash$/) {
+                skip = 0
+            }
             next
         }
-        # Fix COPY directive: when multiple files match the wildcard,
-        # the destination must be a directory (end with /)
+        # Historical style: with a multi-file wildcard the destination must be a directory (end with /)
         if (/COPY apache-ignite\* apache-ignite$/) {
             sub(/COPY apache-ignite\* apache-ignite$/, "COPY apache-ignite* apache-ignite/")
         }
         print
-    }' "$DF" > "${DF}.tmp" && mv "${DF}.tmp" "$DF"
-done
-DOCKERFILES_PATCHED=1
+    }' "$TARGET_DIR/Dockerfile"
+}
 
 # Build Docker image
 echo -e "\nBuilding Docker image - apacheignite/ignite:$COMMIT_HASH"
 cd "$TARGET_DIR"
-docker build . -t apacheignite/ignite:"$COMMIT_HASH"
-
-# Check success of previous command
-if [ $? -ne 0 ]; then
-    echo -e "\nError during Docker image build"
-    exit 1
-fi
+patch_dockerfile | docker build -f - -t "apacheignite/ignite:$COMMIT_HASH" .
 
 # Return to project root directory
 cd "$PROJECT_ROOT"

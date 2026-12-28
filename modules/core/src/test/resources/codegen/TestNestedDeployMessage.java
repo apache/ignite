@@ -26,8 +26,4 @@ public class TestNestedDeployMessage extends GridCacheIdMessage {
     public short directType() {
         return 0;
     }
-
-    @Override public boolean addDeploymentInfo() {
-        return true;
-    }
 }

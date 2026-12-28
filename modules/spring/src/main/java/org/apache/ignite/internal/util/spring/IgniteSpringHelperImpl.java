@@ -313,7 +313,7 @@ public class IgniteSpringHelperImpl implements IgniteSpringHelper {
         assert log != null;
 
         // For system class loader return cached version.
-        if (ldr == U.gridClassLoader() && SYS_LDR_VER.get() != null)
+        if (U.isGridClassLoader(ldr) && SYS_LDR_VER.get() != null)
             return SYS_LDR_VER.get();
 
         String usrVer = U.DFLT_USER_VERSION;
@@ -363,7 +363,7 @@ public class IgniteSpringHelperImpl implements IgniteSpringHelper {
         }
 
         // For system class loader return cached version.
-        if (ldr == U.gridClassLoader())
+        if (U.isGridClassLoader(ldr))
             SYS_LDR_VER.compareAndSet(null, usrVer);
 
         return usrVer;

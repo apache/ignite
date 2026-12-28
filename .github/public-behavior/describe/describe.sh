@@ -22,22 +22,34 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-
-# test-compile resolves test-jar dependencies to reactor directories; -Dmaven.test.skip=true skips compiling the tests.
-./mvnw -B -ntp test-compile dependency:build-classpath -Dmdep.outputFile=target/classpath.txt -Dmdep.includeScope=compile \
-    -Dmaven.test.skip=true -T 1C >&2
-
-# classpath.txt has no line break at the end, so each file is split on its own.
-cp=$( { find modules -path '*/target/classpath.txt' -exec sh -c 'for f; do tr ":" "\n" < "$f"; echo; done' _ {} +;
-    find "$PWD/modules" -path '*/target/classes' -type d; } | grep . | sort -u | paste -sd: -)
-
-. bin/include/jvmdefaults.sh
-
-read -ra opts <<< "$(getJavaSpecificOpts 17 "")"
+javac_bin="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
+java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
 
-javac -proc:none -nowarn -d "$classes" -cp "$cp" "$here"/src/*.java "$here"/src/framework/*.java "$here"/src/collectors/*.java >&2
+"$javac_bin" -proc:none -nowarn -d "$classes" "$here"/src/framework/*.java >&2
 
-java "${opts[@]}" -cp "$classes:$cp" PublicDeclarations .
+profiles=$("$java_bin" -cp "$classes" framework.MavenTree profiles .)
+mvn_args=()
+
+if [ -n "$profiles" ]; then
+    mvn_args+=("-P$profiles")
+fi
+
+# test-compile resolves test-jar dependencies to reactor directories; -Dmaven.test.skip=true skips compiling the tests.
+# MavenTree selects the profiles needed to build every BOM module in the reactor without hardcoding profile names.
+./mvnw -B -ntp test-compile dependency:build-classpath -Dmdep.outputFile=target/classpath.txt -Dmdep.includeScope=compile \
+    -Dmaven.test.skip=true ${mvn_args[@]+"${mvn_args[@]}"} -T 1C >&2
+
+cp=$("$java_bin" -cp "$classes" framework.MavenTree classpath .)
+
+. bin/include/functions.sh
+. bin/include/jvmdefaults.sh
+
+javaMajorVersion "$java_bin"
+read -ra opts <<< "$(getJavaSpecificOpts "$version" "")"
+
+"$javac_bin" -proc:none -nowarn -d "$classes" -cp "$classes:$cp" "$here"/src/*.java "$here"/src/collectors/*.java >&2
+
+"$java_bin" -Djava.awt.headless=true ${opts[@]+"${opts[@]}"} -cp "$classes:$cp" PublicDeclarations .

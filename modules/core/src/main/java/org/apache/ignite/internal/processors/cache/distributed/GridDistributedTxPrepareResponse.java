@@ -31,7 +31,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Response to prepare request.
  */
-public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware {
+public abstract class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage implements IgniteTxStateAware {
     /** Error message. */
     @GridToStringExclude
     @Order(0)
@@ -54,22 +54,10 @@ public class GridDistributedTxPrepareResponse extends GridDistributedBaseMessage
     /**
      * @param part Partition.
      * @param xid Lock or transaction ID.
-     * @param addDepInfo Deployment info flag.
-     */
-    public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, boolean addDepInfo) {
-        super(xid, 0, addDepInfo);
-
-        this.part = part;
-    }
-
-    /**
-     * @param part Partition.
-     * @param xid Lock or transaction ID.
      * @param err Error.
-     * @param addDepInfo Deployment info flag.
      */
-    public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, @Nullable Throwable err, boolean addDepInfo) {
-        super(xid, 0, addDepInfo);
+    public GridDistributedTxPrepareResponse(int part, GridCacheVersion xid, @Nullable Throwable err) {
+        super(xid, 0);
 
         this.part = part;
 

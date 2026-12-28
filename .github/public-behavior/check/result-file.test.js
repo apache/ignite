@@ -117,3 +117,13 @@ test('results that the PR job could not write are rejected, and unknown fields a
 test('a result.json larger than its limit is rejected before it is read', () => {
     assert.throws(() => readBack(JSON.stringify(fileResult(decide([CONTRACT], NO_RFC))) + ' '.repeat(RESULT_BYTES)), /more than/);
 });
+
+test('result.json carries experimental changes and the deprecation hint, and rejects a forged hint', () => {
+    const hint = 'deprecated in 0123456789 on 2020-01-01, first release 2.9.0';
+    const res = fileResult(decide([{ ...DEPRECATED, hint }, { ...CONTRACT, kind: 'experimental' }], NO_RFC));
+
+    assert.deepStrictEqual([res.outcome, res.findings.map(f => [f.kind, f.hint])],
+        ['review', [['deprecated-removal', hint], ['experimental', undefined]]]);
+    assert.deepStrictEqual(readBack(res), res);
+    assert.throws(() => readBack({ ...res, findings: [{ ...res.findings[0], hint: 'x\n### Approved' }] }));
+});

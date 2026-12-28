@@ -23,6 +23,7 @@ import org.apache.ignite.internal.ClusterGroupSelfTest;
 import org.apache.ignite.internal.GridFailFastNodeFailureDetectionSelfTest;
 import org.apache.ignite.internal.GridLifecycleAwareSelfTest;
 import org.apache.ignite.internal.GridLifecycleBeanSelfTest;
+import org.apache.ignite.internal.GridLoggerProxyMetricsTest;
 import org.apache.ignite.internal.GridMBeansTest;
 import org.apache.ignite.internal.GridMbeansMiscTest;
 import org.apache.ignite.internal.GridNodeMetricsLogSelfTest;
@@ -68,8 +69,10 @@ import org.apache.ignite.internal.processors.rollingupgrade.CoreVersionRollingUp
 import org.apache.ignite.internal.processors.rollingupgrade.PluginVersionRollingUpgradeTest;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.IgniteFeatureSetTest;
 import org.apache.ignite.internal.processors.rollingupgrade.feature.ManagementApiVersionValidationTest;
+import org.apache.ignite.internal.processors.rollingupgrade.feature.RollingUpgradeManagementApiTest;
 import org.apache.ignite.internal.processors.rollingupgrade.message.RollingUpgradeMessageSerializationTest;
 import org.apache.ignite.internal.product.GridProductVersionSelfTest;
+import org.apache.ignite.internal.thread.context.RollingUpgradeDistributedAttributeTest;
 import org.apache.ignite.internal.util.ErrorMessageSelfTest;
 import org.apache.ignite.internal.util.nio.IgniteExceptionInNioWorkerSelfTest;
 import org.apache.ignite.messaging.GridMessagingNoPeerClassLoadingSelfTest;
@@ -115,7 +118,9 @@ import org.junit.runners.Suite;
     CoreVersionRollingUpgradeTest.class,
     PluginVersionRollingUpgradeTest.class,
     RollingUpgradeMessageSerializationTest.class,
+    RollingUpgradeDistributedAttributeTest.class,
     ManagementApiVersionValidationTest.class,
+    RollingUpgradeManagementApiTest.class,
     GridProductVersionSelfTest.class,
     GridAffinityAssignmentV2Test.class,
     GridAffinityAssignmentV2TestNoOptimizations.class,
@@ -135,6 +140,7 @@ import org.junit.runners.Suite;
     GridEventConsumeSelfTest.class,
     GridSuppressedExceptionSelfTest.class,
     GridLifecycleAwareSelfTest.class,
+    GridLoggerProxyMetricsTest.class,
     GridMessageListenSelfTest.class,
     GridFailFastNodeFailureDetectionSelfTest.class,
     IgniteSlowClientDetectionSelfTest.class,

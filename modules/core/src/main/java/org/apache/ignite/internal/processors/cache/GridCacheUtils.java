@@ -1828,13 +1828,15 @@ public class GridCacheUtils {
     }
 
     /**
-     * @param nodes Nodes to check.
-     * @param marshaller JdkMarshaller
-     * @param clsLdr Class loader.
+     * @param ctx Kernal context.
      * @return {@code true} if cluster has only in-memory nodes.
      */
-    public static boolean isInMemoryCluster(Collection<ClusterNode> nodes, JdkMarshaller marshaller, ClassLoader clsLdr) {
-        return nodes.stream().allMatch(serNode -> !CU.isPersistenceEnabled(extractDataStorage(serNode, marshaller, clsLdr)));
+    public static boolean isInMemoryCluster(GridKernalContext ctx) {
+        JdkMarshaller marshaller = ctx.marshallerContext().jdkMarshaller();
+        ClassLoader clsLdr = ctx.configClassLoader();
+
+        return ctx.discovery().allNodes().stream()
+            .noneMatch(serNode -> isPersistenceEnabled(extractDataStorage(serNode, marshaller, clsLdr)));
     }
 
     /**

@@ -136,11 +136,6 @@ public class GridDhtPartitionDemandMessage extends GridCacheGroupIdMessage {
         return topVer;
     }
 
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
 
     /** {@inheritDoc} */
     @Override public String toString() {

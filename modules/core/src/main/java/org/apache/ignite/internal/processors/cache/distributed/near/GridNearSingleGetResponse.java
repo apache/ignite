@@ -17,15 +17,10 @@
 
 package org.apache.ignite.internal.processors.cache.distributed.near;
 
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
-import org.apache.ignite.internal.processors.cache.CacheObject;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheDeployable;
 import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.util.ErrorMessage;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.plugin.extensions.communication.Message;
@@ -34,7 +29,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  *
  */
-public class GridNearSingleGetResponse extends GridCacheIdMessage implements GridCacheDeployable, DeployableMessage {
+public class GridNearSingleGetResponse extends GridCacheIdMessage implements GridCacheDeployable {
     /** */
     public static final int INVALID_PART_FLAG_MASK = 0x1;
 
@@ -74,21 +69,18 @@ public class GridNearSingleGetResponse extends GridCacheIdMessage implements Gri
      * @param topVer Topology version.
      * @param res Result.
      * @param invalidPartitions {@code True} if invalid partitions error occurred.
-     * @param addDepInfo Deployment info.
      */
     public GridNearSingleGetResponse(
         int cacheId,
         long futId,
         AffinityTopologyVersion topVer,
         @Nullable Message res,
-        boolean invalidPartitions,
-        boolean addDepInfo
+        boolean invalidPartitions
     ) {
         this.cacheId = cacheId;
         this.futId = futId;
         this.topVer = topVer;
         this.res = res;
-        this.addDepInfo = addDepInfo;
 
         if (invalidPartitions)
             flags |= INVALID_PART_FLAG_MASK;
@@ -142,20 +134,6 @@ public class GridNearSingleGetResponse extends GridCacheIdMessage implements Gri
     /** @return Future ID. */
     public long futureId() {
         return futId;
-    }
-
-    /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (res instanceof CacheObject) {
-            GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
-            deployCacheObject((CacheObject)res, cctx);
-        }
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo;
     }
 
     /** {@inheritDoc} */
