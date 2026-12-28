@@ -298,6 +298,56 @@ public class RecursiveCteIntegrationTest extends AbstractBasicIntegrationTest {
             .check();
     }
 
+    /** The seed must be evaluated for each outer row, including roots with no matching seed. */
+    @Test
+    public void testCorrelatedSeed() {
+        assertQuery("SELECT u.root_id, (" +
+                "WITH RECURSIVE tree(id) AS (" +
+                    "SELECT n.id FROM (VALUES (1), (2)) AS n(id) WHERE n.id = u.root_id " +
+                    "UNION ALL " +
+                    "SELECT t.id + 1 FROM tree t WHERE t.id < 2" +
+                ") SELECT COUNT(*) FROM tree" +
+            ") FROM (VALUES (1), (2), (3)) AS u(root_id) ORDER BY u.root_id")
+            .ordered()
+            .returns(1, 2L)
+            .returns(2, 1L)
+            .returns(3, 0L)
+            .check();
+    }
+
+    /** The stopping condition must use the current outer row on every iteration. */
+    @Test
+    public void testCorrelatedRecursiveTerm() {
+        assertQuery("SELECT u.stop_at, (" +
+                "WITH RECURSIVE numbers(n) AS (" +
+                    "SELECT 1 " +
+                    "UNION ALL " +
+                    "SELECT n + 1 FROM numbers WHERE n < u.stop_at" +
+                ") SELECT COUNT(*) FROM numbers" +
+            ") FROM (VALUES (3), (1), (2)) AS u(stop_at)")
+            .returns(3, 3L)
+            .returns(1, 1L)
+            .returns(2, 2L)
+            .check();
+    }
+
+    /** The seed and recursive term reference different enclosing queries. */
+    @Test
+    public void testNestedCorrelatedRecursiveCte() {
+        assertQuery("SELECT u.root_id, (" +
+                "SELECT SUM((" +
+                    "WITH RECURSIVE tree(id) AS (" +
+                        "SELECT n.id FROM (VALUES (1), (2)) AS n(id) WHERE n.id = u.root_id " +
+                        "UNION ALL " +
+                        "SELECT id + 1 FROM tree WHERE id < v.stop_at" +
+                    ") SELECT CAST(COUNT(*) AS INTEGER) FROM tree" +
+                ")) FROM (VALUES (2), (3)) AS v(stop_at)" +
+            ") FROM (VALUES (1), (2)) AS u(root_id)")
+            .returns(1, 5L)
+            .returns(2, 3L)
+            .check();
+    }
+
     /** */
     @Test
     public void testRecursiveCteWithMultipleRecursiveBranches() {

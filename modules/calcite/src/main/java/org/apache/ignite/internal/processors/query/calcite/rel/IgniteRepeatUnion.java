@@ -20,9 +20,13 @@ package org.apache.ignite.internal.processors.query.calcite.rel;
 import java.util.List;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelTraitSet;
+import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelInput;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.RepeatUnion;
+import org.apache.calcite.util.Pair;
+import org.apache.ignite.internal.processors.query.calcite.trait.IgniteDistributions;
+import org.apache.ignite.internal.processors.query.calcite.trait.TraitUtils;
 
 /** Coordinator-side iterative union for a recursive CTE. */
 public class IgniteRepeatUnion extends RepeatUnion implements IgniteRel {
@@ -53,6 +57,17 @@ public class IgniteRepeatUnion extends RepeatUnion implements IgniteRel {
     /** Maximum number of recursive iterations, or a negative value for no limit. */
     public int iterationLimit() {
         return iterationLimit;
+    }
+
+    /** {@inheritDoc} */
+    @Override public Pair<RelTraitSet, List<RelTraitSet>> passThroughTraits(RelTraitSet required) {
+        if (required.getConvention() != IgniteConvention.INSTANCE
+            || TraitUtils.distribution(required) != IgniteDistributions.single()
+            || TraitUtils.collation(required) != RelCollations.EMPTY)
+            return null;
+
+        // Either term can reference the outer row and both must restart when it changes.
+        return Pair.of(required, List.of(required, required));
     }
 
     /** {@inheritDoc} */
