@@ -55,6 +55,13 @@ class WalRecordFields {
     /** */
     static final String IGNITE_PKG = "org.apache.ignite.";
 
+    /** Generation and snapshots use the same fields from the class loaded in this JVM. */
+    private static final ClassValue<List<Field>> FIELDS = new ClassValue<>() {
+        @Override protected List<Field> computeValue(Class<?> cls) {
+            return List.copyOf(findFields(cls));
+        }
+    };
+
     /** */
     private WalRecordFields() {
     }
@@ -81,6 +88,11 @@ class WalRecordFields {
 
     /** @return Instance fields below the WAL and network base classes, keeping the subclass field if names overlap. */
     static List<Field> instanceFields(Class<?> cls) {
+        return FIELDS.get(cls);
+    }
+
+    /** */
+    private static List<Field> findFields(Class<?> cls) {
         List<Field> res = new ArrayList<>();
         Set<String> names = new HashSet<>();
 

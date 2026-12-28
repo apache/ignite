@@ -19,7 +19,6 @@ package org.apache.ignite.compatibility.persistence;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
 import java.util.EnumSet;
@@ -44,6 +43,7 @@ import org.apache.ignite.internal.processors.cache.distributed.dht.topology.Grid
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
 import org.junit.Test;
+import org.springframework.core.ResolvableType;
 
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
@@ -148,7 +148,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
      */
     private static Set<Class<?>> nestedAndCtorEnums(Class<?> recCls) {
         Set<Class<?>> nested = new LinkedHashSet<>();
-        Set<Class<?>> visited = new HashSet<>();
+        Set<Type> visited = new HashSet<>();
         visited.add(recCls);
 
         Set<Class<?>> directEnums = new HashSet<>();
@@ -173,34 +173,31 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         return nested;
     }
 
-    /** Walks nested field types once per record class, including array elements and generic arguments. */
+    /** Visit each distinct type once, including array elements and generic arguments. */
     private static void collectEnums(
         Type type,
-        Set<Class<?>> visited,
+        Set<Type> visited,
         Set<Class<?>> enums
     ) {
-        if (type instanceof WildcardType wcType) {
-            for (Type bound : wcType.getUpperBounds())
-                collectEnums(bound, visited, enums);
+        // A lower bound such as List<? super E> does not guarantee that the stored elements are E.
+        if (type instanceof WildcardType wc && wc.getLowerBounds().length > 0)
+            return;
+
+        if (!visited.add(type))
+            return;
+
+        ResolvableType resolved = ResolvableType.forType(type);
+
+        if (resolved.isArray()) {
+            collectEnums(resolved.getComponentType().getType(), visited, enums);
 
             return;
         }
 
-        if (type instanceof ParameterizedType paramType) {
-            for (Type arg : paramType.getActualTypeArguments())
-                collectEnums(arg, visited, enums);
+        for (ResolvableType arg : resolved.getGenerics())
+            collectEnums(arg.getType(), visited, enums);
 
-            type = paramType.getRawType();
-        }
-
-        if (!(type instanceof Class<?> cls))
-            return;
-
-        if (cls.isArray()) {
-            collectEnums(cls.getComponentType(), visited, enums);
-
-            return;
-        }
+        Class<?> cls = resolved.toClass();
 
         if (cls.isEnum()) {
             enums.add(cls);
@@ -212,8 +209,7 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
             || cls.isInterface()
             || CacheObject.class.isAssignableFrom(cls)
             || PageIO.class.isAssignableFrom(cls)
-            || CacheObjectValueContext.class.isAssignableFrom(cls)
-            || !visited.add(cls))
+            || CacheObjectValueContext.class.isAssignableFrom(cls))
             return;
 
         for (Field fld : instanceFields(cls))

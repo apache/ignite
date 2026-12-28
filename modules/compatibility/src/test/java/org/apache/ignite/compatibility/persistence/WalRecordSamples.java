@@ -20,7 +20,7 @@ package org.apache.ignite.compatibility.persistence;
 import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
@@ -32,7 +32,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,9 +43,12 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import com.google.common.collect.ImmutableBiMap;
+import com.google.common.collect.Iterators;
+import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
 import com.google.common.reflect.ClassPath;
+import com.google.common.reflect.TypeToken;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
@@ -76,6 +79,7 @@ import org.apache.ignite.internal.util.GridUnsafe;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.instancio.Instancio;
+import org.instancio.InstancioApi;
 import org.instancio.Select;
 import org.instancio.settings.InstantiationStrategies;
 import org.instancio.settings.InstantiationStrategy;
@@ -86,7 +90,7 @@ import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.ENCRYPTED_ENTRY_COUNT;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
-import static org.apache.ignite.testframework.GridTestUtils.cartesianProduct;
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -116,6 +120,9 @@ class WalRecordSamples {
     /** Default length for generic {@code byte[]} fields unrelated to B+tree rows. */
     private static final int BYTES_LEN = 8;
 
+    /** Transaction versions stored in an incremental snapshot record. */
+    private static final Type VERSION_SET_TYPE = new TypeToken<Set<GridCacheVersion>>() {}.getType();
+
     /** {@link WALRecord#position(WALPointer)} rejects {@code null}, so probing clears the field directly. */
     private static final Field WAL_POS_FIELD = Objects.requireNonNull(U.findField(WALRecord.class, "pos"));
 
@@ -132,7 +139,7 @@ class WalRecordSamples {
         .set(Keys.COLLECTION_MIN_SIZE, ELEM_CNT)
         .set(Keys.COLLECTION_MAX_SIZE, ELEM_CNT);
 
-    /** Placeholder used because {@link org.apache.ignite.testframework.GridTestUtils#cartesianProduct} rejects {@code null}. */
+    /** Guava's Cartesian products reject {@code null} elements. */
     private enum Choice {
         /** Represents a {@code null} optional value or cache version. */
         ABSENT
@@ -149,9 +156,6 @@ class WalRecordSamples {
 
     /** Reusable buffer for {@link #probeSerializer} size checks. */
     private ByteBuffer probeBuf = ByteBuffer.allocate(8192).order(GridUnsafe.NATIVE_BYTE_ORDER);
-
-    /** Cached editable fields below {@link WALRecord} and network message base classes. */
-    private final Map<Class<?>, List<Field>> fieldsByCls = new HashMap<>();
 
     /** Format fields of the record classes loaded by the writing node. */
     private final Map<Class<?>, List<Field>> formatFields = new HashMap<>();
@@ -200,8 +204,11 @@ class WalRecordSamples {
         List<Class<?>> coreClasses = loadCoreClasses(binary("WalKey").getClass());
         recordClasses = sampleRecordClasses(coreClasses, ctx.config().isEncryptionEnabled());
 
-        pageLayouts = pageLayouts(coreClasses);
-        checkDiscoveredLayouts();
+        // A direct reference would inline the current version's limit into the old JVM's test code.
+        int maxPayload = PageIO.class.getField("MAX_PAYLOAD_SIZE").getInt(null);
+
+        pageLayouts = pageLayouts(coreClasses, maxPayload);
+        checkDiscoveredLayouts(maxPayload);
         vers = discoverFormats(coreClasses);
     }
 
@@ -327,33 +334,25 @@ class WalRecordSamples {
         return Maps.immutableEnumMap(res);
     }
 
-    /** Collects every registered B+tree page layout, including outer holders and inline-payload collections on {@link PageIO}. */
-    private static List<BPlusIO<?>> pageLayouts(List<Class<?>> coreClasses) throws Exception {
+    /** Some page versions are declared outside the page classes. Inline layouts are registered by payload size. */
+    private static List<BPlusIO<?>> pageLayouts(List<Class<?>> coreClasses, int maxPayload) throws Exception {
         Set<IOVersions<?>> grps = new LinkedHashSet<>();
 
         for (Class<?> cls : coreClasses) {
             for (Field fld : cls.getDeclaredFields()) {
-                if (!Modifier.isStatic(fld.getModifiers()))
-                    continue;
-
-                Class<?> fldType = fld.getType();
-                boolean inlineRegistry = cls == PageIO.class && Collection.class.isAssignableFrom(fldType);
-
-                if (fldType != IOVersions.class && !inlineRegistry)
+                if (!Modifier.isStatic(fld.getModifiers()) || fld.getType() != IOVersions.class)
                     continue;
 
                 fld.setAccessible(true);
-                Object val = fld.get(null);
 
-                if (val instanceof IOVersions<?> grp)
+                if (fld.get(null) instanceof IOVersions<?> grp)
                     grps.add(grp);
-                else if (val instanceof Collection<?> col) {
-                    for (Object elem : col) {
-                        if (elem instanceof IOVersions<?> grp)
-                            grps.add(grp);
-                    }
-                }
             }
+        }
+
+        for (int i = 0; i < maxPayload; i++) {
+            grps.add(PageIO.getInnerVersions(i));
+            grps.add(PageIO.getLeafVersions(i));
         }
 
         Set<BPlusIO<?>> layouts = new TreeSet<>(
@@ -373,14 +372,15 @@ class WalRecordSamples {
         return List.copyOf(layouts);
     }
 
-    /** Cross-checks declared {@code PageIO.T_*} constants independently of the {@link IOVersions} field scan. */
-    private void checkDiscoveredLayouts() throws Exception {
-        // PageIO declares only the endpoints of the inline ranges. Read the bound from the writer's JVM.
-        int maxPayload = PageIO.class.getField("MAX_PAYLOAD_SIZE").getInt(null);
+    /** Check every inline size separately because the page type constants only name the endpoints. */
+    private void checkDiscoveredLayouts(int maxPayload) throws Exception {
         Set<BPlusIO<?>> found = new HashSet<>(pageLayouts);
+        Set<Integer> inlineTypes = new HashSet<>();
 
         for (int i = 0; i < maxPayload; i++) {
             for (IOVersions<?> grp : List.of(PageIO.getInnerVersions(i), PageIO.getLeafVersions(i))) {
+                assertTrue("Duplicate inline page type " + grp.getType() + " at index " + i, inlineTypes.add(grp.getType()));
+
                 for (int v = 1; v <= grp.latest().getVersion(); v++) {
                     assertTrue("Missing B+tree format " + grp.getType() + ":" + v,
                         found.contains(grp.forVersion(v)));
@@ -441,43 +441,20 @@ class WalRecordSamples {
         }
     }
 
-    /** @return Storage-format dimensions for {@code cls}. */
-    private Map<Field, Collection<?>> recordChoices(Class<? extends WALRecord> cls) {
-        Map<Field, Collection<?>> choices = new LinkedHashMap<>();
+    /** Storage-format choices for a field. */
+    private List<?> choicesFor(Field fld) {
+        if (BPlusIO.class.isAssignableFrom(fld.getType()))
+            return pageLayouts.stream().filter(fld.getType()::isInstance).toList();
 
-        for (Field fld : formatFields(cls)) {
-            if (BPlusIO.class.isAssignableFrom(fld.getType()))
-                choices.put(fld, pageLayouts.stream().filter(fld.getType()::isInstance).toList());
-            else if (fld.getType() == GridCacheVersion.class)
-                choices.put(fld, withNull(vers.keySet()));
-            else
-                choices.put(fld, vers.keySet());
-        }
-
-        return choices;
+        return fld.getType() == GridCacheVersion.class ? withNull(vers.keySet()) : vers.keySet().asList();
     }
 
-    /** @return Direct enum and encoded partition-state axes for {@code cls}. */
-    private List<EnumAxis> recordEnumAxes(Class<? extends WALRecord> cls) {
-        List<EnumAxis> axes = new ArrayList<>();
+    /** PartitionMetaStateRecord stores a GridDhtPartitionState as a byte. */
+    private static Class<?> valueType(Field fld) {
+        if (fld.getDeclaringClass() == PartitionMetaStateRecord.class && fld.getName().equals("state"))
+            return GridDhtPartitionState.class;
 
-        for (Field fld : fields(cls)) {
-            if (fld.getType().isEnum())
-                axes.add(new EnumAxis(fld, fld.getType().getEnumConstants(), false));
-        }
-
-        if (cls == PartitionMetaStateRecord.class) {
-            Field stateFld = Objects.requireNonNull(U.findField(PartitionMetaStateRecord.class, "state"));
-            GridDhtPartitionState[] states = GridDhtPartitionState.values();
-            Byte[] ords = new Byte[states.length];
-
-            for (int i = 0; i < states.length; i++)
-                ords[i] = (byte)states[i].ordinal();
-
-            axes.add(new EnumAxis(stateFld, ords, true));
-        }
-
-        return axes;
+        return fld.getType();
     }
 
     /**
@@ -485,34 +462,31 @@ class WalRecordSamples {
      * across those samples without multiplying format combinations by enum sizes.
      */
     private void addRecords(Class<? extends WALRecord> cls) throws Exception {
-        Map<Field, Collection<?>> choices = recordChoices(cls);
-        List<EnumAxis> enumAxes = recordEnumAxes(cls);
-        boolean hasBPlusIo = choices.keySet().stream().anyMatch(fld -> BPlusIO.class.isAssignableFrom(fld.getType()));
+        List<Field> formats = formatFields(cls);
+        boolean hasBPlusIo = formats.stream().anyMatch(fld -> BPlusIO.class.isAssignableFrom(fld.getType()));
         Field rowBytesFld = hasBPlusIo ? Objects.requireNonNull(U.findField(cls, "rowBytes")) : null;
 
-        List<Field> baseFlds = new ArrayList<>(fields(cls));
-        baseFlds.removeAll(choices.keySet());
-
-        for (EnumAxis axis : enumAxes)
-            baseFlds.remove(axis.field());
+        List<Field> baseFlds = new ArrayList<>(instanceFields(cls));
+        baseFlds.removeAll(formats);
 
         if (rowBytesFld != null)
             baseFlds.remove(rowBytesFld);
 
-        List<Object[]> formatRows = List.copyOf(cartesianProduct(choices.values().toArray(Collection<?>[]::new)));
-        int maxEnums = enumAxes.stream().mapToInt(a -> a.values().length).max().orElse(0);
-        int total = Math.max(formatRows.size(), maxEnums);
+        List<List<Object>> formatRows = Lists.cartesianProduct(formats.stream().map(this::choicesFor).toList());
+        List<Field> enumFields = baseFlds.stream().filter(fld -> valueType(fld).isEnum()).toList();
+        int maxConstants = enumFields.stream().mapToInt(fld -> valueType(fld).getEnumConstants().length).max().orElse(0);
+        int total = Math.max(formatRows.size(), maxConstants);
 
         List<? extends WALRecord> records = generate(cls, baseFlds, total);
 
         for (int sampleIdx = 0; sampleIdx < total; sampleIdx++) {
             WALRecord rec = records.get(sampleIdx);
-            Object[] row = formatRows.get(sampleIdx % formatRows.size());
-            int idx = 0;
+            List<Object> row = formatRows.get(sampleIdx % formatRows.size());
             StringBuilder name = new StringBuilder(rec.type().name());
 
-            for (Field fld : choices.keySet()) {
-                Object choice = row[idx++];
+            for (int i = 0; i < formats.size(); i++) {
+                Field fld = formats.get(i);
+                Object choice = row.get(i);
 
                 if (choice instanceof BPlusIO<?> io) {
                     fld.set(rec, io);
@@ -528,10 +502,11 @@ class WalRecordSamples {
                 }
             }
 
-            for (EnumAxis axis : enumAxes) {
-                Object val = axis.values()[sampleIdx % axis.values().length];
-                axis.field().set(rec, val);
-                name.append(' ').append(axis.label(val));
+            for (Field fld : enumFields) {
+                Object val = fld.get(rec);
+
+                name.append(' ').append(fld.getName()).append('=')
+                    .append(val instanceof Byte b ? GridDhtPartitionState.fromOrdinal(b) : val);
             }
 
             emit(name.toString(), rec);
@@ -551,39 +526,29 @@ class WalRecordSamples {
         assertEquals("Key formats", expectedKeys, keys.stream().map(CacheObject::cacheObjectType).collect(Collectors.toSet()));
         assertEquals("Value formats", expectedVals, vals.stream().map(CacheObject::cacheObjectType).collect(Collectors.toSet()));
 
-        List<EnumAxis> enumAxes = recordEnumAxes(cls);
-        List<Field> baseFlds = new ArrayList<>(fields(cls));
+        List<Field> baseFlds = new ArrayList<>(instanceFields(cls));
         baseFlds.remove(U.findField(cls, "writeEntries"));
 
-        for (EnumAxis axis : enumAxes)
-            baseFlds.remove(axis.field());
+        List<List<Object>> rows = Lists.cartesianProduct(keys, withNull(vals), withNull(vers.keySet()), vers.keySet().asList());
 
-        Collection<Object[]> rows = cartesianProduct(keys, withNull(vals), withNull(vers.keySet()), vers.keySet());
         // The last record holds two distinct entries.
         List<? extends DataRecord> records = generate(cls, baseFlds, rows.size() + 1);
 
-        for (EnumAxis axis : enumAxes) {
-            for (int i = 0; i < records.size(); i++)
-                axis.field().set(records.get(i), axis.values()[i % axis.values().length]);
-        }
-
         List<DataEntry> entries = new ArrayList<>(rows.size());
-        int nonDelIdx = 0;
+        Iterator<GridCacheOperation> ops = Iterators.cycle(NON_DELETE_OPS);
 
-        for (Object[] row : rows) {
-            KeyCacheObject key = (KeyCacheObject)row[0];
-            CacheObject val = row[1] == Choice.ABSENT ? null : (CacheObject)row[1];
-            GridCacheOperation op = val == null
-                ? GridCacheOperation.DELETE
-                : NON_DELETE_OPS.get(nonDelIdx++ % NON_DELETE_OPS.size());
+        for (List<Object> row : rows) {
+            KeyCacheObject key = (KeyCacheObject)row.get(0);
+            CacheObject val = row.get(1) == Choice.ABSENT ? null : (CacheObject)row.get(1);
+            GridCacheOperation op = val == null ? GridCacheOperation.DELETE : ops.next();
 
             DataEntry entry = new DataEntry(
                 ctx.cacheId(),
                 key,
                 val,
                 op,
-                version(row[2]),
-                version(row[3]),
+                version(row.get(2)),
+                version(row.get(3)),
                 rnd.nextLong(),
                 key.partition(),
                 rnd.nextLong(),
@@ -594,7 +559,7 @@ class WalRecordSamples {
             entries.add(entry);
 
             emit(cls.getSimpleName() + ' ' + key.cacheObjectType() + '/' + (val == null ? "-" : val.cacheObjectType()) +
-                '/' + row[2] + '/' + row[3], rec);
+                '/' + row.get(2) + '/' + row.get(3), rec);
         }
 
         DataEntry first = entries.get(0);
@@ -644,19 +609,14 @@ class WalRecordSamples {
         return bytes;
     }
 
-    /** @return Cached editable fields for {@code cls}. */
-    private List<Field> fields(Class<?> cls) {
-        return fieldsByCls.computeIfAbsent(cls, WalRecordFields::instanceFields);
-    }
-
     /** Allocates {@code cls} without running constructors and fills all editable fields once. */
     private <T> T generate(Class<T> cls) throws Exception {
-        return generate(cls, fields(cls), 1).get(0);
+        return generate(cls, instanceFields(cls), 1).get(0);
     }
 
     /** Build one model per batch. Only a subset of the shared selectors applies to any given record class. */
     private <T> List<T> generate(Class<T> cls, List<Field> flds, int cnt) throws Exception {
-        List<T> objects = Instancio.<T>ofList(() -> cls).size(cnt).withSettings(SETTINGS).withSeed(rnd.nextLong())
+        InstancioApi<List<T>> builder = Instancio.<T>ofList(() -> cls).size(cnt).withSettings(SETTINGS).withSeed(rnd.nextLong())
             .lenient()
             .ignore(Select.fields(f -> WalRecordFields.isBaseClass(f.getDeclaringClass())
                 || f.getDeclaringClass().isAssignableFrom(cls) && !flds.contains(f)))
@@ -673,8 +633,23 @@ class WalRecordSamples {
             // Only records in the test cache group will be encrypted.
             .set(Select.fields(f -> f.getType() == int.class && f.getName().equals("grpId")), ctx.cacheId())
             .set(Select.all(IgniteProductVersion.class), node.version())
-            .supply(Select.all(CacheState.class), this::cacheState)
-            .create();
+            .supply(Select.all(CacheState.class), this::cacheState);
+
+        for (Field fld : flds) {
+            Class<?> type = valueType(fld);
+
+            if (!type.isEnum())
+                continue;
+
+            Iterator<Enum<?>> values = Iterators.cycle((Enum<?>[])type.getEnumConstants());
+
+            if (fld.getType() == byte.class)
+                builder.supply(Select.fields(fld::equals), () -> (byte)values.next().ordinal());
+            else
+                builder.supply(Select.fields(fld::equals), values::next);
+        }
+
+        List<T> objects = builder.create();
 
         // Instancio may leave a field unset when it cannot resolve an interface.
         for (Field fld : flds) {
@@ -740,7 +715,7 @@ class WalRecordSamples {
 
     /** Independently checks that every direct enum constant and partition state for {@code cls} was read back. */
     private static void checkRecordEnums(Class<? extends WALRecord> cls, List<ReadRecord> records) {
-        for (Field fld : WalRecordFields.instanceFields(cls)) {
+        for (Field fld : instanceFields(cls)) {
             if (fld.getType().isEnum())
                 checkEnumField(records, fld.getName(), (Enum<?>[])fld.getType().getEnumConstants());
         }
@@ -758,11 +733,11 @@ class WalRecordSamples {
         assertTrue("Missing constants for " + records.get(0).filterType() + '.' + field + ": " + missing, missing.isEmpty());
     }
 
-    /** Independently builds expected B+tree and cache-version combinations and subtracts observed decoded tuples. */
+    /** Start from all fields so a field skipped by the generator is still required here. */
     private void checkRecordFormats(Class<? extends WALRecord> cls, List<ReadRecord> records) {
         List<Set<Object>> expectedAxes = new ArrayList<>();
 
-        for (Field fld : formatFields(cls)) {
+        for (Field fld : instanceFields(cls)) {
             if (BPlusIO.class.isAssignableFrom(fld.getType())) {
                 expectedAxes.add(pageLayouts.stream()
                     .filter(fld.getType()::isInstance)
@@ -771,7 +746,7 @@ class WalRecordSamples {
             }
             else if (fld.getType() == GridCacheVersion.class)
                 expectedAxes.add(Sets.union(vers.keySet(), Set.of(Choice.ABSENT)));
-            else
+            else if (VERSION_SET_TYPE.equals(fld.getGenericType()))
                 expectedAxes.add(vers.keySet().stream().map(Set::<Object>of).collect(Collectors.toCollection(LinkedHashSet::new)));
         }
 
@@ -819,11 +794,13 @@ class WalRecordSamples {
 
             List<DataEntry> entries = data.writeEntries();
 
+            for (int i = 0; i < entries.size(); i++) {
+                for (Field fld : instanceFields(DataEntry.class))
+                    checkSnapshotField(snapshot, "writeEntries[" + i + "]." + fld.getName());
+            }
+
             if (entries.size() == 1) {
                 DataEntry entry = entries.get(0);
-
-                for (Field fld : fields(DataEntry.class))
-                    checkSnapshotField(snapshot, "writeEntries[0]." + fld.getName());
 
                 return new ReadRecord(type, snapshot, List.of(
                     entry.key().cacheObjectType(),
@@ -898,29 +875,13 @@ class WalRecordSamples {
         return io.getType() + ":" + io.getVersion();
     }
 
-    /** */
-    private static boolean isVersionSetField(Field fld) {
-        return fld.getType() == Set.class && fld.getGenericType() instanceof ParameterizedType pt
-            && pt.getActualTypeArguments()[0] == GridCacheVersion.class;
-    }
-
     /** @return Cached format-bearing fields of {@code recCls} in declaration hierarchy order. */
     private List<Field> formatFields(Class<?> recCls) {
-        return formatFields.computeIfAbsent(recCls, cls -> fields(cls).stream()
+        return formatFields.computeIfAbsent(recCls, cls -> instanceFields(cls).stream()
             .filter(fld -> BPlusIO.class.isAssignableFrom(fld.getType())
                 || fld.getType() == GridCacheVersion.class
-                || isVersionSetField(fld))
+                || VERSION_SET_TYPE.equals(fld.getGenericType()))
             .toList());
-    }
-
-    /** Direct enum or ordinal-encoded partition-state field varied across samples. */
-    private record EnumAxis(Field field, Object[] values, boolean partitionState) {
-        /** @return Diagnostic label for {@code val} on this axis. */
-        String label(Object val) {
-            Object readable = partitionState ? GridDhtPartitionState.fromOrdinal((Byte)val) : val;
-
-            return field.getName() + '=' + readable;
-        }
     }
 
     /** Sample record and its expected WAL type and encryption behavior. */
