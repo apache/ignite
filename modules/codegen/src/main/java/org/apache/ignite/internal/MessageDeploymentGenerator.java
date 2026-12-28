@@ -99,11 +99,9 @@ public class MessageDeploymentGenerator extends MessageCompanionGenerator {
             return true;
         }
 
-        // Generate when the message has fields marked as deployable...
         if (hasDeployable)
             return false;
 
-        // ...or has any field whose deployment can be inferred from its type.
         for (VariableElement f : fields) {
             if (deployKind(f) != null)
                 return false;
