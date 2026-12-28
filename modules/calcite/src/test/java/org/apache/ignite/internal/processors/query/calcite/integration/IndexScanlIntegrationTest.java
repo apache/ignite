@@ -32,6 +32,7 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.QueryEntity;
 import org.apache.ignite.internal.IgniteEx;
+import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.query.calcite.QueryChecker;
 import org.apache.ignite.internal.processors.query.calcite.exec.ExecutionContext;
 import org.apache.ignite.internal.processors.query.calcite.exec.IndexScan;
@@ -376,6 +377,19 @@ public class IndexScanlIntegrationTest extends AbstractBasicIntegrationTransacti
             .matches(CoreMatchers.not(QueryChecker.containsIndexScan("PUBLIC", "T2", "T2_IDX")))
             .returns(40)
             .check();
+
+        // Unquoted index name is case-insensitive.
+        assertQuery("SELECT /*+ NO_INDEX(_key_PK), DISABLE_RULE('LogicalTableScanConverterRule') */ i3 FROM t2 where i2=2 or i3=2")
+            .matches(QueryChecker.containsIndexScan("PUBLIC", "T2", "T2_IDX"))
+            .returns(2)
+            .check();
+
+        executeSql("CREATE INDEX \"t2_low_idx\" ON t2(i3)");
+
+        assertQuery("SELECT /*+ NO_INDEX(t2_low_idx) */ i2 FROM t2 where i3=2")
+            .matches(CoreMatchers.not(QueryChecker.containsIndexScan("PUBLIC", "T2", "t2_low_idx")))
+            .returns(2)
+            .check();
     }
 
     /** */
@@ -418,6 +432,12 @@ public class IndexScanlIntegrationTest extends AbstractBasicIntegrationTransacti
             .matches(QueryChecker.containsIndexScan("PUBLIC", "T1", "T1_IDX2"))
             .matches(QueryChecker.containsIndexScan("PUBLIC", "T2", "T2_IDX2"))
             .resultSize(0)
+            .check();
+
+        // Unquoted index name is case-insensitive.
+        assertQuery("SELECT /*+ FORCE_INDEX(_key_PK) */ i1 FROM t1 where i1=1 and i2=2 and i3=3")
+            .matches(QueryChecker.containsIndexScan("PUBLIC", "T1", QueryUtils.PRIMARY_KEY_INDEX))
+            .returns(1)
             .check();
     }
 
