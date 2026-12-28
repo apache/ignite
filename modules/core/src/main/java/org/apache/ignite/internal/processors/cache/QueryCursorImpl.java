@@ -188,7 +188,7 @@ public class QueryCursorImpl<T> implements QueryCursorEx<T>, FieldsQueryCursor<T
     }
 
     /** @return SQL Fields query result metadata. */
-    @Override public List<GridQueryFieldMetadata> fieldsMeta() {
+    @Override public @Nullable List<GridQueryFieldMetadata> fieldsMeta() {
         return fieldsMeta == null ? null : fieldsMeta.get();
     }
 

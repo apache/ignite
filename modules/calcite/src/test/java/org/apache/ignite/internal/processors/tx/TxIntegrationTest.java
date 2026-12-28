@@ -18,8 +18,6 @@
 package org.apache.ignite.internal.processors.tx;
 
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cache.query.QueryCancelledException;
@@ -124,7 +122,7 @@ public class TxIntegrationTest extends AbstractBasicIntegrationTest {
      * </ol>
      */
     @Test
-    public void testTimeoutDuringConcWritesWithKVPlan() throws Exception {
+    public void testTimeoutDuringConcWritesWithKVPlan() {
         sql("CREATE TABLE T2 (id int primary key, val varchar) WITH atomicity=TRANSACTIONAL");
 
         IgniteCache<Object, Object> cache = client.cache("SQL_PUBLIC_T2").withKeepBinary();
@@ -135,11 +133,11 @@ public class TxIntegrationTest extends AbstractBasicIntegrationTest {
             // Lock the key.
             assertNull(cache.get(1));
 
-            CompletableFuture<Void> chain = CompletableFuture.runAsync(() -> {
+            IgniteInternalFuture<Object> chain = GridTestUtils.runAsync(() -> {
                 try (Transaction ignored = client.transactions().txStart(PESSIMISTIC, READ_COMMITTED)) {
                     cache.query(insert).getAll();
                 }
-            }, Executors.newSingleThreadExecutor());
+            });
 
             try {
                 chain.get(5_000, TimeUnit.MILLISECONDS);
