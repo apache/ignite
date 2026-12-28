@@ -199,10 +199,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
     private final GridConcurrentHashSet<ScanQueryIterator> locIters = new GridConcurrentHashSet<>();
 
     /** */
-    private final ConcurrentMap<UUID, Map<Long, GridFutureAdapter<FieldsResult>>> fieldsQryRes =
-        new ConcurrentHashMap<>();
-    
-    /** */
     private final GridSpinBusyLock busyLock = new GridSpinBusyLock();
 
     /** Event listener. */
@@ -248,21 +244,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
 
                         entry.getValue().listen(new CIX1<IgniteInternalFuture<QueryResult<K, V>>>() {
                             @Override public void applyx(IgniteInternalFuture<QueryResult<K, V>> f)
-                                throws IgniteCheckedException {
-                                f.get().closeIfNotShared(rcpt);
-                            }
-                        });
-                    }
-                }
-
-                Map<Long, GridFutureAdapter<FieldsResult>> fieldsFuts = fieldsQryRes.remove(nodeId);
-
-                if (fieldsFuts != null) {
-                    for (Map.Entry<Long, GridFutureAdapter<FieldsResult>> entry : fieldsFuts.entrySet()) {
-                        final Object rcpt = recipient(nodeId, entry.getKey());
-
-                        entry.getValue().listen(new CIX1<IgniteInternalFuture<FieldsResult>>() {
-                            @Override public void applyx(IgniteInternalFuture<FieldsResult> f)
                                 throws IgniteCheckedException {
                                 f.get().closeIfNotShared(rcpt);
                             }
@@ -1309,23 +1290,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
         @Nullable Collection<?> data, boolean finished, @Nullable Throwable e);
 
     /**
-     * @param loc Local query or not.
-     * @param qryInfo Query info.
-     * @param entities Indexing entities.
-     * @param data Data.
-     * @param finished Last page or not.
-     * @param e Exception in case of error.
-     * @return {@code true} if page was processed right.
-     */
-    protected abstract boolean onFieldsPageReady(
-        boolean loc,
-        GridCacheQueryInfo qryInfo,
-        @Nullable Collection<?> entities,
-        @Nullable Collection<?> data,
-        boolean finished, @Nullable Throwable e
-    );
-
-    /**
      * Gets cache queries metrics.
      *
      * @return Cache queries metrics.
@@ -2055,18 +2019,6 @@ public abstract class GridCacheQueryManager<K, V> extends GridCacheManagerAdapte
                 metadata.completeExceptionally(err);
 
             return done;
-        }
-    }
-
-    /**
-     * TODO: IGNITE-27326, remove
-     */
-    private static class FieldsResult<Q> extends CachedResult<Q> {
-        /**
-         * @param rcpt ID of the recipient.
-         */
-        FieldsResult(Object rcpt) {
-            super(rcpt);
         }
     }
 
