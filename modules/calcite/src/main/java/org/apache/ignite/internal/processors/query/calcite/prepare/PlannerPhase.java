@@ -38,7 +38,6 @@ import org.apache.calcite.rel.rules.JoinPushExpressionsRule;
 import org.apache.calcite.rel.rules.JoinPushThroughJoinRule;
 import org.apache.calcite.rel.rules.ProjectFilterTransposeRule;
 import org.apache.calcite.rel.rules.ProjectMergeRule;
-import org.apache.calcite.rel.rules.ProjectRemoveRule;
 import org.apache.calcite.rel.rules.PruneEmptyRules;
 import org.apache.calcite.rel.rules.SetOpToFilterRule;
 import org.apache.calcite.rel.rules.SortRemoveRule;
@@ -253,12 +252,6 @@ public enum PlannerPhase {
 
                     ProjectMergeRule.Config.DEFAULT
                         .withOperandFor(LogicalProject.class).toRule(),
-
-                    ProjectRemoveRule.Config.DEFAULT
-                        .withOperandSupplier(b ->
-                            b.operand(LogicalProject.class)
-                                .predicate(ProjectRemoveRule::isTrivial)
-                                .anyInputs()).toRule(),
 
                     AggregateMergeRule.Config.DEFAULT
                         .withOperandSupplier(b0 ->

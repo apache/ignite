@@ -357,7 +357,7 @@ public final class GridDhtLockFuture extends GridCacheCompoundIdentityFuture<Boo
 
     /** @return Live view of entries excluding rejected lock attempts. */
     public Collection<GridDhtCacheEntry> nonRejectedEntries() {
-        return F.view(entries, entry -> !rejected(entry));
+        return versionedLock ? F.view(entries, entry -> !rejected(entry)) : entries;
     }
 
     /** @return Whether this entry was rejected by the current conditional batch. */

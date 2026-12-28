@@ -1023,7 +1023,7 @@ public final class GridDhtColocatedLockFuture extends GridCacheCompoundIdentityF
             if (!clientNode && mapAsPrimary(keys, topVer))
                 return;
 
-            mappings = new ArrayDeque<>();
+            mappings = new ArrayDeque<>(Math.min(keys.size(), 16));
 
             // Assign keys to primary nodes.
             GridNearLockMapping map = null;
