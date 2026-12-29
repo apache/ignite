@@ -136,7 +136,11 @@ public class CommandUtils {
         return toFormattedName(name.substring(0, name.length() - CMD_NAME_POSTFIX.length()), delim);
     }
 
-    /** Formats a named option with its enclosing prefixes after the optional {@code --}. */
+    /**
+     * @param fld Field.
+     * @param prefix Option prefix, empty for root fields.
+     * @return Formatted name of parameter for this field.
+     */
     public static String toFormattedFieldName(Field fld, String prefix) {
         return (fld.getAnnotation(Argument.class).withoutPrefix() ? "" : NAME_PREFIX)
             + prefix + toFormattedFieldName(fld, CMD_WORDS_DELIM);
@@ -196,29 +200,12 @@ public class CommandUtils {
         return name.toString();
     }
 
-    /** Formats the command name and its positional, named and grouped arguments. */
-    public static String commandExample(String name, Class<?> argCls) {
-        StringBuilder bldr = new StringBuilder(name);
-
-        BiConsumer<String, Field> positional = (prefix, fld) -> bldr.append(' ').append(valueExample(fld));
-        BiConsumer<String, Field> named = (prefix, fld) -> bldr.append(' ').append(parameterExample(fld, true, prefix));
-
-        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, positional, named, (prefix, grp, flds) -> {
-            if (grp.onlyOneOf()) {
-                String alternatives = flds.stream().map(fld -> parameterExample(fld, true, prefix)).collect(Collectors.joining("|"));
-
-                bldr.append(' ').append(asOptional(alternatives, grp.optional()));
-            }
-            else {
-                flds.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> positional.accept(prefix, fld));
-                flds.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> named.accept(prefix, fld));
-            }
-        });
-
-        return bldr.toString();
-    }
-
-    /** Formats a usage example, prefixing only named arguments. */
+    /**
+     * @param fld Field.
+     * @param appendOptional If {@code true} then example must be marked as optional.
+     * @param prefix Option prefix, empty for root fields.
+     * @return Example of the field.
+     */
     public static String parameterExample(Field fld, boolean appendOptional, String prefix) {
         if (fld.isAnnotationPresent(Positional.class)) {
             Argument arg = fld.getAnnotation(Argument.class);
@@ -245,7 +232,7 @@ public class CommandUtils {
      * @param fld Field
      * @return Example of value for the field.
      */
-    private static String valueExample(Field fld) {
+    public static String valueExample(Field fld) {
         if (isBoolean(fld.getType()))
             return "";
 
@@ -349,10 +336,18 @@ public class CommandUtils {
      * @param <A> Argument type.
      */
     public static <A> void visitCommandParams(Class<A> argCls, GridInClosure3<String, ArgumentGroup, Field> visitor) {
-        BiConsumer<String, Field> ungrouped = (prefix, fld) -> visitor.apply(prefix, null, fld);
-
-        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, ungrouped, ungrouped,
+        visitParametersAndGroups(argCls,
+            (prefix, fld) -> visitor.apply(prefix, null, fld),
             (prefix, grp, flds) -> flds.forEach(fld -> visitor.apply(prefix, grp, fld)));
+    }
+
+    /** Visits ungrouped arguments individually and each argument group as a whole, with its option prefix. */
+    public static <A> void visitParametersAndGroups(
+        Class<A> argCls,
+        BiConsumer<String, Field> argVisitor,
+        GridInClosure3<String, ArgumentGroup, List<Field>> argGrpVisitor
+    ) {
+        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, argVisitor, argGrpVisitor);
     }
 
     /** Appends a nested field name to its enclosing option prefix. */
@@ -366,8 +361,7 @@ public class CommandUtils {
         T ctx,
         Set<Class<?>> path,
         BiFunction<T, Field, T> nested,
-        BiConsumer<T, Field> positional,
-        BiConsumer<T, Field> named,
+        BiConsumer<T, Field> argVisitor,
         GridInClosure3<T, ArgumentGroup, List<Field>> argGrpVisitor
     ) {
         if (!path.add(cls))
@@ -403,15 +397,15 @@ public class CommandUtils {
             grps.put(grp, members);
         }
 
-        fields.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> positional.accept(ctx, fld));
+        fields.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> argVisitor.accept(ctx, fld));
 
-        fields.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> named.accept(ctx, fld));
+        fields.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> argVisitor.accept(ctx, fld));
 
         // An argument group can only contain fields of the same object, so they all share one prefix.
         grps.forEach((grp, members) -> argGrpVisitor.apply(ctx, grp, members));
 
         for (Field fld : children)
-            visitParameters(fld.getType(), nested.apply(ctx, fld), path, nested, positional, named, argGrpVisitor);
+            visitParameters(fld.getType(), nested.apply(ctx, fld), path, nested, argVisitor, argGrpVisitor);
 
         path.remove(cls);
     }
@@ -735,7 +729,7 @@ public class CommandUtils {
 
         ArgumentState root = new ArgumentState(target, newCmdArg, "");
 
-        visitParameters(target.getClass(), root, new HashSet<>(), ArgumentState::nested, apply, apply, (arg, grp, flds) -> {
+        visitParameters(target.getClass(), root, new HashSet<>(), ArgumentState::nested, apply, (arg, grp, flds) -> {
             boolean found = false;
 
             for (Field fld : flds) {

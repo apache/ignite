@@ -17,6 +17,7 @@
 
 package org.apache.ignite.internal.commandline;
 
+import java.lang.reflect.Field;
 import java.net.URL;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -81,13 +82,14 @@ import static org.apache.ignite.internal.management.api.CommandUtils.INDENT;
 import static org.apache.ignite.internal.management.api.CommandUtils.NAME_PREFIX;
 import static org.apache.ignite.internal.management.api.CommandUtils.PARAM_WORDS_DELIM;
 import static org.apache.ignite.internal.management.api.CommandUtils.asOptional;
-import static org.apache.ignite.internal.management.api.CommandUtils.commandExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.executable;
 import static org.apache.ignite.internal.management.api.CommandUtils.hasDescription;
 import static org.apache.ignite.internal.management.api.CommandUtils.join;
 import static org.apache.ignite.internal.management.api.CommandUtils.parameterExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedCommandName;
+import static org.apache.ignite.internal.management.api.CommandUtils.valueExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
+import static org.apache.ignite.internal.management.api.CommandUtils.visitParametersAndGroups;
 
 /**
  * Class that execute several commands passed via command line.
@@ -724,12 +726,7 @@ public class CommandHandler {
      * @param out Receives each line of help.
      */
     public static void printArguments(String usage, Class<?> argCls, Consumer<String> out) {
-        String example = commandExample(usage, argCls);
-
-        if (argCls.isAnnotationPresent(CliConfirmArgument.class))
-            example += ' ' + asOptional(CMD_AUTO_CONFIRMATION, true);
-
-        out.accept(DOUBLE_INDENT + example);
+        printExample(usage, argCls, out);
 
         List<T2<String, String>> params = new ArrayList<>();
 
@@ -739,15 +736,12 @@ public class CommandHandler {
 
             params.add(new T2<>(parameterExample(fld, false, prefix), fld.getAnnotation(Argument.class).description()));
 
-            EnumDescription desc = fld.getAnnotation(EnumDescription.class);
-
-            if (desc != null) {
-                String indent = fld.isAnnotationPresent(Positional.class) ? "" : INDENT;
-                String[] names = desc.names();
-                String[] descriptions = desc.descriptions();
+            if (fld.isAnnotationPresent(EnumDescription.class)) {
+                String[] names = formattedEnumNames(fld);
+                String[] descriptions = fld.getAnnotation(EnumDescription.class).descriptions();
 
                 for (int i = 0; i < names.length; i++)
-                    params.add(new T2<>(indent + names[i], descriptions[i]));
+                    params.add(new T2<>(names[i], descriptions[i]));
             }
         });
 
@@ -763,6 +757,57 @@ public class CommandHandler {
             if (!F.isEmpty(param.get2()))
                 out.accept(DOUBLE_INDENT + INDENT + U.extendToLen(param.get1(), width) + "  - " + param.get2() + ".");
         }
+    }
+
+    /** Prints the command syntax with its positional, named and grouped arguments. */
+    private static void printExample(String usage, Class<?> argCls, Consumer<String> out) {
+        StringBuilder bldr = new StringBuilder(DOUBLE_INDENT + usage);
+
+        visitParametersAndGroups(
+            argCls,
+            (prefix, fld) -> bldr.append(' ').append(fld.isAnnotationPresent(Positional.class)
+                ? valueExample(fld) : parameterExample(fld, true, prefix)),
+            (prefix, argGrp, flds) -> {
+                if (argGrp.onlyOneOf()) {
+                    bldr.append(' ');
+
+                    if (argGrp.optional())
+                        bldr.append('[');
+
+                    for (int i = 0; i < flds.size(); i++) {
+                        if (i != 0)
+                            bldr.append('|');
+
+                        bldr.append(parameterExample(flds.get(i), true, prefix));
+                    }
+
+                    if (argGrp.optional())
+                        bldr.append(']');
+                }
+                else {
+                    flds.stream()
+                        .filter(fld -> fld.isAnnotationPresent(Positional.class))
+                        .forEach(fld -> bldr.append(' ').append(valueExample(fld)));
+                    flds.stream()
+                        .filter(fld -> !fld.isAnnotationPresent(Positional.class))
+                        .forEach(fld -> bldr.append(' ').append(parameterExample(fld, true, prefix)));
+                }
+            }
+        );
+
+        if (argCls.isAnnotationPresent(CliConfirmArgument.class))
+            bldr.append(' ').append(asOptional(CMD_AUTO_CONFIRMATION, true));
+
+        out.accept(bldr.toString());
+    }
+
+    /** */
+    private static String[] formattedEnumNames(Field fld) {
+        EnumDescription desc = fld.getAnnotation(EnumDescription.class);
+
+        String indent = fld.isAnnotationPresent(Positional.class) ? "" : INDENT;
+
+        return Arrays.stream(desc.names()).map(s -> indent + s).toArray(String[]::new);
     }
 
     /** */
