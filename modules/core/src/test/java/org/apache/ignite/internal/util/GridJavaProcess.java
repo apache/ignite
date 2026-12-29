@@ -211,7 +211,7 @@ public final class GridJavaProcess {
      * @throws Exception If any problem occurred.
      */
     public void kill() throws Exception {
-        if (!pid.equals(DFLT_PID)) {
+        if (proc.isAlive() && !pid.equals(DFLT_PID)) {
             Process killProc = U.isWindows() ?
                     Runtime.getRuntime().exec(new String[]{"taskkill", "/pid", pid, "/f", "/t"}) :
                     Runtime.getRuntime().exec(new String[]{"kill", "-9", pid});
