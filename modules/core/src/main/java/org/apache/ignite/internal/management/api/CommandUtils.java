@@ -388,6 +388,13 @@ public class CommandUtils {
         ));
     }
 
+    /** Visits each field with its option prefix and group, or {@code null} for ungrouped fields. */
+    public static void visitCommandParams(Class<?> argCls, GridInClosure3<String, ArgumentGroup, Field> visitor) {
+        BiConsumer<String, Field> ungrouped = (prefix, fld) -> visitor.apply(prefix, null, fld);
+
+        visitCommandParams(argCls, ungrouped, ungrouped, (prefix, grp, flds) -> flds.forEach(fld -> visitor.apply(prefix, grp, fld)));
+    }
+
     /** Visits the root argument type and its nested types, passing their instances when available. */
     private static void visitArgumentObjects(
         Class<?> cls,

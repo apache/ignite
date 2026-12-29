@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.commandline;
 
-import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -27,7 +26,6 @@ import java.util.List;
 import java.util.ListIterator;
 import java.util.Set;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.IgniteSystemProperties;
 import org.apache.ignite.internal.commandline.argument.parser.CLIArgument;
@@ -39,7 +37,6 @@ import org.apache.ignite.internal.management.api.CliSubcommandsWithPrefix;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.Positional;
-import org.apache.ignite.internal.util.lang.GridInClosure3;
 import org.apache.ignite.internal.util.typedef.internal.SB;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteExperimental;
@@ -314,35 +311,26 @@ public class ArgumentParser {
 
         Set<String> names = new HashSet<>();
 
-        GridInClosure3<String, Field, Boolean> addNamedArg = (prefix, fld, optional) -> {
+        visitCommandParams(argCls, (prefix, grp, fld) -> {
+            Argument arg = fld.getAnnotation(Argument.class);
+
+            if (fld.isAnnotationPresent(Positional.class)) {
+                positionalArgs.add(argument(fld.getName().toLowerCase(), fld.getType()).withOptional(arg.optional()).build());
+
+                return;
+            }
+
             String name = toFormattedFieldName(fld, prefix).toLowerCase();
 
-            if (!names.add(name) || !prefix.isEmpty() && common.stream().anyMatch(arg -> arg.name().equals(name)))
+            if (!names.add(name) || !prefix.isEmpty() && common.stream().anyMatch(opt -> opt.name().equals(name)))
                 throw new IllegalArgumentException("Duplicate argument: " + name);
 
             namedArgs.add(argument(name, fld.getType())
-                .withOptional(optional)
+                .withOptional(grp != null || arg.optional())
                 .withDefault(p -> null) // Preserve field defaults for omitted flags.
-                .withSensitive(fld.getAnnotation(Argument.class).sensitive())
+                .withSensitive(arg.sensitive())
                 .build());
-        };
-
-        Consumer<Field> positionalArgCb = fld -> positionalArgs.add(argument(fld.getName().toLowerCase(), fld.getType())
-            .withOptional(fld.getAnnotation(Argument.class).optional())
-            .build()
-        );
-
-        visitCommandParams(
-            argCls,
-            (prefix, fld) -> positionalArgCb.accept(fld),
-            (prefix, fld) -> addNamedArg.apply(prefix, fld, fld.getAnnotation(Argument.class).optional()),
-            (prefix, grp, flds) -> flds.forEach(fld -> {
-                if (fld.isAnnotationPresent(Positional.class))
-                    positionalArgCb.accept(fld);
-                else
-                    addNamedArg.apply(prefix, fld, true);
-            })
-        );
+        });
 
         namedArgs.addAll(common);
 

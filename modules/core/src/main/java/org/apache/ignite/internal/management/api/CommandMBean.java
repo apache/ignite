@@ -35,7 +35,6 @@ import javax.management.ReflectionException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
-import org.apache.ignite.internal.util.lang.GridInClosure3;
 import org.apache.ignite.internal.util.typedef.F;
 
 import static javax.management.MBeanOperationInfo.ACTION;
@@ -139,7 +138,7 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
     @Override public MBeanInfo getMBeanInfo() {
         List<MBeanParameterInfo> args = new ArrayList<>();
 
-        GridInClosure3<String, ArgumentGroup, Field> fldCnsmr = (prefix, argGrp, fld) -> {
+        visitCommandParams(cmd.argClass(), (prefix, argGrp, fld) -> {
             String descStr = "";
 
             if ((argGrp != null && argGrp.optional()) || fld.getAnnotation(Argument.class).optional())
@@ -165,14 +164,7 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
             }
 
             args.add(new MBeanParameterInfo(prefix + fld.getName(), String.class.getName(), descStr));
-        };
-
-        visitCommandParams(
-            cmd.argClass(),
-            (prefix, fld) -> fldCnsmr.apply(prefix, null, fld),
-            (prefix, fld) -> fldCnsmr.apply(prefix, null, fld),
-            (prefix, grp, flds) -> flds.forEach(fld -> fldCnsmr.apply(prefix, grp, fld))
-        );
+        });
 
         return new MBeanInfo(
             CommandMBean.class.getName(),
