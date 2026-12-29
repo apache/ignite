@@ -1191,14 +1191,13 @@ public class CommandHandlerParsingTest {
         // Explicitly repeating the configured value still satisfies the required group.
         parseOptions(opts, "--io-limits-size", "42");
 
-        assertThrows(
-            null,
-            () -> parseOptions(opts, "--io-limits-size", "42", "--io-limits-unlimited"),
-            IllegalArgumentException.class,
-            "Only one of"
-        );
-
+        assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "42", "--io-limits-unlimited"),
+            IllegalArgumentException.class, "Only one of");
         assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "-1"), IllegalArgumentException.class, "Negative size");
+
+        opts.ioLimits = null;
+
+        assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "42"), IllegalArgumentException.class, "must be initialized");
     }
 
     /** Checks that nested objects share the positional argument sequence but have independent named options and groups. */
@@ -1320,7 +1319,7 @@ public class CommandHandlerParsingTest {
         if (!executable(cmd))
             return;
 
-        visitCommandParams(cmd.argClass(), (prefix, grp, fld) -> {
+        visitCommandParams(cmd.argClass(), (prefix, grp, flds) -> flds.forEach(fld -> {
             if (!fld.getType().isEnum())
                 return;
 
@@ -1351,7 +1350,7 @@ public class CommandHandlerParsingTest {
                         cmd.argClass().getSimpleName() + "#" + fld.getName(),
                     argAnn.description().isEmpty());
             }
-        });
+        }));
     }
 
     /**
@@ -1435,7 +1434,7 @@ public class CommandHandlerParsingTest {
 
         /** */
         @NestedArguments
-        private final Limits ioLimits = new Limits();
+        private Limits ioLimits = new Limits();
     }
 
     /** */

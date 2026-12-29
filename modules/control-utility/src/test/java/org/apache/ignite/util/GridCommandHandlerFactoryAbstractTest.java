@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.StringJoiner;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import javax.management.DynamicMBean;
 import javax.management.MBeanException;
@@ -43,12 +44,14 @@ import org.apache.ignite.internal.commandline.ArgumentParser;
 import org.apache.ignite.internal.commandline.CommandHandler;
 import org.apache.ignite.internal.commandline.CommandLogger;
 import org.apache.ignite.internal.commandline.ConnectionAndSslParameters;
+import org.apache.ignite.internal.commandline.argument.parser.CLIArgumentParser;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.logger.IgniteLoggerEx;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandWarningException;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
+import org.apache.ignite.internal.management.api.Positional;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.junits.common.GridCommonAbstractTest;
@@ -67,6 +70,7 @@ import static org.apache.ignite.internal.management.api.CommandMBean.LAST_RES_ME
 import static org.apache.ignite.internal.management.api.CommandUtils.cmdKey;
 import static org.apache.ignite.internal.management.api.CommandUtils.isBoolean;
 import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedCommandName;
+import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedFieldName;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
 import static org.apache.ignite.internal.processors.odbc.ClientListenerProcessor.CLIENT_LISTENER_PORT;
 
@@ -237,9 +241,17 @@ public class GridCommandHandlerFactoryAbstractTest extends GridCommonAbstractTes
                 );
 
                 List<String> params = new ArrayList<>();
+                CLIArgumentParser cli = p.parser();
+                AtomicInteger pos = new AtomicInteger();
 
-                visitCommandParams(p.command().argClass(), (prefix, grp, fld) ->
-                    params.add(toString(U.field(p.commandArg(), fld.getName()))));
+                visitCommandParams(p.command().argClass(), (prefix, grp, flds) -> flds.forEach(fld -> {
+                    int idx = fld.isAnnotationPresent(Positional.class) ? pos.getAndIncrement() : -1;
+
+                    if (prefix.isEmpty())
+                        params.add(toString(U.field(p.commandArg(), fld.getName())));
+                    else
+                        params.add(toString(idx >= 0 ? cli.get(idx) : cli.getProvided(toFormattedFieldName(fld, prefix))));
+                }));
 
                 String[] signature = new String[params.size()];
 

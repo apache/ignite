@@ -417,12 +417,12 @@ public class GridCommandHandlerClusterByClassTest extends GridCommandHandlerClus
                 Class<? extends IgniteDataTransferObject> args = cmd.getValue().argClass();
 
                 if (args != null) {
-                    visitCommandParams(args, (prefix, grp, fld) -> {
+                    visitCommandParams(args, (prefix, grp, flds) -> flds.forEach(fld -> {
                         String name = fld.isAnnotationPresent(Positional.class)
                             ? parameterExample(fld, false, prefix) : toFormattedFieldName(fld, prefix);
 
                         assertTrue(cmd + " " + name, output.contains(name));
-                    });
+                    }));
                 }
 
             }

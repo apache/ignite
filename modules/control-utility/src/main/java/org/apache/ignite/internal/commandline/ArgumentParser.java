@@ -298,7 +298,7 @@ public class ArgumentParser {
     }
 
     /**
-     * @param argCls Root class declaring the arguments
+     * @param argCls Root class declaring the arguments.
      * @param common Options shared by all commands, or an empty list if none.
      * @param console Console used to request a missing value for a sensitive option, or {@code null} to disable prompting.
      * @return Configured parser.
@@ -309,7 +309,7 @@ public class ArgumentParser {
 
         Set<String> names = new HashSet<>();
 
-        visitCommandParams(argCls, (prefix, grp, fld) -> {
+        visitCommandParams(argCls, (prefix, grp, flds) -> flds.forEach(fld -> {
             Argument arg = fld.getAnnotation(Argument.class);
 
             if (fld.isAnnotationPresent(Positional.class)) {
@@ -327,7 +327,7 @@ public class ArgumentParser {
                 .withOptional(grp != null || arg.optional())
                 .withSensitive(arg.sensitive())
                 .build());
-        });
+        }));
 
         namedArgs.addAll(common);
 

@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Scanner;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.cache.configuration.Factory;
 import javax.net.ssl.SSLContext;
@@ -58,7 +59,6 @@ import org.apache.ignite.internal.management.cache.CacheCommand;
 import org.apache.ignite.internal.util.IgniteUtils;
 import org.apache.ignite.internal.util.spring.IgniteSpringHelperImpl;
 import org.apache.ignite.internal.util.typedef.F;
-import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteExperimental;
@@ -725,49 +725,43 @@ public class CommandHandler {
      * @param out Receives each line of help.
      */
     public static void printArguments(String usage, Class<?> argCls, Consumer<String> out) {
-        printExample(usage, argCls, out);
+        int width = printExample(usage, argCls, out);
 
-        List<T2<String, String>> params = new ArrayList<>();
+        if (width == 0)
+            return;
 
-        visitCommandParams(argCls, (prefix, argGrp, fld) -> {
-            if (!hasDescription(fld))
-                return;
+        out.accept("");
+        out.accept(DOUBLE_INDENT + "Parameters:");
 
-            params.add(new T2<>(parameterExample(fld, false, prefix), fld.getAnnotation(Argument.class).description()));
+        BiConsumer<String, String> logParam = (name, description) -> {
+            if (!F.isEmpty(description))
+                out.accept(DOUBLE_INDENT + INDENT + U.extendToLen(name, width) + "  - " + description + ".");
+        };
+
+        visitCommandParams(argCls, (prefix, argGrp, flds) -> flds.forEach(fld -> {
+            logParam.accept(parameterExample(fld, false, prefix), fld.getAnnotation(Argument.class).description());
 
             if (fld.isAnnotationPresent(EnumDescription.class)) {
                 String[] names = formattedEnumNames(fld);
                 String[] descriptions = fld.getAnnotation(EnumDescription.class).descriptions();
 
                 for (int i = 0; i < names.length; i++)
-                    params.add(new T2<>(names[i], descriptions[i]));
+                    logParam.accept(names[i], descriptions[i]);
             }
-        });
-
-        if (params.isEmpty())
-            return;
-
-        out.accept("");
-        out.accept(DOUBLE_INDENT + "Parameters:");
-
-        int width = params.stream().mapToInt(param -> param.get1().length()).max().getAsInt();
-
-        for (T2<String, String> param : params) {
-            if (!F.isEmpty(param.get2()))
-                out.accept(DOUBLE_INDENT + INDENT + U.extendToLen(param.get1(), width) + "  - " + param.get2() + ".");
-        }
+        }));
     }
 
-    /** Prints the command syntax with its positional, named and grouped arguments. */
-    private static void printExample(String usage, Class<?> argCls, Consumer<String> out) {
+    /** Prints the command syntax and returns the width of the parameter name column. */
+    private static int printExample(String usage, Class<?> argCls, Consumer<String> out) {
         StringBuilder bldr = new StringBuilder(DOUBLE_INDENT + usage);
+        LengthCalculator lenCalc = new LengthCalculator();
 
         visitCommandParams(
             argCls,
-            (prefix, fld) -> bldr.append(' ').append(fld.isAnnotationPresent(Positional.class)
-                ? valueExample(fld) : parameterExample(fld, true, prefix)),
             (prefix, argGrp, flds) -> {
-                if (argGrp.onlyOneOf()) {
+                flds.forEach(fld -> lenCalc.accept(prefix, fld));
+
+                if (argGrp != null && argGrp.onlyOneOf()) {
                     bldr.append(' ');
 
                     if (argGrp.optional())
@@ -798,6 +792,8 @@ public class CommandHandler {
             bldr.append(' ').append(asOptional(CMD_AUTO_CONFIRMATION, true));
 
         out.accept(bldr.toString());
+
+        return lenCalc.length;
     }
 
     /** */
@@ -807,6 +803,25 @@ public class CommandHandler {
         String indent = fld.isAnnotationPresent(Positional.class) ? "" : INDENT;
 
         return Arrays.stream(desc.names()).map(s -> indent + s).toArray(String[]::new);
+    }
+
+    /** */
+    private static class LengthCalculator {
+        /** */
+        private int length;
+
+        /** Includes the field and its enum values in the column width. */
+        private void accept(String prefix, Field fld) {
+            if (!hasDescription(fld))
+                return;
+
+            length = Math.max(length, parameterExample(fld, false, prefix).length());
+
+            if (fld.isAnnotationPresent(EnumDescription.class)) {
+                for (String name : formattedEnumNames(fld))
+                    length = Math.max(length, name.length());
+            }
+        }
     }
 
     /** */

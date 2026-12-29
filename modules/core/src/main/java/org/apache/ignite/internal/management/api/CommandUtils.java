@@ -26,17 +26,14 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.ignite.Ignite;
@@ -144,6 +141,15 @@ public class CommandUtils {
     public static String toFormattedFieldName(Field fld, String prefix) {
         return (fld.getAnnotation(Argument.class).withoutPrefix() ? "" : NAME_PREFIX)
             + prefix + toFormattedFieldName(fld, CMD_WORDS_DELIM);
+    }
+
+    /**
+     * @param flds Fields to format.
+     * @param prefix Option prefix, empty for root fields.
+     * @return Formatted names.
+     */
+    private static Set<String> toFormattedNames(List<Field> flds, String prefix) {
+        return flds.stream().map(fld -> toFormattedFieldName(fld, prefix)).collect(Collectors.toSet());
     }
 
     /**
@@ -329,25 +335,14 @@ public class CommandUtils {
     }
 
     /**
-     * Visits each argument field with its option prefix and group.
+     * Visits ungrouped arguments first, then each argument group, before descending into nested objects.
      *
      * @param argCls Root argument class.
-     * @param visitor Receives the prefix (empty for root fields), the group or {@code null}, and the field.
+     * @param visitor Receives the option prefix, the group or {@code null}, and its fields in argument order.
      * @param <A> Argument type.
      */
-    public static <A> void visitCommandParams(Class<A> argCls, GridInClosure3<String, ArgumentGroup, Field> visitor) {
-        visitCommandParams(argCls,
-            (prefix, fld) -> visitor.apply(prefix, null, fld),
-            (prefix, grp, flds) -> flds.forEach(fld -> visitor.apply(prefix, grp, fld)));
-    }
-
-    /** Visits ungrouped arguments individually and each argument group as a whole, with its option prefix. */
-    public static <A> void visitCommandParams(
-        Class<A> argCls,
-        BiConsumer<String, Field> paramVisitor,
-        GridInClosure3<String, ArgumentGroup, List<Field>> argumentGroupVisitor
-    ) {
-        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, paramVisitor, argumentGroupVisitor);
+    public static <A> void visitCommandParams(Class<A> argCls, GridInClosure3<String, ArgumentGroup, List<Field>> visitor) {
+        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, visitor);
     }
 
     /** Appends a nested field name to its enclosing option prefix. */
@@ -361,8 +356,7 @@ public class CommandUtils {
         T ctx,
         Set<Class<?>> path,
         BiFunction<T, Field, T> nested,
-        BiConsumer<T, Field> paramVisitor,
-        GridInClosure3<T, ArgumentGroup, List<Field>> argumentGroupVisitor
+        GridInClosure3<T, ArgumentGroup, List<Field>> visitor
     ) {
         if (!path.add(argCls))
             throw new IllegalArgumentException("Circular nested arguments: " + argCls.getName());
@@ -372,42 +366,68 @@ public class CommandUtils {
         for (Class<?> c = argCls; c != null && c != Object.class; c = c.getSuperclass())
             classes.add(c);
 
-        List<Field> fields = new ArrayList<>();
+        List<Field> positionalParams = new ArrayList<>();
+        List<Field> namedParams = new ArrayList<>();
         List<Field> children = new ArrayList<>();
 
+        List<ArgumentGroup> argGrps = List.of(argCls.getAnnotationsByType(ArgumentGroup.class));
+        List<Set<String>> grpNames = argGrps.stream().map(grp -> Set.of(grp.value())).toList();
+        List<List<Field>> grpFlds = new ArrayList<>(grpNames.size());
+
+        grpNames.forEach(names -> grpFlds.add(new ArrayList<>()));
+
+        // Iterates classes from the roots.
         for (int i = classes.size() - 1; i >= 0; i--) {
-            for (Field fld : classes.get(i).getDeclaredFields()) {
-                if (fld.isAnnotationPresent(NestedArguments.class))
+            Field[] flds = classes.get(i).getDeclaredFields();
+
+            for (Field fld : flds) {
+                if (fld.isAnnotationPresent(NestedArguments.class)) {
                     children.add(fld);
-                else if (fld.isAnnotationPresent(Argument.class))
-                    fields.add(fld);
+                    continue;
+                }
+
+                if (!fld.isAnnotationPresent(Argument.class))
+                    continue;
+
+                int argGrpIdx = argumentGroupIdx(grpNames, fld.getName());
+
+                if (argGrpIdx >= 0)
+                    grpFlds.get(argGrpIdx).add(fld);
+                else if (fld.isAnnotationPresent(Positional.class))
+                    positionalParams.add(fld);
+                else
+                    namedParams.add(fld);
             }
         }
 
-        Map<ArgumentGroup, List<Field>> grps = new LinkedHashMap<>();
+        if (!positionalParams.isEmpty())
+            visitor.apply(ctx, null, positionalParams);
 
-        for (ArgumentGroup grp : argCls.getAnnotationsByType(ArgumentGroup.class)) {
-            Set<String> names = Set.of(grp.value());
-            List<Field> members = fields.stream().filter(fld -> names.contains(fld.getName())).toList();
-
-            if (members.isEmpty() || members.size() != names.size())
-                throw new IllegalArgumentException("Invalid argument group in " + argCls.getName() + ": " + grp);
-
-            fields.removeAll(members);
-            grps.put(grp, members);
-        }
-
-        fields.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> paramVisitor.accept(ctx, fld));
-
-        fields.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> paramVisitor.accept(ctx, fld));
+        if (!namedParams.isEmpty())
+            visitor.apply(ctx, null, namedParams);
 
         // An argument group can only contain fields of the same object, so they all share one prefix.
-        grps.forEach((grp, members) -> argumentGroupVisitor.apply(ctx, grp, members));
+        for (int i = 0; i < grpFlds.size(); ++i) {
+            if (grpFlds.get(i).isEmpty() || grpFlds.get(i).size() != grpNames.get(i).size())
+                throw new IllegalArgumentException("Invalid argument group in " + argCls.getName() + ": " + argGrps.get(i));
+
+            visitor.apply(ctx, argGrps.get(i), grpFlds.get(i));
+        }
 
         for (Field fld : children)
-            visitParameters(fld.getType(), nested.apply(ctx, fld), path, nested, paramVisitor, argumentGroupVisitor);
+            visitParameters(fld.getType(), nested.apply(ctx, fld), path, nested, visitor);
 
         path.remove(argCls);
+    }
+
+    /** @return Index of the group containing the field, or {@code -1} if it is not grouped. */
+    private static int argumentGroupIdx(List<Set<String>> argGrpValues, String name) {
+        for (int i = 0; i < argGrpValues.size(); ++i) {
+            if (argGrpValues.get(i).contains(name))
+                return i;
+        }
+
+        return -1;
     }
 
     /** @return {@code True} if argument has description. */
@@ -658,19 +678,10 @@ public class CommandUtils {
      *
      * @param argCls Argument class.
      * @param positionalParamProvider Provider of positional parameters.
-     * @param paramProvider Provider of named parameters.
+     * @param paramProvider Provider of named parameters by field and full option name.
      * @return Argument filled with parameters.
      * @param <A> Argument type.
      */
-    public static <A extends IgniteDataTransferObject> A argument(
-        Class<A> argCls,
-        BiFunction<Field, Integer, Object> positionalParamProvider,
-        Function<Field, Object> paramProvider
-    ) {
-        return argument(argCls, positionalParamProvider, (fld, name) -> paramProvider.apply(fld));
-    }
-
-    /** Creates a command argument and passes the full option name to the named parameter provider. */
     public static <A extends IgniteDataTransferObject> A argument(
         Class<A> argCls,
         BiFunction<Field, Integer, Object> positionalParamProvider,
@@ -710,51 +721,40 @@ public class CommandUtils {
     ) {
         AtomicInteger idx = new AtomicInteger();
 
-        BiFunction<ArgumentState, Field, Object> read = (arg, fld) -> fld.isAnnotationPresent(Positional.class)
-            ? positionalParamProvider.apply(fld, idx.getAndIncrement()) : paramProvider.apply(fld, toFormattedFieldName(fld, arg.prefix));
-
-        BiConsumer<ArgumentState, Field> apply = (arg, fld) -> {
-            Object val = read.apply(arg, fld);
-
-            if (val == null && !fld.getAnnotation(Argument.class).optional()) {
-                String name = fld.isAnnotationPresent(Positional.class)
-                    ? parameterExample(fld, false, arg.prefix) : toFormattedFieldName(fld, arg.prefix);
-
-                throw new IllegalArgumentException("Argument " + name + " required.");
-            }
-
-            if (arg.supplied(fld, val))
-                arg.set(fld, val);
-        };
-
         ArgumentState root = new ArgumentState(target, newCmdArg, "");
 
-        visitParameters(target.getClass(), root, new HashSet<>(), ArgumentState::nested, apply, (arg, grp, flds) -> {
+        visitParameters(target.getClass(), root, new HashSet<>(), ArgumentState::nested, (arg, grp, flds) -> {
             boolean found = false;
 
             for (Field fld : flds) {
-                Object val = read.apply(arg, fld);
+                boolean positional = fld.isAnnotationPresent(Positional.class);
+                Object val = positional ? positionalParamProvider.apply(fld, idx.getAndIncrement())
+                    : paramProvider.apply(fld, toFormattedFieldName(fld, arg.prefix));
 
-                if (!arg.supplied(fld, val))
+                if (val == null) {
+                    if (grp != null || fld.getAnnotation(Argument.class).optional())
+                        continue;
+
+                    String name = positional ? parameterExample(fld, false, arg.prefix) : toFormattedFieldName(fld, arg.prefix);
+
+                    throw new IllegalArgumentException("Argument " + name + " required.");
+                }
+
+                if (arg.newCmdArg && Objects.equals(val, arg.get(fld)))
                     continue;
 
-                if (found && grp.onlyOneOf())
+                if (grp != null && found && grp.onlyOneOf())
                     throw new IllegalArgumentException("Only one of " + toFormattedNames(flds, arg.prefix) + " allowed");
 
                 arg.set(fld, val);
                 found = true;
             }
 
-            if (!found && !grp.optional())
+            if (grp != null && !found && !grp.optional())
                 throw new IllegalArgumentException("One of " + toFormattedNames(flds, arg.prefix) + " required");
         });
 
         return target;
-    }
-
-    /** Formats the names of the options in a group. */
-    private static Set<String> toFormattedNames(List<Field> flds, String prefix) {
-        return flds.stream().map(fld -> toFormattedFieldName(fld, prefix)).collect(Collectors.toSet());
     }
 
     /** */
@@ -802,11 +802,6 @@ public class CommandUtils {
             catch (IllegalAccessException e) {
                 throw new IgniteException(e);
             }
-        }
-
-        /** Checks whether the supplied value should be assigned. */
-        private boolean supplied(Field fld, Object val) {
-            return val != null && (!newCmdArg || !Objects.equals(val, get(fld)));
         }
 
         /** Reads a command argument's current value through its public accessor. */

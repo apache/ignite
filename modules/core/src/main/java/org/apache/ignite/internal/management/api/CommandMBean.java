@@ -21,7 +21,6 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import javax.management.Attribute;
 import javax.management.AttributeList;
 import javax.management.AttributeNotFoundException;
@@ -138,7 +137,7 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
     @Override public MBeanInfo getMBeanInfo() {
         List<MBeanParameterInfo> args = new ArrayList<>();
 
-        visitCommandParams(cmd.argClass(), (prefix, argGrp, fld) -> {
+        visitCommandParams(cmd.argClass(), (prefix, argGrp, flds) -> flds.forEach(fld -> {
             String descStr = "";
 
             if ((argGrp != null && argGrp.optional()) || fld.getAnnotation(Argument.class).optional())
@@ -164,7 +163,7 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
             }
 
             args.add(new MBeanParameterInfo(prefix + fld.getName(), String.class.getName(), descStr));
-        });
+        }));
 
         return new MBeanInfo(
             CommandMBean.class.getName(),
@@ -195,7 +194,7 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
     }
 
     /** */
-    private class ParamsToArgument implements Function<Field, Object> {
+    private class ParamsToArgument {
         /** */
         private int cntr;
 
@@ -210,11 +209,11 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
         /** */
         public A argument() {
             // This will map vals to argument fields.
-            return CommandUtils.argument(cmd.argClass(), (fld, pos) -> apply(fld), this);
+            return CommandUtils.argument(cmd.argClass(), (fld, pos) -> next(fld), (fld, name) -> next(fld));
         }
 
-        /** {@inheritDoc} */
-        @Override public Object apply(Field field) {
+        /** Parses the next JMX parameter as the field type. */
+        private Object next(Field field) {
             String val = (String)vals[cntr];
 
             cntr++;
