@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.ToLongBiFunction;
 import org.apache.calcite.avatica.util.ByteString;
+import org.apache.calcite.rel.core.AggregateCall;
 import org.apache.ignite.internal.binary.BinaryUtils;
 import org.apache.ignite.internal.processors.query.calcite.exec.exp.agg.GroupKey;
 import org.apache.ignite.internal.processors.query.calcite.exec.exp.agg.IterableAccumulator;
@@ -110,6 +111,7 @@ public class ObjectSizeCalculator<Row> {
         long intArrOffset = GridUnsafe.arrayBaseOffset(int[].class);
         addSysClsSize(BigInteger.class, (c, bi) -> align( intArrOffset + ((bi.bitLength() + 31) >> 5) << 2));
         SYS_CLS_SIZE.put(Class.class, (c, v) -> 0);
+        SYS_CLS_SIZE.put(AggregateCall.class, (c, v) -> 0);
         long objArrOffset = GridUnsafe.arrayBaseOffset(Object[].class);
         addSysClsSize(ArrayList.class, (c, l) -> {
             long res = align(objArrOffset + l.size() * OBJ_REF_SIZE);
