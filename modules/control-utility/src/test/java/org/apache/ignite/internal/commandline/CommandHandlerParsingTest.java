@@ -1254,7 +1254,7 @@ public class CommandHandlerParsingTest {
 
         parser.parse(asList(args).listIterator());
 
-        return fillArgument(opts, (fld, pos) -> parser.get(pos), (fld, name) -> parser.get(name));
+        return fillArgument(opts, (fld, pos) -> parser.get(pos), (fld, name) -> parser.getProvided(name));
     }
 
     /** Checks that a shared root flag keeps its common default and a nested flag has a separate name. */
@@ -1269,7 +1269,8 @@ public class CommandHandlerParsingTest {
         nested.parse(asList("--io-limits-enabled").listIterator());
 
         assertEquals(Boolean.FALSE, nested.get("--enabled"));
-        assertEquals(Boolean.TRUE, nested.get("--io-limits-enabled"));
+        assertNull(nested.getProvided("--enabled"));
+        assertEquals(Boolean.TRUE, nested.getProvided("--io-limits-enabled"));
     }
 
     /** */

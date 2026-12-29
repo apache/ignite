@@ -28,6 +28,7 @@ import java.util.Set;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.commandline.GridConsole;
 import org.apache.ignite.internal.util.GridStringBuilder;
+import org.jetbrains.annotations.Nullable;
 
 import static java.util.stream.Collectors.toSet;
 import static org.apache.ignite.internal.management.api.CommandUtils.NAME_PREFIX;
@@ -154,6 +155,11 @@ public class CLIArgumentParser {
             throw new IgniteException("No such argument: " + name);
 
         return get(arg);
+    }
+
+    /** Returns the explicitly supplied value of a named argument, or {@code null} if omitted. */
+    public @Nullable Object getProvided(String name) {
+        return parsedArgs.get(name.toLowerCase());
     }
 
     /**

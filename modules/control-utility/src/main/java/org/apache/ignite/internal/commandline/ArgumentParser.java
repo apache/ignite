@@ -222,7 +222,7 @@ public class ArgumentParser {
         A arg = (A)argument(
             cmdPath.peek().argClass(),
             (fld, pos) -> parser.get(pos),
-            (fld, name) -> parser.get(name.toLowerCase())
+            (fld, name) -> parser.getProvided(name)
         );
 
         if (!parser.<Boolean>get(CMD_ENABLE_EXPERIMENTAL) && cmdPath.peek().getClass().isAnnotationPresent(IgniteExperimental.class)) {
@@ -327,7 +327,6 @@ public class ArgumentParser {
 
             namedArgs.add(argument(name, fld.getType())
                 .withOptional(grp != null || arg.optional())
-                .withDefault(p -> null) // Preserve field defaults for omitted flags.
                 .withSensitive(arg.sensitive())
                 .build());
         });
