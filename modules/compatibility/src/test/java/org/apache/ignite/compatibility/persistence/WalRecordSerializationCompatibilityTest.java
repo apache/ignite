@@ -73,11 +73,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             WalFormats formats = WalFormats.discover(oldNode, DEFAULT_CACHE_NAME);
             WalRecordSamples samples = WalRecordSamples.generate(oldNode, DEFAULT_CACHE_NAME, formats);
+            WalCoverage coverage = new WalCoverage(formats, samples.entries());
             WalSegments segments = WalSegments.dedicated(oldNode);
 
             segments.write(oldNode, samples.records());
 
-            return WalCoverage.forPayloads(formats, samples.specs()).readAndVerify(segments::readOffline);
+            return coverage.readPayloads(segments::readOffline);
         });
 
         List<WalSnapshot> readByCur = WalSegments.dedicated(CONSISTENT_ID).readOffline(WalSnapshot::capture);
@@ -93,14 +94,13 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             WalFormats formats = WalFormats.discover(oldNode, DEFAULT_CACHE_NAME);
             WalRecordSamples samples = WalRecordSamples.generate(oldNode, DEFAULT_CACHE_NAME, formats);
+            WalCoverage coverage = new WalCoverage(formats, samples.entries());
             WalSegments segments = WalSegments.dedicated(oldNode);
 
             segments.write(oldNode, samples.records());
 
-            List<WalSnapshot> withKeys = WalCoverage.forPayloads(formats, samples.specs())
-                .readAndVerify(hnd -> segments.readWithNode(oldNode, hnd));
-            List<WalSnapshot> withoutKeys = WalCoverage.forEncryptedPlaceholders(formats, samples.specs())
-                .readAndVerify(segments::readOffline);
+            List<WalSnapshot> withKeys = coverage.readPayloads(hnd -> segments.readWithNode(oldNode, hnd));
+            List<WalSnapshot> withoutKeys = coverage.readEncryptedPlaceholders(segments::readOffline);
 
             return new EncryptedWalRead(withKeys, withoutKeys, WalSegments.exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });

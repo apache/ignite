@@ -40,8 +40,6 @@ import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.PageSnapshot;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
-import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
-import org.apache.ignite.internal.pagemem.wal.record.WalRecordCacheGroupAware;
 import org.apache.ignite.internal.pagemem.wal.record.delta.PartitionMetaStateRecord;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
@@ -74,7 +72,7 @@ import static org.apache.ignite.compatibility.persistence.WalFormats.pageFormat;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
-/** Generates deterministic WAL sample records from {@link WalFormats} and probes their serialized byte sizes. */
+/** Generates deterministic named WAL sample records from {@link WalFormats} and probes their serialized byte sizes. */
 final class WalRecordSamples {
     /** Non-delete operations cycled across entries with values. */
     private static final List<GridCacheOperation> NON_DELETE_OPS = Arrays.stream(GridCacheOperation.values())
@@ -121,11 +119,8 @@ final class WalRecordSamples {
     /** Fixed seed keeps the samples reproducible. */
     private final Random rnd = new Random(29339L);
 
-    /** Probed records in WAL write order. */
-    private final List<WALRecord> records = new ArrayList<>();
-
-    /** Expected WAL metadata for each sample in write order. */
-    private final List<SampleSpec> specs = new ArrayList<>();
+    /** Named and size-probed sample entries in WAL write order. */
+    private final List<Sample> entries = new ArrayList<>();
 
     /** */
     private WalRecordSamples(Ignite node, String cacheName, WalFormats formats) throws Exception {
@@ -144,19 +139,19 @@ final class WalRecordSamples {
         res.buildSamples();
 
         node.log().info("Generated WAL compatibility samples [ver=" + node.version() +
-            ", encrypted=" + formats.encrypted() + ", total=" + res.records.size() + ']');
+            ", encrypted=" + formats.encrypted() + ", total=" + res.entries.size() + ']');
 
         return res;
     }
 
-    /** @return Records in WAL write order. */
-    List<WALRecord> records() {
-        return Collections.unmodifiableList(records);
+    /** @return Named sample entries in WAL write order. */
+    List<Sample> entries() {
+        return Collections.unmodifiableList(entries);
     }
 
-    /** @return Expected per-position WAL metadata in write order. */
-    List<SampleSpec> specs() {
-        return Collections.unmodifiableList(specs);
+    /** @return Records in WAL write order. */
+    List<WALRecord> records() {
+        return entries.stream().map(Sample::record).toList();
     }
 
     /** */
@@ -252,7 +247,7 @@ final class WalRecordSamples {
         // The last record holds two distinct entries.
         List<? extends DataRecord> batch = generateBatch(cls, baseFlds, rows.size() + 1);
 
-        List<DataEntry> entries = new ArrayList<>(rows.size());
+        List<DataEntry> dataEntries = new ArrayList<>(rows.size());
         Iterator<GridCacheOperation> ops = Iterators.cycle(NON_DELETE_OPS);
 
         for (List<Object> row : rows) {
@@ -273,15 +268,15 @@ final class WalRecordSamples {
                 (byte)rnd.nextInt()
             );
 
-            DataRecord rec = batch.get(entries.size()).setWriteEntries(List.of(entry));
-            entries.add(entry);
+            DataRecord rec = batch.get(dataEntries.size()).setWriteEntries(List.of(entry));
+            dataEntries.add(entry);
 
             emit(cls.getSimpleName() + ' ' + key.cacheObjectType() + '/' + (val == null ? "-" : val.cacheObjectType()) +
                 '/' + row.get(2) + '/' + row.get(3), rec);
         }
 
-        DataEntry first = entries.get(0);
-        DataEntry second = entries.stream()
+        DataEntry first = dataEntries.get(0);
+        DataEntry second = dataEntries.stream()
             .filter(e -> e.key() != first.key() && e.value() != null && e.value() != first.value() && e.op() != first.op())
             .findFirst()
             .orElseThrow();
@@ -411,7 +406,7 @@ final class WalRecordSamples {
         return state;
     }
 
-    /** Verifies exact serialized size in an isolated buffer before reserving space in a real WAL segment. */
+    /** Verifies declared serialized length against buffer position before logging {@code rec} to a WAL segment. */
     private void emit(String name, WALRecord rec) throws Exception {
         if (rec instanceof PageSnapshot page)
             assertEquals("Unexpected sample page length", ctx.dataRegion().pageMemory().pageSize(), page.pageData().length);
@@ -434,21 +429,9 @@ final class WalRecordSamples {
             rec.size(0);
         }
 
-        boolean encEnabled = formats.encrypted();
-        boolean wholeRecEnc = encEnabled && rec instanceof WalRecordCacheGroupAware
-            && rec.type() != RecordType.METASTORE_DATA_RECORD;
-        int entriesEnc = encEnabled && rec instanceof DataRecord data ? data.entryCount() : 0;
-
-        records.add(rec);
-        specs.add(new SampleSpec(name, formats.expectedFilterType(rec.type()), rec instanceof DataRecord, wholeRecEnc, entriesEnc));
+        entries.add(new Sample(name, rec));
     }
 
-    /** Expected WAL metadata for one generated sample record. */
-    record SampleSpec(
-        String name,
-        RecordType filterType,
-        boolean dataRecord,
-        boolean wholeRecordEncrypted,
-        int encryptedEntries
-    ) { }
+    /** Named WAL sample record in write order. */
+    record Sample(String name, WALRecord record) { }
 }

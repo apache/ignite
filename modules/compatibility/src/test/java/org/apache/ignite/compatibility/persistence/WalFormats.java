@@ -43,7 +43,6 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.binary.BinaryObjectImpl;
-import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
@@ -98,12 +97,6 @@ final class WalFormats {
     /** {@link DataRecord} stores either a single entry or a list in this field. */
     static final Field WRITE_ENTRIES = Objects.requireNonNull(U.findField(DataRecord.class, "writeEntries"));
 
-    /** Minimal Instancio settings for probing {@link CacheVersionIO} wire codes without constructors. */
-    private static final Settings PROBE_SETTINGS = Settings.create()
-        .set(Keys.INSTANTIATION_STRATEGIES, InstantiationStrategies.of(InstantiationStrategy.BYPASS_CONSTRUCTOR))
-        .set(Keys.FAIL_ON_ERROR, true)
-        .set(Keys.ON_SET_FIELD_ERROR, OnSetFieldError.FAIL);
-
     /** Cached editable instance fields below the WAL and network base classes. */
     private static final ClassValue<List<Field>> FIELDS = new ClassValue<>() {
         @Override protected List<Field> computeValue(Class<?> cls) {
@@ -152,7 +145,7 @@ final class WalFormats {
         this.versions = versions;
     }
 
-    /** @return Catalog discovered for the encryption mode of {@code cacheName} on {@code node}. */
+    /** @return Catalog discovered for the encryption mode of {@code cacheName} on the started {@code node}. */
     static WalFormats discover(Ignite node, String cacheName) throws Exception {
         boolean enc = ((IgniteEx)node).cachex(cacheName).context().config().isEncryptionEnabled();
 
@@ -160,10 +153,7 @@ final class WalFormats {
     }
 
     /** @return Catalog of writable WAL classes, page layouts, cache object codes, and version protocols. */
-    static WalFormats discover(boolean encrypted) throws Exception {
-        // Standalone contexts do not initialize IndexProcessor, which registers SQL B+tree IOs in PageIO.
-        Class.forName(IndexProcessor.class.getName());
-
+    private static WalFormats discover(boolean encrypted) throws Exception {
         List<Class<?>> coreClasses = loadCoreClasses();
         Map<RecordType, Class<? extends WALRecord>> recordClasses = sampleRecordClasses(coreClasses, encrypted);
 
@@ -180,6 +170,11 @@ final class WalFormats {
                 valTypes.add(fld.getByte(null));
         }
 
+        Settings probeSettings = Settings.create()
+            .set(Keys.INSTANTIATION_STRATEGIES, InstantiationStrategies.of(InstantiationStrategy.BYPASS_CONSTRUCTOR))
+            .set(Keys.FAIL_ON_ERROR, true)
+            .set(Keys.ON_SET_FIELD_ERROR, OnSetFieldError.FAIL);
+
         Set<Byte> keyTypes = new LinkedHashSet<>();
         Map<Byte, Class<? extends GridCacheVersion>> verByCode = new TreeMap<>();
 
@@ -193,7 +188,7 @@ final class WalFormats {
             if (GridCacheVersion.class.isAssignableFrom(cls)) {
                 Class<? extends GridCacheVersion> verCls = cls.asSubclass(GridCacheVersion.class);
                 GridCacheVersion ver = Instancio.of(verCls)
-                    .withSettings(PROBE_SETTINGS)
+                    .withSettings(probeSettings)
                     .withSeed(29339L)
                     .set(Select.field(GridCacheVersion.class, "topVer"), 1)
                     .set(Select.field(GridCacheVersion.class, "order"), 1L)
@@ -253,13 +248,6 @@ final class WalFormats {
     /** @return Bidirectional mapping between {@link CacheVersionIO} protocol codes and canonical decoded classes. */
     ImmutableBiMap<Byte, Class<? extends GridCacheVersion>> versions() {
         return versions;
-    }
-
-    /** @return Filter type emitted in the WAL for {@code rawType} under the active encryption mode. */
-    RecordType expectedFilterType(RecordType rawType) {
-        return encrypted && rawType == RecordType.DATA_RECORD_V2
-            ? RecordType.ENCRYPTED_DATA_RECORD_V3
-            : rawType;
     }
 
     /** @return Canonical {@code type:version} identifier of {@code io}. */

@@ -26,16 +26,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import com.google.common.collect.ImmutableBiMap;
+import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.SetMultimap;
 import com.google.common.collect.Sets;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.compatibility.persistence.WalFormats.Choice;
-import org.apache.ignite.compatibility.persistence.WalRecordSamples.SampleSpec;
+import org.apache.ignite.compatibility.persistence.WalRecordSamples.Sample;
 import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
+import org.apache.ignite.internal.pagemem.wal.record.WalRecordCacheGroupAware;
 import org.apache.ignite.internal.pagemem.wal.record.delta.PartitionMetaStateRecord;
 import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
@@ -54,147 +57,64 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-/** Single-pass verifier of WAL record completeness, format combinations, enum constants, and encryption placeholders. */
+/**
+ * Immutable expectation plan derived once from {@link WalFormats} and generated {@link Sample}s before WAL writing,
+ * providing independent single-pass verifiers for decoded payloads and encrypted placeholders.
+ */
 final class WalCoverage {
-    /** Discovered catalog of the writing JVM. */
-    private final WalFormats formats;
+    /** Bidirectional mapping between version protocol codes and canonical decoded classes. */
+    private final ImmutableBiMap<Byte, Class<? extends GridCacheVersion>> versions;
 
-    /** Expected per-position sample specifications. */
-    private final List<SampleSpec> specs;
+    /** Per-position filter type and encryption expectations derived before WAL writing without retaining records. */
+    private final List<Expectation> expectations;
 
-    /** {@code true} when verifying encrypted placeholders read without decryption keys. */
-    private final boolean encryptedWithoutKeys;
+    /** Required WAL filter types across the sample set. */
+    private final Set<RecordType> expectedTypes;
 
-    /** Writable filter types not yet observed on disk. */
-    private final Set<RecordType> unreadTypes = EnumSet.noneOf(RecordType.class);
+    /** Required format-code tuples keyed by WAL filter type. */
+    private final ImmutableSetMultimap<RecordType, List<Object>> expectedFormats;
 
-    /** Required format-code tuples not yet observed on disk, keyed by WAL filter type. */
-    private final SetMultimap<RecordType, List<Object>> missingFormats = LinkedHashMultimap.create();
+    /** Required enum constant names keyed by {@code filterType.field}. */
+    private final ImmutableSetMultimap<String, String> expectedEnums;
 
-    /** Required enum constant names not yet observed in snapshots, keyed by {@code filterType.field}. */
-    private final SetMultimap<String, String> missingEnums = LinkedHashMultimap.create();
+    /** {@link DataRecord} filter types requiring a two-entry distinct pair. */
+    private final Set<RecordType> expectedDistinctPairs;
 
-    /** {@link DataRecord} filter types for which the two-entry distinct pair has not yet been read. */
-    private final Set<RecordType> missingDistinctPairs = EnumSet.noneOf(RecordType.class);
+    /** Derives all filter, placeholder, enum, and format obligations once before the samples are logged to WAL. */
+    WalCoverage(WalFormats formats, List<Sample> samples) {
+        versions = formats.versions();
+        expectations = buildExpectations(formats.encrypted(), samples);
 
-    /** Number of WAL records accepted so far. */
-    private int observedCnt;
-
-    /** */
-    private WalCoverage(WalFormats formats, List<SampleSpec> specs, boolean encryptedWithoutKeys) {
-        this.formats = formats;
-        this.specs = specs;
-        this.encryptedWithoutKeys = encryptedWithoutKeys;
-
-        initExpectations();
-    }
-
-    /** @return Verifier for plain WAL segments or encrypted WAL segments decoded with keys. */
-    static WalCoverage forPayloads(WalFormats formats, List<SampleSpec> specs) {
-        return new WalCoverage(formats, specs, false);
-    }
-
-    /** @return Verifier for encrypted WAL segments read offline without decryption keys. */
-    static WalCoverage forEncryptedPlaceholders(WalFormats formats, List<SampleSpec> specs) {
-        return new WalCoverage(formats, specs, true);
-    }
-
-    /** Captures snapshots during {@code reader} iteration, records coverage in the same pass, and verifies completeness. */
-    List<WalSnapshot> readAndVerify(WalSegments.SegmentReader reader) throws Exception {
-        List<WalSnapshot> snapshots = reader.read((idx, filterType, rec) -> {
-            String name = idx < specs.size() ? specs.get(idx).name() : "#" + idx;
-            WalSnapshot snap = WalSnapshot.capture(name, filterType, rec);
-
-            accept(idx, filterType, rec, snap);
-
-            return snap;
-        });
-
-        verify();
-
-        return snapshots;
-    }
-
-    /** Records one WAL item during iteration and checks its position, filter type, placeholders, and format codes. */
-    private void accept(int idx, RecordType filterType, WALRecord rec, WalSnapshot snap) throws Exception {
-        assertEquals("Unexpected WAL record index", observedCnt, idx);
-        assertTrue("WAL reader returned extra record #" + idx + " of type " + filterType +
-            " beyond expected " + specs.size(), idx < specs.size());
-
-        observedCnt++;
-
-        SampleSpec spec = specs.get(idx);
-        String sampleRef = "#" + idx + " (" + spec.name() + ")";
-
-        assertEquals("Unexpected WAL filter type at " + sampleRef, spec.filterType(), filterType);
-        assertEquals("Unexpected whole-record encryption at " + sampleRef,
-            encryptedWithoutKeys && spec.wholeRecordEncrypted(),
-            RecordType.ENCRYPTED_RECORD.name().equals(snap.decodedType()));
-
-        int hidden = encryptedWithoutKeys ? spec.encryptedEntries() : 0;
-        String expectedHidden = spec.dataRecord() ? Integer.toString(hidden) : null;
-
-        assertEquals("Unexpected encrypted entry count at " + sampleRef,
-            expectedHidden, snap.fields().get(WalSnapshot.ENCRYPTED_ENTRY_COUNT));
-
-        unreadTypes.remove(filterType);
-
-        if (encryptedWithoutKeys)
-            return;
-
-        recordEnums(filterType, rec.getClass(), snap.fields());
-
-        if (rec instanceof DataRecord data)
-            recordDataFormats(filterType, data, snap.fields());
-        else
-            recordFormats(filterType, rec, snap.fields());
-    }
-
-    /** Asserts that all expected records, types, enum constants, format combinations, and pairs were observed. */
-    private void verify() {
-        assertEquals("WAL reader returned a different number of records than were written", specs.size(), observedCnt);
-        assertTrue("No WAL samples read for types: " + unreadTypes, unreadTypes.isEmpty());
-
-        if (encryptedWithoutKeys)
-            return;
-
-        assertTrue("Missing enum constants in WAL samples: " + missingEnums, missingEnums.isEmpty());
-        assertTrue("Missing formats in WAL samples: " + missingFormats, missingFormats.isEmpty());
-        assertTrue("Missing two-entry sample with distinct keys, values, and operations for: " + missingDistinctPairs,
-            missingDistinctPairs.isEmpty());
-    }
-
-    /** Independently derives required types, enums, and format Cartesian products from {@link WalFormats}. */
-    private void initExpectations() {
-        Set<Byte> verCodes = formats.versions().keySet();
+        Set<RecordType> types = EnumSet.noneOf(RecordType.class);
+        ImmutableSetMultimap.Builder<RecordType, List<Object>> fmtBuilder = ImmutableSetMultimap.builder();
+        ImmutableSetMultimap.Builder<String, String> enumBuilder = ImmutableSetMultimap.builder();
+        Set<RecordType> pairTypes = EnumSet.noneOf(RecordType.class);
+        Set<Byte> verCodes = versions.keySet();
 
         for (Map.Entry<RecordType, Class<? extends WALRecord>> entry : formats.recordClasses().entrySet()) {
-            RecordType filterType = formats.expectedFilterType(entry.getKey());
+            RecordType filterType = expectedFilterType(entry.getKey(), formats.encrypted());
             Class<? extends WALRecord> cls = entry.getValue();
 
-            unreadTypes.add(filterType);
-
-            if (encryptedWithoutKeys)
-                continue;
+            types.add(filterType);
 
             for (Field fld : instanceFields(cls)) {
                 if (fld.getType().isEnum())
-                    expectEnums(filterType, fld.getName(), (Enum<?>[])fld.getType().getEnumConstants());
+                    putEnums(enumBuilder, filterType, fld.getName(), (Enum<?>[])fld.getType().getEnumConstants());
             }
 
             if (cls == PartitionMetaStateRecord.class)
-                expectEnums(filterType, WalSnapshot.PARTITION_STATE, GridDhtPartitionState.values());
+                putEnums(enumBuilder, filterType, WalSnapshot.PARTITION_STATE, GridDhtPartitionState.values());
 
             if (DataRecord.class.isAssignableFrom(cls)) {
-                missingFormats.putAll(filterType, Sets.cartesianProduct(
+                fmtBuilder.putAll(filterType, Sets.cartesianProduct(
                     formats.keyTypes(),
                     Sets.union(formats.valTypes(), Set.of(Choice.ABSENT)),
                     Sets.union(verCodes, Set.of(Choice.ABSENT)),
                     verCodes
                 ));
 
-                missingDistinctPairs.add(filterType);
-                expectEnums(filterType, WRITE_ENTRIES.getName() + ".op",
+                pairTypes.add(filterType);
+                putEnums(enumBuilder, filterType, WRITE_ENTRIES.getName() + ".op",
                     EnumSet.complementOf(NOT_WRITTEN_OPS).toArray(GridCacheOperation[]::new));
             }
             else {
@@ -214,21 +134,142 @@ final class WalCoverage {
                 }
 
                 if (!expectedAxes.isEmpty())
-                    missingFormats.putAll(filterType, Sets.cartesianProduct(expectedAxes));
+                    fmtBuilder.putAll(filterType, Sets.cartesianProduct(expectedAxes));
             }
         }
+
+        expectedTypes = Sets.immutableEnumSet(types);
+        expectedFormats = fmtBuilder.build();
+        expectedEnums = enumBuilder.build();
+        expectedDistinctPairs = Sets.immutableEnumSet(pairTypes);
+    }
+
+    /** Verifies plain WAL segments or encrypted WAL segments decoded with keys in an independent single pass. */
+    List<WalSnapshot> readPayloads(SnapshotReader reader) throws Exception {
+        return readAndVerify(reader, false);
+    }
+
+    /** Verifies encrypted WAL segments read without keys in an independent single pass. */
+    List<WalSnapshot> readEncryptedPlaceholders(SnapshotReader reader) throws Exception {
+        return readAndVerify(reader, true);
     }
 
     /** */
-    private void expectEnums(RecordType filterType, String fldName, Enum<?>[] constants) {
+    private List<WalSnapshot> readAndVerify(SnapshotReader reader, boolean encryptedWithoutKeys) throws Exception {
+        Set<RecordType> unreadTypes = EnumSet.copyOf(expectedTypes);
+        SetMultimap<RecordType, List<Object>> missingFormats = encryptedWithoutKeys
+            ? LinkedHashMultimap.create()
+            : LinkedHashMultimap.create(expectedFormats);
+        SetMultimap<String, String> missingEnums = encryptedWithoutKeys
+            ? LinkedHashMultimap.create()
+            : LinkedHashMultimap.create(expectedEnums);
+        Set<RecordType> missingDistinctPairs = encryptedWithoutKeys || expectedDistinctPairs.isEmpty()
+            ? EnumSet.noneOf(RecordType.class)
+            : EnumSet.copyOf(expectedDistinctPairs);
+        int[] observedCnt = new int[1];
+
+        List<WalSnapshot> snapshots = reader.read((idx, filterType, rec) -> {
+            assertEquals("Unexpected WAL record index", observedCnt[0], idx);
+            assertTrue("WAL reader returned extra record #" + idx + " of type " + filterType +
+                " beyond expected " + expectations.size(), idx < expectations.size());
+
+            observedCnt[0]++;
+
+            Expectation exp = expectations.get(idx);
+            WalSnapshot snap = WalSnapshot.capture(exp.name(), filterType, rec);
+            String sampleRef = "#" + idx + " (" + exp.name() + ")";
+
+            assertEquals("Unexpected WAL filter type at " + sampleRef, exp.filterType(), filterType);
+            assertEquals("Unexpected whole-record encryption at " + sampleRef,
+                encryptedWithoutKeys && exp.wholeRecordEncrypted(),
+                RecordType.ENCRYPTED_RECORD.name().equals(snap.decodedType()));
+
+            int hidden = encryptedWithoutKeys ? exp.encryptedEntries() : 0;
+            String expectedHidden = exp.dataRecord() ? Integer.toString(hidden) : null;
+
+            assertEquals("Unexpected encrypted entry count at " + sampleRef,
+                expectedHidden, snap.fields().get(WalSnapshot.ENCRYPTED_ENTRY_COUNT));
+
+            unreadTypes.remove(filterType);
+
+            if (!encryptedWithoutKeys) {
+                recordEnums(missingEnums, filterType, rec.getClass(), snap.fields());
+
+                if (rec instanceof DataRecord data)
+                    recordDataFormats(missingFormats, missingEnums, missingDistinctPairs, filterType, data, snap.fields());
+                else
+                    recordFormats(missingFormats, filterType, rec, snap.fields());
+            }
+
+            return snap;
+        });
+
+        assertEquals("WAL reader returned a different number of records than were written", expectations.size(), observedCnt[0]);
+        assertTrue("No WAL samples read for types: " + unreadTypes, unreadTypes.isEmpty());
+
+        if (!encryptedWithoutKeys) {
+            assertTrue("Missing enum constants in WAL samples: " + missingEnums, missingEnums.isEmpty());
+            assertTrue("Missing formats in WAL samples: " + missingFormats, missingFormats.isEmpty());
+            assertTrue("Missing two-entry sample with distinct keys, values, and operations for: " + missingDistinctPairs,
+                missingDistinctPairs.isEmpty());
+        }
+
+        return snapshots;
+    }
+
+    /** Derives per-position filter and encryption obligations without holding onto mutable {@link WALRecord} instances. */
+    private static List<Expectation> buildExpectations(boolean encrypted, List<Sample> samples) {
+        List<Expectation> res = new ArrayList<>(samples.size());
+
+        for (Sample sample : samples) {
+            WALRecord rec = sample.record();
+            RecordType rawType = rec.type();
+            boolean wholeRecEnc = encrypted && rec instanceof WalRecordCacheGroupAware
+                && rawType != RecordType.METASTORE_DATA_RECORD;
+            int entriesEnc = encrypted && rec instanceof DataRecord data ? data.entryCount() : 0;
+
+            res.add(new Expectation(
+                sample.name(),
+                expectedFilterType(rawType, encrypted),
+                rec instanceof DataRecord,
+                wholeRecEnc,
+                entriesEnc
+            ));
+        }
+
+        return List.copyOf(res);
+    }
+
+    /**
+     * Encrypted {@link DataRecord}s emit {@link RecordType#ENCRYPTED_DATA_RECORD_V3} to the WAL filter, whereas
+     * {@link RecordType#ENCRYPTED_RECORD_V2} unwraps its inner plain record type before invoking the filter.
+     */
+    private static RecordType expectedFilterType(RecordType rawType, boolean encrypted) {
+        return encrypted && rawType == RecordType.DATA_RECORD_V2
+            ? RecordType.ENCRYPTED_DATA_RECORD_V3
+            : rawType;
+    }
+
+    /** */
+    private static void putEnums(
+        ImmutableSetMultimap.Builder<String, String> builder,
+        RecordType filterType,
+        String fldName,
+        Enum<?>[] constants
+    ) {
         String key = filterType + "." + fldName;
 
         for (Enum<?> constant : constants)
-            missingEnums.put(key, constant.name());
+            builder.put(key, constant.name());
     }
 
     /** Crosses off direct enum constants observed in {@code fields}. */
-    private void recordEnums(RecordType filterType, Class<? extends WALRecord> cls, Map<String, String> fields) {
+    private static void recordEnums(
+        SetMultimap<String, String> missingEnums,
+        RecordType filterType,
+        Class<? extends WALRecord> cls,
+        Map<String, String> fields
+    ) {
         for (Field fld : instanceFields(cls)) {
             if (fld.getType().isEnum())
                 missingEnums.remove(filterType + "." + fld.getName(), fields.get(fld.getName()));
@@ -240,6 +281,9 @@ final class WalCoverage {
 
     /** Crosses off decoded {@link DataEntry} format tuples, allowed operations, and the two-entry distinct pair. */
     private void recordDataFormats(
+        SetMultimap<RecordType, List<Object>> missingFormats,
+        SetMultimap<String, String> missingEnums,
+        Set<RecordType> missingDistinctPairs,
         RecordType filterType,
         DataRecord data,
         Map<String, String> fields
@@ -277,7 +321,12 @@ final class WalCoverage {
     }
 
     /** Crosses off decoded B+tree page layouts and cache-version protocols on non-data records. */
-    private void recordFormats(RecordType filterType, WALRecord rec, Map<String, String> fields) throws IllegalAccessException {
+    private void recordFormats(
+        SetMultimap<RecordType, List<Object>> missingFormats,
+        RecordType filterType,
+        WALRecord rec,
+        Map<String, String> fields
+    ) throws IllegalAccessException {
         List<Object> codes = new ArrayList<>();
 
         for (Field fld : instanceFields(rec.getClass())) {
@@ -318,7 +367,7 @@ final class WalCoverage {
         if (ver == null)
             return Choice.ABSENT;
 
-        Byte code = formats.versions().inverse().get(ver.getClass());
+        Byte code = versions.inverse().get(ver.getClass());
 
         assertNotNull("Unknown GridCacheVersion class: " + ver.getClass().getName(), code);
 
@@ -340,4 +389,20 @@ final class WalCoverage {
 
         return a.cacheObjectType() == b.cacheObjectType() && Arrays.equals(a.valueBytes(null), b.valueBytes(null));
     }
+
+    /** Single-pass reader over WAL segments yielding snapshots while the iterator is open. */
+    @FunctionalInterface
+    interface SnapshotReader {
+        /** @return Snapshots collected from the segments. */
+        List<WalSnapshot> read(WalSegments.RecordHandler<WalSnapshot> hnd) throws Exception;
+    }
+
+    /** Immutable per-position expectation computed before WAL writing. */
+    private record Expectation(
+        String name,
+        RecordType filterType,
+        boolean dataRecord,
+        boolean wholeRecordEncrypted,
+        int encryptedEntries
+    ) { }
 }

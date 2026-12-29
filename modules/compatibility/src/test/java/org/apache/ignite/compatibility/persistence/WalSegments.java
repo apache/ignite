@@ -27,7 +27,6 @@ import java.util.List;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.IgniteEx;
-import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.managers.encryption.GroupKey;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
@@ -142,9 +141,6 @@ final class WalSegments {
 
     /** Reads the dedicated segments offline without decryption keys. */
     <T> List<T> readOffline(RecordHandler<T> hnd) throws Exception {
-        // StandaloneGridKernalContext does not initialize IndexProcessor, which registers SQL B+tree IOs in PageIO.
-        Class.forName(IndexProcessor.class.getName());
-
         return iterate("WAL without keys", parameters().fileTree(fileTree), hnd);
     }
 
@@ -157,8 +153,6 @@ final class WalSegments {
 
     /** Reads and decrypts the dedicated segments offline using {@code exportedKey}. */
     <T> List<T> readOfflineWithKey(ExportedGroupKey exportedKey, RecordHandler<T> hnd) throws Exception {
-        Class.forName(IndexProcessor.class.getName());
-
         KeystoreEncryptionSpi encSpi = encryptionSpi();
 
         encSpi.onBeforeStart();
@@ -246,13 +240,6 @@ final class WalSegments {
     interface RecordHandler<T> {
         /** @return Value collected for the record at {@code idx}. */
         T handle(int idx, RecordType filterType, WALRecord rec) throws Exception;
-    }
-
-    /** Single-pass reader over WAL segments yielding snapshots while the iterator is open. */
-    @FunctionalInterface
-    interface SegmentReader {
-        /** @return Snapshots collected from the segments. */
-        List<WalSnapshot> read(RecordHandler<WalSnapshot> hnd) throws Exception;
     }
 
     /** Group key encrypted with the writing node's master key, identified by group and unsigned key ID. */

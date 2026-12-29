@@ -21,6 +21,7 @@ import java.io.DataInput;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.invoke.MethodHandles;
 import java.nio.ByteOrder;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Path;
@@ -37,6 +38,7 @@ import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
+import org.apache.ignite.internal.cache.query.index.IndexProcessor;
 import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.pagemem.wal.WALIterator;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
@@ -418,6 +420,14 @@ public class IgniteWalIteratorFactory {
     @NotNull private GridCacheSharedContext prepareSharedCtx(
         IteratorParametersBuilder iteratorParametersBuilder
     ) throws IgniteCheckedException {
+        try {
+            // Offline WAL iteration runs without starting a node, so ensure SQL B+tree PageIO layouts are registered once.
+            MethodHandles.lookup().ensureInitialized(IndexProcessor.class);
+        }
+        catch (IllegalAccessException e) {
+            throw new IgniteCheckedException("Failed to initialize IndexProcessor PageIO layouts", e);
+        }
+
         EncryptionCacheKeyProvider keys = iteratorParametersBuilder.encKeyProvider;
 
         GridKernalContext kernalCtx = new StandaloneGridKernalContext(log, iteratorParametersBuilder.ft) {
