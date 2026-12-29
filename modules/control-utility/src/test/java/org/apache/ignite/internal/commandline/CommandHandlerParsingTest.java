@@ -1197,6 +1197,7 @@ public class CommandHandlerParsingTest {
             IllegalArgumentException.class,
             "Only one of"
         );
+
         assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "-1"), IllegalArgumentException.class, "Negative size");
     }
 

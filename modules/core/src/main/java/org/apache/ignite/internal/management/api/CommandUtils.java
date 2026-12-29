@@ -407,7 +407,7 @@ public class CommandUtils {
 
         fields.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> named.accept(ctx, fld));
 
-        // Each group is local to one argument class, so all its members share the current object's prefix.
+        // An argument group can only contain fields of the same object, so they all share one prefix.
         grps.forEach((grp, members) -> argGrpVisitor.apply(ctx, grp, members));
 
         for (Field fld : children)
