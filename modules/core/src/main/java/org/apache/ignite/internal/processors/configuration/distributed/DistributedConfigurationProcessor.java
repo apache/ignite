@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.cluster.DistributedConfigurationUtils;
@@ -92,6 +93,8 @@ public class DistributedConfigurationProcessor extends GridProcessorAdapter impl
                 //Register and actualize properties waited for this service.
                 isp.getDistributedConfigurationListeners()
                     .forEach(listener -> listener.onReadyToRegister(DistributedConfigurationProcessor.this));
+
+                validateDefaultValues();
             }
 
             @Override public void onReadyForWrite(DistributedMetaStorage metastorage) {
@@ -104,6 +107,28 @@ public class DistributedConfigurationProcessor extends GridProcessorAdapter impl
                 // Can't wait for initFut in the current thread, since it can block discovery and deadlock is possible.
                 initFut.listen(fut -> isp.getDistributedConfigurationListeners()
                     .forEach(DistributedConfigurationLifecycleListener::onReadyToWrite));
+            }
+        });
+    }
+
+    /** Validates default values of registered properties before the node joins the cluster. */
+    private void validateDefaultValues() {
+        Map<String, String> dfltVals = ctx.config().getDistributedPropertiesDefaultValues();
+
+        if (F.isEmpty(dfltVals))
+            return;
+
+        dfltVals.forEach((name, val) -> {
+            DistributedChangeableProperty<Serializable> prop = props.get(name);
+
+            if (prop == null)
+                return;
+
+            try {
+                prop.parse(val);
+            }
+            catch (RuntimeException e) {
+                throw new IgniteException("Invalid default value for distributed property '" + name + '\'', e);
             }
         });
     }
