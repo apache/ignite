@@ -34,6 +34,9 @@ control.bat <connection parameters> <command> <arguments>
 ----
 --
 
+An option and its value may be separated by a space (`--option value`) or an equals sign (`--option=value`).
+Use the equals form for values that start with `--`.
+
 == Connecting to Cluster
 
 NOTE: Starting from Apache Ignite version 2.17, the utility by default uses a connection through the thin client protocol (configured on a node via `org.apache.ignite.configuration.ClientConnectorConfiguration`). See link:#migration-to-the-thin-client-protocol[Migration Notes] for more information.

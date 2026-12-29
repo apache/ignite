@@ -251,7 +251,7 @@ public class ArgumentParser {
         while (iter.hasNext() && cmdPath.isEmpty()) {
             String cmdName = iter.next();
 
-            if (!cmdName.startsWith(NAME_PREFIX))
+            if (!cmdName.startsWith(NAME_PREFIX) || cmdName.contains("="))
                 continue;
 
             Command<?, ?> cmd = registry.command(fromFormattedCommandName(cmdName.substring(NAME_PREFIX.length()), CMD_WORDS_DELIM));
@@ -270,6 +270,9 @@ public class ArgumentParser {
 
         while (cmdPath.peek() instanceof CommandsRegistry && iter.hasNext()) {
             String name = iter.next();
+
+            if (name.contains("="))
+                break;
 
             char delim = PARAM_WORDS_DELIM;
 
@@ -345,15 +348,21 @@ public class ArgumentParser {
 
         while (rawIter.hasNext()) {
             String arg = rawIter.next();
+            String[] parts = arg.split("=", 2);
 
-            CLIArgument<?> argDesc = parser.getArgumentDescriptor(arg.toLowerCase());
+            CLIArgument<?> argDesc = parser.getArgumentDescriptor(parts[0].toLowerCase());
 
-            res.a(arg).a(' ');
+            if (argDesc == null || argDesc.isFlag()) {
+                res.a(arg).a(' ');
 
-            if (argDesc == null || argDesc.isFlag())
                 continue;
+            }
 
-            String argVal = readNextValueToken(rawIter);
+            boolean inline = parts.length == 2;
+
+            res.a(parts[0]).a(inline ? '=' : ' ');
+
+            String argVal = inline ? parts[1] : readNextValueToken(rawIter);
 
             if (argVal != null) {
                 if (!argDesc.isSensitive())
