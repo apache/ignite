@@ -21,6 +21,7 @@ import java.util.List;
 import javax.cache.Cache;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.binary.BinaryObject;
+import org.apache.ignite.cache.CacheAtomicityMode;
 import org.apache.ignite.cache.CacheInterceptorAdapter;
 import org.apache.ignite.cache.QueryEntity;
 import org.apache.ignite.cache.query.SqlFieldsQuery;
@@ -186,6 +187,57 @@ public class CacheWithInterceptorIntegrationTest extends GridCommonAbstractWrapp
         cache.query(new SqlFieldsQuery("DELETE FROM PERSON_ATOMIC WHERE id = 1")).getAll();
     }
 
+    /**
+     * Checks that a single row INSERT (candidate for the key-value operation) behaves the same way as the regular flow
+     * if the cache interceptor cancels the write: the statement must not fail with a duplicate key error, because the
+     * key is absent.
+     */
+    @Test
+    public void testInsertCancelledByInterceptor() throws Exception {
+        startGrid(0);
+        IgniteEx client = startClientGrid("client");
+
+        for (CacheAtomicityMode mode : List.of(ATOMIC, TRANSACTIONAL)) {
+            String tbl = "CANCEL_" + mode;
+
+            var entity = new QueryEntity()
+                .setTableName(tbl)
+                .setKeyType(Integer.class.getName())
+                .setValueType(String.class.getName())
+                .addQueryField("id", Integer.class.getName(), null)
+                .addQueryField("name", String.class.getName(), null)
+                .setKeyFieldName("id")
+                .setValueFieldName("name");
+
+            IgniteCache<Object, Object> cache = client.createCache(new CacheConfiguration<>(tbl)
+                .setAtomicityMode(mode)
+                .setSqlSchema("PUBLIC")
+                .setInterceptor(new CancelPutInterceptor())
+                .setQueryEntities(List.of(entity)));
+
+            if (keepBinary)
+                cache = cache.withKeepBinary();
+
+            // Regular flow (multi-row insert).
+            assertEquals(mode.toString(), List.of(List.of(2L)),
+                cache.query(new SqlFieldsQuery("INSERT INTO " + tbl + "(id, name) VALUES (1, 'a'), (2, 'b')")).getAll());
+
+            // Single row insert, executed twice to cross through the plan cache.
+            for (int i = 0; i < 2; i++) {
+                assertEquals(mode.toString(), List.of(List.of(1L)),
+                    cache.query(new SqlFieldsQuery("INSERT INTO " + tbl + "(id, name) VALUES (3, 'c')")).getAll());
+
+                assertEquals(mode.toString(), List.of(List.of(1L)),
+                    cache.query(new SqlFieldsQuery("INSERT INTO " + tbl + "(id, name) VALUES (?, ?)").setArgs(4, "d")).getAll());
+            }
+
+            assertEquals(mode.toString(), List.of(List.of(0L)),
+                cache.query(new SqlFieldsQuery("SELECT COUNT(*) FROM " + tbl)).getAll());
+
+            assertEquals(mode.toString(), 0, cache.size());
+        }
+    }
+
     /** */
     private static class City {
         /** */
@@ -243,6 +295,14 @@ public class CacheWithInterceptorIntegrationTest extends GridCommonAbstractWrapp
             }
 
             return new IgniteBiTuple<>(false, val);
+        }
+    }
+
+    /** Interceptor cancelling all writes. */
+    private static class CancelPutInterceptor extends CacheInterceptorAdapter<Object, Object> {
+        /** {@inheritDoc} */
+        @Override public @Nullable Object onBeforePut(Cache.Entry<Object, Object> entry, Object newVal) {
+            return null;
         }
     }
 }

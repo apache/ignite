@@ -24,6 +24,7 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.processors.query.QueryUtils;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteExchange;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexScan;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteKeyValueModify;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteTableModify;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteTableScan;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteTableSpool;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import static org.apache.calcite.sql.type.SqlTypeName.INTEGER;
 import static org.apache.calcite.sql.type.SqlTypeName.OTHER;
 import static org.apache.calcite.sql.type.SqlTypeName.VARCHAR;
+import static org.apache.ignite.internal.processors.query.calcite.trait.IgniteDistributions.single;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.notNullValue;
@@ -199,6 +201,30 @@ public class TableDmlPlannerTest extends AbstractPlannerTest {
             schema, hasColumns("NAME", "NAME1"));
     }
 
+    /** Tests that kv plan optimization is skipped when partitions are defined. */
+    @Test
+    public void testPureInsertWithPartitions() throws Exception {
+        String qry = "INSERT INTO T1 VALUES (?)";
+
+        IgniteSchema schema = createSchema(createTable("T1", single(), "c1", Integer.class));
+
+        TestPlanningContextBuilder builder = contextBuilder().query(qry).schema(schema).partitions(1);
+
+        assertPlan(builder.params(1), isInstanceOf(IgniteKeyValueModify.class).negate());
+    }
+
+    /** Tests that kv plan optimization is skipped with subquery. */
+    @Test
+    public void testPureInsertWithSubQuery() throws Exception {
+        String qry = "INSERT INTO T1 VALUES (SELECT SUM(C1) FROM T1)";
+
+        IgniteSchema schema = createSchema(createTable("T1", single(), "C1", Integer.class));
+
+        TestPlanningContextBuilder builder = contextBuilder().query(qry).schema(schema);
+
+        assertPlan(builder.params(1), isInstanceOf(IgniteKeyValueModify.class).negate());
+    }
+
     /** Tests that table modify can be executed on remote nodes. */
     @Test
     public void testDistributedTableModify() throws Exception {
@@ -250,8 +276,17 @@ public class TableDmlPlannerTest extends AbstractPlannerTest {
 
         // Check INSERT statements.
 
-        // partitioned <- values (broadcast).
+        // partitioned <- values (broadcast), single row insert is converted to a simple key-value operation.
         assertPlan("INSERT INTO test_part VALUES (?, ?, ?)", schema,
+            isInstanceOf(IgniteKeyValueModify.class).and(hasDistribution(IgniteDistributions.single())));
+
+        // partitioned <- values (broadcast), key-value operation is disabled.
+        assertPlan("INSERT INTO test_part VALUES (?, ?, ?)", schema,
+            isInstanceOf(IgniteTableModify.class).and(hasDistribution(IgniteDistributions.single())),
+            "TableModifyToKeyValuePutRule:VALUES", "TableModifyToKeyValuePutRule:PROJECT");
+
+        // partitioned <- values (broadcast), multi-row insert.
+        assertPlan("INSERT INTO test_part VALUES (?, ?, ?), (?, ?, ?)", schema,
             isInstanceOf(IgniteTableModify.class).and(hasDistribution(IgniteDistributions.single())));
 
         // partitioned <- partitioned (same).

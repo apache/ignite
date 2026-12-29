@@ -361,6 +361,11 @@ public class TestTable implements IgniteCacheTable, Wrapper {
         }
 
         /** {@inheritDoc} */
+        @Override public boolean hasInterceptor() {
+            return false;
+        }
+
+        /** {@inheritDoc} */
         @Override public IgniteDistribution distribution() {
             return distributionSupp.get();
         }

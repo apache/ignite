@@ -69,19 +69,7 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
         insertStr = createInsertStatement();
         multiInsertStr = createMultiInsertStatement();
 
-        executeSql("CREATE TABLE " + TABLE_NAME +
-                "(ycsb_key int PRIMARY KEY," +
-                "field1   varchar(100)," +
-                "field2   varchar(100)," +
-                "field3   varchar(100)," +
-                "field4   varchar(100)," +
-                "field5   varchar(100)," +
-                "field6   varchar(100)," +
-                "field7   varchar(100)," +
-                "field8   varchar(100)," +
-                "field9   varchar(100)," +
-                "field10  varchar(100))"
-        );
+        executeSql(createTxAwareTable(false));
     }
 
     /**
@@ -115,7 +103,7 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
     }
 
     /** */
-    private static String createInsertStatement() {
+    static String createInsertStatement() {
         /** */
         String insertQryTemplate = "insert into %s(%s, %s) values(?, %s)";
 
@@ -134,5 +122,22 @@ public class JmhSqlInsertBenchmark extends JmhSqlAbstractBenchmark {
         String valQ = IntStream.range(1, 11).mapToObj(i -> "'" + FIELD_VAL + "'").collect(joining(","));
 
         return format(insertQryTemplate, TABLE_NAME, "ycsb_key", fieldsQ, valQ, valQ);
+    }
+
+    /** */
+    static String createTxAwareTable(boolean transactional) {
+        return "CREATE TABLE " + TABLE_NAME +
+            "(ycsb_key int PRIMARY KEY," +
+            "field1   varchar(100)," +
+            "field2   varchar(100)," +
+            "field3   varchar(100)," +
+            "field4   varchar(100)," +
+            "field5   varchar(100)," +
+            "field6   varchar(100)," +
+            "field7   varchar(100)," +
+            "field8   varchar(100)," +
+            "field9   varchar(100)," +
+            "field10  varchar(100))" +
+            (transactional ? " WITH ATOMICITY=TRANSACTIONAL" : "");
     }
 }

@@ -43,6 +43,8 @@ import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.cache.query.index.sorted.IndexKeyDefinition;
+import org.apache.ignite.internal.processors.cache.CacheConfigurationEnrichment;
+import org.apache.ignite.internal.processors.cache.DynamicCacheDescriptor;
 import org.apache.ignite.internal.processors.cache.GridCacheContextInfo;
 import org.apache.ignite.internal.processors.query.GridQueryTypeDescriptor;
 import org.apache.ignite.internal.processors.query.QueryField;
@@ -254,9 +256,30 @@ public class SchemaHolderImpl extends AbstractService implements SchemaHolder, S
         GridCacheContextInfo<?, ?> cacheInfo
     ) {
         CacheTableDescriptorImpl desc =
-            new CacheTableDescriptorImpl(cacheInfo, typeDesc, affinityIdentity(cacheInfo.config()));
+            new CacheTableDescriptorImpl(cacheInfo, typeDesc, affinityIdentity(cacheInfo.config()), hasInterceptor(cacheInfo));
 
         return new CacheTableImpl(ctx, desc);
+    }
+
+    /**
+     * Checks whether the cache is configured with an interceptor. The interceptor is serialized separately from the
+     * cache configuration and is not deserialized on client nodes, so the configuration enrichment is checked as well.
+     */
+    private boolean hasInterceptor(GridCacheContextInfo<?, ?> cacheInfo) {
+        if (cacheInfo.config().getInterceptor() != null)
+            return true;
+
+        DynamicCacheDescriptor cacheDesc = ctx.cache().cacheDescriptor(cacheInfo.name());
+
+        if (cacheDesc == null)
+            return false;
+
+        if (cacheDesc.cacheConfiguration().getInterceptor() != null)
+            return true;
+
+        CacheConfigurationEnrichment enrichment = cacheDesc.cacheConfigurationEnrichment();
+
+        return enrichment != null && enrichment.getFieldClassName("interceptor") != null;
     }
 
     /** */
