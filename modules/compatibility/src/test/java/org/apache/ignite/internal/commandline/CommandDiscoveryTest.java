@@ -33,6 +33,7 @@ import org.apache.ignite.internal.management.api.CommandFormat.ArgumentType;
 import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.Positional;
+import org.apache.ignite.internal.util.GridReflectionCache;
 import org.junit.Test;
 
 import static org.apache.ignite.internal.management.api.CommandFormat.readSnapshot;
@@ -43,15 +44,20 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-/** Checks that the snapshot includes every executable command and argument. */
+/** Checks that snapshots cover the CLI registry. */
 public class CommandDiscoveryTest {
-    /** Checks the snapshot against CLI help paths and annotated fields. */
+    /** */
+    private final IgniteCommandRegistry root = new IgniteCommandRegistry();
+
+    /** Independent check of declared and inherited arguments. */
+    private final GridReflectionCache argFields = new GridReflectionCache(fld -> fld.isAnnotationPresent(Argument.class), null);
+
+    /** */
     @Test
     public void testAllCommandsAndArguments() throws Exception {
-        IgniteCommandRegistry root = new IgniteCommandRegistry();
         Map<String, CommandFormat> formats = readSnapshot(snapshot(root));
 
-        // Both traversals use visitCommandParams, so check the positional order independently.
+        // Check positional order independently of visitCommandParams.
         assertFalse(formats.containsKey("--cache"));
         assertTrue(formats.containsKey("--cache idle_verify"));
 
@@ -61,18 +67,13 @@ public class CommandDiscoveryTest {
         assertEquals(ArgumentType.of(String[].class), dump.args().get("--exclude-caches"));
         assertEquals(List.of("originNodeId", "cacheName", "queryId"), formats.get("--kill scan").positional());
 
-        checkCommands(root, root, List.of(), formats);
+        checkCommands(root, List.of(), formats);
 
         assertTrue("Unexpected commands: " + formats.keySet(), formats.isEmpty());
     }
 
-    /** Checks executable parents and their descendants. */
-    private static void checkCommands(
-        IgniteCommandRegistry root,
-        CommandsRegistry<?, ?> reg,
-        List<Command<?, ?>> parents,
-        Map<String, CommandFormat> formats
-    ) {
+    /** Verifies that CLI help and the parser agree on each command path. */
+    private void checkCommands(CommandsRegistry<?, ?> reg, List<Command<?, ?>> parents, Map<String, CommandFormat> formats) {
         reg.commands().forEachRemaining(entry -> {
             Command<?, ?> cmd = entry.getValue();
             List<Command<?, ?>> path = new ArrayList<>(parents);
@@ -100,47 +101,37 @@ public class CommandDiscoveryTest {
             }
 
             if (cmd instanceof CommandsRegistry<?, ?> children)
-                checkCommands(root, children, path, formats);
+                checkCommands(children, path, formats);
         });
     }
 
-    /** Checks declared and inherited arguments. */
-    private static void checkArguments(String cmd, Class<? extends IgniteDataTransferObject> cls, CommandFormat fmt) {
+    /** */
+    private void checkArguments(String cmd, Class<? extends IgniteDataTransferObject> cls, CommandFormat fmt) {
         List<Field> fields = new ArrayList<>();
 
         CommandUtils.visitCommandParams(cls, fields::add, fields::add, (grp, flds) -> fields.addAll(flds));
 
-        List<String> positional = fields.stream()
-            .filter(fld -> fld.isAnnotationPresent(Positional.class))
-            .map(Field::getName)
-            .toList();
+        List<String> positional = fields.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).map(Field::getName).toList();
 
         assertEquals(cmd, positional, fmt.positional());
 
         Map<String, ArgumentType> args = new LinkedHashMap<>();
         List<Set<String>> grps = CommandUtils.argumentGroupsValues(cls);
 
-        for (Class<?> type = cls; type != IgniteDataTransferObject.class; type = type.getSuperclass()) {
-            for (Field fld : type.getDeclaredFields()) {
-                Argument arg = fld.getAnnotation(Argument.class);
+        for (Field fld : argFields.fields(cls)) {
+            String name = fld.isAnnotationPresent(Positional.class)
+                ? String.valueOf(positional.indexOf(fld.getName()))
+                : CommandUtils.toFormattedFieldName(fld).toLowerCase(Locale.ROOT);
 
-                if (arg == null)
-                    continue;
+            args.put(name, ArgumentType.of(fld.getType()));
 
-                String name = fld.isAnnotationPresent(Positional.class)
-                    ? String.valueOf(positional.indexOf(fld.getName()))
-                    : CommandUtils.toFormattedFieldName(fld).toLowerCase(Locale.ROOT);
+            boolean grouped = CommandUtils.argumentGroupIdx(grps, fld.getName()) >= 0;
+            String msg = cmd + ' ' + fld.getName();
 
-                args.put(name, ArgumentType.of(fld.getType()));
+            assertEquals(msg, grouped, fmt.defaults().containsKey(name));
 
-                boolean grouped = CommandUtils.argumentGroupIdx(grps, fld.getName()) >= 0;
-                String msg = cmd + ' ' + fld.getName();
-
-                assertEquals(msg, grouped, fmt.defaults().containsKey(name));
-
-                if (!grouped)
-                    assertEquals(msg, !arg.optional(), fmt.required().contains(Set.of(name)));
-            }
+            if (!grouped)
+                assertEquals(msg, !fld.getAnnotation(Argument.class).optional(), fmt.required().contains(Set.of(name)));
         }
 
         assertEquals(cmd, args, fmt.args());

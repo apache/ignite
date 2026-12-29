@@ -287,7 +287,7 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
         // Just to exclude indexing module
         excluded.add("indexing");
 
-        // Exclude current core dependencies and the control utility used by local parser tests.
+        // Avoid mixing current modules with the old node's dependencies.
         // When building with TeamCity, JAR files named according to their artifact IDs are added to the classpath.
         excluded.addAll(Set.of(
             "ignite-binary-api",

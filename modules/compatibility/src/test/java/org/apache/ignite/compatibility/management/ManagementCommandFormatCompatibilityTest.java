@@ -19,7 +19,6 @@ package org.apache.ignite.compatibility.management;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.Collection;
 import java.util.List;
@@ -35,23 +34,20 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import static org.apache.ignite.compatibility.IgniteReleasedVersion.VER_2_18_0;
+import static org.apache.ignite.internal.management.api.CommandFormat.compare;
 import static org.apache.ignite.internal.management.api.CommandFormat.snapshot;
-import static org.apache.ignite.internal.management.api.CommandFormatChecker.compare;
 
-/**
- * Checks backward compatibility of registered CLI commands and their arguments.
- * Excludes common CLI options, setter validation and command execution.
- */
+/** Compares registered CLI formats across releases. Excludes common options, setter validation and command execution. */
 @RunWith(Parameterized.class)
 public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilityAbstractTest {
-    /** Temporary folder. */
+    /** */
     @Rule public final TemporaryFolder tmp = new TemporaryFolder();
 
     /** Old Ignite version. */
     @Parameterized.Parameter
     public String oldVer;
 
-    /** @return Test parameters. */
+    /** */
     @Parameterized.Parameters(name = "oldVer={0}")
     public static Collection<String> versions() {
         return IgniteReleasedVersion.since(VER_2_18_0);
@@ -64,7 +60,7 @@ public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilit
         super.afterTest();
     }
 
-    /** Checks that the current registry accepts the old command formats. */
+    /** */
     @Test
     public void testOldCommandFormatAcceptedByCurrentVersion() throws Exception {
         File oldFile = tmp.newFile("commands.json");
@@ -74,22 +70,22 @@ public class ManagementCommandFormatCompatibilityTest extends IgniteCompatibilit
                 Files.writeString(oldFile.toPath(), snapshot(((IgniteEx)ign).commandsRegistry()));
             }
             catch (IOException e) {
-                throw new UncheckedIOException(e);
+                throw new RuntimeException(e);
             }
         });
 
         String oldJson = Files.readString(oldFile.toPath());
         String curJson = snapshot(new IgniteCommandRegistry());
-        List<String> errs = compare(oldJson, curJson, allowedRemovals());
+        boolean isIgnite2_18_0 = VER_2_18_0.toString().equals(oldVer);
 
-        assertTrue("Incompatible changes since " + oldVer + ":\n" + String.join("\n", errs), errs.isEmpty());
-    }
+        // Command families removed in IGNITE-28910 and IGNITE-28616.
+        Set<String> allowedRemovals = isIgnite2_18_0 ? Set.of("--tracing-configuration", "--rolling-upgrade") : Set.of();
 
-    /** @return Command families exempt from removal checks. */
-    private Set<String> allowedRemovals() {
-        // IGNITE-28910 and IGNITE-28616 deliberately removed these command families after 2.18.
-        return VER_2_18_0.toString().equals(oldVer)
-            ? Set.of("--tracing-configuration", "--rolling-upgrade")
-            : Set.of();
+        // In 2.18.0, "--ssl --cache idle_verify" treated "--ssl" as a cache name.
+        List<String> expErrs = isIgnite2_18_0
+            ? List.of("Commands may shadow positional arguments [cmds=[--event, --io-test, --ssl]]")
+            : List.of();
+
+        assertEquals("Incompatible changes since " + oldVer, expErrs, compare(oldJson, curJson, allowedRemovals));
     }
 }
