@@ -1228,6 +1228,8 @@ public class CommandHandlerParsingTest {
         assertEquals(10800, cfg.src.port);
         assertEquals(10801, cfg.dest.port);
         assertEquals(42, cfg.src.ioLimits.size);
+        assertFalse(cfg.src.ioLimits.unlimited);
+        assertEquals(0, cfg.dest.ioLimits.size);
         assertTrue(cfg.dest.ioLimits.unlimited);
 
         List<String> help = new ArrayList<>();
