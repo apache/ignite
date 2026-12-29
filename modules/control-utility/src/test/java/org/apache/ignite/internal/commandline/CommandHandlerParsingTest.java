@@ -1252,6 +1252,55 @@ public class CommandHandlerParsingTest {
         );
     }
 
+    /** Checks that two instances of the same type have independent options and argument groups. */
+    @Test
+    public void testNestedArgumentPrefixes() {
+        /** */
+        class Endpoint {
+            /** */
+            @Argument
+            private int port;
+
+            /** */
+            @NestedArguments(prefix = "io")
+            private final Limits limits = new Limits();
+        }
+
+        /** */
+        class Endpoints {
+            /** */
+            @NestedArguments(prefix = "src")
+            private final Endpoint src = new Endpoint();
+
+            /** */
+            @NestedArguments(prefix = "dest")
+            private final Endpoint dest = new Endpoint();
+        }
+
+        Endpoints opts = parseOptions(new Endpoints(), "--src-port", "10800", "--dest-port", "10801",
+            "--src-io-size", "42", "--dest-io-unlimited");
+
+        assertEquals(10800, opts.src.port);
+        assertEquals(10801, opts.dest.port);
+        assertEquals(42, opts.src.limits.size());
+        assertTrue(opts.dest.limits.unlimited);
+
+        List<String> help = new ArrayList<>();
+
+        CommandHandler.printArguments("tool.sh", Endpoints.class, help::add);
+
+        assertTrue(help.get(0).contains("--src-port port"));
+        assertTrue(help.get(0).contains("--dest-io-size size|--dest-io-unlimited"));
+        assertTrue(help.stream().anyMatch(line -> line.contains("--src-io-size") && line.contains("Maximum size")));
+
+        assertThrows(
+            null,
+            () -> parseOptions(new Endpoints(), "--src-port", "10800", "--dest-port", "10801", "--src-io-unlimited"),
+            IllegalArgumentException.class,
+            "--dest-io-size"
+        );
+    }
+
     /** Checks that omitting a flag preserves the field's default value. */
     @Test
     public void testOmittedFlagPreservesDefault() {
