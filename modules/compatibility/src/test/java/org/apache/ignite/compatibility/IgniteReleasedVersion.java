@@ -89,7 +89,10 @@ public enum IgniteReleasedVersion {
     VER_2_17_0("2.17.0"),
 
     /** */
-    VER_2_18_0("2.18.0");
+    VER_2_18_0("2.18.0"),
+
+    /** */
+    VER_2_18_1("2.18.1");
 
     /** Ignite version. */
     private final IgniteProductVersion ver;

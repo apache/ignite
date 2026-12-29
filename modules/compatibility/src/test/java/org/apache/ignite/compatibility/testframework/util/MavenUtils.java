@@ -32,6 +32,7 @@ import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.testframework.GridTestUtils;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
+import org.apache.maven.model.Repository;
 import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -80,11 +81,15 @@ public class MavenUtils {
             dep.getType()
         );
 
-        Path pathToArtifact = Paths.get(getMavenLocalRepositoryPath(),
+        boolean staged = "org.apache.ignite".equals(groupId) && "2.18.1".equals(ver);
+        String repo = staged ? Paths.get("target", "ru-staging-1623").toAbsolutePath().toString()
+            : getMavenLocalRepositoryPath();
+
+        Path pathToArtifact = Paths.get(repo,
             dep.getGroupId().replace('.', File.separatorChar), dep.getArtifactId(), dep.getVersion(), fileName);
 
         if (Files.notExists(pathToArtifact))
-            downloadArtifact(dep);
+            downloadArtifact(dep, staged ? repo : null);
 
         return pathToArtifact.toString();
     }
@@ -122,9 +127,10 @@ public class MavenUtils {
      * Downloads and stores the given dependency in the local repository.
      *
      * @param dep Dependency to download.
+     * @param stagingRepo Isolated local repository for the staging experiment.
      * @throws Exception In case of an error.
      */
-    private static void downloadArtifact(Dependency dep) throws Exception {
+    private static void downloadArtifact(Dependency dep, @Nullable String stagingRepo) throws Exception {
         X.println("Downloading artifact... Identifier: " + dep.getManagementKey() + ':' + dep.getVersion());
 
         Model pom = new Model();
@@ -135,6 +141,14 @@ public class MavenUtils {
         pom.setVersion(dep.getVersion());
         pom.addDependency(dep);
 
+        if (stagingRepo != null) {
+            Repository staging = new Repository();
+
+            staging.setId("ignite-ru-staging");
+            staging.setUrl("https://repository.apache.org/service/local/repositories/orgapacheignite-1623/content/");
+            pom.addRepository(staging);
+        }
+
         Path pomPath = Files.createTempFile("ignite-dependency-", ".pom");
 
         try {
@@ -142,7 +156,13 @@ public class MavenUtils {
                 new MavenXpp3Writer().write(writer, pom);
             }
 
-            exec(buildMvnCommand() + " -f \"" + pomPath + "\" " + MAVEN_DEPENDENCY_PLUGIN + ":resolve");
+            String opts = stagingRepo == null ? "" : " -B -Dmaven.repo.local=\"" + stagingRepo + "\"";
+            String output = exec(buildMvnCommand() + opts + " -f \"" + pomPath + "\" " +
+                MAVEN_DEPENDENCY_PLUGIN + ":resolve");
+
+            if (stagingRepo != null)
+                output.lines().filter(line -> line.contains("Downloaded from ignite-ru-staging:"))
+                    .forEach(line -> X.println(line));
         }
         finally {
             Files.deleteIfExists(pomPath);
