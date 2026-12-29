@@ -32,6 +32,7 @@ import org.apache.ignite.transactions.Transaction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static org.apache.ignite.internal.processors.query.QueryUtils.createTableCacheName;
 import static org.apache.ignite.transactions.TransactionConcurrency.PESSIMISTIC;
 import static org.apache.ignite.transactions.TransactionIsolation.READ_COMMITTED;
 
@@ -349,6 +350,11 @@ public class MemoryQuotasIntegrationTest extends AbstractBasicIntegrationTest {
             .resultSize(800)
             .check();
 
+        assertQuery("SELECT ANY_VALUE(b) FROM tbl GROUP BY MOD(id, 100)")
+            .matches(QueryChecker.containsSubPlan("IgniteColocatedHashAggregate"))
+            .resultSize(100)
+            .check();
+
         assertThrows("SELECT ANY_VALUE(b) FROM tbl GROUP BY id",
             IgniteSQLException.class, "Query quota exceeded");
 
@@ -403,6 +409,21 @@ public class MemoryQuotasIntegrationTest extends AbstractBasicIntegrationTest {
 
         assertThrows("SELECT ARRAY_AGG(b) FROM tbl2",
             IgniteSQLException.class, "Query quota exceeded");
+    }
+
+    /** */
+    @Test
+    public void testLocalHashAggregateReducer() {
+        sql("CREATE TABLE tbl2 (id INT PRIMARY KEY, grp INT, val VARCHAR)");
+
+        List<Integer> keys = primaryKeys(grid(0).cache(createTableCacheName("PUBLIC", "TBL2")), 3);
+
+        sql("INSERT INTO tbl2 VALUES (?, 1, 'a'), (?, 1, 'b'), (?, 1, 'c')", keys.toArray());
+
+        assertQuery(grid(0), "SELECT grp, MAX(val) FROM tbl2 GROUP BY grp")
+            .matches(QueryChecker.containsSubPlan("IgniteReduceHashAggregate"))
+            .returns(1, "c")
+            .check();
     }
 
     /** */
