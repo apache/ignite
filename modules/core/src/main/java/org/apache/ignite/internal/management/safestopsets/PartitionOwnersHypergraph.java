@@ -19,11 +19,12 @@ package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,14 +41,12 @@ import org.jetbrains.annotations.Nullable;
  * The default edge set is the partition owner sets {@code H(c, p)} of the snapshot, see
  * {@link #of(SafeToStopSetsContext)}; a strategy may add its own constraints on edges.
  * <p>
- * Two kinds of edges are dropped while the hypergraph is built:
- * <ul>
- * <li>Duplicate edges: two partitions placed on the same set of servers yield one edge.</li>
- * <li>Dominated edges: an edge that strictly contains another one is dropped, because it states a weaker
- * constraint. A set that contains the larger edge contains the smaller one as well, so the smaller edge
- * rejects that set already.</li>
- * </ul>
- * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}.
+ * Duplicate edges are dropped while the hypergraph is built: two partitions placed on the same set of servers
+ * yield one edge. An edge that contains another one is kept: it states a weaker constraint and changes no answer.
+ * <p>
+ * An edge is a {@link BitSet} over the snapshot nodes, in the order of {@link #nodes()}. The hypergraph also keeps
+ * the reverse mapping, the edges of every node, so the question "which sets may this node join" is answered by
+ * the edges of that node alone, see {@link #conflictingSets(int, int[])}.
  */
 public final class PartitionOwnersHypergraph {
     /** Snapshot nodes; an edge is a bit set over these indices. */
@@ -56,46 +55,41 @@ public final class PartitionOwnersHypergraph {
     /** Node ID to edge bit set index. */
     private final Map<UUID, Integer> nodeIndex;
 
-    /** Deduplicated, undominated edges, sorted by size and then by bits. */
+    /** Deduplicated edges, in the order of their first occurrence in the input. */
     private final List<BitSet> edges;
 
-    /** Size of the smallest edge, {@code 0} when there are no edges. */
-    private final int minEdgeSize;
+    /** Edges of every node: the element of a node is a bit set over the indices of {@link #edges}. */
+    private final BitSet[] nodeEdges;
 
-    /** Size of the largest edge, {@code 0} when there are no edges. */
-    private final int maxEdgeSize;
+    /** Nodes that are an edge on their own: such a node is the only owner of a partition. */
+    private final BitSet soleNodes;
 
     /**
      * @param nodes Snapshot nodes, ordered; an edge is a bit set over these indices.
-     * @param edges Deduplicated, undominated edges.
+     * @param nodeIdx Node ID to edge bit set index.
+     * @param edges Deduplicated edges.
      */
-    private PartitionOwnersHypergraph(List<ClusterNode> nodes, List<BitSet> edges) {
+    private PartitionOwnersHypergraph(List<ClusterNode> nodes, Map<UUID, Integer> nodeIdx, List<BitSet> edges) {
         this.nodes = nodes;
         this.edges = edges;
 
-        Map<UUID, Integer> nodeIdx = new HashMap<>(nodes.size());
-
-        for (int i = 0; i < nodes.size(); i++)
-            nodeIdx.put(nodes.get(i).id(), i);
-
         nodeIndex = Collections.unmodifiableMap(nodeIdx);
 
-        int min = 0;
-        int max = 0;
+        nodeEdges = new BitSet[nodes.size()];
 
-        for (BitSet edge : edges) {
-            int size = edge.cardinality();
+        Arrays.setAll(nodeEdges, i -> new BitSet());
 
-            if (min == 0)
-                min = size;
-            else
-                min = Math.min(min, size);
+        soleNodes = new BitSet(nodes.size());
 
-            max = Math.max(max, size);
+        for (int edgeIdx = 0; edgeIdx < edges.size(); edgeIdx++) {
+            BitSet edge = edges.get(edgeIdx);
+
+            for (int i = edge.nextSetBit(0); i >= 0; i = edge.nextSetBit(i + 1))
+                nodeEdges[i].set(edgeIdx);
+
+            if (edge.cardinality() == 1)
+                soleNodes.set(edge.nextSetBit(0));
         }
-
-        minEdgeSize = min;
-        maxEdgeSize = max;
     }
 
     /**
@@ -128,8 +122,7 @@ public final class PartitionOwnersHypergraph {
     }
 
     /**
-     * Builds the hypergraph from an arbitrary set of edges. The hypergraph is then normalized in the same way:
-     * duplicates collapsed, dominated edges dropped.
+     * Builds the hypergraph from an arbitrary set of edges. The duplicates are collapsed in the same way.
      * <p>
      * This is the extension point for a strategy which can bring additional constraints on partitions placement,
      * for example an "at least one copy of partition in each DC" constraint. Every owner set {@code H(c, p)}
@@ -139,7 +132,7 @@ public final class PartitionOwnersHypergraph {
      *
      * @param nodes Snapshot nodes, an edge is a set of IDs of these nodes.
      * @param edges Edges over {@code nodes}: each edge is a set of nodes that may not be stopped all at once.
-     * @return Hypergraph of the edges, deduplicated, undominated and sorted.
+     * @return Hypergraph of the edges, deduplicated.
      * @throws IllegalStateException If an edge references a node that is not in {@code nodes}, or an edge is
      *      empty: both are contract violations of the caller, and a silently shrunken edge would make the answer
      *      more restrictive than intended, while a silently dropped node would make it less restrictive, so both
@@ -150,15 +143,15 @@ public final class PartitionOwnersHypergraph {
     }
 
     /**
-     * Normalizes an edge set and builds the hypergraph: the single place where deduplication, dominated removal
-     * and sorting live, shared by {@link #of(SafeToStopSetsContext)} and {@link #of(List, Collection)}.
+     * Builds the hypergraph of an edge set: the single place where the edges are checked and deduplicated,
+     * shared by {@link #of(SafeToStopSetsContext)} and {@link #of(List, Collection)}.
      *
      * @param nodes Snapshot nodes, an edge is a set of IDs of these nodes.
      * @param edges Edges over {@code nodes}.
      * @param origins Partitions the edges came from, in the order of {@code edges}, {@code null} when the edges
      *      do not come from the partitions of the snapshot and the index is used instead: the coordinates of a
      *      partition are formatted only on a failure, see {@link #originOf(List, int)}.
-     * @return Hypergraph of the edges, deduplicated, undominated and sorted.
+     * @return Hypergraph of the edges, deduplicated.
      * @throws IllegalStateException If an edge references a node that is not in {@code nodes}, or an edge is
      *      empty.
      */
@@ -172,7 +165,8 @@ public final class PartitionOwnersHypergraph {
         for (int i = 0; i < nodes.size(); i++)
             nodeIdx.put(nodes.get(i).id(), i);
 
-        Set<BitSet> distinct = new HashSet<>();
+        // The insertion order is kept, so the same input always gives the same edge list.
+        Set<BitSet> distinct = new LinkedHashSet<>();
 
         int edgeIdx = 0;
 
@@ -196,36 +190,7 @@ public final class PartitionOwnersHypergraph {
             edgeIdx++;
         }
 
-        List<BitSet> sorted = new ArrayList<>(distinct);
-
-        sorted.sort(PartitionOwnersHypergraph::compare);
-
-        List<BitSet> res = new ArrayList<>(sorted.size());
-
-        for (BitSet edge : sorted) {
-            int edgeSize = edge.cardinality();
-
-            boolean dominated = false;
-
-            // The kept edges are added in the order of the sorted list, so their sizes never decrease, and
-            // strict dominance needs a strictly smaller edge: the scan stops at the first kept edge whose size
-            // reaches the size of the current edge.
-            for (BitSet kept : res) {
-                if (kept.cardinality() >= edgeSize)
-                    break;
-
-                if (contains(kept, edge)) {
-                    dominated = true;
-
-                    break;
-                }
-            }
-
-            if (!dominated)
-                res.add(edge);
-        }
-
-        return new PartitionOwnersHypergraph(nodes, res);
+        return new PartitionOwnersHypergraph(nodes, nodeIdx, new ArrayList<>(distinct));
     }
 
     /**
@@ -280,7 +245,7 @@ public final class PartitionOwnersHypergraph {
     }
 
     /**
-     * @return Deduplicated, undominated edges, sorted by size and then by bits.
+     * @return Deduplicated edges, in the order of their first occurrence in the input.
      */
     public List<BitSet> edges() {
         return Collections.unmodifiableList(edges);
@@ -302,80 +267,61 @@ public final class PartitionOwnersHypergraph {
     }
 
     /**
-     * @return Number of edges after deduplication and dominated removal.
+     * @return Number of edges after deduplication.
      */
     public int edgeCount() {
         return edges.size();
     }
 
     /**
-     * @return Size of the smallest edge, {@code 0} when there are no edges.
+     * @param nodeIdx Index of a node, see {@link #indexOf(UUID)}.
+     * @return {@code true} if the node is an edge on its own: no set of more than one node may hold it.
      */
-    public int minEdgeSize() {
-        return minEdgeSize;
+    public boolean ownsAlone(int nodeIdx) {
+        return soleNodes.get(nodeIdx);
     }
 
     /**
-     * @return Size of the largest edge, {@code 0} when there are no edges.
-     */
-    public int maxEdgeSize() {
-        return maxEdgeSize;
-    }
-
-    /**
-     * Counts the edges fully contained in a candidate set: the set is safe when the count is {@code 0}.
-     * This is the data safety level of the verification, and the conflict metric of the local search.
+     * Finds the sets that the node cannot join: a set is in the result when an edge of the node has all its other
+     * nodes in that set, so the node would complete the edge there. Only the edges of the node are read.
+     * <p>
+     * An edge made of the node alone names no set and is not reflected in the result, see {@link #ownsAlone(int)}.
+     * The set of the node itself is ignored: the answer is the one for the node taken out of its set.
      *
-     * @param set Candidate set as a bit set over {@link #nodes()}.
-     * @return Number of edges fully contained in the set.
+     * @param nodeIdx Index of a node, see {@link #indexOf(UUID)}.
+     * @param setOf Set number of every node, indexed as {@link #nodes()}; a negative value is a node that is in
+     *      no set.
+     * @return Numbers of the sets where the node would complete an edge.
      */
-    public int violations(BitSet set) {
-        int res = 0;
+    public BitSet conflictingSets(int nodeIdx, int[] setOf) {
+        BitSet res = new BitSet();
 
-        for (BitSet edge : edges)
-            if (contains(edge, set))
-                res++;
+        BitSet own = nodeEdges[nodeIdx];
+
+        for (int edgeIdx = own.nextSetBit(0); edgeIdx >= 0; edgeIdx = own.nextSetBit(edgeIdx + 1)) {
+            BitSet edge = edges.get(edgeIdx);
+
+            // The set that holds every other node of the edge, negative when there is no such set.
+            int set = -1;
+
+            for (int i = edge.nextSetBit(0); i >= 0; i = edge.nextSetBit(i + 1)) {
+                if (i == nodeIdx)
+                    continue;
+
+                if (setOf[i] < 0 || (set >= 0 && setOf[i] != set)) {
+                    set = -1;
+
+                    break;
+                }
+
+                set = setOf[i];
+            }
+
+            if (set >= 0)
+                res.set(set);
+        }
 
         return res;
-    }
-
-    /**
-     * @param smaller An edge bit set.
-     * @param superset A bit set to test.
-     * @return {@code true} if every bit of {@code smaller} is set in {@code superset}.
-     */
-    private static boolean contains(BitSet smaller, BitSet superset) {
-        for (int i = smaller.nextSetBit(0); i >= 0; i = smaller.nextSetBit(i + 1)) {
-            if (!superset.get(i))
-                return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * Deterministic edge order: by size, then by bit pattern, independent of the iteration order of any hash
-     * structure.
-     */
-    private static int compare(BitSet a, BitSet b) {
-        int bySize = Integer.compare(a.cardinality(), b.cardinality());
-
-        if (bySize != 0)
-            return bySize;
-
-        long[] la = a.toLongArray();
-        long[] lb = b.toLongArray();
-        int len = Math.max(la.length, lb.length);
-
-        for (int i = 0; i < len; i++) {
-            long x = i < la.length ? la[i] : 0L;
-            long y = i < lb.length ? lb[i] : 0L;
-
-            if (x != y)
-                return Long.compare(x, y);
-        }
-
-        return 0;
     }
 
     /**

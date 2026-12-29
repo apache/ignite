@@ -18,6 +18,7 @@
 package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
@@ -262,61 +263,46 @@ public final class SafeToStopSetsSupport {
         if (maxSetSize < 1)
             throw new IllegalArgumentException("maxSetSize must be >= 1, got " + maxSetSize);
 
-        List<BitSet> requireds = new ArrayList<>();
         List<List<Integer>> grps = new ArrayList<>();
-        List<BitSet> grpBits = new ArrayList<>();
+
+        // Sets of one node that is the only owner of a partition: nothing may join them.
         BitSet closed = new BitSet();
+
+        int[] setOf = new int[hg.nodes().size()];
+
+        Arrays.fill(setOf, -1);
 
         for (ClusterNode node : nodes) {
             int idx = hg.indexOf(node.id());
 
-            requireds.clear();
-
-            boolean alone = false;
-
-            for (BitSet edge : hg.edges()) {
-                if (!edge.get(idx))
-                    continue;
-
-                BitSet required = (BitSet)edge.clone();
-
-                required.clear(idx);
-                requireds.add(required);
-
-                alone |= required.isEmpty();
-            }
+            boolean alone = hg.ownsAlone(idx);
 
             int best = -1;
-            int bestSize = Integer.MAX_VALUE;
 
-            for (int i = 0; i < grps.size(); i++) {
-                if (closed.get(i) || grpBits.get(i).cardinality() >= maxSetSize)
-                    continue;
+            if (!alone) {
+                BitSet conflicting = hg.conflictingSets(idx, setOf);
 
-                if (conflicts(requireds, grpBits.get(i)))
-                    continue;
+                for (int i = 0; i < grps.size(); i++) {
+                    if (closed.get(i) || conflicting.get(i) || grps.get(i).size() >= maxSetSize)
+                        continue;
 
-                if (grpBits.get(i).cardinality() < bestSize) {
-                    bestSize = grpBits.get(i).cardinality();
-                    best = i;
+                    if (best < 0 || grps.get(i).size() < grps.get(best).size())
+                        best = i;
                 }
             }
 
-            if (best >= 0) {
-                grpBits.get(best).set(idx);
-            }
-            else {
-                BitSet bits = new BitSet(hg.nodes().size());
+            if (best < 0) {
+                best = grps.size();
 
-                bits.set(idx);
-                grpBits.add(bits);
                 grps.add(new ArrayList<>());
 
                 if (alone)
-                    closed.set(grps.size() - 1);
+                    closed.set(best);
             }
 
-            grps.get(best >= 0 ? best : grps.size() - 1).add(idx);
+            grps.get(best).add(idx);
+
+            setOf[idx] = best;
         }
 
         List<List<UUID>> res = new ArrayList<>(grps.size());
@@ -578,18 +564,33 @@ public final class SafeToStopSetsSupport {
         // Set index to cache group name to number of partitions whose owners the set contains completely.
         Map<Integer, Map<String, Integer>> grpsBySet = new TreeMap<>();
 
+        // The split integrity level has passed, so every snapshot node is in exactly one set.
+        Map<UUID, Integer> setOf = new HashMap<>();
+
+        for (int i = 0; i < nodeSets.size(); i++) {
+            for (UUID nodeId : nodeSets.get(i))
+                setOf.put(nodeId, i);
+        }
+
         for (PartitionOwners owners : ctx.partitionOwners()) {
-            List<UUID> ownerIds = owners.nodeIds();
+            // The set that holds every owner of the partition, null when there is no such set.
+            Integer setIdx = null;
 
-            for (int i = 0; i < nodeSets.size(); i++) {
-                List<UUID> nodeSet = nodeSets.get(i);
+            for (UUID ownerId : owners.nodeIds()) {
+                Integer ownerSet = setOf.get(ownerId);
 
-                if (nodeSet.size() > 1 && nodeSet.size() >= ownerIds.size() && nodeSet.containsAll(ownerIds)) {
-                    grpsBySet.computeIfAbsent(i, idx -> new TreeMap<>())
-                        .merge(owners.cacheGroupName(), 1, Integer::sum);
+                if (ownerSet == null || (setIdx != null && !setIdx.equals(ownerSet))) {
+                    setIdx = null;
 
                     break;
                 }
+
+                setIdx = ownerSet;
+            }
+
+            if (setIdx != null && nodeSets.get(setIdx).size() > 1) {
+                grpsBySet.computeIfAbsent(setIdx, idx -> new TreeMap<>())
+                    .merge(owners.cacheGroupName(), 1, Integer::sum);
             }
         }
 
@@ -684,7 +685,8 @@ public final class SafeToStopSetsSupport {
      * @param grps Initial split (typically from {@link #greedy}), all sets safe.
      * @param hg Owner hypergraph.
      * @param maxSetSize Maximum set size, at least {@code 1}.
-     * @return Split with fewer singletons, or the input itself when no move is possible; all sets remain safe.
+     * @return Split with fewer singletons, or an equal split when no move is possible; all sets remain safe. The
+     *      nodes of a set are in the order of the hypergraph nodes.
      */
     public static List<List<UUID>> improve(
         List<List<UUID>> grps,
@@ -692,18 +694,28 @@ public final class SafeToStopSetsSupport {
         int maxSetSize
     ) {
         int n = hg.nodes().size();
-        int maxIterations = 10 * n * n;
-        int iterations = 0;
+        long maxIterations = 10L * n * n;
+        long iterations = 0;
 
-        List<BitSet> bits = new ArrayList<>(grps.size());
+        // A set keeps its number for the whole search; a set merged into another one is left empty.
+        List<BitSet> sets = new ArrayList<>(grps.size());
 
-        for (List<UUID> grp : grps) {
-            BitSet b = new BitSet(n);
+        int[] setOf = new int[n];
 
-            for (UUID id : grp)
-                b.set(hg.indexOf(id));
+        Arrays.fill(setOf, -1);
 
-            bits.add(b);
+        for (int i = 0; i < grps.size(); i++) {
+            BitSet set = new BitSet(n);
+
+            for (UUID id : grps.get(i)) {
+                int idx = hg.indexOf(id);
+
+                set.set(idx);
+
+                setOf[idx] = i;
+            }
+
+            sets.add(set);
         }
 
         boolean improved;
@@ -711,106 +723,52 @@ public final class SafeToStopSetsSupport {
         do {
             improved = false;
 
-            for (int si = 0; si < bits.size(); si++) {
-                if (iterations >= maxIterations)
-                    break;
-
-                BitSet singleton = bits.get(si);
-
-                if (singleton.cardinality() != 1)
+            for (int si = 0; si < sets.size() && !improved && iterations < maxIterations; si++) {
+                if (sets.get(si).cardinality() != 1)
                     continue;
 
-                int v = singleton.nextSetBit(0);
+                int v = sets.get(si).nextSetBit(0);
 
-                // Direct merge: try each set (smallest first, then by index)
-                int bestDirect = -1;
-                int bestDirectSize = Integer.MAX_VALUE;
+                // The only owner of a partition shares a set with no one.
+                if (hg.ownsAlone(v))
+                    continue;
 
-                for (int gi = 0; gi < bits.size(); gi++) {
-                    if (gi == si)
-                        continue;
+                // Direct merge: the smallest set that the node may join, then the first one.
+                int direct = joinTarget(hg, v, sets, setOf, maxSetSize, si, si);
 
-                    BitSet target = bits.get(gi);
+                if (direct >= 0) {
+                    move(v, direct, sets, setOf);
 
-                    if (target.cardinality() >= maxSetSize)
-                        continue;
-
-                    BitSet candidate = (BitSet)target.clone();
-                    candidate.set(v);
-
-                    if (hg.violations(candidate) == 0 && target.cardinality() < bestDirectSize) {
-                        bestDirectSize = target.cardinality();
-                        bestDirect = gi;
-                    }
-                }
-
-                if (bestDirect >= 0) {
-                    bits.get(bestDirect).set(v);
-                    bits.remove(si);
                     improved = true;
+
                     break;
                 }
 
-                // Swap-merge: v goes to g (replacing u), u must fit in another set
-                boolean swapped = false;
+                // Swap-merge: v takes the place of u in the set gi, and u must fit in another set.
+                for (int gi = 0; gi < sets.size() && !improved; gi++) {
+                    BitSet target = sets.get(gi);
 
-                for (int gi = 0; gi < bits.size() && !swapped; gi++) {
-                    if (gi == si)
+                    if (gi == si || target.cardinality() < 2)
                         continue;
 
-                    BitSet target = bits.get(gi);
-
-                    if (target.cardinality() == 1)
-                        continue;
-
-                    for (int u = target.nextSetBit(0); u >= 0; u = target.nextSetBit(u + 1)) {
-                        if (iterations >= maxIterations)
-                            break;
-
+                    for (int u = target.nextSetBit(0); u >= 0 && iterations < maxIterations; u = target.nextSetBit(u + 1)) {
                         iterations++;
 
-                        BitSet newTarget = (BitSet)target.clone();
-                        newTarget.clear(u);
-                        newTarget.set(v);
+                        // The node u is taken out of its set, so that the edges of v are tested against the rest.
+                        setOf[u] = -1;
 
-                        if (hg.violations(newTarget) != 0)
-                            continue;
+                        boolean fits = !hg.conflictingSets(v, setOf).get(gi);
 
-                        // u is now a singleton: check it is safe alone (no size-1 edge at u)
-                        BitSet uAlone = new BitSet(n);
-                        uAlone.set(u);
+                        int mergeTo = fits ? joinTarget(hg, u, sets, setOf, maxSetSize, gi, si) : -1;
 
-                        if (hg.violations(uAlone) != 0)
-                            continue;
-
-                        // Try to merge u into another set
-                        int mergeTo = -1;
-                        int mergeToSize = Integer.MAX_VALUE;
-
-                        for (int mi = 0; mi < bits.size(); mi++) {
-                            if (mi == gi || mi == si)
-                                continue;
-
-                            BitSet other = bits.get(mi);
-
-                            if (other.cardinality() >= maxSetSize)
-                                continue;
-
-                            BitSet cand = (BitSet)other.clone();
-                            cand.set(u);
-
-                            if (hg.violations(cand) == 0 && other.cardinality() < mergeToSize) {
-                                mergeToSize = other.cardinality();
-                                mergeTo = mi;
-                            }
-                        }
+                        setOf[u] = gi;
 
                         if (mergeTo >= 0) {
-                            bits.set(gi, newTarget);
-                            bits.get(mergeTo).set(u);
-                            bits.remove(si);
+                            move(u, mergeTo, sets, setOf);
+                            move(v, gi, sets, setOf);
+
                             improved = true;
-                            swapped = true;
+
                             break;
                         }
                     }
@@ -818,15 +776,16 @@ public final class SafeToStopSetsSupport {
             }
         } while (improved && iterations < maxIterations);
 
-        List<List<UUID>> res = new ArrayList<>(bits.size());
+        List<List<UUID>> res = new ArrayList<>(sets.size());
 
-        for (BitSet b : bits) {
-            List<UUID> ids = new ArrayList<>(b.cardinality());
+        for (BitSet set : sets) {
+            if (set.isEmpty())
+                continue;
 
-            for (int i = 0; i < n; i++) {
-                if (b.get(i))
-                    ids.add(hg.nodes().get(i).id());
-            }
+            List<UUID> ids = new ArrayList<>(set.cardinality());
+
+            for (int i = set.nextSetBit(0); i >= 0; i = set.nextSetBit(i + 1))
+                ids.add(hg.nodes().get(i).id());
 
             res.add(ids);
         }
@@ -835,24 +794,69 @@ public final class SafeToStopSetsSupport {
     }
 
     /**
-     * Tells whether adding the node to the set would make the set contain a whole edge.
+     * Finds the set that a node may join: the smallest one, then the one with the smallest number.
      *
-     * @param requireds Edges that contain the node, each without the node itself; an empty one is an edge made of
-     *      the node alone, which no set can contain.
-     * @param grp The set, as a bit set over the hypergraph nodes.
-     * @return {@code true} if the node cannot join the set.
+     * @param hg Owner hypergraph.
+     * @param nodeIdx Node to place.
+     * @param sets Sets as bit sets over the hypergraph nodes, empty for a set merged into another one.
+     * @param setOf Set number of every node, negative for a node that is in no set.
+     * @param maxSetSize Maximum set size.
+     * @param skip First set that is not a target.
+     * @param skipOther Second set that is not a target.
+     * @return Number of the set, negative when the node fits in no set.
      */
-    private static boolean conflicts(List<BitSet> requireds, BitSet grp) {
-        for (BitSet required : requireds) {
-            BitSet rest = (BitSet)required.clone();
+    private static int joinTarget(
+        PartitionOwnersHypergraph hg,
+        int nodeIdx,
+        List<BitSet> sets,
+        int[] setOf,
+        int maxSetSize,
+        int skip,
+        int skipOther
+    ) {
+        if (hg.ownsAlone(nodeIdx))
+            return -1;
 
-            rest.andNot(grp);
+        BitSet conflicting = hg.conflictingSets(nodeIdx, setOf);
 
-            if (rest.isEmpty())
-                return true;
+        int best = -1;
+        int bestSize = Integer.MAX_VALUE;
+
+        for (int i = 0; i < sets.size(); i++) {
+            if (i == skip || i == skipOther || conflicting.get(i))
+                continue;
+
+            BitSet set = sets.get(i);
+
+            int size = set.cardinality();
+
+            if (size == 0 || size >= maxSetSize || size >= bestSize)
+                continue;
+
+            // A set of the only owner of a partition accepts no node.
+            if (size == 1 && hg.ownsAlone(set.nextSetBit(0)))
+                continue;
+
+            best = i;
+            bestSize = size;
         }
 
-        return false;
+        return best;
+    }
+
+    /**
+     * Moves a node to another set.
+     *
+     * @param nodeIdx Node to move.
+     * @param to Number of the set that takes the node.
+     * @param sets Sets as bit sets over the hypergraph nodes.
+     * @param setOf Set number of every node.
+     */
+    private static void move(int nodeIdx, int to, List<BitSet> sets, int[] setOf) {
+        sets.get(setOf[nodeIdx]).clear(nodeIdx);
+        sets.get(to).set(nodeIdx);
+
+        setOf[nodeIdx] = to;
     }
 
     /**
