@@ -45,9 +45,9 @@ has a different value. Descriptions are not compared, and moving a declaration w
   describes differently. See [Changing the check](#changing-the-check).
 - **Check could not finish.** The check fails and says whether to fix the PR, update the check or rerun it.
 
-The PR comment shows up to 100 lines of changes, starting with those that need an RFC. It shortens long lines to 250
-characters and keeps the end of the source location. The comment links to the job summary, which reports how many changes
-it omitted if it reaches its size limit.
+The PR comment collapses up to 100 lines of changes under `<details>`, starting with those that need an RFC. It shortens
+long lines to 250 characters and keeps the end of the source location. The comment links to the job summary, which keeps
+the changes expanded. If the summary reaches its size limit, it reports how many changes it omitted.
 
 When the findings or the advice change, the bot posts a new comment and then deletes its previous one. If only a source
 location or a link changes, the bot edits the existing comment. For example, editing the text of the same RFC updates its

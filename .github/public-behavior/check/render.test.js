@@ -37,6 +37,21 @@ test('PR data cannot escape code formatting', () => {
     assert.ok(md.includes('`````diff\n+ x ``` @someone [link](https://evil): ```` (A.java:1)\n`````'), md);
 });
 
+test('PR data containing closing details tags cannot escape the collapsed diff block', () => {
+    const res = {
+        outcome: 'rfc-missing', rfcs: [], invalidNames: [], badLinks: [],
+        findings: [{ ...CONTRACT, key: 'x ``` </details>', after: '```` [link](https://evil)' }],
+    };
+    const md = render(res, {}, { collapse: true });
+
+    assert.ok(md.includes(
+        '<details>\n'
+        + '<summary>Detected changes (1 shown; <code>-</code> target branch, <code>+</code> this PR)</summary>\n\n'
+        + '`````diff\n+ x ``` </details>: ```` [link](https://evil) (A.java:1)\n`````\n'
+        + '</details>'
+    ), md);
+});
+
 test('a changed declaration shows its old and new values and, once, its location in the PR', () => {
     const changed = { ...CONTRACT, before: 'Boolean, default true', after: 'Boolean, default false' };
     const md = render({ outcome: 'rfc-missing', findings: [changed], rfcs: [], invalidNames: [], badLinks: [] }, {});
@@ -79,6 +94,27 @@ test('a long report in the comment is cut, keeps the location of a cut line and 
     assert.ok(md.includes('+ k9: x') && !md.includes('+ k10: x'), md);
     assert.ok(md.includes('25 more changes are not shown here.'), md);
     assert.ok(md.includes('[check summary](https://run)'), md);
+});
+
+test('collapsing the changes wraps only the diff block in details and shows the displayed change count', () => {
+    const changed = { ...CONTRACT, key: 'k0', before: 'old', after: 'new' };
+    const added = { ...CONTRACT, key: 'k1', after: 'added' };
+    const extra = { ...CONTRACT, key: 'k2', after: 'omitted' };
+    const res = { outcome: 'rfc-found', findings: [changed, added, extra], moreFindings: 2,
+        rfcs: [{ path: 'rfcs/IGNITE-1-x.md', source: 'pr' }], invalidNames: [], badLinks: [] };
+    const md = render(res, { headRepoUrl: 'https://github.com/fork/ignite', headSha: 'abc', runUrl: 'https://run' },
+        { lines: 3, collapse: true });
+
+    assert.ok(!md.includes('Detected changes (`-` target branch, `+` this PR):'), md);
+    assert.ok(md.indexOf('RFC: [rfcs/IGNITE-1-x.md]') < md.indexOf('<details>'), md);
+    assert.ok(md.includes(
+        '<details>\n'
+        + '<summary>Detected changes (2 shown; <code>-</code> target branch, <code>+</code> this PR)</summary>\n\n'
+        + '```diff\n- k0: old\n+ k0: new (A.java:1)\n+ k1: added (A.java:1)\n```\n'
+        + '</details>\n\n'
+        + '3 more changes are not shown here.\n\n'
+        + 'See the [check summary](https://run).'
+    ), md);
 });
 
 test('a cut line keeps the file name and line of a long location', () => {

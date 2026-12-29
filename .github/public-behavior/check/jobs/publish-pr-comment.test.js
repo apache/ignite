@@ -179,6 +179,22 @@ test('the comment is replaced only when the result changes and says when all iss
     assert.ok(gh.comments[0].body.includes('All earlier issues are resolved.'));
 });
 
+test('a comment with detected changes collapses the diff block under details and keeps the summary link outside', async () => {
+    const gh = github();
+
+    await publishResult(gh, MISSING);
+
+    const body = gh.comments[0].body;
+
+    assert.ok(body.includes(
+        '<details>\n'
+        + '<summary>Detected changes (1 shown; <code>-</code> target branch, <code>+</code> this PR)</summary>\n\n'
+        + '```diff\n+ system property IGNITE_NEW: Boolean, default false (A.java:1)\n```\n'
+        + '</details>\n\n'
+        + 'See the [check summary](https://github.com/apache/ignite/actions/runs/1/attempts/1).'
+    ), body);
+});
+
 test('the same result on a new commit updates both links in the existing comment', async () => {
     const first = github();
     const next = github({ headSha: 'def', comments: first.comments });

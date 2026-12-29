@@ -29,8 +29,8 @@ const MARKER = '<!-- ignite-public-behavior-changes';
 /** Marker of a bot comment: the run and attempt whose result the comment shows, and the start of the digest of the result. */
 const MARKER_FIELDS = /^<!-- ignite-public-behavior-changes run:(\d+)\.(\d+) state:([0-9a-f]+) -->/;
 
-/** Most lines of changes in the comment and characters in a line. The largest valid result then fits in one comment. */
-const COMMENT_LIMITS = { lines: 100, lineChars: 250 };
+/** Format of the comment: collapsed diff and bounded lines and line length, so the largest valid result fits in one comment. */
+const COMMENT_OPTIONS = { lines: 100, lineChars: 250, collapse: true };
 
 /**
  * Finds the open PR into the target branch whose head is the commit that the run checked. The same branch may have another PR
@@ -160,7 +160,7 @@ async function publishPrComment({ github, context, core, resultFile, target }) {
     const keepPublished = !read && previous.run === ours.run && previous.attempt === ours.attempt;
     const current = keepPublished || previous.state === ours.state ? last : null;
     const resolved = res.outcome === 'clean' ? ' All earlier issues are resolved.' : '';
-    const body = `${MARKER} run:${ours.run}.${ours.attempt} state:${ours.state} -->\n` + render(res, links, COMMENT_LIMITS) + resolved;
+    const body = `${MARKER} run:${ours.run}.${ours.attempt} state:${ours.state} -->\n` + render(res, links, COMMENT_OPTIONS) + resolved;
 
     if (!current) {
         await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
