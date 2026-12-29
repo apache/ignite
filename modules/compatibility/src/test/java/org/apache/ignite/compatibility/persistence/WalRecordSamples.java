@@ -90,6 +90,7 @@ import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.ENCRYPTED_ENTRY_COUNT;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.IGNITE_PKG;
+import static org.apache.ignite.compatibility.persistence.WalRecordFields.WRITE_ENTRIES;
 import static org.apache.ignite.compatibility.persistence.WalRecordFields.instanceFields;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -527,7 +528,7 @@ class WalRecordSamples {
         assertEquals("Value formats", expectedVals, vals.stream().map(CacheObject::cacheObjectType).collect(Collectors.toSet()));
 
         List<Field> baseFlds = new ArrayList<>(instanceFields(cls));
-        baseFlds.remove(U.findField(cls, "writeEntries"));
+        baseFlds.remove(WRITE_ENTRIES);
 
         List<List<Object>> rows = Lists.cartesianProduct(keys, withNull(vals), withNull(vers.keySet()), vers.keySet().asList());
 
@@ -631,7 +632,7 @@ class WalRecordSamples {
             .supply(Select.field(GridCacheVersion.class, "topVer"), () -> rnd.nextInt() & Integer.MAX_VALUE)
             .supply(Select.field(GridCacheVersion.class, "order"), () -> rnd.nextLong() & Long.MAX_VALUE)
             // Only records in the test cache group will be encrypted.
-            .set(Select.fields(f -> f.getType() == int.class && f.getName().equals("grpId")), ctx.cacheId())
+            .set(Select.fields(f -> f.getType() == int.class && f.getName().equals("grpId")), ctx.groupId())
             .set(Select.all(IgniteProductVersion.class), node.version())
             .supply(Select.all(CacheState.class), this::cacheState);
 
@@ -770,7 +771,7 @@ class WalRecordSamples {
 
         Set<GridCacheOperation> ops = records.stream()
             .flatMap(rec -> rec.fields().entrySet().stream())
-            .filter(e -> e.getKey().startsWith("writeEntries") && e.getKey().endsWith(".op"))
+            .filter(e -> e.getKey().startsWith(WRITE_ENTRIES.getName() + "[") && e.getKey().endsWith(".op"))
             .map(e -> GridCacheOperation.valueOf(e.getValue()))
             .collect(Collectors.toCollection(() -> EnumSet.noneOf(GridCacheOperation.class)));
 
@@ -796,7 +797,7 @@ class WalRecordSamples {
 
             for (int i = 0; i < entries.size(); i++) {
                 for (Field fld : instanceFields(DataEntry.class))
-                    checkSnapshotField(snapshot, "writeEntries[" + i + "]." + fld.getName());
+                    checkSnapshotField(snapshot, WRITE_ENTRIES.getName() + "[" + i + "]." + fld.getName());
             }
 
             if (entries.size() == 1) {

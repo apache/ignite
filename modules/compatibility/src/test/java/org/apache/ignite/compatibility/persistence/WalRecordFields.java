@@ -26,6 +26,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -38,6 +39,7 @@ import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordDataV1Serializer.EncryptedDataEntry;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.jetbrains.annotations.Nullable;
 import org.springframework.util.CollectionUtils;
 
@@ -51,6 +53,9 @@ class WalRecordFields {
 
     /** Partition state name decoded from the ordinal stored in WAL. */
     static final String PARTITION_STATE = "partitionState()";
+
+    /** DataRecord stores either a single entry or a list in this field. */
+    static final Field WRITE_ENTRIES = Objects.requireNonNull(U.findField(DataRecord.class, "writeEntries"));
 
     /** */
     static final String IGNITE_PKG = "org.apache.ignite.";
@@ -162,7 +167,7 @@ class WalRecordFields {
                 throw new IgniteException("No rule to tell the value of a field [field=" + path + ", type=" + obj.getClass() + ']');
 
             for (Field fld : instanceFields(obj.getClass())) {
-                Object val = obj instanceof DataRecord rec && fld.getType() == Object.class ? rec.writeEntries() : fld.get(obj);
+                Object val = obj instanceof DataRecord rec && fld.equals(WRITE_ENTRIES) ? rec.writeEntries() : fld.get(obj);
 
                 addFields(val, path.isEmpty() ? fld.getName() : path + '.' + fld.getName(), res);
             }

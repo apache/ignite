@@ -50,7 +50,6 @@ import org.apache.ignite.internal.processors.cache.persistence.filename.NodeFile
 import org.apache.ignite.internal.processors.cache.persistence.wal.WALPointer;
 import org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory;
 import org.apache.ignite.internal.processors.cache.persistence.wal.reader.IgniteWalIteratorFactory.IteratorParametersBuilder;
-import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteBiTuple;
 import org.apache.ignite.lang.IgniteInClosure;
@@ -117,7 +116,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     @Test
     public void testOldEncryptedRecordsReadWithoutKeys() throws Exception {
         List<NamedRecord> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
-            oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
+            oldNode.createCache(encryptedCache());
 
             WalRecordSamples samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME);
 
@@ -135,7 +134,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     @Test
     public void testOldEncryptedRecordsReadWithKeys() throws Exception {
         EncryptedWalRead oldWal = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
-            oldNode.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME).setEncryptionEnabled(true));
+            oldNode.createCache(encryptedCache());
 
             WalRecordSamples samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME);
 
@@ -288,7 +287,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
     /** Encrypts the group key before the old JVM writes its result to a temporary file. */
     private static ExportedGroupKey exportGroupKey(Ignite node, String cacheName) {
         IgniteEx nodeEx = (IgniteEx)node;
-        int grpId = CU.cacheId(cacheName);
+        int grpId = nodeEx.cachex(cacheName).context().groupId();
         GroupKey grpKey = nodeEx.context().encryption().getActiveKey(grpId);
 
         assertNotNull("Expected active encryption key for cache: " + cacheName, grpKey);
@@ -421,6 +420,11 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         persistent(cfg);
 
         cfg.setEncryptionSpi(encryptionSpi());
+    }
+
+    /** A named group keeps the group ID distinct from the cache ID when testing encryption. */
+    private static CacheConfiguration<?, ?> encryptedCache() {
+        return new CacheConfiguration<>(DEFAULT_CACHE_NAME).setGroupName("wal-group").setEncryptionEnabled(true);
     }
 
     /** Reference records read on the old node and the key needed to decode the same WAL offline. */
