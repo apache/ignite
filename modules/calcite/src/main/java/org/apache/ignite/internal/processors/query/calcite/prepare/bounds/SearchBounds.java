@@ -19,7 +19,7 @@ package org.apache.ignite.internal.processors.query.calcite.prepare.bounds;
 
 import java.util.function.Function;
 import org.apache.calcite.rex.RexNode;
-import org.jspecify.annotations.Nullable;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Bounds holder for search row.

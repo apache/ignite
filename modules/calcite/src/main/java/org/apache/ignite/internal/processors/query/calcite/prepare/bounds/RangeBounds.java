@@ -21,7 +21,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import org.apache.calcite.rex.RexNode;
 import org.apache.ignite.internal.util.typedef.internal.S;
-import org.jspecify.annotations.Nullable;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Range bounds holder for search row.
