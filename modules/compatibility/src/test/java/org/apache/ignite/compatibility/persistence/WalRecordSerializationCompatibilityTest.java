@@ -109,30 +109,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
         List<ReadRecord> readByCur = readWal();
 
-        assertSameRecords(readByOld, readByCur);
+        assertSameRecords("Unencrypted WAL", readByOld, readByCur);
     }
 
-    /** Without keys the reader must preserve encrypted placeholders and continue to the next record. */
+    /** Both readers must decode the encrypted WAL segments with the group key and preserve placeholders without it. */
     @Test
-    public void testOldEncryptedRecordsReadWithoutKeys() throws Exception {
-        List<NamedRecord> readByOld = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
-            oldNode.createCache(encryptedCache());
-
-            WalRecordSamples samples = WalRecordSamples.create(oldNode, DEFAULT_CACHE_NAME);
-
-            writeToWal(oldNode, samples.records());
-
-            return samples.verifyRead(readWal(), true);
-        });
-
-        List<ReadRecord> readByCur = readWal();
-
-        assertSameRecords(readByOld, readByCur);
-    }
-
-    /** With the old node's group key the offline reader must recover the same field values as the node. */
-    @Test
-    public void testOldEncryptedRecordsReadWithKeys() throws Exception {
+    public void testOldEncryptedRecordsReadByCurrent() throws Exception {
         EncryptedWalRead oldWal = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
             oldNode.createCache(encryptedCache());
 
@@ -140,28 +122,32 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             writeToWal(oldNode, samples.records());
 
-            List<NamedRecord> read = samples.verifyRead(readWalWithKeys(oldNode, samples), false);
+            List<NamedRecord> withKeys = samples.verifyRead(readWalWithKeys(oldNode, samples), false);
+            List<NamedRecord> withoutKeys = samples.verifyRead(readWal(), true);
 
-            return new EncryptedWalRead(read, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
+            return new EncryptedWalRead(withKeys, withoutKeys, exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });
 
-        List<ReadRecord> readByCur = readWalWithKeys(oldWal.groupKey());
+        List<ReadRecord> curWithKeys = readWalWithKeys(oldWal.groupKey());
+        List<ReadRecord> curWithoutKeys = readWal();
 
-        assertSameRecords(oldWal.records(), readByCur);
+        assertSameRecords("Encrypted WAL with keys", oldWal.withKeys(), curWithKeys);
+        assertSameRecords("Encrypted WAL without keys", oldWal.withoutKeys(), curWithoutKeys);
     }
 
     /**
-     * Compares records in WAL order and reports all field differences with each sample's variant name.
+     * Compares records in WAL order and reports all field differences with the read mode and each sample's name.
      * The new reader may expose extra fields but must preserve every field the old reader returned.
      */
     private static void assertSameRecords(
+        String mode,
         List<NamedRecord> readByOld,
         List<ReadRecord> readByCur
     ) {
-        assertFalse("No WAL records were read on the old node", readByOld.isEmpty());
+        assertFalse(mode + ": no WAL records were read on the old node", readByOld.isEmpty());
 
         if (readByOld.size() != readByCur.size()) {
-            fail("Record count read by current version differs from old node [expected=" + readByOld.size() +
+            fail(mode + ": record count read by current version differs from old node [expected=" + readByOld.size() +
                 ", actual=" + readByCur.size() +
                 ", oldSamples=" + readByOld.stream().map(NamedRecord::name).toList() +
                 ", curTypes=" + readByCur.stream().map(rec -> rec.filterType().name()).toList() + ']');
@@ -189,8 +175,10 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
             diffs.add("#" + i + " (" + oldRec.name() + "): " + changes);
         }
 
-        if (!diffs.isEmpty())
-            fail("Fields of WAL records read by current version differ from old node:\n" + String.join("\n", diffs));
+        if (!diffs.isEmpty()) {
+            fail(mode + ": fields of WAL records read by current version differ from old node:\n" +
+                String.join("\n", diffs));
+        }
     }
 
     /** Roll over before the first sample and after the last to keep startup and shutdown records out of the test. */
@@ -427,9 +415,12 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         return new CacheConfiguration<>(DEFAULT_CACHE_NAME).setGroupName("wal-group").setEncryptionEnabled(true);
     }
 
-    /** Reference records read on the old node and the key needed to decode the same WAL offline. */
-    private record EncryptedWalRead(List<NamedRecord> records, ExportedGroupKey groupKey)
-        implements Serializable { }
+    /** Reference records read on the old node with and without keys, plus the key needed to decode the WAL offline. */
+    private record EncryptedWalRead(
+        List<NamedRecord> withKeys,
+        List<NamedRecord> withoutKeys,
+        ExportedGroupKey groupKey
+    ) implements Serializable { }
 
     /** Group key encrypted with the old node's master key, identified by group and unsigned key ID. */
     private record ExportedGroupKey(int grpId, int keyId, byte[] encryptedKey) implements Serializable { }
