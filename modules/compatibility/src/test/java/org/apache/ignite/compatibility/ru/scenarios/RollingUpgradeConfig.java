@@ -31,6 +31,7 @@ import org.apache.ignite.configuration.QueryEngineConfiguration;
 import org.apache.ignite.configuration.SqlConfiguration;
 import org.apache.ignite.configuration.ThinClientConfiguration;
 import org.apache.ignite.indexing.IndexingQueryEngineConfiguration;
+import org.apache.ignite.internal.IgniteProperties;
 import org.apache.ignite.lang.IgniteInClosure;
 import org.apache.ignite.lang.IgniteProductVersion;
 import org.apache.ignite.logger.java.JavaLogger;
@@ -46,11 +47,15 @@ import static org.apache.ignite.events.EventType.EVT_NODE_FAILED;
 import static org.apache.ignite.events.EventType.EVT_NODE_JOINED;
 import static org.apache.ignite.events.EventType.EVT_NODE_LEFT;
 import static org.apache.ignite.internal.IgniteVersionUtils.VER_STR;
+import static org.apache.ignite.internal.IgniteVersionUtils.semanticVersion;
 
 /** Per-run configuration shared by the upgrade and rollback tests. No live nodes or runners are shared. */
 class RollingUpgradeConfig {
-    /** RU/RD tests start at Ignite 2.19 because 2.18 uses an incompatible TCP discovery protocol. */
-    private static final int MIN_SOURCE_MINOR = 19;
+    /** First staged build with the TCP discovery protocol required by Ignite 2.19. */
+    private static final IgniteProductVersion MIN_SOURCE = IgniteProductVersion.fromString("2.18.1");
+
+    /** Expected revision of the staged build when the artifact includes Git metadata. */
+    private static final String STAGING_REV = "86943b54d24";
 
     /** Additional non-persistent region in a mixed cluster. */
     static final String IN_MEM_REGION = "ru-in-memory";
@@ -173,14 +178,14 @@ class RollingUpgradeConfig {
         return timeout;
     }
 
-    /** Defaults to the previous minor line, using its branch snapshot until the first release is listed. */
+    /** Selects the latest compatible release of the previous minor line, falling back to staging or a branch snapshot. */
     private static String resolveSourceVersion(String target) {
         String override = System.getProperty("ru.source.version");
         IgniteProductVersion targetVer = IgniteProductVersion.fromString(target);
 
         if (override != null && !override.isBlank()) {
             if (!compatible(IgniteProductVersion.fromString(override), targetVer)) {
-                throw new IllegalArgumentException("Expected 2." + MIN_SOURCE_MINOR + ".0 <= X < Y within the same or adjacent "
+                throw new IllegalArgumentException("Expected " + semanticVersion(MIN_SOURCE) + " <= X < Y within the same or adjacent "
                     + "Ignite 2 minor versions [ru.source.version=" + override + ", ru.target.version=" + target + ']');
             }
 
@@ -200,16 +205,19 @@ class RollingUpgradeConfig {
         if (latest != null)
             return latest.toString();
 
-        if (targetVer.major() == 2 && targetVer.minor() > MIN_SOURCE_MINOR)
+        if (compatible(MIN_SOURCE, targetVer))
+            return semanticVersion(MIN_SOURCE);
+
+        if (targetVer.major() == 2 && targetVer.minor() > MIN_SOURCE.minor())
             return "2." + (targetVer.minor() - 1) + ".0-SNAPSHOT";
 
         throw new IllegalArgumentException("No supported previous minor version for " + target
-            + "; RU scenarios require ru.source.version >= 2." + MIN_SOURCE_MINOR + ".0 and a newer ru.target.version");
+            + "; RU scenarios require ru.source.version >= " + semanticVersion(MIN_SOURCE) + " and a newer ru.target.version");
     }
 
     /** @return Whether these scenarios support the requested source and target versions. */
     private static boolean compatible(IgniteProductVersion src, IgniteProductVersion target) {
-        return src.major() == 2 && target.major() == 2 && src.minor() >= MIN_SOURCE_MINOR
+        return src.major() == 2 && target.major() == 2 && src.compareToIgnoreTimestamp(MIN_SOURCE) >= 0
             && target.minor() - src.minor() <= 1 && src.compareToIgnoreTimestamp(target) < 0;
     }
 
@@ -264,6 +272,13 @@ class RollingUpgradeConfig {
 
         /** {@inheritDoc} */
         @Override public void apply(IgniteConfiguration cfg) {
+            if (VER_STR.equals(semanticVersion(MIN_SOURCE))) {
+                String rev = IgniteProperties.get("ignite.revision");
+
+                if (!"DEV".equals(rev) && !"n/a".equals(rev) && !rev.startsWith(STAGING_REV))
+                    throw new IllegalStateException("Unexpected staging revision [expected=" + STAGING_REV + ", actual=" + rev + ']');
+            }
+
             cfg.setConsistentId(consistentId(idx));
             cfg.setGridLogger(new JavaLogger());
             cfg.setClientMode(idx > SERVER_COUNT);

@@ -37,9 +37,11 @@ import static org.apache.ignite.cache.CacheAtomicityMode.TRANSACTIONAL;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.PARTS;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.SERVER_COUNT;
 import static org.apache.ignite.compatibility.ru.scenarios.RollingUpgradeConfig.Storage.PDS;
+import static org.apache.ignite.internal.IgniteVersionUtils.VER;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.CONSISTENCY_VIOLATIONS_FOUND;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.NOTHING_FOUND;
 import static org.apache.ignite.internal.management.consistency.ConsistencyRepairTask.PROCESSED_PREFIX;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.SNAPSHOT_CHECK_STATUS_FEATURE;
 
 /** Tests control utility operations, such as idle verification and snapshot checks, during RU/RD. */
 public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeControlUtilityTest {
@@ -128,7 +130,11 @@ public class RollingUpgradeControlUtilityTest extends AbstractRollingUpgradeCont
 
         /** Verifies that no snapshot operation is running. */
         private static void checkSnapshotStatus(RollingUpgradeNode ctx) {
-            Assert.assertEquals(List.of(), control(ctx, "--snapshot", "status"));
+            // The staged 2.18.1 build predates CoreFeatureRegistry. Its single-status protocol uses null for idle.
+            boolean multiple = VER.minor() >= 19
+                && ctx.node().context().rollingUpgrade().features().isActive(SNAPSHOT_CHECK_STATUS_FEATURE);
+
+            Assert.assertEquals(multiple ? List.of() : null, control(ctx, "--snapshot", "status"));
         }
 
         /** Checks the result because a successful command can report conflicts or skip partitions. */

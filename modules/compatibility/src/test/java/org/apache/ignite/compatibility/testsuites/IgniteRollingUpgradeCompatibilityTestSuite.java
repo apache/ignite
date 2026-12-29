@@ -30,7 +30,8 @@ import org.junit.runners.Suite;
 
 /**
  * Tests rolling upgrades and rollbacks under load from the previous Ignite minor version to the current build.
- * The minimum source version is Ignite 2.19.0.
+ * The minimum source is the staged 2.18.1 build of commit {@code 86943b54d24}.
+ * Install it locally or pass {@code -s settings.xml} with its repository in an active Maven profile.
  * <p>
  * Ignite 2.18.0 accepts 2.19.0 as a rolling upgrade target without {@code --force}. However, 2.19.0 changed
  * TCP discovery message serialization and the {@code IGNITE_HEADER} value from {@code 0x0049474E} to {@code 0x0149474E}.
