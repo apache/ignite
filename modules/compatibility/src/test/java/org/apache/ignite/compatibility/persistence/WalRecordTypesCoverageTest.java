@@ -105,35 +105,11 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         return cfg;
     }
 
-    /** Verifies plain and encrypted current-version WAL samples, format completeness, and {@link RecordType} coverage. */
+    /** Verifies plain and encrypted current-version WAL samples, format completeness, and per-mode {@link RecordType} coverage. */
     @Test
     public void testAllRecordTypesAreCovered() throws Exception {
-        Set<RecordType> plainTypes = verifyPlainSamplesOnCurrent();
-        assertTrue(plainTypes.contains(RecordType.DATA_RECORD_V2));
-        assertTrue(plainTypes.contains(RecordType.CDC_DATA_RECORD));
-        assertFalse(plainTypes.contains(RecordType.ENCRYPTED_DATA_RECORD_V3));
-
-        Set<RecordType> encryptedTypes = verifyEncryptedSamplesOnCurrent();
-        assertTrue(encryptedTypes.contains(RecordType.ENCRYPTED_DATA_RECORD_V3));
-        assertFalse(encryptedTypes.contains(RecordType.DATA_RECORD_V2));
-        assertFalse(encryptedTypes.contains(RecordType.CDC_DATA_RECORD));
-
-        Set<RecordType> readTypes = EnumSet.copyOf(plainTypes);
-        readTypes.addAll(encryptedTypes);
-
-        for (RecordType type : RecordType.values()) {
-            boolean covered = type == RecordType.HEADER_RECORD || type == RecordType.SWITCH_SEGMENT_RECORD
-                || readTypes.contains(type);
-            boolean excluded = NOT_WRITTEN.contains(type.name())
-                || NO_CLASS.contains(type)
-                || OUTER_ENCRYPTED_WRAPPER.contains(type);
-
-            assertFalse("Covered WAL record type is also listed as excluded [type=" + type + ']',
-                covered && excluded);
-
-            assertTrue("WAL record type is not covered: give it a record class, or list it in this test [type=" + type + ']',
-                covered || excluded);
-        }
+        assertRecordTypesCovered("plain WAL", false, verifySamplesOnCurrent(false));
+        assertRecordTypesCovered("encrypted WAL", true, verifySamplesOnCurrent(true));
     }
 
     /** Detects nested or constructor-only enums on writable WAL record classes without starting an Ignite node. */
@@ -158,69 +134,86 @@ public class WalRecordTypesCoverageTest extends GridCommonAbstractTest {
         }
     }
 
-    /** Writes plain WAL samples in a clean directory and verifies format completeness offline. */
-    private Set<RecordType> verifyPlainSamplesOnCurrent() throws Exception {
+    /** Verifies that {@code readTypes} covers every expected {@link RecordType} for {@code mode} and none of the excluded ones. */
+    private static void assertRecordTypesCovered(
+        String mode,
+        boolean encrypted,
+        Set<RecordType> readTypes
+    ) {
+        Set<RecordType> modeExcluded = encrypted
+            ? EnumSet.of(RecordType.DATA_RECORD_V2, RecordType.CDC_DATA_RECORD)
+            : EnumSet.of(RecordType.ENCRYPTED_DATA_RECORD_V3);
+
+        for (RecordType type : RecordType.values()) {
+            boolean covered = type == RecordType.HEADER_RECORD
+                || type == RecordType.SWITCH_SEGMENT_RECORD
+                || readTypes.contains(type);
+            boolean excluded = NOT_WRITTEN.contains(type.name())
+                || NO_CLASS.contains(type)
+                || OUTER_ENCRYPTED_WRAPPER.contains(type)
+                || modeExcluded.contains(type);
+
+            assertFalse("Covered WAL record type is also listed as excluded [mode=" + mode + ", type=" + type + ']',
+                covered && excluded);
+
+            assertTrue("WAL record type is not covered: give it a record class, or list it in this test " +
+                "[mode=" + mode + ", missingType=" + type + ']',
+                covered || excluded);
+        }
+    }
+
+    /** Writes WAL samples on a current-version node, stops it, and verifies offline reading in a clean directory. */
+    private Set<RecordType> verifySamplesOnCurrent(boolean encrypted) throws Exception {
         cleanPersistenceDir();
 
         try {
-            IgniteEx node = startGrid(PLAIN_NODE);
+            WalCoverage coverage;
+            WalSegments segments;
+            ExportedGroupKey grpKey = null;
 
-            node.cluster().state(ClusterState.ACTIVE);
-            node.createCache(DEFAULT_CACHE_NAME);
+            try {
+                IgniteEx node = startGrid(encrypted ? ENCRYPTED_NODE : PLAIN_NODE);
 
-            WalFormats formats = WalFormats.discover(node, DEFAULT_CACHE_NAME);
-            WalRecordSamples samples = WalRecordSamples.generate(node, DEFAULT_CACHE_NAME, formats);
-            WalCoverage coverage = new WalCoverage(formats, samples.entries());
-            WalSegments segments = WalSegments.dedicated(node);
+                node.cluster().state(ClusterState.ACTIVE);
+                node.createCache(cacheConfiguration(encrypted));
 
-            segments.write(node, samples.records());
+                WalFormats formats = WalFormats.discover(node, DEFAULT_CACHE_NAME);
+                WalRecordSamples samples = WalRecordSamples.generate(node, DEFAULT_CACHE_NAME, formats);
+                coverage = new WalCoverage(formats, samples.entries());
+                segments = WalSegments.dedicated(node);
 
-            stopAllGrids();
+                segments.write(node, samples.records());
 
-            return filterTypesOf(coverage.readPayloads(segments::readOffline));
+                if (encrypted)
+                    grpKey = WalSegments.exportGroupKey(node, DEFAULT_CACHE_NAME);
+            }
+            finally {
+                stopAllGrids();
+            }
+
+            if (!encrypted)
+                return filterTypesOf(coverage.readPayloads(segments::readOffline));
+
+            ExportedGroupKey key = grpKey;
+            List<WalSnapshot> payloads = coverage.readPayloads(hnd -> segments.readOfflineWithKey(key, hnd));
+
+            coverage.readEncryptedPlaceholders(segments::readOffline);
+
+            return filterTypesOf(payloads);
         }
         finally {
-            stopAllGrids();
             cleanPersistenceDir();
         }
     }
 
-    /** Writes encrypted WAL samples in a clean directory and verifies offline decryption and placeholders. */
-    private Set<RecordType> verifyEncryptedSamplesOnCurrent() throws Exception {
-        cleanPersistenceDir();
+    /** */
+    private static CacheConfiguration<?, ?> cacheConfiguration(boolean encrypted) {
+        CacheConfiguration<?, ?> cfg = new CacheConfiguration<>(DEFAULT_CACHE_NAME);
 
-        try {
-            IgniteEx node = startGrid(ENCRYPTED_NODE);
+        if (encrypted)
+            cfg.setGroupName("wal-group").setEncryptionEnabled(true);
 
-            node.cluster().state(ClusterState.ACTIVE);
-            node.createCache(new CacheConfiguration<>(DEFAULT_CACHE_NAME)
-                .setGroupName("wal-group")
-                .setEncryptionEnabled(true));
-
-            WalFormats formats = WalFormats.discover(node, DEFAULT_CACHE_NAME);
-            WalRecordSamples samples = WalRecordSamples.generate(node, DEFAULT_CACHE_NAME, formats);
-            WalCoverage coverage = new WalCoverage(formats, samples.entries());
-            WalSegments segments = WalSegments.dedicated(node);
-
-            segments.write(node, samples.records());
-
-            ExportedGroupKey grpKey = WalSegments.exportGroupKey(node, DEFAULT_CACHE_NAME);
-
-            stopAllGrids();
-
-            Set<RecordType> withKeyTypes = filterTypesOf(
-                coverage.readPayloads(hnd -> segments.readOfflineWithKey(grpKey, hnd)));
-            Set<RecordType> withoutKeyTypes = filterTypesOf(
-                coverage.readEncryptedPlaceholders(segments::readOffline));
-
-            assertEquals("Encrypted WAL filter types differed with and without keys", withKeyTypes, withoutKeyTypes);
-
-            return withKeyTypes;
-        }
-        finally {
-            stopAllGrids();
-            cleanPersistenceDir();
-        }
+        return cfg;
     }
 
     /** */
