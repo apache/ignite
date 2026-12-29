@@ -225,12 +225,14 @@ To use the OpenCensus exporter:
 Configuration parameters:
 
 * `filter` - predicate that filters metrics.
-* `period` - export period.
+* `period` - export period in milliseconds (default: 60000).
 * `sendInstanceName` - if enabled, a tag with the Ignite instance name is added to each metric.
 * `sendNodeId` - if enabled, a tag with the Ignite node id is added to each metric.
 * `sendConsistentId` - if enabled, a tag with the Ignite node consistent id is added to each metric.
 
 ==== Prometheus HTTP and REST Endpoints
+
+Use this endpoint when integrating Ignite with the Prometheus monitoring ecosystem (e.g., Grafana dashboards, Alertmanager alerts).
 
 `OpenCensusMetricExporterSpi` writes metrics to the OpenCensus API, but does not start an HTTP endpoint itself.
 To expose the metrics in the Prometheus format, register the Prometheus collector and start its HTTP server on a port
@@ -248,6 +250,8 @@ tab:XML[]
 
 <bean id="prometheusHttpServer" class="io.prometheus.client.exporter.HTTPServer">
     <!-- Prometheus metrics: http://<node_host>:8082/ -->
+    <!-- NOTE: In production, consider binding to a specific interface or restricting access via network rules, -->
+    <!-- as the endpoint exposes operational data without authentication. -->
     <constructor-arg type="String" value="0.0.0.0"/>
     <constructor-arg type="int" value="8082"/>
     <constructor-arg type="boolean" value="true"/>
@@ -274,7 +278,13 @@ tab:Java[]
 PrometheusStatsCollector.createAndRegister();
 
 // Prometheus metrics: http://<node_host>:8082/
+// NOTE: In production, consider binding to a specific interface or restricting access via network rules,
+// as the endpoint exposes operational data without authentication.
 HTTPServer metricsServer = new HTTPServer("0.0.0.0", 8082, true);
+
+// ... configure and start Ignite ...
+
+// Call metricsServer.stop() on application shutdown to release the port.
 
 OpenCensusMetricExporterSpi exporter = new OpenCensusMetricExporterSpi();
 exporter.setPeriod(1_000);
@@ -305,6 +315,12 @@ The examples require the `ignite-opencensus` module, `opencensus-exporter-stats-
             <version>${opencensus.version}</version>
         </dependency>
 
+        <dependency>
+            <groupId>io.prometheus</groupId>
+            <artifactId>simpleclient_httpserver</artifactId>
+            <version>${prometheus.version}</version>
+        </dependency>
+
     </dependencies>
 ----
 
@@ -316,7 +332,7 @@ curl http://localhost:8082/
 ----
 
 The Ignite HTTP REST API is provided by the `ignite-rest-http` module and uses port `8080` by default.
-Use `IGNITE_JETTY_HOST` and `IGNITE_JETTY_PORT` to change its endpoint.
+Use the `IGNITE_JETTY_HOST` and `IGNITE_JETTY_PORT` system properties (`-DIGNITE_JETTY_PORT=9090`) to change its endpoint.
 For example, the following requests return the cluster state and node data:
 
 [source,shell]
@@ -352,13 +368,13 @@ a|`fullVersion`, `copyright`, `startTimestampFormatted`, `uptimeFormatted`, `osI
 `osUser`, `vmName`, `instanceName`, `currentCoordinatorFormatted`, `longJVMPauseLastEvents`, `clusterState`, `userAttributesFormatted`, `gridLoggerFormatted`, `executorServiceFormatted`, `igniteHome`,
 `mBeanServerFormatted`, `localNodeId`, `lifecycleBeansFormatted`,
 `discoverySpiFormatted`, `communicationSpiFormatted`, `deploymentSpiFormatted`, `checkpointSpiFormatted`,
-`collisionSpiFormatted`, `eventStorageSpiFormatted`, `failoverSpiFormatted`, `loadBalancingSpiFormatted`
-a|`active` and `clusterState`: `cmd=state`.
+`collisionSpiFormatted`, `eventStorageSpiFormatted`, `failoverSpiFormatted`, `loadBalancingSpiFormatted`,
+`active`, `isPeerClassLoadingEnabled`
+a|`clusterState`: `cmd=state`.
 
 `localNodeId`: the `nodeId` field of `cmd=node` or `cmd=top`.
 
-`instanceName` and `isPeerClassLoadingEnabled`: attributes `org.apache.ignite.ignite.name` and
-`org.apache.ignite.peer.classloading.enabled` returned by `cmd=node&attr=true` or `cmd=top&attr=true`.
+`instanceName`: attribute `org.apache.ignite.ignite.name` returned by `cmd=node&attr=true` or `cmd=top&attr=true`.
 
 `startTimestampFormatted` and `uptimeFormatted` are available only as unformatted numeric values in the `metrics`
 object returned with `mtr=true`. Other listed metrics have no REST equivalent.
@@ -367,7 +383,7 @@ object returned with `mtr=true`. Other listed metrics have no REST equivalent.
 |`SystemLoadAverage`
 |No equivalent. The `averageCpuLoad` and `currentCpuLoad` fields returned with `mtr=true` are different metrics.
 
-|`discovery.<name>`
+|`io.discovery`
 |`Coordinator`; `ClientRouterNodeId` for `TcpDiscoverySpi`
 |No direct equivalent. Node IDs are returned by `cmd=node` and `cmd=top`, but the coordinator and client router are not identified.
 
