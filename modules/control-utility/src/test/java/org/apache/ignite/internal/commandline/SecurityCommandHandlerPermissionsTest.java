@@ -100,6 +100,9 @@ public class SecurityCommandHandlerPermissionsTest extends GridCommandHandlerAbs
     /** */
     public static final String DEFAULT_PWD = "pwd";
 
+    /** Name of the cache that makes the safe-to-stop-sets command produce a non-empty answer. */
+    private static final String SAFE_TO_STOP_SETS_CACHE_NAME = "safe-to-stop-sets-cache";
+
     /** */
     @Parameterized.Parameters(name = "cmdHnd={0}")
     public static List<String> commandHandlers() {
@@ -158,6 +161,39 @@ public class SecurityCommandHandlerPermissionsTest extends GridCommandHandlerAbs
         assertTrue(testOut.toString().contains("Authorization failed"));
 
         assertEquals(EXIT_CODE_OK, executeOnBehalf(cmdArgs, TEST_LOGIN));
+    }
+
+    /**
+     * The command only reads the cluster state, so it requires no permission: a user with no permissions gets
+     * the answer, not an authorization error.
+     */
+    @Test
+    public void testSafeToStopSetsRequiresNoPermissions() throws Exception {
+        Ignite ignite = startGrid(
+            0,
+            userData(TEST_NO_PERMISSIONS_LOGIN, NO_PERMISSIONS),
+            userData(TEST_LOGIN, systemPermissions(ADMIN_OPS))
+        );
+
+        for (int i = 1; i < 4; i++) {
+            startGrid(
+                i,
+                userData(TEST_NO_PERMISSIONS_LOGIN, NO_PERMISSIONS),
+                userData(TEST_LOGIN, systemPermissions(ADMIN_OPS))
+            );
+        }
+
+        // The command needs a cache group with a backup to produce a non-empty answer.
+        ignite.createCache(new CacheConfiguration<>(SAFE_TO_STOP_SETS_CACHE_NAME).setBackups(2));
+
+        List<String> cmdArgs = asList("--safe-to-stop-sets");
+
+        assertEquals(EXIT_CODE_OK, executeOnBehalf(cmdArgs, TEST_NO_PERMISSIONS_LOGIN));
+
+        String out = testOut.toString();
+
+        assertFalse(out.contains("Authorization failed"));
+        assertTrue(out.contains("Safe-to-stop sets (stop the nodes of one set at a time):"));
     }
 
     /** */
