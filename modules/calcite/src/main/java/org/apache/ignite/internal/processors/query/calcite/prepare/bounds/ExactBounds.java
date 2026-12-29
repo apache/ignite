@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import org.apache.calcite.rex.RexNode;
 import org.apache.ignite.internal.util.typedef.internal.S;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Exact (equals) bounds holder for search row.
@@ -31,7 +32,7 @@ public class ExactBounds extends SearchBounds {
 
     /**
      */
-    public ExactBounds(RexNode condition, RexNode bound) {
+    public ExactBounds(@Nullable RexNode condition, RexNode bound) {
         super(condition);
         this.bound = bound;
     }

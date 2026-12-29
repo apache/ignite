@@ -19,7 +19,7 @@ package org.apache.ignite.internal.processors.query.calcite.prepare.bounds;
 
 import java.util.function.Function;
 import org.apache.calcite.rex.RexNode;
-import org.jetbrains.annotations.Nullable;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Bounds holder for search row.
@@ -28,7 +28,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public abstract class SearchBounds {
     /** Condition required only for cost calculation, no serialization needed. */
-    private final RexNode condition;
+    private final @Nullable RexNode condition;
 
     /** */
     protected SearchBounds(@Nullable RexNode condition) {
@@ -36,7 +36,7 @@ public abstract class SearchBounds {
     }
 
     /** */
-    public RexNode condition() {
+    public @Nullable RexNode condition() {
         return condition;
     }
 

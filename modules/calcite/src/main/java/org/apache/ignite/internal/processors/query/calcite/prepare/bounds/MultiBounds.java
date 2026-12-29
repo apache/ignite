@@ -24,6 +24,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.ignite.internal.processors.query.calcite.util.Commons;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
 import org.apache.ignite.internal.util.typedef.internal.S;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Multiple bounds holder for search row.
@@ -35,7 +36,7 @@ public class MultiBounds extends SearchBounds {
 
     /**
      */
-    public MultiBounds(RexNode condition, List<SearchBounds> bounds) {
+    public MultiBounds(@Nullable RexNode condition, List<SearchBounds> bounds) {
         super(condition);
         this.bounds = bounds;
     }
