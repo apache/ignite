@@ -29,6 +29,7 @@ Register name: `sys`
 |CurrentThreadCpuTime | long | CPU time of the thread that reads the metric, in nanoseconds.
 |CurrentThreadUserTime | long | User-mode CPU time of the thread that reads the metric, in nanoseconds.
 |DaemonThreadCount | integer | Current number of live daemon threads.
+|FailedAssertionCount | long | Number of failed Ignite assertions in the JVM.
 |GcCpuLoad | double | GC CPU load.
 |PeakThreadCount | integer | Peak live thread count since the JVM started.
 |SystemLoadAverage | double | System load average for the last minute, or a negative value if not available.

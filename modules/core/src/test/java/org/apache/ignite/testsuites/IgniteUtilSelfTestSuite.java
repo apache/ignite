@@ -30,6 +30,7 @@ import org.apache.ignite.internal.util.GridArraysSelfTest;
 import org.apache.ignite.internal.util.GridConcurrentMultiPairQueueTest;
 import org.apache.ignite.internal.util.GridCountDownCallbackTest;
 import org.apache.ignite.internal.util.HostAndPortRangeTest;
+import org.apache.ignite.internal.util.IgniteAssertSelfTest;
 import org.apache.ignite.internal.util.IgniteDevOnlyLogTest;
 import org.apache.ignite.internal.util.IgniteExceptionRegistrySelfTest;
 import org.apache.ignite.internal.util.IgniteUtilsSelfTest;
@@ -95,6 +96,7 @@ import org.junit.runners.Suite;
     GridThreadTest.class,
     GridIntListSelfTest.class,
     GridArraysSelfTest.class,
+    IgniteAssertSelfTest.class,
     IgniteExceptionRegistrySelfTest.class,
     WorkersControlMXBeanTest.class,
     GridConcurrentLinkedDequeMultiThreadedTest.class,
