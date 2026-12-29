@@ -28,7 +28,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public abstract class SearchBounds {
     /** Condition required only for cost calculation, no serialization needed. */
-    private final @Nullable RexNode condition;
+    private final RexNode condition;
 
     /** */
     protected SearchBounds(@Nullable RexNode condition) {
