@@ -28,7 +28,7 @@ public class RollingUpgradeTestVersions {
 
     /** Maven repository hosting the staged build. */
     private static final String STAGING_REPOSITORY_URL =
-        "https://repository.apache.org/service/local/repositories/orgapacheignite-1623/content/";
+        "https://repository.apache.org/service/local/repositories/orgapacheignite-1670/content/";
 
     /** @return Versions to test against the current branch. */
     public static Collection<String> versions() {
