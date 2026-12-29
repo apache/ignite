@@ -24,10 +24,11 @@ import java.lang.annotation.Target;
 
 /**
  * Exposes the annotated arguments of an existing nested object as options of the enclosing command.
- * Nested options share the command's namespace. Argument groups are local to the declaring object.
+ * Argument groups are local to the declaring object. Named options must be unique after applying all enclosing prefixes.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)
 public @interface NestedArguments {
-    // No-op.
+    /** @return Optional prefix for named arguments, e.g. {@code src} turns {@code --port} into {@code --src-port}. */
+    String prefix() default "";
 }

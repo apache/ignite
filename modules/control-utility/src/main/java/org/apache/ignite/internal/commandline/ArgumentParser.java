@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.ListIterator;
 import java.util.Set;
 import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.IgniteSystemProperties;
@@ -36,11 +35,11 @@ import org.apache.ignite.internal.commandline.argument.parser.CLIArgumentParser;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.Argument;
-import org.apache.ignite.internal.management.api.ArgumentGroup;
 import org.apache.ignite.internal.management.api.CliSubcommandsWithPrefix;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.Positional;
+import org.apache.ignite.internal.util.lang.GridInClosure3;
 import org.apache.ignite.internal.util.typedef.internal.SB;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteExperimental;
@@ -226,7 +225,7 @@ public class ArgumentParser {
         A arg = (A)argument(
             cmdPath.peek().argClass(),
             (fld, pos) -> parser.get(pos),
-            fld -> parser.get(toFormattedFieldName(fld).toLowerCase())
+            (fld, name) -> parser.get(name.toLowerCase())
         );
 
         if (!parser.<Boolean>get(CMD_ENABLE_EXPERIMENTAL) && cmdPath.peek().getClass().isAnnotationPresent(IgniteExperimental.class)) {
@@ -304,7 +303,7 @@ public class ArgumentParser {
     /**
      * Creates a parser for annotated arguments and common command-line options.
      *
-     * @param argCls Root class whose annotated fields, including inherited and nested arguments.
+     * @param argCls Root class declaring the arguments, including inherited and nested fields.
      * @param common Options shared by all commands, or an empty list if none.
      * @param console Console used to request a missing value for a sensitive option, or {@code null} to disable prompting.
      * @return Parser configured with the positional and named arguments.
@@ -313,30 +312,22 @@ public class ArgumentParser {
         List<CLIArgument<?>> positionalArgs = new ArrayList<>();
         List<CLIArgument<?>> namedArgs = new ArrayList<>();
 
-        BiFunction<Field, Boolean, CLIArgument<?>> toArg =
-            (fld, optional) -> argument(toFormattedFieldName(fld).toLowerCase(), fld.getType())
+        Set<String> names = new HashSet<>();
+
+        GridInClosure3<String, Field, Boolean> addNamedArg = (prefix, fld, optional) -> {
+            String name = toFormattedFieldName(fld, prefix).toLowerCase();
+
+            // Only the root class and its parents can reuse common options.
+            boolean nested = !prefix.isEmpty() || !fld.getDeclaringClass().isAssignableFrom(argCls);
+
+            if (!names.add(name) || nested && common.stream().anyMatch(arg -> arg.name().equals(name)))
+                throw new IllegalArgumentException("Duplicate argument: " + name);
+
+            namedArgs.add(argument(name, fld.getType())
                 .withOptional(optional)
-                .withDefault(p -> null) // An omitted flag must not overwrite a configured value.
+                .withDefault(p -> null) // Preserve field defaults for omitted flags.
                 .withSensitive(fld.getAnnotation(Argument.class).sensitive())
-                .build();
-
-        // Names of optional boolean flags shared by all commands in the utility.
-        Set<String> commonFlags = new HashSet<>();
-
-        for (CLIArgument<?> arg : common) {
-            if (arg.isFlag() && arg.optional())
-                commonFlags.add(arg.name());
-        }
-
-        Consumer<Field> namedArgCb = fld -> {
-            CLIArgument<?> arg = toArg.apply(fld, fld.getAnnotation(Argument.class).optional());
-
-            // Reuse the common descriptor and its default for an optional flag declared or inherited by the root class.
-            // Removing the name lets the parser reject any further declarations as duplicates.
-            if (arg.isFlag() && arg.optional() && fld.getDeclaringClass().isAssignableFrom(argCls) && commonFlags.remove(arg.name()))
-                return;
-
-            namedArgs.add(arg);
+                .build());
         };
 
         Consumer<Field> positionalArgCb = fld -> positionalArgs.add(argument(fld.getName().toLowerCase(), fld.getType())
@@ -344,14 +335,17 @@ public class ArgumentParser {
             .build()
         );
 
-        BiConsumer<ArgumentGroup, List<Field>> argGrpCb = (argGrp0, flds) -> flds.forEach(fld -> {
-            if (fld.isAnnotationPresent(Positional.class))
-                positionalArgCb.accept(fld);
-            else
-                namedArgs.add(toArg.apply(fld, true));
-        });
-
-        visitCommandParams(argCls, positionalArgCb, namedArgCb, argGrpCb);
+        visitCommandParams(
+            argCls,
+            (prefix, fld) -> positionalArgCb.accept(fld),
+            (prefix, fld) -> addNamedArg.apply(prefix, fld, fld.getAnnotation(Argument.class).optional()),
+            (prefix, grp, flds) -> flds.forEach(fld -> {
+                if (fld.isAnnotationPresent(Positional.class))
+                    positionalArgCb.accept(fld);
+                else
+                    addNamedArg.apply(prefix, fld, true);
+            })
+        );
 
         namedArgs.addAll(common);
 

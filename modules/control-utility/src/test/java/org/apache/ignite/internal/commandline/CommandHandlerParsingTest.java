@@ -128,7 +128,6 @@ import static org.apache.ignite.internal.commandline.argument.parser.CLIArgument
 import static org.apache.ignite.internal.management.api.CommandUtils.cmdText;
 import static org.apache.ignite.internal.management.api.CommandUtils.executable;
 import static org.apache.ignite.internal.management.api.CommandUtils.fillArgument;
-import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedFieldName;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.util.GridCommandHandlerIndexingCheckSizeTest.CACHE;
@@ -1199,6 +1198,55 @@ public class CommandHandlerParsingTest {
         assertThrows(null, () -> parseOptions(opts, "--size", "-1"), IllegalArgumentException.class, "Negative size");
     }
 
+    /** Checks that two instances of the same type have independent options and argument groups. */
+    @Test
+    public void testNestedArgumentPrefixes() {
+        /** */
+        class Endpoint {
+            /** */
+            @Argument
+            private int port;
+
+            /** */
+            @NestedArguments(prefix = "io")
+            private final Limits limits = new Limits();
+        }
+
+        /** */
+        class Endpoints {
+            /** */
+            @NestedArguments(prefix = "src")
+            private final Endpoint src = new Endpoint();
+
+            /** */
+            @NestedArguments(prefix = "dest")
+            private final Endpoint dest = new Endpoint();
+        }
+
+        Endpoints opts = parseOptions(new Endpoints(), "--src-port", "10800", "--dest-port", "10801",
+            "--src-io-size", "42", "--dest-io-unlimited");
+
+        assertEquals(10800, opts.src.port);
+        assertEquals(10801, opts.dest.port);
+        assertEquals(42, opts.src.limits.size());
+        assertTrue(opts.dest.limits.unlimited);
+
+        List<String> help = new ArrayList<>();
+
+        CommandHandler.printArguments("tool.sh", Endpoints.class, help::add);
+
+        assertTrue(help.get(0).contains("--src-port port"));
+        assertTrue(help.get(0).contains("--dest-io-size size|--dest-io-unlimited"));
+        assertTrue(help.stream().anyMatch(line -> line.contains("--src-io-size") && line.contains("Maximum size")));
+
+        assertThrows(
+            null,
+            () -> parseOptions(new Endpoints(), "--src-port", "10800", "--dest-port", "10801", "--src-io-unlimited"),
+            IllegalArgumentException.class,
+            "--dest-io-size"
+        );
+    }
+
     /** Checks that omitting a flag preserves the field's default value. */
     @Test
     public void testOmittedFlagPreservesDefault() {
@@ -1228,7 +1276,7 @@ public class CommandHandlerParsingTest {
 
         parser.parse(asList(args).listIterator());
 
-        return fillArgument(opts, (fld, pos) -> parser.get(pos), fld -> parser.get(toFormattedFieldName(fld)));
+        return fillArgument(opts, (fld, pos) -> parser.get(pos), (fld, name) -> parser.get(name));
     }
 
     /** */
