@@ -59,6 +59,7 @@ import org.apache.ignite.internal.managers.deployment.GridDeploymentInfo;
 import org.apache.ignite.internal.managers.deployment.P2PClassLoadingIssues;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheObject;
+import org.apache.ignite.internal.processors.cache.CacheObjectImpl;
 import org.apache.ignite.internal.processors.cache.GridCacheAdapter;
 import org.apache.ignite.internal.processors.cache.GridCacheAffinityManager;
 import org.apache.ignite.internal.processors.cache.GridCacheContext;
@@ -719,29 +720,18 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
                     final Collection<CacheEntryEvent<? extends K, ? extends V>> evts = handleEvent(ctx, skipCtx.entry());
 
                     if (!evts.isEmpty()) {
+                        // The released events already hold the transformer result, as remote events do.
                         if (asyncCb) {
                             ctx.pools().asyncCallbackPool().execute(new Runnable() {
                                 @Override public void run() {
-                                    try {
-                                        notifyLocalListener(evts, getTransformer());
-                                    }
-                                    catch (IgniteCheckedException ex) {
-                                        U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY),
-                                            "Failed to notify local listener.", ex);
-                                    }
+                                    notifyLocalListener(evts, returnValTrans);
                                 }
                             }, part);
                         }
                         else
                             skipCtx.addProcessClosure(new Runnable() {
                                 @Override public void run() {
-                                    try {
-                                        notifyLocalListener(evts, getTransformer());
-                                    }
-                                    catch (IgniteCheckedException ex) {
-                                        U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY),
-                                            "Failed to notify local listener.", ex);
-                                    }
+                                    notifyLocalListener(evts, returnValTrans);
                                 }
                             });
                     }
@@ -1186,15 +1176,23 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
 
             if (loc) {
                 if (!locOnly) {
-                    Collection<CacheEntryEvent<? extends K, ? extends V>> evts = handleEvent(ctx, entry);
+                    if (trans != null)
+                        notifyLocalTransformedListener(evt, entry.isFiltered() ? null : transform(trans, evt));
+                    else {
+                        Collection<CacheEntryEvent<? extends K, ? extends V>> evts = handleEvent(ctx, entry);
 
-                    notifyLocalListener(evts, trans);
+                        notifyLocalListener(evts, trans);
+                    }
 
                     if (!internal && !skipPrimaryCheck)
                         sendBackupAcknowledge(ackBuf.onAcknowledged(entry), routineId, ctx);
                 }
-                else if (!entry.isFiltered())
-                    notifyLocalListener(F.asList(evt), trans);
+                else if (!entry.isFiltered()) {
+                    if (trans != null)
+                        notifyLocalOnlyTransformedListener(evt, transform(trans, evt));
+                    else
+                        notifyLocalListener(F.asList(evt), trans);
+                }
             }
             else {
                 Object transVal = trans != null && !entry.isFiltered() ? transform(trans, evt) : null;
@@ -1264,7 +1262,7 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
             if (!entry.isFiltered()) {
                 if (transformed) {
                     try {
-                        entry = transformToEntry(transVal, evt);
+                        entry = transformToEntry(transVal, evt, false);
                     }
                     catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
                         // Registration is not allowed under the topology lock, so retry in the async callback pool.
@@ -1295,6 +1293,67 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
         }
         catch (Exception ex) {
             U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY), "Failed to send event notification to node: " + nodeId, ex);
+        }
+    }
+
+    /**
+     * Converts a local event the same way as an event from another node and passes it through the same ordering step.
+     * If the class of the transformer result is not registered yet, the event is retried in the async callback pool,
+     * as notifyRemoteListener does. If the conversion fails for another reason, the event is passed on as filtered,
+     * so that the later events of the partition do not wait for its update counter.
+     *
+     * @param evt Event.
+     * @param transVal Transformer result.
+     */
+    private void notifyLocalTransformedListener(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
+        CacheContinuousQueryEntry entry = evt.entry();
+
+        if (!entry.isFiltered()) {
+            try {
+                entry = transformToEntry(transVal, evt, true);
+            }
+            catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
+                // Registration is not allowed under the topology lock, so retry in the async callback pool.
+                ctx.pools().asyncCallbackPool().execute(
+                    () -> notifyLocalTransformedListener(evt, transVal),
+                    evt.partitionId());
+
+                return;
+            }
+            catch (Exception ex) {
+                U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY),
+                    "Failed to convert the transformer result, the event is skipped.", ex);
+
+                entry.markFiltered();
+            }
+        }
+
+        notifyLocalListener(handleEvent(ctx, entry), returnValTrans);
+    }
+
+    /**
+     * Delivers an event of a local-only query. Such a query has no ordering step, so the event is delivered at once.
+     * If the class of the transformer result is not registered yet, the event is retried in the async callback pool.
+     *
+     * @param evt Event.
+     * @param transVal Transformer result.
+     */
+    private void notifyLocalOnlyTransformedListener(CacheContinuousQueryEvent<K, V> evt, @Nullable Object transVal) {
+        try {
+            CacheContinuousQueryEntry entry = transformToEntry(transVal, evt, true);
+
+            notifyLocalListener(F.asList(new CacheContinuousQueryEvent<>(evt.getSource(), cacheContext(ctx), entry)),
+                returnValTrans);
+        }
+        catch (UnregisteredClassException | UnregisteredBinaryTypeException ex) {
+            // Registration is not allowed under the topology lock, so retry in the async callback pool.
+            ctx.pools().asyncCallbackPool().execute(
+                () -> notifyLocalOnlyTransformedListener(evt, transVal),
+                evt.partitionId());
+        }
+        catch (Exception ex) {
+            U.error(ctx.log(CU.CONTINUOUS_QRY_LOG_CATEGORY),
+                "Failed to convert the transformer result, the event is skipped.", ex);
         }
     }
 
@@ -1750,12 +1809,24 @@ public final class CacheContinuousQueryHandler<K, V> extends AbstractMessage imp
      *
      * @param transVal Transformer result.
      * @param evt Event to transform.
+     * @param loc Whether the listener is on this node.
      * @return Entry contains only transformed data if transformer exists.
      * @see #getTransformer()
      */
     private CacheContinuousQueryEntry transformToEntry(@Nullable Object transVal,
-        CacheContinuousQueryEvent<? extends K, ? extends V> evt) {
-        CacheObject cacheObj = transVal == null ? null : cacheContext(ctx).toCacheObject(transVal);
+        CacheContinuousQueryEvent<? extends K, ? extends V> evt, boolean loc) {
+        CacheObject cacheObj = null;
+
+        if (transVal != null) {
+            // Serialized only when the event goes to another node or the query keeps binary, so a local listener of
+            // other queries gets the result without a copy. A BinaryObject result is a cache object already.
+            if (!loc || evt.entry().isKeepBinary())
+                cacheObj = cacheContext(ctx).toCacheObject(transVal);
+            else if (transVal instanceof CacheObject)
+                cacheObj = (CacheObject)transVal;
+            else
+                cacheObj = new CacheObjectImpl(transVal, null);
+        }
 
         EventType type = evt.entry().eventType();
 
