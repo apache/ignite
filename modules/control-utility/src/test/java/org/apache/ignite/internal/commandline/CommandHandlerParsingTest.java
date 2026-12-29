@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.commandline;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -28,7 +27,6 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -1216,11 +1214,11 @@ public class CommandHandlerParsingTest {
             private final Endpoint dest = new Endpoint();
         }
 
-        Endpoints cfg = parseOptions(new Endpoints(), "--src-address", "a:10800", "--dest-address", "b:10801",
+        Endpoints cfg = parseOptions(new Endpoints(), "--src-addr", "a:10800", "--dest-addr", "b:10801",
             "--src-io-limits-size", "42", "--dest-io-limits-unlimited");
 
-        assertEquals("a:10800", cfg.src.address);
-        assertEquals("b:10801", cfg.dest.address);
+        assertEquals("a:10800", cfg.src.addr);
+        assertEquals("b:10801", cfg.dest.addr);
         assertEquals(42, cfg.src.ioLimits.size);
         assertTrue(cfg.dest.ioLimits.unlimited);
 
@@ -1228,12 +1226,15 @@ public class CommandHandlerParsingTest {
 
         CommandHandler.printArguments("tool.sh", Endpoints.class, help::add);
 
-        assertTrue(help.get(0).contains("tool.sh [--src-address address]"));
+        assertTrue(help.get(0).contains("tool.sh [--src-addr addr]"));
         assertTrue(help.get(0).contains("[--dest-io-limits-enabled] --dest-io-limits-size size|--dest-io-limits-unlimited"));
         assertTrue(help.stream().anyMatch(line -> line.contains("--src-io-limits-size") && line.contains("Maximum size")));
 
-        assertThrows(null, () -> parseOptions(new Endpoints(), "--src-io-limits-unlimited"),
+        Throwable err = assertThrows(null, () -> parseOptions(new Endpoints(), "--src-io-limits-unlimited"),
             IllegalArgumentException.class, "--dest-io-limits-size");
+
+        assertTrue(err.getMessage().contains("--dest-io-limits-unlimited"));
+        assertFalse(err.getMessage().contains("--src-"));
     }
 
     /** Checks that omitting a flag preserves the field's default value. */
@@ -1310,7 +1311,7 @@ public class CommandHandlerParsingTest {
         if (!executable(cmd))
             return;
 
-        Consumer<Field> fldCnsmr = fld -> {
+        visitCommandParams(cmd.argClass(), (prefix, grp, fld) -> {
             if (!fld.getType().isEnum())
                 return;
 
@@ -1341,9 +1342,7 @@ public class CommandHandlerParsingTest {
                         cmd.argClass().getSimpleName() + "#" + fld.getName(),
                     argAnn.description().isEmpty());
             }
-        };
-
-        visitCommandParams(cmd.argClass(), fldCnsmr, fldCnsmr, (grp, flds) -> flds.forEach(fldCnsmr));
+        });
     }
 
     /**
@@ -1418,7 +1417,7 @@ public class CommandHandlerParsingTest {
     private static class Endpoint {
         /** */
         @Argument(optional = true)
-        private String address;
+        private String addr;
 
         /** */
         @NestedArguments

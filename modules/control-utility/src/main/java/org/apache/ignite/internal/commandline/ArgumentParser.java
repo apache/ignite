@@ -298,12 +298,10 @@ public class ArgumentParser {
     }
 
     /**
-     * Creates a parser for annotated arguments and common command-line options.
-     *
-     * @param argCls Root class declaring the arguments, including inherited and nested fields.
+     * @param argCls Root class declaring the arguments
      * @param common Options shared by all commands, or an empty list if none.
      * @param console Console used to request a missing value for a sensitive option, or {@code null} to disable prompting.
-     * @return Parser configured with the positional and named arguments.
+     * @return Configured parser.
      */
     public static CLIArgumentParser createArgumentParser(Class<?> argCls, List<CLIArgument<?>> common, @Nullable GridConsole console) {
         List<CLIArgument<?>> positionalArgs = new ArrayList<>();

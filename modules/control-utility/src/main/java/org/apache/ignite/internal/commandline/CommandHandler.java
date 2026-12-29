@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.commandline;
 
-import java.lang.reflect.Field;
 import java.net.URL;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -29,7 +28,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Scanner;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.cache.configuration.Factory;
 import javax.net.ssl.SSLContext;
@@ -59,6 +57,7 @@ import org.apache.ignite.internal.management.cache.CacheCommand;
 import org.apache.ignite.internal.util.IgniteUtils;
 import org.apache.ignite.internal.util.spring.IgniteSpringHelperImpl;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.T2;
 import org.apache.ignite.internal.util.typedef.X;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteExperimental;
@@ -68,7 +67,6 @@ import org.springframework.context.ApplicationContext;
 
 import static java.lang.System.lineSeparator;
 import static java.util.Objects.nonNull;
-import static java.util.stream.Collectors.joining;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_ENABLE_EXPERIMENTAL_COMMAND;
 import static org.apache.ignite.IgniteSystemProperties.getBoolean;
 import static org.apache.ignite.internal.IgniteVersionUtils.COPYRIGHT;
@@ -83,12 +81,12 @@ import static org.apache.ignite.internal.management.api.CommandUtils.INDENT;
 import static org.apache.ignite.internal.management.api.CommandUtils.NAME_PREFIX;
 import static org.apache.ignite.internal.management.api.CommandUtils.PARAM_WORDS_DELIM;
 import static org.apache.ignite.internal.management.api.CommandUtils.asOptional;
+import static org.apache.ignite.internal.management.api.CommandUtils.commandExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.executable;
 import static org.apache.ignite.internal.management.api.CommandUtils.hasDescription;
 import static org.apache.ignite.internal.management.api.CommandUtils.join;
 import static org.apache.ignite.internal.management.api.CommandUtils.parameterExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedCommandName;
-import static org.apache.ignite.internal.management.api.CommandUtils.valueExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
 
 /**
@@ -726,98 +724,44 @@ public class CommandHandler {
      * @param out Receives each line of help.
      */
     public static void printArguments(String usage, Class<?> argCls, Consumer<String> out) {
-        printExample(usage, argCls, out);
+        String example = commandExample(usage, argCls);
 
-        LengthCalculator lenCalc = new LengthCalculator();
+        if (argCls.isAnnotationPresent(CliConfirmArgument.class))
+            example += ' ' + asOptional(CMD_AUTO_CONFIRMATION, true);
 
-        visitCommandParams(argCls, lenCalc, lenCalc, (prefix, grp, flds) -> flds.forEach(fld -> lenCalc.accept(prefix, fld)));
+        out.accept(DOUBLE_INDENT + example);
 
-        if (lenCalc.length == 0)
+        List<T2<String, String>> params = new ArrayList<>();
+
+        visitCommandParams(argCls, (prefix, grp, fld) -> {
+            if (!hasDescription(fld))
+                return;
+
+            params.add(new T2<>(parameterExample(fld, false, prefix), fld.getAnnotation(Argument.class).description()));
+
+            EnumDescription desc = fld.getAnnotation(EnumDescription.class);
+
+            if (desc != null) {
+                String indent = fld.isAnnotationPresent(Positional.class) ? "" : INDENT;
+                String[] names = desc.names();
+                String[] descriptions = desc.descriptions();
+
+                for (int i = 0; i < names.length; i++)
+                    params.add(new T2<>(indent + names[i], descriptions[i]));
+            }
+        });
+
+        if (params.isEmpty())
             return;
 
         out.accept("");
         out.accept(DOUBLE_INDENT + "Parameters:");
 
-        BiConsumer<String, Field> printer = (prefix, fld) -> {
-            BiConsumer<String, String> logParam = (name, description) -> {
-                if (F.isEmpty(description))
-                    return;
+        int width = params.stream().mapToInt(param -> param.get1().length()).max().getAsInt();
 
-                out.accept(DOUBLE_INDENT + INDENT + U.extendToLen(name, lenCalc.length) + "  - " + description + ".");
-            };
-
-            logParam.accept(
-                parameterExample(fld, false, prefix),
-                fld.getAnnotation(Argument.class).description()
-            );
-
-            if (fld.isAnnotationPresent(EnumDescription.class)) {
-                EnumDescription enumDesc = fld.getAnnotation(EnumDescription.class);
-
-                String[] names = formattedEnumNames(fld);
-                String[] descriptions = enumDesc.descriptions();
-
-                for (int i = 0; i < names.length; i++)
-                    logParam.accept(names[i], descriptions[i]);
-            }
-        };
-
-        visitCommandParams(argCls, printer, printer, (prefix, grp, flds) -> {
-            flds.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> printer.accept(prefix, fld));
-            flds.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> printer.accept(prefix, fld));
-        });
-    }
-
-    /** Prints the command syntax. */
-    private static void printExample(String usage, Class<?> argCls, Consumer<String> out) {
-        StringBuilder bldr = new StringBuilder(DOUBLE_INDENT + usage);
-
-        BiConsumer<String, Field> positional = (prefix, fld) -> bldr.append(' ').append(valueExample(fld));
-        BiConsumer<String, Field> named = (prefix, fld) -> bldr.append(' ').append(parameterExample(fld, true, prefix));
-
-        visitCommandParams(argCls, positional, named, (prefix, grp, flds) -> {
-            if (grp.onlyOneOf()) {
-                String alternatives = flds.stream().map(fld -> parameterExample(fld, true, prefix)).collect(joining("|"));
-
-                bldr.append(' ').append(asOptional(alternatives, grp.optional()));
-            }
-            else {
-                flds.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> positional.accept(prefix, fld));
-                flds.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> named.accept(prefix, fld));
-            }
-        });
-
-        if (argCls.isAnnotationPresent(CliConfirmArgument.class))
-            bldr.append(' ').append(asOptional(CMD_AUTO_CONFIRMATION, true));
-
-        out.accept(bldr.toString());
-    }
-
-    /** */
-    private static String[] formattedEnumNames(Field fld) {
-        EnumDescription desc = fld.getAnnotation(EnumDescription.class);
-
-        String indent = fld.isAnnotationPresent(Positional.class) ? "" : INDENT;
-
-        return Arrays.stream(desc.names()).map(s -> indent + s).toArray(String[]::new);
-    }
-
-    /** */
-    private static class LengthCalculator implements BiConsumer<String, Field> {
-        /** */
-        int length;
-
-        /** {@inheritDoc} */
-        @Override public void accept(String prefix, Field fld) {
-            if (!hasDescription(fld))
-                return;
-
-            length = Math.max(length, parameterExample(fld, false, prefix).length());
-
-            if (fld.isAnnotationPresent(EnumDescription.class)) {
-                for (String name : formattedEnumNames(fld))
-                    length = Math.max(length, name.length());
-            }
+        for (T2<String, String> param : params) {
+            if (!F.isEmpty(param.get2()))
+                out.accept(DOUBLE_INDENT + INDENT + U.extendToLen(param.get1(), width) + "  - " + param.get2() + ".");
         }
     }
 

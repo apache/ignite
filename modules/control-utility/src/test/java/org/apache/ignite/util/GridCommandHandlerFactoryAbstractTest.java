@@ -18,7 +18,6 @@
 package org.apache.ignite.util;
 
 import java.lang.reflect.Array;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -31,7 +30,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.StringJoiner;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.management.DynamicMBean;
 import javax.management.MBeanException;
@@ -240,9 +238,8 @@ public class GridCommandHandlerFactoryAbstractTest extends GridCommonAbstractTes
 
                 List<String> params = new ArrayList<>();
 
-                Consumer<Field> fldCnsmr = fld -> params.add(toString(U.field(p.commandArg(), fld.getName())));
-
-                visitCommandParams(p.command().argClass(), fldCnsmr, fldCnsmr, (grp, flds) -> flds.forEach(fldCnsmr));
+                visitCommandParams(p.command().argClass(), (prefix, grp, fld) ->
+                    params.add(toString(U.field(p.commandArg(), fld.getName()))));
 
                 String[] signature = new String[params.size()];
 

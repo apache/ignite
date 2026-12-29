@@ -18,7 +18,6 @@
 package org.apache.ignite.util;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -418,24 +417,12 @@ public class GridCommandHandlerClusterByClassTest extends GridCommandHandlerClus
                 Class<? extends IgniteDataTransferObject> args = cmd.getValue().argClass();
 
                 if (args != null) {
-                    Consumer<Field> posChecker = fld -> {
-                        String name = parameterExample(fld, false);
-                        assertTrue(cmd + " " + name, output.contains(name));
-                    };
+                    visitCommandParams(args, (prefix, grp, fld) -> {
+                        String name = fld.isAnnotationPresent(Positional.class)
+                            ? parameterExample(fld, false, prefix) : toFormattedFieldName(fld, prefix);
 
-                    Consumer<Field> argChecker = fld -> {
-                        String name = toFormattedFieldName(fld);
                         assertTrue(cmd + " " + name, output.contains(name));
-                    };
-
-                    visitCommandParams(
-                        args,
-                        posChecker, argChecker,
-                        (grp, flds) -> {
-                            flds.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(posChecker);
-                            flds.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(argChecker);
-                        }
-                    );
+                    });
                 }
 
             }
