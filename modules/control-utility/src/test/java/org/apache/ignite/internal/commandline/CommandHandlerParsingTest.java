@@ -1199,9 +1199,32 @@ public class CommandHandlerParsingTest {
         assertThrows(null, () -> parseOptions(opts, "--size", "-1"), IllegalArgumentException.class, "Negative size");
     }
 
+    /** Checks that omitting a flag preserves the field's default value. */
+    @Test
+    public void testOmittedFlagPreservesDefault() {
+        /** */
+        class Flags {
+            /** */
+            @Argument(optional = true)
+            private boolean enabled = true;
+        }
+
+        Flags flags = new Flags();
+
+        parseOptions(flags);
+
+        assertTrue(flags.enabled);
+
+        flags.enabled = false;
+
+        parseOptions(flags, "--enabled");
+
+        assertTrue(flags.enabled);
+    }
+
     /** */
-    private static Options parseOptions(Options opts, String... args) {
-        CLIArgumentParser parser = createArgumentParser(Options.class, List.of(), null);
+    private static <T> T parseOptions(T opts, String... args) {
+        CLIArgumentParser parser = createArgumentParser(opts.getClass(), List.of(), null);
 
         parser.parse(asList(args).listIterator());
 
