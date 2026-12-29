@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteLogger;
+import org.apache.ignite.internal.managers.encryption.EncryptionCacheKeyProvider;
 import org.apache.ignite.internal.managers.encryption.GridEncryptionManager;
 import org.apache.ignite.internal.managers.encryption.GroupKey;
 import org.apache.ignite.internal.managers.encryption.GroupKeyEncrypted;
@@ -164,8 +165,8 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
     /** Encryption SPI instance. */
     private final EncryptionSpi encSpi;
 
-    /** Encryption manager. */
-    private final GridEncryptionManager encMgr;
+    /** Cache group encryption key provider. */
+    private final EncryptionCacheKeyProvider encKeyProvider;
 
     /** */
     private final boolean encryptionDisabled;
@@ -185,11 +186,10 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
         this.co = cctx.kernalContext().cacheObjects();
         this.pageSize = cctx.database().pageSize();
         this.encSpi = cctx.gridConfig().getEncryptionSpi();
-        this.encMgr = cctx.kernalContext().encryption();
+        this.encKeyProvider = cctx.kernalContext().encryptionKeyProvider();
 
         encryptionDisabled = encSpi instanceof NoopEncryptionSpi;
 
-        //This happen on offline WAL iteration(we don't have encryption keys available).
         if (encSpi != null)
             this.realPageSize = CU.encryptedPageSize(pageSize, encSpi);
         else
@@ -267,9 +267,7 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
         if (encryptionDisabled)
             return false;
 
-        GridEncryptionManager encMgr = cctx.kernalContext().encryption();
-
-        return encMgr != null && encMgr.getActiveKey(grpId) != null;
+        return encKeyProvider != null && encKeyProvider.getActiveKey(grpId) != null;
     }
 
     /**
@@ -294,18 +292,9 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
 
         int keyId = readKeyId ? in.readUnsignedByte() : GridEncryptionManager.INITIAL_KEY_ID;
 
-        // Encryption Manager can be null during offline WAL iteration
-        if (encMgr == null || encSpi == null) {
-            int skipped = in.skipBytes(encRecSz);
+        // Keys may be unavailable during offline reads or MetaStorage recovery.
+        GroupKey grpKey = encKeyProvider == null || encSpi == null ? null : encKeyProvider.groupKey(grpId, keyId);
 
-            assert skipped == encRecSz;
-
-            return new DecryptionResult(null, plainRecType, grpId);
-        }
-
-        GroupKey grpKey = encMgr.groupKey(grpId, keyId);
-
-        // Encryption key is not available when restoring the MetaStorage
         if (grpKey == null) {
             int skipped = in.skipBytes(encRecSz);
 
@@ -340,7 +329,7 @@ public class RecordDataV1Serializer implements RecordDataSerializer {
         if (plainRecType != null)
             putRecordType(dst, plainRecType);
 
-        GroupKey grpKey = encMgr.getActiveKey(grpId);
+        GroupKey grpKey = encKeyProvider.getActiveKey(grpId);
 
         dst.put(grpKey.id());
 
