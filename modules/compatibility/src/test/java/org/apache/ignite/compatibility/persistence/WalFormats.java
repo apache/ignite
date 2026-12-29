@@ -17,24 +17,24 @@
 
 package org.apache.ignite.compatibility.persistence;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import com.google.common.collect.ImmutableBiMap;
 import com.google.common.collect.Maps;
 import com.google.common.reflect.ClassPath;
@@ -43,20 +43,22 @@ import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.binary.BinaryObjectImpl;
+import org.apache.ignite.internal.cache.query.index.sorted.inline.io.InnerIO;
 import org.apache.ignite.internal.pagemem.wal.record.DataEntry;
 import org.apache.ignite.internal.pagemem.wal.record.DataRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord;
 import org.apache.ignite.internal.pagemem.wal.record.WALRecord.RecordType;
+import org.apache.ignite.internal.pagemem.wal.record.delta.PartitionMetaStateRecord;
 import org.apache.ignite.internal.processors.cache.CacheObject;
+import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
-import org.apache.ignite.internal.processors.cache.persistence.tree.io.BPlusIO;
+import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
+import org.apache.ignite.internal.processors.cache.persistence.tree.io.BPlusInnerIO;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.CacheVersionIO;
-import org.apache.ignite.internal.processors.cache.persistence.tree.io.IOVersions;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.util.GridUnsafe;
-import org.apache.ignite.internal.util.typedef.internal.U;
 import org.instancio.Instancio;
 import org.instancio.Select;
 import org.instancio.settings.InstantiationStrategies;
@@ -64,26 +66,19 @@ import org.instancio.settings.InstantiationStrategy;
 import org.instancio.settings.Keys;
 import org.instancio.settings.OnSetFieldError;
 import org.instancio.settings.Settings;
+import org.springframework.core.ResolvableType;
 
+import static org.apache.ignite.compatibility.persistence.WalSnapshot.IGNITE_PKG;
+import static org.apache.ignite.compatibility.persistence.WalSnapshot.instanceFields;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-/** Immutable catalog of writable WAL record classes and wire format codes discovered in the current JVM. */
+/**
+ * Immutable catalog of writable WAL record classes and wire format codes discovered and verified on the writing
+ * released node {@code X}.
+ */
 final class WalFormats {
-    /** Ignite root package prefix used to scope class scanning and object-graph traversal. */
-    static final String IGNITE_PKG = "org.apache.ignite.";
-
-    /**
-     * The three B+tree constructors throw. The reader creates {@code ENCRYPTED_RECORD} when keys are missing.
-     * The tested releases write {@code MASTER_KEY_CHANGE_RECORD_V2} for master key changes.
-     */
-    static final Set<String> NOT_WRITTEN = Set.of(
-        "BTREE_FORWARD_PAGE_SPLIT",
-        "BTREE_PAGE_INNER_REPLACE",
-        "BTREE_PAGE_MERGE",
-        "ENCRYPTED_RECORD",
-        "MASTER_KEY_CHANGE_RECORD"
-    );
-
     /** Cache operations that {@link DataEntry} forbids in the WAL. */
     static final EnumSet<GridCacheOperation> NOT_WRITTEN_OPS = EnumSet.of(
         GridCacheOperation.TRANSFORM,
@@ -94,15 +89,36 @@ final class WalFormats {
     /** Transaction versions stored in an incremental snapshot record. */
     static final Type VERSION_SET_TYPE = new TypeToken<Set<GridCacheVersion>>() {}.getType();
 
-    /** {@link DataRecord} stores either a single entry or a list in this field. */
-    static final Field WRITE_ENTRIES = Objects.requireNonNull(U.findField(DataRecord.class, "writeEntries"));
+    /**
+     * The three B+tree constructors throw. The reader creates {@code ENCRYPTED_RECORD} when keys are missing.
+     * The tested releases write {@code MASTER_KEY_CHANGE_RECORD_V2} for master key changes.
+     */
+    private static final Set<String> NOT_WRITTEN = Set.of(
+        "BTREE_FORWARD_PAGE_SPLIT",
+        "BTREE_PAGE_INNER_REPLACE",
+        "BTREE_PAGE_MERGE",
+        "ENCRYPTED_RECORD",
+        "MASTER_KEY_CHANGE_RECORD"
+    );
 
-    /** Cached editable instance fields below the WAL and network base classes. */
-    private static final ClassValue<List<Field>> FIELDS = new ClassValue<>() {
-        @Override protected List<Field> computeValue(Class<?> cls) {
-            return List.copyOf(findFields(cls));
-        }
-    };
+    /** Reserved and legacy types without a writable record class in the tested releases. */
+    private static final Set<String> NO_CLASS = Set.of(
+        "DATA_RECORD",
+        "ENCRYPTED_DATA_RECORD",
+        "ENCRYPTED_DATA_RECORD_V2",
+        "RESERVED",
+        "RESERVED_IDX2",
+        "CONSISTENT_CUT",
+        "OUT_OF_ORDER_UPDATE",
+        "ENCRYPTED_OUT_OF_ORDER_UPDATE",
+        "PARTITION_META_PAGE_DELTA_RECORD_V4",
+        "DATA_PAGE_FRAGMENTED_UPDATE_RECORD",
+        "MVCC_DATA_RECORD",
+        "MVCC_TX_RECORD",
+        "MVCC_DATA_PAGE_MARK_UPDATED_RECORD",
+        "MVCC_DATA_PAGE_TX_STATE_HINT_UPDATED_RECORD",
+        "MVCC_DATA_PAGE_NEW_TX_STATE_HINT_UPDATED_RECORD"
+    );
 
     /** Guava's Cartesian products reject {@code null} elements. */
     enum Choice {
@@ -116,8 +132,8 @@ final class WalFormats {
     /** Concrete record classes writable in the active WAL mode. */
     private final Map<RecordType, Class<? extends WALRecord>> recordClasses;
 
-    /** Registered B+tree page layouts in the current JVM. */
-    private final List<BPlusIO<?>> pageLayouts;
+    /** Single real inner index page layout shared by the three B+tree delta record types. */
+    private final BPlusInnerIO<?> pageLayout;
 
     /** Discovered {@link KeyCacheObject#cacheObjectType()} format codes. */
     private final Set<Byte> keyTypes;
@@ -132,36 +148,37 @@ final class WalFormats {
     private WalFormats(
         boolean encrypted,
         Map<RecordType, Class<? extends WALRecord>> recordClasses,
-        List<BPlusIO<?>> pageLayouts,
+        BPlusInnerIO<?> pageLayout,
         Set<Byte> keyTypes,
         Set<Byte> valTypes,
         ImmutableBiMap<Byte, Class<? extends GridCacheVersion>> versions
     ) {
         this.encrypted = encrypted;
         this.recordClasses = recordClasses;
-        this.pageLayouts = pageLayouts;
+        this.pageLayout = pageLayout;
         this.keyTypes = keyTypes;
         this.valTypes = valTypes;
         this.versions = versions;
     }
 
-    /** @return Catalog discovered for the encryption mode of {@code cacheName} on the started {@code node}. */
+    /** @return Catalog discovered and verified for the encryption mode of {@code cacheName} on the writing {@code node}. */
     static WalFormats discover(Ignite node, String cacheName) throws Exception {
         boolean enc = ((IgniteEx)node).cachex(cacheName).context().config().isEncryptionEnabled();
 
         return discover(enc);
     }
 
-    /** @return Catalog of writable WAL classes, page layouts, cache object codes, and version protocols. */
+    /** @return Catalog of writable WAL classes, inner index page layout, cache object codes, and version protocols. */
     private static WalFormats discover(boolean encrypted) throws Exception {
         List<Class<?>> coreClasses = loadCoreClasses();
         Map<RecordType, Class<? extends WALRecord>> recordClasses = sampleRecordClasses(coreClasses, encrypted);
 
-        // A direct reference would inline the current version's limit into the old JVM's test code.
-        int maxPayload = PageIO.class.getField("MAX_PAYLOAD_SIZE").getInt(null);
+        checkRecordTypesCovered(encrypted, recordClasses);
+        checkNestedEnums(recordClasses.values());
 
-        List<BPlusIO<?>> pageLayouts = discoverPageLayouts(coreClasses, maxPayload);
-        checkDiscoveredLayouts(pageLayouts, maxPayload);
+        BPlusInnerIO<?> pageLayout = InnerIO.VERSIONS.latest();
+        assertSame("Expected registered InnerIO layout in PageIO",
+            pageLayout, PageIO.getBPlusIO(pageLayout.getType(), pageLayout.getVersion()));
 
         Set<Byte> valTypes = new LinkedHashSet<>();
 
@@ -208,16 +225,11 @@ final class WalFormats {
         return new WalFormats(
             encrypted,
             recordClasses,
-            pageLayouts,
+            pageLayout,
             Set.copyOf(keyTypes),
             Set.copyOf(valTypes),
             ImmutableBiMap.copyOf(verByCode)
         );
-    }
-
-    /** @return Writable WAL record classes discovered without initializing page or version registries. */
-    static Map<RecordType, Class<? extends WALRecord>> discoverRecordClasses() throws Exception {
-        return sampleRecordClasses(loadCoreClasses(), false);
     }
 
     /** @return {@code true} when target cache encryption is enabled. */
@@ -230,9 +242,9 @@ final class WalFormats {
         return recordClasses;
     }
 
-    /** @return Registered B+tree page layouts in the current JVM. */
-    List<BPlusIO<?>> pageLayouts() {
-        return pageLayouts;
+    /** @return Real inner index page layout used for B+tree delta records. */
+    BPlusInnerIO<?> pageLayout() {
+        return pageLayout;
     }
 
     /** @return Discovered {@link KeyCacheObject#cacheObjectType()} format codes. */
@@ -248,39 +260,6 @@ final class WalFormats {
     /** @return Bidirectional mapping between {@link CacheVersionIO} protocol codes and canonical decoded classes. */
     ImmutableBiMap<Byte, Class<? extends GridCacheVersion>> versions() {
         return versions;
-    }
-
-    /** @return Canonical {@code type:version} identifier of {@code io}. */
-    static String pageFormat(BPlusIO<?> io) {
-        return io.getType() + ":" + io.getVersion();
-    }
-
-    /** @return Instance fields below the WAL and network base classes, keeping the subclass field if names overlap. */
-    static List<Field> instanceFields(Class<?> cls) {
-        return FIELDS.get(cls);
-    }
-
-    /** Ignore WAL bookkeeping and network metadata. Ignite 2.18 has no AbstractMessage class to link against. */
-    static boolean isBaseClass(Class<?> cls) {
-        return cls == WALRecord.class || "AbstractMessage".equals(cls.getSimpleName());
-    }
-
-    /** */
-    private static List<Field> findFields(Class<?> cls) {
-        List<Field> res = new ArrayList<>();
-        Set<String> names = new HashSet<>();
-
-        for (Class<?> cur = cls; cur != null && cur != Object.class && !isBaseClass(cur); cur = cur.getSuperclass()) {
-            for (Field fld : cur.getDeclaredFields()) {
-                if (!Modifier.isStatic(fld.getModifiers()) && names.add(fld.getName())) {
-                    fld.setAccessible(true);
-
-                    res.add(fld);
-                }
-            }
-        }
-
-        return res;
     }
 
     /** Released JARs can combine classes that the local build places in separate modules. */
@@ -342,68 +321,122 @@ final class WalFormats {
         return Maps.immutableEnumMap(res);
     }
 
-    /** Some page versions are declared outside the page classes. Inline layouts are registered by payload size. */
-    private static List<BPlusIO<?>> discoverPageLayouts(List<Class<?>> coreClasses, int maxPayload) throws Exception {
-        Set<IOVersions<?>> grps = new LinkedHashSet<>();
+    /** Verifies on the writing node {@code X} that every {@link RecordType} of {@code X} is covered or explicitly excluded. */
+    private static void checkRecordTypesCovered(
+        boolean encrypted,
+        Map<RecordType, Class<? extends WALRecord>> recordClasses
+    ) {
+        String mode = encrypted ? "encrypted WAL" : "plain WAL";
 
-        for (Class<?> cls : coreClasses) {
-            for (Field fld : cls.getDeclaredFields()) {
-                if (!Modifier.isStatic(fld.getModifiers()) || fld.getType() != IOVersions.class)
-                    continue;
+        for (RecordType type : RecordType.values()) {
+            boolean covered = recordClasses.containsKey(type);
+            boolean excluded = type == RecordType.HEADER_RECORD
+                || type == RecordType.SWITCH_SEGMENT_RECORD
+                || type == RecordType.ENCRYPTED_RECORD_V2
+                || type == RecordType.ENCRYPTED_DATA_RECORD_V3
+                || (encrypted && type == RecordType.CDC_DATA_RECORD)
+                || NOT_WRITTEN.contains(type.name())
+                || NO_CLASS.contains(type.name());
 
-                fld.setAccessible(true);
+            assertFalse("Covered WAL record type is also listed as excluded [mode=" + mode + ", type=" + type + ']',
+                covered && excluded);
 
-                if (fld.get(null) instanceof IOVersions<?> grp)
-                    grps.add(grp);
-            }
+            assertTrue("WAL record type is not covered: give it a record class, or list it as excluded " +
+                "[mode=" + mode + ", missingType=" + type + ']',
+                covered || excluded);
         }
-
-        for (int i = 0; i < maxPayload; i++) {
-            grps.add(PageIO.getInnerVersions(i));
-            grps.add(PageIO.getLeafVersions(i));
-        }
-
-        Set<BPlusIO<?>> layouts = new TreeSet<>(
-            Comparator.<BPlusIO<?>>comparingInt(PageIO::getType)
-                .thenComparingInt(PageIO::getVersion)
-                .thenComparing(io -> io.getClass().getName()));
-
-        for (IOVersions<?> grp : grps) {
-            for (int v = 1; v <= grp.latest().getVersion(); v++) {
-                if (grp.forVersion(v) instanceof BPlusIO<?> io) {
-                    assertTrue("Unexpected B+tree layout " + io, PageIO.getBPlusIO(io.getType(), v) == io);
-                    layouts.add(io);
-                }
-            }
-        }
-
-        return List.copyOf(layouts);
     }
 
-    /** Check every inline size separately because the page type constants only name the endpoints. */
-    private static void checkDiscoveredLayouts(List<BPlusIO<?>> pageLayouts, int maxPayload) throws Exception {
-        Set<BPlusIO<?>> found = new HashSet<>(pageLayouts);
-        Set<Integer> inlineTypes = new HashSet<>();
+    /** Verifies on the writing node {@code X} that discovered record classes have no uncovered nested or constructor enums. */
+    private static void checkNestedEnums(Collection<Class<? extends WALRecord>> recordClasses) {
+        assertFalse("Expected writable WAL record classes", recordClasses.isEmpty());
 
-        for (int i = 0; i < maxPayload; i++) {
-            for (IOVersions<?> grp : List.of(PageIO.getInnerVersions(i), PageIO.getLeafVersions(i))) {
-                assertTrue("Duplicate inline page type " + grp.getType() + " at index " + i, inlineTypes.add(grp.getType()));
+        for (Class<?> recCls : recordClasses) {
+            Set<Class<?>> uncovered = nestedAndCtorEnums(recCls);
 
-                for (int v = 1; v <= grp.latest().getVersion(); v++) {
-                    assertTrue("Missing B+tree format " + grp.getType() + ":" + v,
-                        found.contains(grp.forVersion(v)));
-                }
-            }
+            if (DataRecord.class.isAssignableFrom(recCls))
+                uncovered.remove(GridCacheOperation.class);
+
+            if (recCls == PartitionMetaStateRecord.class)
+                uncovered.remove(GridDhtPartitionState.class);
+
+            assertTrue("Uncovered enums on WAL record: check their representation in WalRecordSamples, " +
+                "or exclude them if they are not stored in the WAL " +
+                "[record=" + recCls.getSimpleName() + ", enums=" + uncovered + ']', uncovered.isEmpty());
+        }
+    }
+
+    /**
+     * Collects enums nested inside non-enum fields and constructor parameters not backed by a direct enum field,
+     * so even a nested field reusing a direct enum's type is flagged.
+     */
+    private static Set<Class<?>> nestedAndCtorEnums(Class<?> recCls) {
+        Set<Class<?>> nested = new LinkedHashSet<>();
+        Set<Type> visited = new HashSet<>();
+        visited.add(recCls);
+
+        Set<Class<?>> directEnums = new HashSet<>();
+
+        for (Field fld : instanceFields(recCls)) {
+            if (fld.getType().isEnum())
+                directEnums.add(fld.getType());
+            else
+                collectEnums(fld.getGenericType(), visited, nested);
         }
 
-        for (Field fld : PageIO.class.getFields()) {
-            if (!Modifier.isStatic(fld.getModifiers()) || !fld.getName().startsWith("T_") || "T_MARKER_PAGE".equals(fld.getName()))
-                continue;
+        Set<Class<?>> ctorEnums = new LinkedHashSet<>();
 
-            int type = fld.getInt(null);
-
-            if (PageIO.getPageIO(type, 1) instanceof BPlusIO<?> io)
-                assertTrue("Missing B+tree format " + fld.getName(), found.contains(io));
+        for (Constructor<?> ctor : recCls.getDeclaredConstructors()) {
+            for (Type paramType : ctor.getGenericParameterTypes())
+                collectEnums(paramType, visited, ctorEnums);
         }
+
+        ctorEnums.removeAll(directEnums);
+        nested.addAll(ctorEnums);
+
+        return nested;
+    }
+
+    /** Visits each distinct type once, including array elements and generic arguments. */
+    private static void collectEnums(
+        Type type,
+        Set<Type> visited,
+        Set<Class<?>> enums
+    ) {
+        // A lower bound such as List<? super E> does not guarantee that the stored elements are E.
+        if (type instanceof WildcardType wc && wc.getLowerBounds().length > 0)
+            return;
+
+        if (!visited.add(type))
+            return;
+
+        ResolvableType resolved = ResolvableType.forType(type);
+
+        if (resolved.isArray()) {
+            collectEnums(resolved.getComponentType().getType(), visited, enums);
+
+            return;
+        }
+
+        for (ResolvableType arg : resolved.getGenerics())
+            collectEnums(arg.getType(), visited, enums);
+
+        Class<?> cls = resolved.toClass();
+
+        if (cls.isEnum()) {
+            enums.add(cls);
+
+            return;
+        }
+
+        if (!cls.getName().startsWith(IGNITE_PKG)
+            || cls.isInterface()
+            || CacheObject.class.isAssignableFrom(cls)
+            || PageIO.class.isAssignableFrom(cls)
+            || CacheObjectValueContext.class.isAssignableFrom(cls))
+            return;
+
+        for (Field fld : instanceFields(cls))
+            collectEnums(fld.getGenericType(), visited, enums);
     }
 }

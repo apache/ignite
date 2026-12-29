@@ -66,10 +66,11 @@ import org.instancio.settings.Settings;
 
 import static org.apache.ignite.compatibility.persistence.WalFormats.NOT_WRITTEN_OPS;
 import static org.apache.ignite.compatibility.persistence.WalFormats.VERSION_SET_TYPE;
-import static org.apache.ignite.compatibility.persistence.WalFormats.WRITE_ENTRIES;
-import static org.apache.ignite.compatibility.persistence.WalFormats.instanceFields;
-import static org.apache.ignite.compatibility.persistence.WalFormats.pageFormat;
+import static org.apache.ignite.compatibility.persistence.WalSnapshot.WRITE_ENTRIES;
+import static org.apache.ignite.compatibility.persistence.WalSnapshot.instanceFields;
+import static org.apache.ignite.compatibility.persistence.WalSnapshot.pageFormat;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /** Generates deterministic named WAL sample records from {@link WalFormats} and probes their serialized byte sizes. */
@@ -288,8 +289,11 @@ final class WalRecordSamples {
 
     /** Storage-format choices for a field. */
     private List<?> choicesFor(Field fld) {
-        if (BPlusIO.class.isAssignableFrom(fld.getType()))
-            return formats.pageLayouts().stream().filter(fld.getType()::isInstance).toList();
+        if (BPlusIO.class.isAssignableFrom(fld.getType())) {
+            assertTrue("Unsupported BPlusIO field type: " + fld, fld.getType().isInstance(formats.pageLayout()));
+
+            return List.of(formats.pageLayout());
+        }
 
         Set<Byte> verCodes = formats.versions().keySet();
 
@@ -349,7 +353,7 @@ final class WalRecordSamples {
     private <T> List<T> generateBatch(Class<T> cls, List<Field> flds, int cnt) throws Exception {
         InstancioApi<List<T>> builder = Instancio.<T>ofList(() -> cls).size(cnt).withSettings(SETTINGS).withSeed(rnd.nextLong())
             .lenient()
-            .ignore(Select.fields(f -> WalFormats.isBaseClass(f.getDeclaringClass())
+            .ignore(Select.fields(f -> WalSnapshot.isBaseClass(f.getDeclaringClass())
                 || f.getDeclaringClass().isAssignableFrom(cls) && !flds.contains(f)))
             .supply(Select.all(byte[].class), () -> bytes(BYTES_LEN))
             .supply(Select.fields(f -> f.getDeclaringClass() == PageSnapshot.class && f.getType() == byte[].class),

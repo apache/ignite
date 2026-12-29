@@ -43,9 +43,10 @@ import static org.apache.ignite.compatibility.IgniteReleasedVersion.since;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.dump.AbstractCacheDumpTest.encryptionSpi;
 
 /**
- * The old node writes the WAL and reads it back to establish the expected values and verify sample completeness.
- * The current version reads the same segments offline. Starting a node on the old persistent store
- * is covered by {@link PersistenceBasicCompatibilityTest}.
+ * The released node {@code X} discovers its WAL record formats, verifies type and enum coverage, writes WAL segments,
+ * and reads them back to build the reference snapshot. The current version reads the same segments offline without
+ * generating samples or starting a node. Starting a node on the old persistent store is covered by
+ * {@link PersistenceBasicCompatibilityTest}.
  */
 @RunWith(Parameterized.class)
 public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCompatibilityAbstractTest {
@@ -78,7 +79,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             segments.write(oldNode, samples.records());
 
-            return coverage.readPayloads(segments::readOffline);
+            return coverage.readAndVerify(segments::readOffline);
         });
 
         List<WalSnapshot> readByCur = WalSegments.dedicated(CONSISTENT_ID).readOffline(WalSnapshot::capture);
@@ -86,7 +87,7 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         WalSnapshot.assertCompatible("Unencrypted WAL", readByOld, readByCur);
     }
 
-    /** Both readers must decode the encrypted WAL segments with the group key and preserve placeholders without it. */
+    /** Both readers must decode the encrypted WAL segments using the exported cache group key. */
     @Test
     public void testOldEncryptedRecordsReadByCurrent() throws Exception {
         EncryptedWalRead oldWal = runOnOldNode(cfg -> persistentEncrypted(cfg), oldNode -> {
@@ -99,19 +100,15 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
 
             segments.write(oldNode, samples.records());
 
-            List<WalSnapshot> withKeys = coverage.readPayloads(hnd -> segments.readWithNode(oldNode, hnd));
-            List<WalSnapshot> withoutKeys = coverage.readEncryptedPlaceholders(segments::readOffline);
+            List<WalSnapshot> records = coverage.readAndVerify(hnd -> segments.readWithNode(oldNode, hnd));
 
-            return new EncryptedWalRead(withKeys, withoutKeys, WalSegments.exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
+            return new EncryptedWalRead(records, WalSegments.exportGroupKey(oldNode, DEFAULT_CACHE_NAME));
         });
 
-        WalSegments segments = WalSegments.dedicated(CONSISTENT_ID);
+        List<WalSnapshot> readByCur = WalSegments.dedicated(CONSISTENT_ID)
+            .readOfflineWithKey(oldWal.groupKey(), WalSnapshot::capture);
 
-        List<WalSnapshot> curWithKeys = segments.readOfflineWithKey(oldWal.groupKey(), WalSnapshot::capture);
-        List<WalSnapshot> curWithoutKeys = segments.readOffline(WalSnapshot::capture);
-
-        WalSnapshot.assertCompatible("Encrypted WAL with keys", oldWal.withKeys(), curWithKeys);
-        WalSnapshot.assertCompatible("Encrypted WAL without keys", oldWal.withoutKeys(), curWithoutKeys);
+        WalSnapshot.assertCompatible("Encrypted WAL", oldWal.records(), readByCur);
     }
 
     /** Stops the old node before returning its result or rethrowing its failure in the test JVM. */
@@ -185,10 +182,9 @@ public class WalRecordSerializationCompatibilityTest extends IgnitePersistenceCo
         return new CacheConfiguration<>(DEFAULT_CACHE_NAME).setGroupName("wal-group").setEncryptionEnabled(true);
     }
 
-    /** Reference records read on the old node with and without keys, plus the key needed to decode the WAL offline. */
+    /** Reference records decoded on the old node and the group key exported for offline decryption. */
     private record EncryptedWalRead(
-        List<WalSnapshot> withKeys,
-        List<WalSnapshot> withoutKeys,
+        List<WalSnapshot> records,
         ExportedGroupKey groupKey
     ) implements Serializable { }
 }

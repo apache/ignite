@@ -19,13 +19,16 @@ package org.apache.ignite.compatibility.persistence;
 
 import java.io.Serializable;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -41,13 +44,10 @@ import org.apache.ignite.internal.processors.cache.CacheObject;
 import org.apache.ignite.internal.processors.cache.CacheObjectValueContext;
 import org.apache.ignite.internal.processors.cache.distributed.dht.topology.GridDhtPartitionState;
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
-import org.apache.ignite.internal.processors.cache.persistence.wal.serializer.RecordDataV1Serializer.EncryptedDataEntry;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.jetbrains.annotations.Nullable;
 import org.springframework.util.CollectionUtils;
 
-import static org.apache.ignite.compatibility.persistence.WalFormats.IGNITE_PKG;
-import static org.apache.ignite.compatibility.persistence.WalFormats.WRITE_ENTRIES;
-import static org.apache.ignite.compatibility.persistence.WalFormats.instanceFields;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.fail;
@@ -58,6 +58,9 @@ record WalSnapshot(
     RecordType filterType,
     Map<String, String> fields
 ) implements Serializable {
+    /** Ignite root package prefix used to scope class scanning and object-graph traversal. */
+    static final String IGNITE_PKG = "org.apache.ignite.";
+
     /** Record type observed by the WAL iterator filter. */
     static final String FILTER_TYPE = "filterType";
 
@@ -67,11 +70,18 @@ record WalSnapshot(
     /** Record type after decoding, which may differ from the type seen by the WAL filter. */
     static final String DECODED_TYPE = "type()";
 
-    /** Number of entries in a {@link DataRecord} that the reader could not decrypt. */
-    static final String ENCRYPTED_ENTRY_COUNT = "encryptedEntryCount";
-
     /** Partition state name decoded from the ordinal byte stored in WAL. */
     static final String PARTITION_STATE = "partitionState()";
+
+    /** {@link DataRecord} stores either a single entry or a list in this field. */
+    static final Field WRITE_ENTRIES = Objects.requireNonNull(U.findField(DataRecord.class, "writeEntries"));
+
+    /** Cached editable instance fields below the WAL and network base classes. */
+    private static final ClassValue<List<Field>> FIELDS = new ClassValue<>() {
+        @Override protected List<Field> computeValue(Class<?> cls) {
+            return List.copyOf(findFields(cls));
+        }
+    };
 
     /** @return Snapshot captured on the reading side where sample names come from the reference list. */
     static WalSnapshot capture(int idx, RecordType filterType, WALRecord rec) throws Exception {
@@ -89,20 +99,24 @@ record WalSnapshot(
         if (rec instanceof PartitionMetaStateRecord partRec)
             res.put(PARTITION_STATE, String.valueOf(GridDhtPartitionState.fromOrdinal(partRec.state())));
 
-        if (rec instanceof DataRecord dataRec) {
-            long encrypted = dataRec.writeEntries().stream().filter(EncryptedDataEntry.class::isInstance).count();
-
-            res.put(ENCRYPTED_ENTRY_COUNT, Long.toString(encrypted));
-        }
-
         addFields(rec, "", res);
 
         return new WalSnapshot(name, filterType, Collections.unmodifiableMap(res));
     }
 
-    /** @return Decoded {@link WALRecord#type()} string recorded in this snapshot. */
-    String decodedType() {
-        return fields.get(DECODED_TYPE);
+    /** @return Canonical {@code type:version} identifier of {@code io}. */
+    static String pageFormat(PageIO io) {
+        return io.getType() + ":" + io.getVersion();
+    }
+
+    /** @return Instance fields below the WAL and network base classes, keeping the subclass field if names overlap. */
+    static List<Field> instanceFields(Class<?> cls) {
+        return FIELDS.get(cls);
+    }
+
+    /** Ignore WAL bookkeeping and network metadata. Ignite 2.18 has no AbstractMessage class to link against. */
+    static boolean isBaseClass(Class<?> cls) {
+        return cls == WALRecord.class || "AbstractMessage".equals(cls.getSimpleName());
     }
 
     /**
@@ -149,6 +163,24 @@ record WalSnapshot(
             fail(mode + ": fields of WAL records read by current version differ from old node:\n" +
                 String.join("\n", diffs));
         }
+    }
+
+    /** */
+    private static List<Field> findFields(Class<?> cls) {
+        List<Field> res = new ArrayList<>();
+        Set<String> names = new HashSet<>();
+
+        for (Class<?> cur = cls; cur != null && cur != Object.class && !isBaseClass(cur); cur = cur.getSuperclass()) {
+            for (Field fld : cur.getDeclaredFields()) {
+                if (!Modifier.isStatic(fld.getModifiers()) && names.add(fld.getName())) {
+                    fld.setAccessible(true);
+
+                    res.add(fld);
+                }
+            }
+        }
+
+        return res;
     }
 
     /** Flattens nested values into canonical field paths such as {@code writeEntries[0].key}. */
@@ -209,7 +241,7 @@ record WalSnapshot(
         else if (obj instanceof CacheObject cacheObj)
             res.put(path, cacheObj.cacheObjectType() + ":" + Arrays.toString(cacheObj.valueBytes(null)));
         else if (obj instanceof PageIO pageIo)
-            res.put(path, pageIo.getType() + ":" + pageIo.getVersion());
+            res.put(path, pageFormat(pageIo));
         else if (!(obj instanceof CacheObjectValueContext)) {
             if (!obj.getClass().getName().startsWith(IGNITE_PKG))
                 throw new IgniteException("No rule to tell the value of a field [field=" + path + ", type=" + obj.getClass() + ']');
