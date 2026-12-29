@@ -50,7 +50,6 @@ import org.apache.ignite.internal.management.api.BeforeNodeStartCommand;
 import org.apache.ignite.internal.management.api.CliConfirmArgument;
 import org.apache.ignite.internal.management.api.CliSubcommandsWithPrefix;
 import org.apache.ignite.internal.management.api.Command;
-import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.CommandWarningException;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.EnumDescription;
@@ -699,47 +698,14 @@ public class CommandHandler {
             if (cmd.getClass().isAnnotationPresent(IgniteExperimental.class))
                 logger.info(INDENT + "[EXPERIMENTAL]");
 
-            printExample(cmd, parents, logger);
+            CommandName name = new CommandName();
 
-            if (CommandUtils.hasDescribedParameters(cmd)) {
-                logger.info("");
-                logger.info(DOUBLE_INDENT + "Parameters:");
+            parents.forEach(name);
+            name.accept(cmd);
 
-                LengthCalculator lenCalc = new LengthCalculator();
+            logger.info(INDENT + cmd.description() + ":");
 
-                visitCommandParams(cmd.argClass(), lenCalc, lenCalc, (argGrp, flds) -> flds.forEach(lenCalc));
-
-                Consumer<Field> printer = fld -> {
-                    BiConsumer<String, String> logParam = (name, description) -> {
-                        if (F.isEmpty(description))
-                            return;
-
-                        logger.info(
-                            DOUBLE_INDENT + INDENT + U.extendToLen(name, lenCalc.length) + "  - " + description + "."
-                        );
-                    };
-
-                    logParam.accept(
-                        parameterExample(fld, false),
-                        fld.getAnnotation(Argument.class).description()
-                    );
-
-                    if (fld.isAnnotationPresent(EnumDescription.class)) {
-                        EnumDescription enumDesc = fld.getAnnotation(EnumDescription.class);
-
-                        String[] names = formattedEnumNames(fld);
-                        String[] descriptions = enumDesc.descriptions();
-
-                        for (int i = 0; i < names.length; i++)
-                            logParam.accept(names[i], descriptions[i]);
-                    }
-                };
-
-                visitCommandParams(cmd.argClass(), printer, printer, (argGrp, flds) -> {
-                    flds.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(printer);
-                    flds.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(printer);
-                });
-            }
+            printArguments(UTILITY_NAME + name.name, cmd.argClass(), logger::info);
         }
 
         if (cmd instanceof CommandsRegistry) {
@@ -752,37 +718,50 @@ public class CommandHandler {
     }
 
     /**
-     * Generates and prints example of command.
+     * Prints the command syntax and descriptions of its annotated arguments.
      *
-     * @param cmd Command.
-     * @param parents Collection of parent commands.
-     * @param logger Logger to print help to.
+     * @param usage Utility name including the command path, if any.
+     * @param argCls Class declaring the arguments.
+     * @param out Receives each line of help.
      */
-    private static void printExample(Command<?, ?> cmd, List<Command<?, ?>> parents, IgniteLogger logger) {
-        logger.info(INDENT + cmd.description() + ":");
+    public static void printArguments(String usage, Class<?> argCls, Consumer<String> out) {
+        int width = printExample(usage, argCls, out);
 
-        StringBuilder bldr = new StringBuilder(DOUBLE_INDENT + UTILITY_NAME);
+        if (width == 0)
+            return;
 
-        CommandName name = new CommandName();
+        out.accept("");
+        out.accept(DOUBLE_INDENT + "Parameters:");
 
-        parents.forEach(name);
-        name.accept(cmd);
-
-        bldr.append(name.name.toString());
-
-        BiConsumer<Boolean, Field> paramPrinter = (spaceReq, fld) -> {
-            if (spaceReq)
-                bldr.append(' ');
-
-            bldr.append(parameterExample(fld, true));
+        BiConsumer<String, String> logParam = (name, description) -> {
+            if (!F.isEmpty(description))
+                out.accept(DOUBLE_INDENT + INDENT + U.extendToLen(name, width) + "  - " + description + ".");
         };
 
+        visitCommandParams(argCls, (prefix, argGrp, flds) -> flds.forEach(fld -> {
+            logParam.accept(parameterExample(fld, false, prefix), fld.getAnnotation(Argument.class).description());
+
+            if (fld.isAnnotationPresent(EnumDescription.class)) {
+                String[] names = formattedEnumNames(fld);
+                String[] descriptions = fld.getAnnotation(EnumDescription.class).descriptions();
+
+                for (int i = 0; i < names.length; i++)
+                    logParam.accept(names[i], descriptions[i]);
+            }
+        }));
+    }
+
+    /** Prints the command syntax and returns the width of the parameter name column. */
+    private static int printExample(String usage, Class<?> argCls, Consumer<String> out) {
+        StringBuilder bldr = new StringBuilder(DOUBLE_INDENT + usage);
+        LengthCalculator lenCalc = new LengthCalculator();
+
         visitCommandParams(
-            cmd.argClass(),
-            fld -> bldr.append(' ').append(valueExample(fld)),
-            fld -> paramPrinter.accept(true, fld),
-            (argGrp, flds) -> {
-                if (argGrp.onlyOneOf()) {
+            argCls,
+            (prefix, argGrp, flds) -> {
+                flds.forEach(fld -> lenCalc.accept(prefix, fld));
+
+                if (argGrp != null && argGrp.onlyOneOf()) {
                     bldr.append(' ');
 
                     if (argGrp.optional())
@@ -792,7 +771,7 @@ public class CommandHandler {
                         if (i != 0)
                             bldr.append('|');
 
-                        paramPrinter.accept(false, flds.get(i));
+                        bldr.append(parameterExample(flds.get(i), true, prefix));
                     }
 
                     if (argGrp.optional())
@@ -804,15 +783,17 @@ public class CommandHandler {
                         .forEach(fld -> bldr.append(' ').append(valueExample(fld)));
                     flds.stream()
                         .filter(fld -> !fld.isAnnotationPresent(Positional.class))
-                        .forEach(fld -> paramPrinter.accept(true, fld));
+                        .forEach(fld -> bldr.append(' ').append(parameterExample(fld, true, prefix)));
                 }
             }
         );
 
-        if (cmd.argClass().isAnnotationPresent(CliConfirmArgument.class))
-            bldr.append(' ').append(CommandUtils.asOptional(CMD_AUTO_CONFIRMATION, true));
+        if (argCls.isAnnotationPresent(CliConfirmArgument.class))
+            bldr.append(' ').append(asOptional(CMD_AUTO_CONFIRMATION, true));
 
-        logger.info(bldr.toString());
+        out.accept(bldr.toString());
+
+        return lenCalc.length;
     }
 
     /** */
@@ -825,16 +806,16 @@ public class CommandHandler {
     }
 
     /** */
-    private static class LengthCalculator implements Consumer<Field> {
+    private static class LengthCalculator {
         /** */
-        int length;
+        private int length;
 
-        /** {@inheritDoc} */
-        @Override public void accept(Field fld) {
+        /** Includes the field and its enum values in the column width. */
+        private void accept(String prefix, Field fld) {
             if (!hasDescription(fld))
                 return;
 
-            length = Math.max(length, parameterExample(fld, false).length());
+            length = Math.max(length, parameterExample(fld, false, prefix).length());
 
             if (fld.isAnnotationPresent(EnumDescription.class)) {
                 for (String name : formattedEnumNames(fld))

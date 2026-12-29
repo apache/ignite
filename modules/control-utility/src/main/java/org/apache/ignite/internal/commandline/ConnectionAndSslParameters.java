@@ -110,6 +110,11 @@ public class ConnectionAndSslParameters<A extends IgniteDataTransferObject> {
         return arg;
     }
 
+    /** @return Parser holding the supplied command-line arguments. */
+    public CLIArgumentParser parser() {
+        return parser;
+    }
+
     /**
      * @return host name
      */

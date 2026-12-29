@@ -17,7 +17,6 @@
 
 package org.apache.ignite.internal.commandline;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -28,7 +27,6 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -37,6 +35,8 @@ import org.apache.ignite.IgniteException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.ShutdownPolicy;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.internal.commandline.argument.parser.CLIArgument;
+import org.apache.ignite.internal.commandline.argument.parser.CLIArgumentParser;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.ChangeTagCommand;
 import org.apache.ignite.internal.management.DeactivateCommand;
@@ -48,9 +48,11 @@ import org.apache.ignite.internal.management.ShutdownPolicyCommandArg;
 import org.apache.ignite.internal.management.SystemViewCommand;
 import org.apache.ignite.internal.management.WarmUpCommand;
 import org.apache.ignite.internal.management.api.Argument;
+import org.apache.ignite.internal.management.api.ArgumentGroup;
 import org.apache.ignite.internal.management.api.Command;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.EnumDescription;
+import org.apache.ignite.internal.management.api.NestedArguments;
 import org.apache.ignite.internal.management.api.Positional;
 import org.apache.ignite.internal.management.baseline.AbstractBaselineCommand;
 import org.apache.ignite.internal.management.baseline.BaselineAutoAdjustCommand;
@@ -116,11 +118,14 @@ import static java.util.Collections.singletonList;
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_ENABLE_EXPERIMENTAL_COMMAND;
 import static org.apache.ignite.internal.QueryMXBeanImpl.EXPECTED_GLOBAL_QRY_ID_FORMAT;
 import static org.apache.ignite.internal.commandline.ArgumentParser.CMD_VERBOSE;
+import static org.apache.ignite.internal.commandline.ArgumentParser.createArgumentParser;
 import static org.apache.ignite.internal.commandline.CommandHandler.DFLT_HOST;
 import static org.apache.ignite.internal.commandline.CommandHandler.DFLT_PORT;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK;
+import static org.apache.ignite.internal.commandline.argument.parser.CLIArgument.CLIArgumentBuilder.optionalArgument;
 import static org.apache.ignite.internal.management.api.CommandUtils.cmdText;
 import static org.apache.ignite.internal.management.api.CommandUtils.executable;
+import static org.apache.ignite.internal.management.api.CommandUtils.fillArgument;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.util.GridCommandHandlerIndexingCheckSizeTest.CACHE;
@@ -1165,6 +1170,143 @@ public class CommandHandlerParsingTest {
         assertNotNull(parseArgs(asList("--warm-up", "--stop")));
     }
 
+    /** */
+    @Test
+    public void testNestedArguments() {
+        /** Hides the inherited field without exposing a second set of arguments. */
+        class Derived extends Endpoint {
+            /** */
+            private final Limits ioLimits = new Limits();
+        }
+
+        Endpoint opts = new Derived();
+        Limits limits = opts.ioLimits;
+
+        assertSame(opts, parseOptions(opts, "--io-limits-size", "42"));
+
+        assertSame(limits, opts.ioLimits);
+        assertEquals(42, limits.size);
+        assertEquals(0, ((Derived)opts).ioLimits.size);
+
+        // Explicitly repeating the configured value still satisfies the required group.
+        parseOptions(opts, "--io-limits-size", "42");
+
+        assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "42", "--io-limits-unlimited"),
+            IllegalArgumentException.class, "Only one of");
+        assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "-1"), IllegalArgumentException.class, "Negative size");
+
+        opts.ioLimits = null;
+
+        assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "42"), IllegalArgumentException.class, "must be initialized");
+    }
+
+    /** Checks that nested objects share the positional argument sequence but have independent named options and groups. */
+    @Test
+    public void testNestedArgumentPrefixes() {
+        /** */
+        class Endpoints {
+            /** */
+            @Positional
+            @Argument
+            private String name;
+
+            /** */
+            @NestedArguments
+            private final Endpoint src = new Endpoint();
+
+            /** */
+            @NestedArguments
+            private final Endpoint dest = new Endpoint();
+        }
+
+        Endpoints cfg = parseOptions(new Endpoints(), "pair", "--src-addr", "a", "10800", "--dest-addr", "b", "10801",
+            "--src-io-limits-size", "42", "--dest-io-limits-unlimited");
+
+        assertEquals("pair", cfg.name);
+        assertEquals("a", cfg.src.addr);
+        assertEquals("b", cfg.dest.addr);
+        assertEquals(10800, cfg.src.port);
+        assertEquals(10801, cfg.dest.port);
+        assertEquals(42, cfg.src.ioLimits.size);
+        assertFalse(cfg.src.ioLimits.unlimited);
+        assertEquals(0, cfg.dest.ioLimits.size);
+        assertTrue(cfg.dest.ioLimits.unlimited);
+
+        List<String> help = new ArrayList<>();
+
+        CommandHandler.printArguments("tool.sh", Endpoints.class, help::add);
+
+        assertTrue(help.get(0).contains("tool.sh name [port] [--src-addr addr]"));
+        assertTrue(help.get(0).contains("[--dest-io-limits-enabled] --dest-io-limits-size size|--dest-io-limits-unlimited"));
+        assertTrue(help.stream().anyMatch(line -> line.contains("--src-io-limits-size") && line.contains("Maximum size")));
+
+        Throwable err = assertThrows(null, () -> parseOptions(new Endpoints(), "pair", "--src-io-limits-unlimited"),
+            IllegalArgumentException.class, "--dest-io-limits-size");
+
+        assertTrue(err.getMessage().contains("--dest-io-limits-unlimited"));
+        assertFalse(err.getMessage().contains("--src-"));
+    }
+
+    /** Checks that omitting a flag preserves the field's default value. */
+    @Test
+    public void testOmittedFlagPreservesDefault() {
+        Limits limits = parseOptions(new Limits(), "--unlimited");
+
+        assertTrue(limits.enabled);
+
+        limits.enabled = false;
+
+        assertTrue(parseOptions(limits, "--unlimited", "--enabled").enabled);
+    }
+
+    /** */
+    private static <T> T parseOptions(T opts, String... args) {
+        CLIArgumentParser parser = createArgumentParser(opts.getClass(), List.of(), null);
+
+        parser.parse(asList(args).listIterator());
+
+        return fillArgument(opts, (fld, pos) -> parser.get(pos), (fld, name) -> parser.getProvided(name));
+    }
+
+    /** Checks that a shared root flag keeps its common default and a nested flag has a separate name. */
+    @Test
+    public void testSharedFlag() {
+        List<CLIArgument<?>> common = List.of(optionalArgument("--enabled", boolean.class).build());
+
+        assertEquals(Boolean.FALSE, createArgumentParser(Limits.class, common, null).get("--enabled"));
+
+        CLIArgumentParser nested = createArgumentParser(Endpoint.class, common, null);
+
+        nested.parse(asList("--io-limits-enabled").listIterator());
+
+        assertEquals(Boolean.FALSE, nested.get("--enabled"));
+        assertNull(nested.getProvided("--enabled"));
+        assertEquals(Boolean.TRUE, nested.getProvided("--io-limits-enabled"));
+    }
+
+    /** */
+    @Test
+    public void testDuplicateNestedArgument() {
+        /** */
+        class Duplicate extends Endpoint {
+            /** */
+            @Argument
+            private int ioLimitsSize;
+        }
+
+        String name = "--io-limits-size";
+        List<CLIArgument<?>> common = List.of(optionalArgument(name, String.class).build());
+
+        assertThrows(null, () -> createArgumentParser(Duplicate.class, List.of(), null), IllegalArgumentException.class, name);
+        assertThrows(null, () -> createArgumentParser(Endpoint.class, common, null), IllegalArgumentException.class, name);
+    }
+
+    /** Rejects cyclic declarations before traversing them indefinitely. */
+    @Test
+    public void testCyclicNestedArguments() {
+        assertThrows(null, () -> createArgumentParser(Cycle.class, List.of(), null), IllegalArgumentException.class, "Circular");
+    }
+
     /** Tests that enum {@link Argument} has enum constants description: {@link EnumDescription}. */
     @Test
     public void testEnumParameterDescription() {
@@ -1179,7 +1321,7 @@ public class CommandHandlerParsingTest {
         if (!executable(cmd))
             return;
 
-        Consumer<Field> fldCnsmr = fld -> {
+        visitCommandParams(cmd.argClass(), (prefix, grp, flds) -> flds.forEach(fld -> {
             if (!fld.getType().isEnum())
                 return;
 
@@ -1210,9 +1352,7 @@ public class CommandHandlerParsingTest {
                         cmd.argClass().getSimpleName() + "#" + fld.getName(),
                     argAnn.description().isEmpty());
             }
-        };
-
-        visitCommandParams(cmd.argClass(), fldCnsmr, fldCnsmr, (grp, flds) -> flds.forEach(fldCnsmr));
+        }));
     }
 
     /**
@@ -1281,5 +1421,52 @@ public class CommandHandlerParsingTest {
             cmd == IoTestCommand.class ||
             cmd == EventCommand.class ||
             cmd == SslCommand.class;
+    }
+
+    /** */
+    private static class Endpoint {
+        /** */
+        @Argument(optional = true)
+        private String addr;
+
+        /** */
+        @Positional
+        @Argument(optional = true)
+        private int port;
+
+        /** */
+        @NestedArguments
+        private Limits ioLimits = new Limits();
+    }
+
+    /** */
+    @ArgumentGroup(value = {"size", "unlimited"}, optional = false, onlyOneOf = true)
+    private static class Limits {
+        /** */
+        @Argument(description = "Maximum size")
+        private int size;
+
+        /** */
+        @Argument
+        private boolean unlimited;
+
+        /** */
+        @Argument(optional = true)
+        private boolean enabled = true;
+
+        /** */
+        public void setSize(int size) {
+            if (size < 0)
+                throw new IllegalArgumentException("Negative size");
+
+            this.size = size;
+        }
+    }
+
+    /** */
+    private static class Cycle {
+        /** */
+        @NestedArguments
+        private Cycle next;
     }
 }

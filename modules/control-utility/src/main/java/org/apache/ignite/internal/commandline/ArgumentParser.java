@@ -17,17 +17,15 @@
 
 package org.apache.ignite.internal.commandline;
 
-import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Set;
 import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
-import java.util.function.Consumer;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.IgniteSystemProperties;
 import org.apache.ignite.internal.commandline.argument.parser.CLIArgument;
@@ -35,15 +33,14 @@ import org.apache.ignite.internal.commandline.argument.parser.CLIArgumentParser;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
 import org.apache.ignite.internal.management.IgniteCommandRegistry;
 import org.apache.ignite.internal.management.api.Argument;
-import org.apache.ignite.internal.management.api.ArgumentGroup;
 import org.apache.ignite.internal.management.api.CliSubcommandsWithPrefix;
 import org.apache.ignite.internal.management.api.Command;
-import org.apache.ignite.internal.management.api.CommandUtils;
 import org.apache.ignite.internal.management.api.CommandsRegistry;
 import org.apache.ignite.internal.management.api.Positional;
 import org.apache.ignite.internal.util.typedef.internal.SB;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.lang.IgniteExperimental;
+import org.jetbrains.annotations.Nullable;
 
 import static org.apache.ignite.IgniteSystemProperties.IGNITE_ENABLE_EXPERIMENTAL_COMMAND;
 import static org.apache.ignite.internal.commandline.CommandHandler.DFLT_HOST;
@@ -216,7 +213,7 @@ public class ArgumentParser {
 
         findCommand(args.iterator());
 
-        CLIArgumentParser parser = createArgumentParser();
+        CLIArgumentParser parser = createArgumentParser(cmdPath.peek().argClass(), common, console);
 
         parser.parse(args.listIterator());
 
@@ -225,7 +222,7 @@ public class ArgumentParser {
         A arg = (A)argument(
             cmdPath.peek().argClass(),
             (fld, pos) -> parser.get(pos),
-            fld -> parser.get(toFormattedFieldName(fld).toLowerCase())
+            (fld, name) -> parser.getProvided(name)
         );
 
         if (!parser.<Boolean>get(CMD_ENABLE_EXPERIMENTAL) && cmdPath.peek().getClass().isAnnotationPresent(IgniteExperimental.class)) {
@@ -300,39 +297,37 @@ public class ArgumentParser {
         }
     }
 
-    /** */
-    private CLIArgumentParser createArgumentParser() {
-        assert !cmdPath.isEmpty();
-
+    /**
+     * @param argCls Root class declaring the arguments.
+     * @param common Options shared by all commands, or an empty list if none.
+     * @param console Console used to request a missing value for a sensitive option, or {@code null} to disable prompting.
+     * @return Configured parser.
+     */
+    public static CLIArgumentParser createArgumentParser(Class<?> argCls, List<CLIArgument<?>> common, @Nullable GridConsole console) {
         List<CLIArgument<?>> positionalArgs = new ArrayList<>();
         List<CLIArgument<?>> namedArgs = new ArrayList<>();
 
-        BiFunction<Field, Boolean, CLIArgument<?>> toArg =
-            (fld, optional) -> argument(toFormattedFieldName(fld).toLowerCase(), fld.getType())
-                .withOptional(optional)
-                .withSensitive(fld.getAnnotation(Argument.class).sensitive())
-                .build();
+        Set<String> names = new HashSet<>();
 
-        List<Set<String>> grpdFlds = CommandUtils.argumentGroupsValues(cmdPath.peek().argClass());
+        visitCommandParams(argCls, (prefix, grp, flds) -> flds.forEach(fld -> {
+            Argument arg = fld.getAnnotation(Argument.class);
 
-        Consumer<Field> namedArgCb = fld -> namedArgs.add(
-            toArg.apply(fld, CommandUtils.argumentGroupIdx(grpdFlds, fld.getName()) >= 0
-                || fld.getAnnotation(Argument.class).optional())
-        );
+            if (fld.isAnnotationPresent(Positional.class)) {
+                positionalArgs.add(argument(fld.getName().toLowerCase(), fld.getType()).withOptional(arg.optional()).build());
 
-        Consumer<Field> positionalArgCb = fld -> positionalArgs.add(argument(fld.getName().toLowerCase(), fld.getType())
-            .withOptional(fld.getAnnotation(Argument.class).optional())
-            .build()
-        );
+                return;
+            }
 
-        BiConsumer<ArgumentGroup, List<Field>> argGrpCb = (argGrp0, flds) -> flds.forEach(fld -> {
-            if (fld.isAnnotationPresent(Positional.class))
-                positionalArgCb.accept(fld);
-            else
-                namedArgCb.accept(fld);
-        });
+            String name = toFormattedFieldName(fld, prefix).toLowerCase();
 
-        visitCommandParams(cmdPath.peek().argClass(), positionalArgCb, namedArgCb, argGrpCb);
+            if (!names.add(name) || !prefix.isEmpty() && common.stream().anyMatch(opt -> opt.name().equals(name)))
+                throw new IllegalArgumentException("Duplicate argument: " + name);
+
+            namedArgs.add(argument(name, fld.getType())
+                .withOptional(grp != null || arg.optional())
+                .withSensitive(arg.sensitive())
+                .build());
+        }));
 
         namedArgs.addAll(common);
 
