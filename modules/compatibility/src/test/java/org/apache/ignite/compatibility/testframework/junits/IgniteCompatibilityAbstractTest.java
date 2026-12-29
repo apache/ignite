@@ -222,12 +222,14 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
         }
 
         for (Dependency dependency : dependencies) {
-            // dependency.version() == null means the default Ignite classpath is used.
+            boolean useIgniteVer = dependency.version() == null;
+
             String pathToArtifact = MavenUtils.getPathToArtifact(
-                dependency.version() == null ? APACHE_IGNITE_GROUP_ID : dependency.groupId(),
+                useIgniteVer ? APACHE_IGNITE_GROUP_ID : dependency.groupId(),
                 dependency.artifactId(),
-                dependency.version() == null ? ver : dependency.version(),
-                dependency.classifier());
+                useIgniteVer ? ver : dependency.version(),
+                dependency.classifier(),
+                useIgniteVer ? getRepositoryUrl(ver) : null);
 
             pathBuilder.append(pathToArtifact).append(File.pathSeparator);
         }
@@ -250,6 +252,15 @@ public abstract class IgniteCompatibilityAbstractTest extends GridCommonAbstract
      */
     protected long getNodeJoinTimeout() {
         return NODE_JOIN_TIMEOUT;
+    }
+
+    /**
+     * @param igniteVer Ignite version to test.
+     * @return Additional repository URL to download Ignite artifacts from,
+     *     or {@code null} if no additional repository is needed.
+     */
+    @Nullable protected String getRepositoryUrl(String igniteVer) {
+        return null;
     }
 
     /**
