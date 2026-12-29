@@ -89,7 +89,6 @@ import static org.apache.ignite.internal.management.api.CommandUtils.parameterEx
 import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedCommandName;
 import static org.apache.ignite.internal.management.api.CommandUtils.valueExample;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
-import static org.apache.ignite.internal.management.api.CommandUtils.visitParametersAndGroups;
 
 /**
  * Class that execute several commands passed via command line.
@@ -730,7 +729,7 @@ public class CommandHandler {
 
         List<T2<String, String>> params = new ArrayList<>();
 
-        visitCommandParams(argCls, (prefix, grp, fld) -> {
+        visitCommandParams(argCls, (prefix, argGrp, fld) -> {
             if (!hasDescription(fld))
                 return;
 
@@ -763,7 +762,7 @@ public class CommandHandler {
     private static void printExample(String usage, Class<?> argCls, Consumer<String> out) {
         StringBuilder bldr = new StringBuilder(DOUBLE_INDENT + usage);
 
-        visitParametersAndGroups(
+        visitCommandParams(
             argCls,
             (prefix, fld) -> bldr.append(' ').append(fld.isAnnotationPresent(Positional.class)
                 ? valueExample(fld) : parameterExample(fld, true, prefix)),

@@ -336,18 +336,18 @@ public class CommandUtils {
      * @param <A> Argument type.
      */
     public static <A> void visitCommandParams(Class<A> argCls, GridInClosure3<String, ArgumentGroup, Field> visitor) {
-        visitParametersAndGroups(argCls,
+        visitCommandParams(argCls,
             (prefix, fld) -> visitor.apply(prefix, null, fld),
             (prefix, grp, flds) -> flds.forEach(fld -> visitor.apply(prefix, grp, fld)));
     }
 
     /** Visits ungrouped arguments individually and each argument group as a whole, with its option prefix. */
-    public static <A> void visitParametersAndGroups(
+    public static <A> void visitCommandParams(
         Class<A> argCls,
-        BiConsumer<String, Field> argVisitor,
-        GridInClosure3<String, ArgumentGroup, List<Field>> argGrpVisitor
+        BiConsumer<String, Field> paramVisitor,
+        GridInClosure3<String, ArgumentGroup, List<Field>> argumentGroupVisitor
     ) {
-        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, argVisitor, argGrpVisitor);
+        visitParameters(argCls, "", new HashSet<>(), CommandUtils::nestedPrefix, paramVisitor, argumentGroupVisitor);
     }
 
     /** Appends a nested field name to its enclosing option prefix. */
@@ -357,19 +357,19 @@ public class CommandUtils {
 
     /** Visits each object's positional arguments, named arguments and local groups before descending into its children. */
     private static <T> void visitParameters(
-        Class<?> cls,
+        Class<?> argCls,
         T ctx,
         Set<Class<?>> path,
         BiFunction<T, Field, T> nested,
-        BiConsumer<T, Field> argVisitor,
-        GridInClosure3<T, ArgumentGroup, List<Field>> argGrpVisitor
+        BiConsumer<T, Field> paramVisitor,
+        GridInClosure3<T, ArgumentGroup, List<Field>> argumentGroupVisitor
     ) {
-        if (!path.add(cls))
-            throw new IllegalArgumentException("Circular nested arguments: " + cls.getName());
+        if (!path.add(argCls))
+            throw new IllegalArgumentException("Circular nested arguments: " + argCls.getName());
 
         List<Class<?>> classes = new ArrayList<>();
 
-        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass())
+        for (Class<?> c = argCls; c != null && c != Object.class; c = c.getSuperclass())
             classes.add(c);
 
         List<Field> fields = new ArrayList<>();
@@ -386,28 +386,28 @@ public class CommandUtils {
 
         Map<ArgumentGroup, List<Field>> grps = new LinkedHashMap<>();
 
-        for (ArgumentGroup grp : cls.getAnnotationsByType(ArgumentGroup.class)) {
+        for (ArgumentGroup grp : argCls.getAnnotationsByType(ArgumentGroup.class)) {
             Set<String> names = Set.of(grp.value());
             List<Field> members = fields.stream().filter(fld -> names.contains(fld.getName())).toList();
 
             if (members.isEmpty() || members.size() != names.size())
-                throw new IllegalArgumentException("Invalid argument group in " + cls.getName() + ": " + grp);
+                throw new IllegalArgumentException("Invalid argument group in " + argCls.getName() + ": " + grp);
 
             fields.removeAll(members);
             grps.put(grp, members);
         }
 
-        fields.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> argVisitor.accept(ctx, fld));
+        fields.stream().filter(fld -> fld.isAnnotationPresent(Positional.class)).forEach(fld -> paramVisitor.accept(ctx, fld));
 
-        fields.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> argVisitor.accept(ctx, fld));
+        fields.stream().filter(fld -> !fld.isAnnotationPresent(Positional.class)).forEach(fld -> paramVisitor.accept(ctx, fld));
 
         // An argument group can only contain fields of the same object, so they all share one prefix.
-        grps.forEach((grp, members) -> argGrpVisitor.apply(ctx, grp, members));
+        grps.forEach((grp, members) -> argumentGroupVisitor.apply(ctx, grp, members));
 
         for (Field fld : children)
-            visitParameters(fld.getType(), nested.apply(ctx, fld), path, nested, argVisitor, argGrpVisitor);
+            visitParameters(fld.getType(), nested.apply(ctx, fld), path, nested, paramVisitor, argumentGroupVisitor);
 
-        path.remove(cls);
+        path.remove(argCls);
     }
 
     /** @return {@code True} if argument has description. */
