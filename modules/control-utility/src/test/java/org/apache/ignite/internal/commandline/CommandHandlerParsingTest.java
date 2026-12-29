@@ -1200,11 +1200,16 @@ public class CommandHandlerParsingTest {
         assertThrows(null, () -> parseOptions(opts, "--io-limits-size", "-1"), IllegalArgumentException.class, "Negative size");
     }
 
-    /** Checks that two instances of the same type have independent options and argument groups. */
+    /** Checks that nested objects share the positional argument sequence but have independent named options and groups. */
     @Test
     public void testNestedArgumentPrefixes() {
         /** */
         class Endpoints {
+            /** */
+            @Positional
+            @Argument
+            private String name;
+
             /** */
             @NestedArguments
             private final Endpoint src = new Endpoint();
@@ -1214,11 +1219,14 @@ public class CommandHandlerParsingTest {
             private final Endpoint dest = new Endpoint();
         }
 
-        Endpoints cfg = parseOptions(new Endpoints(), "--src-addr", "a:10800", "--dest-addr", "b:10801",
+        Endpoints cfg = parseOptions(new Endpoints(), "pair", "--src-addr", "a", "10800", "--dest-addr", "b", "10801",
             "--src-io-limits-size", "42", "--dest-io-limits-unlimited");
 
-        assertEquals("a:10800", cfg.src.addr);
-        assertEquals("b:10801", cfg.dest.addr);
+        assertEquals("pair", cfg.name);
+        assertEquals("a", cfg.src.addr);
+        assertEquals("b", cfg.dest.addr);
+        assertEquals(10800, cfg.src.port);
+        assertEquals(10801, cfg.dest.port);
         assertEquals(42, cfg.src.ioLimits.size);
         assertTrue(cfg.dest.ioLimits.unlimited);
 
@@ -1226,11 +1234,11 @@ public class CommandHandlerParsingTest {
 
         CommandHandler.printArguments("tool.sh", Endpoints.class, help::add);
 
-        assertTrue(help.get(0).contains("tool.sh [--src-addr addr]"));
+        assertTrue(help.get(0).contains("tool.sh name [port] [--src-addr addr]"));
         assertTrue(help.get(0).contains("[--dest-io-limits-enabled] --dest-io-limits-size size|--dest-io-limits-unlimited"));
         assertTrue(help.stream().anyMatch(line -> line.contains("--src-io-limits-size") && line.contains("Maximum size")));
 
-        Throwable err = assertThrows(null, () -> parseOptions(new Endpoints(), "--src-io-limits-unlimited"),
+        Throwable err = assertThrows(null, () -> parseOptions(new Endpoints(), "pair", "--src-io-limits-unlimited"),
             IllegalArgumentException.class, "--dest-io-limits-size");
 
         assertTrue(err.getMessage().contains("--dest-io-limits-unlimited"));
@@ -1418,6 +1426,11 @@ public class CommandHandlerParsingTest {
         /** */
         @Argument(optional = true)
         private String addr;
+
+        /** */
+        @Positional
+        @Argument(optional = true)
+        private int port;
 
         /** */
         @NestedArguments
