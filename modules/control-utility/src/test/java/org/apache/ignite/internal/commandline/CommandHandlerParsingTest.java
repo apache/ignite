@@ -128,7 +128,6 @@ import static org.apache.ignite.internal.commandline.argument.parser.CLIArgument
 import static org.apache.ignite.internal.management.api.CommandUtils.cmdText;
 import static org.apache.ignite.internal.management.api.CommandUtils.executable;
 import static org.apache.ignite.internal.management.api.CommandUtils.fillArgument;
-import static org.apache.ignite.internal.management.api.CommandUtils.toFormattedFieldName;
 import static org.apache.ignite.internal.management.api.CommandUtils.visitCommandParams;
 import static org.apache.ignite.testframework.GridTestUtils.assertThrows;
 import static org.apache.ignite.util.GridCommandHandlerIndexingCheckSizeTest.CACHE;
@@ -1179,24 +1178,78 @@ public class CommandHandlerParsingTest {
         Options opts = new Options();
         Limits limits = opts.limits;
 
-        assertSame(opts, parseOptions(opts, "--size", "42"));
+        assertSame(opts, parseOptions(opts, "--limits-size", "42"));
 
         assertSame(limits, opts.limits);
         assertEquals(42, limits.size());
         assertTrue(limits.enabled);
 
         // Explicitly repeating the configured value still satisfies the required group.
-        parseOptions(opts, "--size", "42");
+        parseOptions(opts, "--limits-size", "42");
 
         List<String> help = new ArrayList<>();
 
         CommandHandler.printArguments("tool.sh", Options.class, help::add);
 
-        assertTrue(help.get(0).contains("tool.sh [--enabled] --size size|--unlimited"));
+        assertTrue(help.get(0).contains("tool.sh [--limits-enabled] --limits-size size|--limits-unlimited"));
         assertTrue(help.stream().anyMatch(line -> line.contains("Maximum size")));
 
-        assertThrows(null, () -> parseOptions(opts, "--size", "42", "--unlimited"), IllegalArgumentException.class, "Only one of");
-        assertThrows(null, () -> parseOptions(opts, "--size", "-1"), IllegalArgumentException.class, "Negative size");
+        assertThrows(
+            null,
+            () -> parseOptions(opts, "--limits-size", "42", "--limits-unlimited"),
+            IllegalArgumentException.class,
+            "Only one of"
+        );
+        assertThrows(null, () -> parseOptions(opts, "--limits-size", "-1"), IllegalArgumentException.class, "Negative size");
+    }
+
+    /** Checks that two instances of the same type have independent options and argument groups. */
+    @Test
+    public void testNestedArgumentPrefixes() {
+        /** */
+        class Endpoint {
+            /** */
+            @Argument
+            private String address;
+
+            /** */
+            @NestedArguments
+            private final Limits ioLimits = new Limits();
+        }
+
+        /** */
+        class Endpoints {
+            /** */
+            @NestedArguments
+            private final Endpoint src = new Endpoint();
+
+            /** */
+            @NestedArguments
+            private final Endpoint dest = new Endpoint();
+        }
+
+        Endpoints cfg = parseOptions(new Endpoints(), "--src-address", "a:10800", "--dest-address", "b:10801",
+            "--src-io-limits-size", "42", "--dest-io-limits-unlimited");
+
+        assertEquals("a:10800", cfg.src.address);
+        assertEquals("b:10801", cfg.dest.address);
+        assertEquals(42, cfg.src.ioLimits.size());
+        assertTrue(cfg.dest.ioLimits.unlimited);
+
+        List<String> help = new ArrayList<>();
+
+        CommandHandler.printArguments("tool.sh", Endpoints.class, help::add);
+
+        assertTrue(help.get(0).contains("--src-address address"));
+        assertTrue(help.get(0).contains("--dest-io-limits-size size|--dest-io-limits-unlimited"));
+        assertTrue(help.stream().anyMatch(line -> line.contains("--src-io-limits-size") && line.contains("Maximum size")));
+
+        assertThrows(
+            null,
+            () -> parseOptions(new Endpoints(), "--src-address", "a:10800", "--dest-address", "b:10801", "--src-io-limits-unlimited"),
+            IllegalArgumentException.class,
+            "--dest-io-limits-size"
+        );
     }
 
     /** Checks that omitting a flag preserves the field's default value. */
@@ -1228,7 +1281,7 @@ public class CommandHandlerParsingTest {
 
         parser.parse(asList(args).listIterator());
 
-        return fillArgument(opts, (fld, pos) -> parser.get(pos), fld -> parser.get(toFormattedFieldName(fld)));
+        return fillArgument(opts, (fld, pos) -> parser.get(pos), (fld, name) -> parser.get(name));
     }
 
     /** */
@@ -1242,16 +1295,13 @@ public class CommandHandlerParsingTest {
 
         Derived opts = new Derived();
 
-        parseOptions(opts, "--size", "7");
+        parseOptions(opts, "--limits-size", "7");
 
         assertEquals(7, ((Options)opts).limits.size);
         assertEquals(0, opts.limits.size);
     }
 
-    /**
-     * Checks that a root argument can share a common flag: it defaults to {@code false} and becomes {@code true} when specified.
-     * The parser rejects the same flag in a nested object as a duplicate.
-     */
+    /** Checks that a shared root flag keeps its common default and a nested flag has a separate name. */
     @Test
     public void testSharedFlag() {
         List<CLIArgument<?>> common = List.of(optionalArgument("--enabled", boolean.class).build());
@@ -1263,7 +1313,13 @@ public class CommandHandlerParsingTest {
         parser.parse(asList("--enabled").listIterator());
 
         assertEquals(Boolean.TRUE, parser.get("--enabled"));
-        assertThrows(null, () -> createArgumentParser(Options.class, common, null), IllegalArgumentException.class, "--enabled");
+
+        CLIArgumentParser nested = createArgumentParser(Options.class, common, null);
+
+        nested.parse(asList("--limits-enabled").listIterator());
+
+        assertEquals(Boolean.FALSE, nested.get("--enabled"));
+        assertEquals(Boolean.TRUE, nested.get("--limits-enabled"));
     }
 
     /** */
@@ -1273,15 +1329,15 @@ public class CommandHandlerParsingTest {
         class Duplicate extends Options {
             /** */
             @Argument
-            private int size;
+            private int limitsSize;
         }
 
-        assertThrows(null, () -> createArgumentParser(Duplicate.class, List.of(), null), IllegalArgumentException.class, "--size");
+        assertThrows(null, () -> createArgumentParser(Duplicate.class, List.of(), null), IllegalArgumentException.class, "--limits-size");
         assertThrows(
             null,
-            () -> createArgumentParser(Options.class, List.of(optionalArgument("--size", String.class).build()), null),
+            () -> createArgumentParser(Options.class, List.of(optionalArgument("--limits-size", String.class).build()), null),
             IllegalArgumentException.class,
-            "--size"
+            "--limits-size"
         );
     }
 

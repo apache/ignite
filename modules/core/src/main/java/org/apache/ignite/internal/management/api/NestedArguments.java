@@ -23,8 +23,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Exposes the annotated arguments of an existing nested object as options of the enclosing command.
- * Nested options share the command's namespace. Argument groups are local to the declaring object.
+ * Exposes the arguments of an existing nested object. Its field name prefixes each named option:
+ * {@code cacheData.batchSize} becomes {@code --cache-data-batch-size}. Argument groups are local to the declaring object.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)

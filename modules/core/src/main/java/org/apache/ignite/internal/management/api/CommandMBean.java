@@ -20,7 +20,6 @@ package org.apache.ignite.internal.management.api;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.management.Attribute;
@@ -36,6 +35,7 @@ import javax.management.ReflectionException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.dto.IgniteDataTransferObject;
+import org.apache.ignite.internal.util.lang.GridInClosure3;
 import org.apache.ignite.internal.util.typedef.F;
 
 import static javax.management.MBeanOperationInfo.ACTION;
@@ -139,7 +139,7 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
     @Override public MBeanInfo getMBeanInfo() {
         List<MBeanParameterInfo> args = new ArrayList<>();
 
-        BiConsumer<ArgumentGroup, Field> fldCnsmr = (argGrp, fld) -> {
+        GridInClosure3<String, ArgumentGroup, Field> fldCnsmr = (prefix, argGrp, fld) -> {
             String descStr = "";
 
             if ((argGrp != null && argGrp.optional()) || fld.getAnnotation(Argument.class).optional())
@@ -164,14 +164,14 @@ public class CommandMBean<A extends IgniteDataTransferObject, R> implements Dyna
                 descStr += bldr.toString();
             }
 
-            args.add(new MBeanParameterInfo(fld.getName(), String.class.getName(), descStr));
+            args.add(new MBeanParameterInfo(prefix + fld.getName(), String.class.getName(), descStr));
         };
 
         visitCommandParams(
             cmd.argClass(),
-            fld -> fldCnsmr.accept(null, fld),
-            fld -> fldCnsmr.accept(null, fld),
-            (grp, flds) -> flds.forEach(fld -> fldCnsmr.accept(grp, fld))
+            (prefix, fld) -> fldCnsmr.apply(prefix, null, fld),
+            (prefix, fld) -> fldCnsmr.apply(prefix, null, fld),
+            (prefix, grp, flds) -> flds.forEach(fld -> fldCnsmr.apply(prefix, grp, fld))
         );
 
         return new MBeanInfo(
