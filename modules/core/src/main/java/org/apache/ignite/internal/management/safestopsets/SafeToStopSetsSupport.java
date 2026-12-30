@@ -33,6 +33,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.apache.ignite.cache.CacheMode;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.internal.util.GridArgumentCheck;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -260,8 +261,7 @@ public final class SafeToStopSetsSupport {
         List<ClusterNode> nodes,
         int maxSetSize
     ) {
-        if (maxSetSize < 1)
-            throw new IllegalArgumentException("maxSetSize must be >= 1, got " + maxSetSize);
+        GridArgumentCheck.ensure(maxSetSize >= 1, "maxSetSize must be >= 1, got " + maxSetSize);
 
         List<List<Integer>> grps = new ArrayList<>();
 

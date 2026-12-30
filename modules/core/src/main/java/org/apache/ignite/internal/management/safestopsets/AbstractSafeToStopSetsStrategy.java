@@ -20,6 +20,7 @@ package org.apache.ignite.internal.management.safestopsets;
 import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.internal.util.GridArgumentCheck;
 
 /**
  * Base class for the strategies that read the partition owners and build the answer from them with the common
@@ -47,9 +48,8 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
 
         int maxGrpSize = maxSetSize(ctx);
 
-        if (maxGrpSize < 1)
-            throw new IllegalArgumentException(
-                getClass().getName() + ": maxSetSize must be >= 1, got " + maxGrpSize);
+        GridArgumentCheck.ensure(maxGrpSize >= 1,
+            getClass().getName() + ": maxSetSize must be >= 1, got " + maxGrpSize);
 
         List<List<UUID>> result = SafeToStopSetsSupport.greedy(hg, order, maxGrpSize);
 

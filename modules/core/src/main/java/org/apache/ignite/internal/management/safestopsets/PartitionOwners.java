@@ -17,8 +17,6 @@
 
 package org.apache.ignite.internal.management.safestopsets;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.apache.ignite.internal.util.typedef.internal.S;
@@ -51,7 +49,7 @@ public final class PartitionOwners {
     public PartitionOwners(String grpName, int part, List<UUID> ownerIds) {
         this.grpName = grpName;
         this.part = part;
-        this.ownerIds = Collections.unmodifiableList(new ArrayList<>(ownerIds));
+        this.ownerIds = List.copyOf(ownerIds);
     }
 
     /**
