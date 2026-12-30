@@ -34,43 +34,43 @@ import org.apache.ignite.lang.IgniteExperimental;
 public class TestCommand extends TestCommands {
     /** */
     public TestCommand() {
-        commands.register("Status", new StatusCommand());
+        snapshotCommands.register("Status", new StatusCommand());
 
-        rootCommands.register("Tx", TxCommandArg.class);
-        rootCommands.register("Cache", new Registry()).register("IdleVerify", CacheIdleVerifyCommandArg.class);
-        rootCommands.register("Limit", NoArg.class);
-        rootCommands.register("MinSize", new Registry()).register("List", NoArg.class);
-        rootCommands.register("Limits", NoArg.class);
+        rootCollisions.register("Tx", TxCommandArg.class);
+        rootCollisions.register("Cache", new Registry()).register("IdleVerify", CacheIdleVerifyCommandArg.class);
+        rootCollisions.register("Limit", NoArg.class);
+        rootCollisions.register("MinSize", new Registry()).register("List", NoArg.class);
+        rootCollisions.register("Limits", NoArg.class);
 
-        Registry tx = subcommands.register("Tx", new TxCommand());
+        Registry tx = subcommandCollisions.register("Tx", new TxCommand());
 
         tx.register("Limit", NoArg.class);
         tx.register("Info", NoArg.class); // A prefixed subcommand cannot be a value of --label.
-        subcommands.register("Scan", KillScanCommandArg.class).register("List", NoArg.class);
+        subcommandCollisions.register("Scan", KillScanCommandArg.class).register("List", NoArg.class);
 
-        Registry cache = subcommands.register("Cache", new Registry());
+        Registry cache = subcommandCollisions.register("Cache", new Registry());
         Registry metrics = cache.register("Metrics", CacheMetricsCommandArg.class);
 
         metrics.register("Enable", new Registry()).register("List", NoArg.class);
         metrics.register("ListItems", NoArg.class);
 
-        arguments.register("Contention", ContentionArg.class);
-        arguments.register("Checkpoint", CheckpointArg.class);
-        arguments.register("Copy", CopyArg.class);
+        argumentChanges.register("Contention", ContentionArg.class);
+        argumentChanges.register("Checkpoint", CheckpointArg.class);
+        argumentChanges.register("Copy", CopyArg.class);
 
-        arguments.register("Details", DetailsArg.class);
-        arguments.register("ById", ByIdArg.class);
-        arguments.register("Lookup", LookupArg.class);
-        arguments.register("Nodes", TxCommandArg.class);
-        arguments.register("Hosts", NodesWithHostsArg.class);
-        arguments.register("Flags", FlagsArg.class);
-        arguments.register("Version", VersionArg.class);
-        arguments.register("BoxedVersion", BoxedVersionArg.class);
-        arguments.register("Hitrate", HitrateArg.class);
+        argumentChanges.register("Details", DetailsArg.class);
+        argumentChanges.register("ById", ByIdArg.class);
+        argumentChanges.register("Lookup", LookupArg.class);
+        argumentChanges.register("Nodes", TxCommandArg.class);
+        argumentChanges.register("Hosts", NodesWithHostsArg.class);
+        argumentChanges.register("Flags", FlagsArg.class);
+        argumentChanges.register("Version", VersionArg.class);
+        argumentChanges.register("BoxedVersion", BoxedVersionArg.class);
+        argumentChanges.register("Hitrate", HitrateArg.class);
 
-        arguments.register("Scan", ScanArg.class);
-        arguments.register("Verify", VerifyArg.class);
-        arguments.register("Metrics", MetricsArg.class);
+        argumentChanges.register("Scan", ScanArg.class);
+        argumentChanges.register("Verify", VerifyArg.class);
+        argumentChanges.register("Metrics", MetricsArg.class);
     }
 
     /** */

@@ -67,15 +67,27 @@ public class CommandFormatTest {
     /** */
     @Test
     public void testCommandSnapshots() throws Exception {
-        checkSnapshot("old", old.commands);
-        checkSnapshot("new", cur.commands);
+        checkSnapshot("old", old.snapshotCommands);
+        checkSnapshot("new", cur.snapshotCommands);
+    }
+
+    /** */
+    @Test
+    public void testUnchangedCommandsAreCompatible() throws Exception {
+        for (TestCommands cmds : List.of(old, cur)) {
+            for (Registry reg : List.of(cmds.snapshotCommands, cmds.rootCollisions, cmds.subcommandCollisions, cmds.argumentChanges)) {
+                String json = snapshot(reg);
+
+                assertEquals(List.of(), compare(json, json, Set.of()));
+            }
+        }
     }
 
     /** */
     @Test
     public void testCommandRemovalsAndExperimentalStatus() throws Exception {
-        String oldJson = snapshot(old.commands);
-        String curJson = snapshot(cur.commands);
+        String oldJson = snapshot(old.snapshotCommands);
+        String curJson = snapshot(cur.snapshotCommands);
 
         List<String> errs = List.of(
             "Command removed [cmd=--list]",
@@ -96,16 +108,15 @@ public class CommandFormatTest {
     /** */
     @Test
     public void testWiderQueueSizeAndOptionalArgumentsAreCompatible() throws Exception {
-        checkCommand("Contention");
+        assertCompatible("Contention");
     }
 
     /** */
     @Test
     public void testIncompatibleCheckpointOptions() throws Exception {
-        checkCommand("Checkpoint",
+        assertIncompatible("Checkpoint",
             "Argument removed [cmd=--checkpoint, arg=--wait-for-finish]",
-            "Argument type changed [cmd=--checkpoint, arg=--timeout, old=" + ArgumentType.of(long.class) +
-                ", cur=" + ArgumentType.of(int.class) + ']',
+            "Argument type changed [cmd=--checkpoint, arg=--timeout, old=long, cur=int]",
             "Mandatory argument added [cmd=--checkpoint, args=[--reason]]",
             "Mandatory argument added [cmd=--checkpoint, args=[--force]]"
         );
@@ -114,45 +125,48 @@ public class CommandFormatTest {
     /** */
     @Test
     public void testReorderedPositionalArguments() throws Exception {
-        checkCommand("Copy",
+        assertIncompatible("Copy",
             "Positional argument moved [cmd=--copy, arg=source, old=0, cur=1]",
             "Positional argument moved [cmd=--copy, arg=destination, old=1, cur=0]",
             "Argument removed [cmd=--copy, arg=count]"
         );
     }
 
-    /** */
+    /** A zero type ID counts as absent. */
     @Test
-    public void testIncompatibleArgumentGroups() throws Exception {
-        checkCommand("Details", "Required group tightened [cmd=--details, args=[--typeid]]");
+    public void testTypeIdAndNameGroup() throws Exception {
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> parse("--meta", "details", "--typeId", "0"));
 
-        checkCommand("ById", "Mandatory argument added [cmd=--by-id, args=[--typeid]]");
+        assertTrue(err.getMessage(), err.getMessage().startsWith("One of "));
 
-        checkCommand("Lookup", "Review changed group default [cmd=--lookup, arg=--typeid]");
+        MetaDetailsCommandArg arg = parse("--meta", "details", "--typeId", "0", "--typeName", "T");
 
-        checkCommand("Nodes", "Arguments became mutually exclusive [cmd=--nodes, args=[--clients, --nodes, --servers]]");
+        assertEquals("T", arg.typeName());
 
-        checkCommand("Flags", "Omitted flags count as set in exclusive group [cmd=--flags, flags=[--remote]]");
-
-        checkCommand("Version", "Review changed group default [cmd=--version, arg=topologyVersion]");
+        assertIncompatible("Details", "Required group tightened [cmd=--details, args=[--typeid]]");
+        assertIncompatible("ById", "Mandatory argument added [cmd=--by-id, args=[--typeid]]");
+        assertIncompatible("Lookup", "Review changed group default [cmd=--lookup, arg=--typeid]");
     }
 
     /** */
     @Test
-    public void testNewGroupAlternativePreservesExistingNodeSelectors() throws Exception {
-        checkCommand("Hosts");
+    public void testNodeSelectorGroup() throws Exception {
+        assertIncompatible("Nodes", "Arguments became mutually exclusive [cmd=--nodes, args=[--clients, --nodes, --servers]]");
+        assertCompatible("Hosts");
+        assertIncompatible("Flags", "Omitted flags count as set in exclusive group [cmd=--flags, flags=[--remote]]");
     }
 
     /** */
     @Test
-    public void testBoxedVersionAcceptsZeroInRequiredGroup() throws Exception {
-        checkCommand("BoxedVersion");
+    public void testVersionGroupDefault() throws Exception {
+        assertIncompatible("Version", "Review changed group default [cmd=--version, arg=topologyVersion]");
+        assertCompatible("BoxedVersion");
     }
 
     /** */
     @Test
     public void testMetricNameSatisfiesGroupWithZeroInterval() throws Exception {
-        checkCommand("Hitrate");
+        assertCompatible("Hitrate");
     }
 
     /** */
@@ -164,7 +178,7 @@ public class CommandFormatTest {
         assertEquals(Integer.valueOf(5), tx.limit());
         assertArrayEquals(new String[] {"--limit"}, verify.caches());
 
-        checkChanges(old.rootCommands, cur.rootCommands,
+        assertIncompatible(old.rootCollisions, cur.rootCollisions,
             "Command shadows argument [cmd=--tx, arg=--limit]",
             "Command shadows argument [cmd=--tx, arg=--min-size]",
             "Commands may shadow positional arguments [cmds=[--limit, --limits, --min-size]]"
@@ -178,7 +192,7 @@ public class CommandFormatTest {
 
         assertArrayEquals(new String[] {"list_items"}, arg.caches());
 
-        checkChanges(old.subcommands, cur.subcommands,
+        assertIncompatible(old.subcommandCollisions, cur.subcommandCollisions,
             "Subcommand shadows argument [cmd=--tx, arg=--limit]",
             "Review possible subcommand collision [cmd=--scan, arg=cacheName, subcommand=list]",
             "Review possible subcommand collision [cmd=--cache metrics, arg=operation, subcommand=enable]",
@@ -189,11 +203,9 @@ public class CommandFormatTest {
     /** Checks options that shadow positional values. */
     @Test
     public void testOptionCollisions() throws Exception {
-        checkCommand("Scan", "Review possible option collision [cmd=--scan, arg=cacheName, option=--dry-run]");
-
-        checkCommand("Verify", "Review possible option collision [cmd=--verify, arg=caches, option=--dry-run]");
-
-        checkCommand("Metrics", "Review possible option collision [cmd=--metrics, arg=operation, option=enable]");
+        assertIncompatible("Scan", "Review possible option collision [cmd=--scan, arg=cacheName, option=--dry-run]");
+        assertIncompatible("Verify", "Review possible option collision [cmd=--verify, arg=caches, option=--dry-run]");
+        assertIncompatible("Metrics", "Review possible option collision [cmd=--metrics, arg=operation, option=enable]");
     }
 
     /** CLI argument names must be unique regardless of case. */
@@ -208,18 +220,6 @@ public class CommandFormatTest {
     @Test
     public void testDoesNotCallSetters() {
         assertTrue(new CommandFormat(GroupedOutput.class, false).defaults().containsKey("--out"));
-    }
-
-    /** A zero type ID counts as absent. */
-    @Test
-    public void testTypeIdDefault() {
-        IllegalArgumentException err = assertThrows(IllegalArgumentException.class, () -> parse("--meta", "details", "--typeId", "0"));
-
-        assertTrue(err.getMessage(), err.getMessage().startsWith("One of "));
-
-        MetaDetailsCommandArg arg = parse("--meta", "details", "--typeId", "0", "--typeName", "T");
-
-        assertEquals("T", arg.typeName());
     }
 
     /** Scalars and arrays follow the same widening rules. */
@@ -257,6 +257,7 @@ public class CommandFormatTest {
         ArgumentType allModes = ArgumentType.of(RoundingMode[].class);
         ArgumentType onlyUp = new ArgumentType("enum", true, Set.of("UP"));
 
+        assertEquals("enum[] [UP]", onlyUp.toString());
         assertFalse(onlyUp.accepts(allModes));
         assertTrue(allModes.accepts(onlyUp));
     }
@@ -279,22 +280,30 @@ public class CommandFormatTest {
         assertEquals(ver, mapper.readTree(exp), mapper.readTree(snapshot(reg)));
     }
 
-    /** An empty error list requires a compatible change. */
-    private static void checkCommand(String name, String... expErrs) throws Exception {
-        checkChanges(old.arguments.only(name), cur.arguments.only(name), expErrs);
+    /** */
+    private static void assertCompatible(String name) throws Exception {
+        assertEquals(name, List.of(), checkChanges(old.argumentChanges.only(name), cur.argumentChanges.only(name)));
+    }
+
+    /** */
+    private static void assertIncompatible(String name, String... expErrs) throws Exception {
+        assertIncompatible(old.argumentChanges.only(name), cur.argumentChanges.only(name), expErrs);
     }
 
     /** Checks error counts in any order. */
-    private static void checkChanges(Registry oldReg, Registry curReg, String... expErrs) throws Exception {
+    private static void assertIncompatible(Registry oldReg, Registry curReg, String... expErrs) throws Exception {
+        assertTrue("Specify at least one expected error", expErrs.length > 0);
+        assertEquals(HashMultiset.create(List.of(expErrs)), HashMultiset.create(checkChanges(oldReg, curReg)));
+    }
+
+    /** */
+    private static List<String> checkChanges(Registry oldReg, Registry curReg) throws Exception {
         String oldJson = snapshot(oldReg);
         String curJson = snapshot(curReg);
 
         assertNotEquals("Identical command fixtures", readSnapshot(oldJson), readSnapshot(curJson));
 
-        List<String> errs = compare(oldJson, curJson, Set.of());
-
-        assertEquals(HashMultiset.create(List.of(expErrs)), HashMultiset.create(errs));
-        assertEquals("Unchanged commands", List.of(), compare(curJson, curJson, Set.of()));
+        return compare(oldJson, curJson, Set.of());
     }
 
     /** Declares typeid alongside the inherited typeId. */

@@ -41,16 +41,16 @@ import static javax.tools.StandardLocation.CLASS_OUTPUT;
 /** Shared API for the separately compiled old and new command definitions. */
 public class TestCommands {
     /** Commands represented in TestCommand.json. */
-    public final Registry commands = new Registry();
+    public final Registry snapshotCommands = new Registry();
 
     /** */
-    public final Registry rootCommands = new Registry();
+    public final Registry rootCollisions = new Registry();
 
     /** */
-    public final Registry subcommands = new Registry();
+    public final Registry subcommandCollisions = new Registry();
 
     /** Commands compared individually to isolate argument changes. */
-    public final Registry arguments = new Registry();
+    public final Registry argumentChanges = new Registry();
 
     /** Compile each version in isolation so both can use the same class names. */
     static TestCommands compile(String ver) throws Exception {

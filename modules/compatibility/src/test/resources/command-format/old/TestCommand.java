@@ -34,34 +34,34 @@ import org.apache.ignite.internal.management.tx.TxCommandArg;
 public class TestCommand extends TestCommands {
     /** */
     public TestCommand() {
-        commands.register("List", SystemViewCommandArg.class).register("Details", new MetaDetailsCommand());
-        commands.register("Lists", NoArg.class);
-        commands.register("Status", NoArg.class);
+        snapshotCommands.register("List", SystemViewCommandArg.class).register("Details", new MetaDetailsCommand());
+        snapshotCommands.register("Lists", NoArg.class);
+        snapshotCommands.register("Status", NoArg.class);
 
-        rootCommands.register("Tx", TxCommandArg.class);
-        rootCommands.register("Cache", new Registry()).register("IdleVerify", CacheIdleVerifyCommandArg.class);
+        rootCollisions.register("Tx", TxCommandArg.class);
+        rootCollisions.register("Cache", new Registry()).register("IdleVerify", CacheIdleVerifyCommandArg.class);
 
-        subcommands.register("Tx", new TxCommand());
-        subcommands.register("Scan", KillScanCommandArg.class);
-        subcommands.register("Cache", new Registry()).register("Metrics", CacheMetricsCommandArg.class);
+        subcommandCollisions.register("Tx", new TxCommand());
+        subcommandCollisions.register("Scan", KillScanCommandArg.class);
+        subcommandCollisions.register("Cache", new Registry()).register("Metrics", CacheMetricsCommandArg.class);
 
-        arguments.register("Contention", CacheContentionCommandArg.class);
-        arguments.register("Checkpoint", CheckpointCommandArg.class);
-        arguments.register("Copy", CopyArg.class);
+        argumentChanges.register("Contention", CacheContentionCommandArg.class);
+        argumentChanges.register("Checkpoint", CheckpointCommandArg.class);
+        argumentChanges.register("Copy", CopyArg.class);
 
-        arguments.register("Details", MetaDetailsCommandArg.class);
-        arguments.register("ById", MetaDetailsCommandArg.class);
-        arguments.register("Lookup", MetaDetailsCommandArg.class);
-        arguments.register("Nodes", NodesArg.class);
-        arguments.register("Hosts", TxCommandArg.class);
-        arguments.register("Flags", TxCommandArg.class);
-        arguments.register("Version", BaselineVersionCommandArg.class);
-        arguments.register("BoxedVersion", BaselineVersionCommandArg.class);
-        arguments.register("Hitrate", MetricConfigureHitrateCommandArg.class);
+        argumentChanges.register("Details", MetaDetailsCommandArg.class);
+        argumentChanges.register("ById", MetaDetailsCommandArg.class);
+        argumentChanges.register("Lookup", MetaDetailsCommandArg.class);
+        argumentChanges.register("Nodes", NodesArg.class);
+        argumentChanges.register("Hosts", TxCommandArg.class);
+        argumentChanges.register("Flags", TxCommandArg.class);
+        argumentChanges.register("Version", BaselineVersionCommandArg.class);
+        argumentChanges.register("BoxedVersion", BaselineVersionCommandArg.class);
+        argumentChanges.register("Hitrate", MetricConfigureHitrateCommandArg.class);
 
-        arguments.register("Scan", KillScanCommandArg.class);
-        arguments.register("Verify", CacheIdleVerifyCommandArg.class);
-        arguments.register("Metrics", CacheMetricsCommandArg.class);
+        argumentChanges.register("Scan", KillScanCommandArg.class);
+        argumentChanges.register("Verify", CacheIdleVerifyCommandArg.class);
+        argumentChanges.register("Metrics", CacheMetricsCommandArg.class);
     }
 
     /** */

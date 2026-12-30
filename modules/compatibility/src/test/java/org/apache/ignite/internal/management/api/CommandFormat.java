@@ -413,5 +413,10 @@ public record CommandFormat(
             return array == old.array && (name.equals(WIDER_TYPES.get(old.name))
                 || name.equals(old.name) && values.containsAll(old.values));
         }
+
+        /** {@inheritDoc} */
+        @Override public String toString() {
+            return name + (array ? "[]" : "") + (values.isEmpty() ? "" : " " + new TreeSet<>(values));
+        }
     }
 }
