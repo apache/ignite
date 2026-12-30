@@ -494,62 +494,19 @@
     </build>
 
     <profiles>
-        <!--
-            Static null-safety analysis: Error Prone with the NullAway check only (every other Error Prone check is off).
-            Only code marked with org.jspecify.annotations.NullMarked (see package-info.java) is analysed,
-            so the check is adopted package by package.
-
-            Usage: ./mvnw compile -pl modules/calcite -Pnullaway
-        -->
+        <!-- Annotation processors of the module: the explicit processor path of the parent "nullaway" profile turns off classpath discovery. -->
         <profile>
             <id>nullaway</id>
-            <properties>
-                <!-- Last Error Prone line that still runs on JDK 17 (2.43+ needs JDK 21). -->
-                <errorprone.version>2.42.0</errorprone.version>
-                <nullaway.version>0.12.15</nullaway.version>
-            </properties>
             <build>
                 <plugins>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
-                            <!-- Error Prone needs javac internals: fork javac to pass the "-J" flags without touching MAVEN_OPTS. -->
-                            <fork>true</fork>
-                            <compilerArgs combine.children="append">
-                                <arg>-XDcompilePolicy=simple</arg>
-                                <arg>--should-stop=ifError=FLOW</arg>
-                                <arg>-Xplugin:ErrorProne -XepDisableAllChecks -Xep:NullAway:ERROR -XepOpt:NullAway:OnlyNullMarked=true</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
-                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
-                                <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
-                                <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
-                            </compilerArgs>
-                            <!--
-                                An explicit processor path turns off classpath discovery, so the processors the module
-                                already relies on (Ignite codegen, Immutables) are listed next to Error Prone and NullAway.
-                            -->
-                            <annotationProcessorPaths>
-                                <path>
-                                    <groupId>com.google.errorprone</groupId>
-                                    <artifactId>error_prone_core</artifactId>
-                                    <version>${errorprone.version}</version>
-                                </path>
-                                <path>
-                                    <groupId>com.uber.nullaway</groupId>
-                                    <artifactId>nullaway</artifactId>
-                                    <version>${nullaway.version}</version>
-                                </path>
+                            <annotationProcessorPaths combine.children="append">
                                 <path>
                                     <groupId>${project.groupId}</groupId>
                                     <artifactId>ignite-codegen</artifactId>
-                                    <version>${project.version}</version>
                                 </path>
                                 <path>
                                     <groupId>org.immutables</groupId>

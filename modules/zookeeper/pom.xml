@@ -234,4 +234,27 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Annotation processors of the module: the explicit processor path of the parent "nullaway" profile turns off classpath discovery. -->
+        <profile>
+            <id>nullaway</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <annotationProcessorPaths combine.children="append">
+                                <path>
+                                    <groupId>${project.groupId}</groupId>
+                                    <artifactId>ignite-codegen</artifactId>
+                                </path>
+                            </annotationProcessorPaths>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
