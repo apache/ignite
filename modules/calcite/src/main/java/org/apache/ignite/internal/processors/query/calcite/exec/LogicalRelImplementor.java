@@ -41,7 +41,6 @@ import org.apache.calcite.rel.core.Window;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexDynamicParam;
-import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.util.ImmutableBitSet;
@@ -265,6 +264,10 @@ public class LogicalRelImplementor<Row> implements IgniteRelVisitor<Node<Row>> {
     /** {@inheritDoc} */
     @Override public Node<Row> visit(IgniteProject rel) {
         Function<Row, Row> prj = expressionFactory.project(rel.getProjects(), rel.getInput().getRowType());
+
+        // Merge Project over Values to one node.
+        if (rel.getInput() instanceof IgniteValues input)
+            return new ScanNode<>(ctx, rel.getRowType(), values(input), null, prj);
 
         ProjectNode<Row> node = new ProjectNode<>(ctx, rel.getRowType(), prj);
 
@@ -630,11 +633,12 @@ public class LogicalRelImplementor<Row> implements IgniteRelVisitor<Node<Row>> {
 
     /** {@inheritDoc} */
     @Override public Node<Row> visit(IgniteValues rel) {
-        List<RexLiteral> vals = Commons.flat(Commons.cast(rel.getTuples()));
+        return new ScanNode<>(ctx, rel.getRowType(), values(rel));
+    }
 
-        RelDataType rowType = rel.getRowType();
-
-        return new ScanNode<>(ctx, rowType, expressionFactory.values(vals, rowType));
+    /** */
+    private Iterable<Row> values(IgniteValues rel) {
+        return expressionFactory.values(rel.getTuples(), rel.getRowType());
     }
 
     /** {@inheritDoc} */
