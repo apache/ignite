@@ -72,6 +72,13 @@ public interface BinaryWriterEx extends BinaryWriter, BinaryRawWriter, ObjectOut
     void marshal(Object obj) throws BinaryObjectException;
 
     /**
+     * @param obj Object.
+     * @param desc Class descriptor, or {@code null} to resolve it.
+     * @throws BinaryObjectException If failed.
+     */
+    void marshal(Object obj, @Nullable BinaryClassDescriptor desc) throws BinaryObjectException;
+
+    /**
      * Writes a sub array of bytes.
      * @param b the data to be written
      * @param off       the start offset in the data

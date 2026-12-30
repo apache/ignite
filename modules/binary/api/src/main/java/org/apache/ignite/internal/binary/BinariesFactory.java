@@ -86,6 +86,31 @@ public interface BinariesFactory {
         throws BinaryObjectException;
 
     /**
+     * @param in Input stream positioned after the type flag.
+     * @param flag Type flag supported by the direct codec.
+     * @return Decoded value.
+     */
+    public Object readDirectly(BinaryInputStream in, byte flag);
+
+    /**
+     * Marshals a value without creating an object writer.
+     *
+     * @param obj Non-null object.
+     * @param flag Type flag supported by the direct codec.
+     * @return Serialized bytes.
+     */
+    public byte[] marshalDirectly(Object obj, byte flag);
+
+    /**
+     * Writes a value to the output stream without creating an object writer.
+     *
+     * @param obj Non-null object.
+     * @param flag Type flag supported by the direct codec.
+     * @param out Output stream.
+     */
+    public void writeDirectly(Object obj, byte flag, BinaryOutputStream out);
+
+    /**
      * @param ctx Context.
      * @param failIfUnregistered Flag to fail while writing object of unregistered type.
      * @return Writer instance.

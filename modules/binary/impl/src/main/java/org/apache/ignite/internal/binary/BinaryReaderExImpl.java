@@ -551,7 +551,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public boolean[] readBooleanArray() throws BinaryObjectException {
         switch (checkFlag(BOOLEAN_ARR)) {
             case NORMAL:
-                return doReadBooleanArray(in);
+                return BinaryDirectReader.readBooleanArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -617,7 +617,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public short[] readShortArray() throws BinaryObjectException {
         switch (checkFlag(SHORT_ARR)) {
             case NORMAL:
-                return doReadShortArray(in);
+                return BinaryDirectReader.readShortArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -683,7 +683,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public char[] readCharArray() throws BinaryObjectException {
         switch (checkFlag(CHAR_ARR)) {
             case NORMAL:
-                return doReadCharArray(in);
+                return BinaryDirectReader.readCharArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -749,7 +749,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public int[] readIntArray() throws BinaryObjectException {
         switch (checkFlag(INT_ARR)) {
             case NORMAL:
-                return doReadIntArray(in);
+                return BinaryDirectReader.readIntArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -815,7 +815,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public long[] readLongArray() throws BinaryObjectException {
         switch (checkFlag(LONG_ARR)) {
             case NORMAL:
-                return doReadLongArray(in);
+                return BinaryDirectReader.readLongArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -881,7 +881,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public float[] readFloatArray() throws BinaryObjectException {
         switch (checkFlag(FLOAT_ARR)) {
             case NORMAL:
-                return doReadFloatArray(in);
+                return BinaryDirectReader.readFloatArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -947,7 +947,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Nullable @Override public double[] readDoubleArray() throws BinaryObjectException {
         switch (checkFlag(DOUBLE_ARR)) {
             case NORMAL:
-                return doReadDoubleArray(in);
+                return BinaryDirectReader.readDoubleArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -1092,7 +1092,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
 
     /** {@inheritDoc} */
     @Override @Nullable public UUID readUuid() throws BinaryObjectException {
-        return checkFlagNoHandles(UUID) == Flag.NORMAL ? doReadUuid(in) : null;
+        return checkFlagNoHandles(UUID) == Flag.NORMAL ? BinaryDirectReader.readUuid(in) : null;
     }
 
     /** {@inheritDoc} */
@@ -1118,7 +1118,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     @Override @Nullable public UUID[] readUuidArray() throws BinaryObjectException {
         switch (checkFlag(UUID_ARR)) {
             case NORMAL:
-                return doReadUuidArray(in);
+                return BinaryDirectReader.readUuidArray(in);
 
             case HANDLE:
                 return readHandleField();
@@ -1730,6 +1730,9 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
 
         byte flag = in.readByte();
 
+        if (BinaryUtils.canUseDirectCodec(flag))
+            return BinaryDirectReader.read(in, flag);
+
         switch (flag) {
             case NULL:
                 obj = null;
@@ -1768,58 +1771,8 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
 
                 break;
 
-            case BYTE:
-                obj = in.readByte();
-
-                break;
-
-            case SHORT:
-                obj = in.readShort();
-
-                break;
-
-            case INT:
-                obj = in.readInt();
-
-                break;
-
-            case LONG:
-                obj = in.readLong();
-
-                break;
-
-            case FLOAT:
-                obj = in.readFloat();
-
-                break;
-
-            case DOUBLE:
-                obj = in.readDouble();
-
-                break;
-
-            case CHAR:
-                obj = in.readChar();
-
-                break;
-
-            case BOOLEAN:
-                obj = in.readBoolean();
-
-                break;
-
             case DECIMAL:
                 obj = doReadDecimal(in);
-
-                break;
-
-            case STRING:
-                obj = BinaryUtils.doReadString(in);
-
-                break;
-
-            case UUID:
-                obj = doReadUuid(in);
 
                 break;
 
@@ -1838,58 +1791,8 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
 
                 break;
 
-            case BYTE_ARR:
-                obj = BinaryUtils.doReadByteArray(in);
-
-                break;
-
-            case SHORT_ARR:
-                obj = doReadShortArray(in);
-
-                break;
-
-            case INT_ARR:
-                obj = doReadIntArray(in);
-
-                break;
-
-            case LONG_ARR:
-                obj = doReadLongArray(in);
-
-                break;
-
-            case FLOAT_ARR:
-                obj = doReadFloatArray(in);
-
-                break;
-
-            case DOUBLE_ARR:
-                obj = doReadDoubleArray(in);
-
-                break;
-
-            case CHAR_ARR:
-                obj = doReadCharArray(in);
-
-                break;
-
-            case BOOLEAN_ARR:
-                obj = doReadBooleanArray(in);
-
-                break;
-
             case DECIMAL_ARR:
                 obj = doReadDecimalArray(in);
-
-                break;
-
-            case STRING_ARR:
-                obj = BinaryUtils.doReadStringArray(in);
-
-                break;
-
-            case UUID_ARR:
-                obj = doReadUuidArray(in);
 
                 break;
 
@@ -1965,18 +1868,6 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
         }
 
         return obj;
-    }
-
-    /**
-     * @param fieldId Field ID.
-     * @return Deserialized object.
-     * @throws BinaryObjectException If failed.
-     */
-    @Nullable Object readField(int fieldId) throws BinaryObjectException {
-        if (!findFieldById(fieldId))
-            return null;
-
-        return new BinaryReaderExImpl(ctx, in, ldr, hnds, false, true).deserialize();
     }
 
     /**
@@ -2081,7 +1972,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                 return doReadDecimal(in);
 
             case GridBinaryMarshaller.UUID:
-                return doReadUuid(in);
+                return BinaryDirectReader.readUuid(in);
 
             case GridBinaryMarshaller.TIME:
                 return doReadTime(in);
@@ -2093,28 +1984,28 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                 return doReadDate(in);
 
             case GridBinaryMarshaller.BOOLEAN_ARR:
-                return doReadBooleanArray(in);
+                return BinaryDirectReader.readBooleanArray(in);
 
             case GridBinaryMarshaller.BYTE_ARR:
                 return BinaryUtils.doReadByteArray(in);
 
             case GridBinaryMarshaller.CHAR_ARR:
-                return doReadCharArray(in);
+                return BinaryDirectReader.readCharArray(in);
 
             case GridBinaryMarshaller.SHORT_ARR:
-                return doReadShortArray(in);
+                return BinaryDirectReader.readShortArray(in);
 
             case GridBinaryMarshaller.INT_ARR:
-                return doReadIntArray(in);
+                return BinaryDirectReader.readIntArray(in);
 
             case GridBinaryMarshaller.LONG_ARR:
-                return doReadLongArray(in);
+                return BinaryDirectReader.readLongArray(in);
 
             case GridBinaryMarshaller.FLOAT_ARR:
-                return doReadFloatArray(in);
+                return BinaryDirectReader.readFloatArray(in);
 
             case GridBinaryMarshaller.DOUBLE_ARR:
-                return doReadDoubleArray(in);
+                return BinaryDirectReader.readDoubleArray(in);
 
             case GridBinaryMarshaller.STRING_ARR:
                 return BinaryUtils.doReadStringArray(in);
@@ -2123,7 +2014,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                 return doReadDecimalArray(in);
 
             case GridBinaryMarshaller.UUID_ARR:
-                return doReadUuidArray(in);
+                return BinaryDirectReader.readUuidArray(in);
 
             case GridBinaryMarshaller.TIME_ARR:
                 return doReadTimeArray(in);
@@ -2629,7 +2520,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                 case BINARY:
                 default:
 
-                    Object val = fld.dynamic ? readField(fld.id) : readFixedType(fld);
+                    Object val = fld.dynamic ? readObject(fld.id) : readFixedType(fld);
 
                     try {
                         if (val != null || !fld.field.getType().isPrimitive())
@@ -2958,69 +2849,6 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
     /**
      * @return Value.
      */
-    private static boolean[] doReadBooleanArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readBooleanArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static short[] doReadShortArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readShortArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static char[] doReadCharArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readCharArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static int[] doReadIntArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readIntArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static long[] doReadLongArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readLongArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static float[] doReadFloatArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readFloatArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static double[] doReadDoubleArray(BinaryInputStream in) {
-        int len = in.readInt();
-
-        return in.readDoubleArray(len);
-    }
-
-    /**
-     * @return Value.
-     */
     private static BigDecimal doReadDecimal(BinaryInputStream in) {
         int scale = in.readInt();
         byte[] mag = BinaryUtils.doReadByteArray(in);
@@ -3036,13 +2864,6 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
             intVal = intVal.negate();
 
         return new BigDecimal(intVal, scale);
-    }
-
-    /**
-     * @return Value.
-     */
-    private static UUID doReadUuid(BinaryInputStream in) {
-        return new UUID(in.readLong(), in.readLong());
     }
 
     /**
@@ -3096,31 +2917,6 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                     throw new BinaryObjectException("Invalid flag value: " + flag);
 
                 arr[i] = doReadDecimal(in);
-            }
-        }
-
-        return arr;
-    }
-
-    /**
-     * @return Value.
-     * @throws BinaryObjectException In case of error.
-     */
-    private static UUID[] doReadUuidArray(BinaryInputStream in) throws BinaryObjectException {
-        int len = in.readInt();
-
-        UUID[] arr = new UUID[len];
-
-        for (int i = 0; i < len; i++) {
-            byte flag = in.readByte();
-
-            if (flag == GridBinaryMarshaller.NULL)
-                arr[i] = null;
-            else {
-                if (flag != GridBinaryMarshaller.UUID)
-                    throw new BinaryObjectException("Invalid flag value: " + flag);
-
-                arr[i] = doReadUuid(in);
             }
         }
 
@@ -3374,6 +3170,9 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
      */
     @Nullable private static Object doReadObject(BinaryInputStream in, BinaryContext ctx, ClassLoader ldr,
         BinaryReaderHandlesHolder handles) throws BinaryObjectException {
+        if (in.remaining() > 0 && BinaryUtils.canUseDirectCodec(in.readBytePositioned(in.position())))
+            return BinaryDirectReader.read(in, in.readByte());
+
         return new BinaryReaderExImpl(ctx, in, ldr, handles.handles(), false, true).deserialize();
     }
 
@@ -3404,6 +3203,9 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
         int start = in.position();
 
         byte flag = in.readByte();
+
+        if (BinaryUtils.canUseDirectCodec(flag))
+            return BinaryDirectReader.read(in, flag);
 
         switch (flag) {
             case GridBinaryMarshaller.NULL:
@@ -3456,38 +3258,8 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
                 return po;
             }
 
-            case GridBinaryMarshaller.BYTE:
-                return in.readByte();
-
-            case GridBinaryMarshaller.SHORT:
-                return in.readShort();
-
-            case GridBinaryMarshaller.INT:
-                return in.readInt();
-
-            case GridBinaryMarshaller.LONG:
-                return in.readLong();
-
-            case GridBinaryMarshaller.FLOAT:
-                return in.readFloat();
-
-            case GridBinaryMarshaller.DOUBLE:
-                return in.readDouble();
-
-            case GridBinaryMarshaller.CHAR:
-                return in.readChar();
-
-            case GridBinaryMarshaller.BOOLEAN:
-                return in.readBoolean();
-
             case GridBinaryMarshaller.DECIMAL:
                 return doReadDecimal(in);
-
-            case GridBinaryMarshaller.STRING:
-                return BinaryUtils.doReadString(in);
-
-            case GridBinaryMarshaller.UUID:
-                return doReadUuid(in);
 
             case GridBinaryMarshaller.DATE:
                 return doReadDate(in);
@@ -3498,38 +3270,8 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
             case GridBinaryMarshaller.TIME:
                 return doReadTime(in);
 
-            case GridBinaryMarshaller.BYTE_ARR:
-                return BinaryUtils.doReadByteArray(in);
-
-            case GridBinaryMarshaller.SHORT_ARR:
-                return doReadShortArray(in);
-
-            case GridBinaryMarshaller.INT_ARR:
-                return doReadIntArray(in);
-
-            case GridBinaryMarshaller.LONG_ARR:
-                return doReadLongArray(in);
-
-            case GridBinaryMarshaller.FLOAT_ARR:
-                return doReadFloatArray(in);
-
-            case GridBinaryMarshaller.DOUBLE_ARR:
-                return doReadDoubleArray(in);
-
-            case GridBinaryMarshaller.CHAR_ARR:
-                return doReadCharArray(in);
-
-            case GridBinaryMarshaller.BOOLEAN_ARR:
-                return doReadBooleanArray(in);
-
             case GridBinaryMarshaller.DECIMAL_ARR:
                 return doReadDecimalArray(in);
-
-            case GridBinaryMarshaller.STRING_ARR:
-                return BinaryUtils.doReadStringArray(in);
-
-            case GridBinaryMarshaller.UUID_ARR:
-                return doReadUuidArray(in);
 
             case GridBinaryMarshaller.DATE_ARR:
                 return doReadDateArray(in);
