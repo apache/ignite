@@ -36,7 +36,7 @@ public abstract class SearchBounds {
     }
 
     /** */
-    public RexNode condition() {
+    public @Nullable RexNode condition() {
         return condition;
     }
 

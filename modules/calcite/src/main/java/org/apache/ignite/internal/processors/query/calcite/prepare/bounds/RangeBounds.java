@@ -28,10 +28,10 @@ import org.jetbrains.annotations.Nullable;
  */
 public class RangeBounds extends SearchBounds {
     /** */
-    private final RexNode lowerBound;
+    private final @Nullable RexNode lowerBound;
 
     /** */
-    private final RexNode upperBound;
+    private final @Nullable RexNode upperBound;
 
     /** */
     private final boolean lowerInclude;
@@ -42,7 +42,7 @@ public class RangeBounds extends SearchBounds {
     /**
      */
     public RangeBounds(
-        RexNode condition,
+        @Nullable RexNode condition,
         @Nullable RexNode lowerBound,
         @Nullable RexNode upperBound,
         boolean lowerInclude,
@@ -58,14 +58,14 @@ public class RangeBounds extends SearchBounds {
     /**
      * @return Lower search bound.
      */
-    public RexNode lowerBound() {
+    public @Nullable RexNode lowerBound() {
         return lowerBound;
     }
 
     /**
      * @return Upper search bound.
      */
-    public RexNode upperBound() {
+    public @Nullable RexNode upperBound() {
         return upperBound;
     }
 
