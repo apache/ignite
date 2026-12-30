@@ -97,11 +97,11 @@ public interface ExpressionFactory<Row> {
     /**
      * Creates a Values relational node rows source.
      *
-     * @param values Values.
+     * @param tuples Literal rows.
      * @param rowType Output row type.
      * @return Values relational node rows source.
      */
-    Iterable<Row> values(List<RexLiteral> values, RelDataType rowType);
+    Iterable<Row> values(List<? extends List<RexLiteral>> tuples, RelDataType rowType);
 
     /**
      * Creates row from RexNodes.

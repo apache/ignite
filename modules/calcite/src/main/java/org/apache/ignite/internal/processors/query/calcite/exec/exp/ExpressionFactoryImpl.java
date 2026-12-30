@@ -322,28 +322,27 @@ public class ExpressionFactoryImpl<Row> implements ExpressionFactory<Row> {
     }
 
     /** {@inheritDoc} */
-    @Override public Iterable<Row> values(List<RexLiteral> values, RelDataType rowType) {
+    @Override public Iterable<Row> values(List<? extends List<RexLiteral>> tuples, RelDataType rowType) {
         RowHandler<Row> hnd = ctx.rowHandler();
         RowFactory<Row> factory = hnd.factory(typeFactory, rowType);
 
         int columns = rowType.getFieldCount();
-        assert values.size() % columns == 0;
 
         List<Class<?>> types = new ArrayList<>(columns);
         for (RelDataType type : RelOptUtil.getFieldTypeList(rowType))
             types.add(Primitives.wrap((Class<?>)typeFactory.getJavaClass(type)));
 
-        List<Row> rows = new ArrayList<>(values.size() / columns);
-        Row currRow = null;
-        for (int i = 0; i < values.size(); i++) {
-            int field = i % columns;
+        List<Row> rows = new ArrayList<>(tuples.size());
 
-            if (field == 0)
-                rows.add(currRow = factory.create());
+        for (List<RexLiteral> tuple : tuples) {
+            assert tuple.size() == columns;
 
-            RexLiteral literal = values.get(i);
+            Row row = factory.create();
 
-            hnd.set(field, currRow, literal.getValueAs(types.get(field)));
+            for (int i = 0; i < columns; i++)
+                hnd.set(i, row, tuple.get(i).getValueAs(types.get(i)));
+
+            rows.add(row);
         }
 
         return rows;

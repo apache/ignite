@@ -354,11 +354,6 @@ public final class Commons {
     }
 
     /** */
-    public static <T> List<T> flat(List<List<? extends T>> src) {
-        return src.stream().flatMap(List::stream).collect(Collectors.toList());
-    }
-
-    /** */
     public static int max(ImmutableIntList list) {
         if (list.isEmpty())
             throw new UnsupportedOperationException();
