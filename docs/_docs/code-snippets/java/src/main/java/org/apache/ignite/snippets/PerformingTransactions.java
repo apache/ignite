@@ -166,6 +166,32 @@ public class PerformingTransactions {
         }
     }
 
+    void txExample() {
+        // tag::suspend[]
+        // 1.
+        try (ClientTransaction tx = client.transactions().txStart(PESSIMISTIC, REPEATABLE_READ)) {
+            // 2.
+            cache.put(1, 1);
+
+            // 3.
+            int init = cache.get(1);
+
+            // 4.
+            tx.commit();
+        }
+        // end::suspend[]
+
+        // tag::timeout[]
+        try (ClientTransaction tx = client.transactions().txStart(PESSIMISTIC, REPEATABLE_READ, 1000))
+        // end::timeout[]
+        {}
+
+        // tag::label[]
+        try (ClientTransaction tx = client.transactions().withLabel("LABEL").txStart(PESSIMISTIC, REPEATABLE_READ, 1000))
+        // end::label[]
+        {}
+    }
+
     void defaultTimeout() {
         // tag::default[]
         // Create a configuration
