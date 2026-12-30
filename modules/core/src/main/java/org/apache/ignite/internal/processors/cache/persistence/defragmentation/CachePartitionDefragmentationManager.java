@@ -152,6 +152,9 @@ public class CachePartitionDefragmentationManager {
     private final AtomicBoolean cancel = new AtomicBoolean();
 
     /** */
+    private final AtomicBoolean isCanceled = new AtomicBoolean();
+
+    /** */
     private final Status status = new Status();
 
     /** */
@@ -490,6 +493,8 @@ public class CachePartitionDefragmentationManager {
             completionFut.onDone();
         }
         catch (DefragmentationCancelledException e) {
+            isCanceled.set(true);
+
             mntcReg.unregisterMaintenanceTask(DEFRAGMENTATION_MNTC_TASK_NAME);
 
             log.info("Defragmentation process has been cancelled.");
@@ -694,6 +699,11 @@ public class CachePartitionDefragmentationManager {
     /** */
     public Status status() {
         return status;
+    }
+
+    /** */
+    public boolean isCanceled() {
+        return isCanceled.get();
     }
 
     /**
