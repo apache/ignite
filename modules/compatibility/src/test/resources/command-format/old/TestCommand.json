@@ -1,0 +1,25 @@
+{
+  "--list": {
+    "args": {
+      "0": {"name": "java.lang.String"},
+      "--node-id": {"name": "java.util.UUID"},
+      "--node-ids": {"name": "java.util.UUID", "array": true},
+      "--all-nodes": {"name": "boolean"}
+    },
+    "positional": ["systemViewName"],
+    "required": [["0"]],
+    "onlyOneOf": [["--node-id", "--node-ids", "--all-nodes"]],
+    "defaults": {"--node-id": null, "--node-ids": null, "--all-nodes": "false"}
+  },
+  "--list details": {
+    "args": {
+      "--typeid": {"name": "int"},
+      "--typename": {"name": "java.lang.String"}
+    },
+    "required": [["--typeid", "--typename"]],
+    "onlyOneOf": [["--typeid", "--typename"]],
+    "defaults": {"--typeid": "0", "--typename": null}
+  },
+  "--lists": {},
+  "--status": {}
+}

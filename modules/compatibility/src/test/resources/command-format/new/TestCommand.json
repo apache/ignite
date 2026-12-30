@@ -1,0 +1,13 @@
+{
+  "--status": {"experimental": true},
+  "--status --auto-adjust": {
+    "args": {
+      "--verbose": {"name": "boolean"},
+      "0": {"name": "enum", "values": ["DISABLE", "ENABLE"]},
+      "timeout": {"name": "long"}
+    },
+    "positional": ["enabled"],
+    "required": [["0", "timeout"]],
+    "defaults": {"0": null, "timeout": null}
+  }
+}
