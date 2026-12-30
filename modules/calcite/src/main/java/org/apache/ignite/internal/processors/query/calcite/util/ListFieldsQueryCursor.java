@@ -20,6 +20,8 @@ package org.apache.ignite.internal.processors.query.calcite.util;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cache.query.FieldsQueryCursor;
 import org.apache.ignite.internal.processors.cache.query.QueryCursorEx;
@@ -44,7 +46,10 @@ public class ListFieldsQueryCursor<Row> implements FieldsQueryCursor<List<?>>, Q
     private final Iterator<List<?>> it;
 
     /** */
-    private final List<GridQueryFieldMetadata> fieldsMeta;
+    private final Supplier<List<GridQueryFieldMetadata>> fieldsMeta;
+
+    /** */
+    private final AtomicReference<List<GridQueryFieldMetadata>> matirializedFieldsMeta = new AtomicReference<>();
 
     /** */
     private final MemoryTracker qryMemoryTracker;
@@ -66,7 +71,7 @@ public class ListFieldsQueryCursor<Row> implements FieldsQueryCursor<List<?>>, Q
     ) {
         FieldsMetadata metadata0 = plan.fieldsMetadata();
         assert metadata0 != null;
-        fieldsMeta = metadata0.queryFieldsMetadata(ectx.getTypeFactory());
+        fieldsMeta = () -> metadata0.queryFieldsMetadata(ectx.getTypeFactory());
         isQry = plan.type() == QueryPlan.Type.QUERY;
         this.qryMemoryTracker = qryMemoryTracker;
         this.it = it;
@@ -119,17 +124,17 @@ public class ListFieldsQueryCursor<Row> implements FieldsQueryCursor<List<?>>, Q
 
     /** {@inheritDoc} */
     @Override public List<GridQueryFieldMetadata> fieldsMeta() {
-        return fieldsMeta;
+        return matirializedFieldsMeta.compareAndExchange(null, fieldsMeta.get());
     }
 
     /** {@inheritDoc} */
     @Override public String getFieldName(int idx) {
-        return fieldsMeta.get(idx).fieldName();
+        return fieldsMeta().get(idx).fieldName();
     }
 
     /** {@inheritDoc} */
     @Override public int getColumnsCount() {
-        return fieldsMeta.size();
+        return fieldsMeta().size();
     }
 
     /** {@inheritDoc} */
