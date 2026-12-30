@@ -35,6 +35,7 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.setsOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.singletons;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -289,6 +290,29 @@ public class SafeToStopSetsBackupsCountStrategySelfTest {
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
         assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, ver.outcome());
+    }
+
+    /**
+     * The answer built from the partition owners applies the local search: the greedy pass leaves two nodes
+     * alone, and the local search moves each of them into another set.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testOwnershipPathAppliesLocalSearch() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        // Two partitions with owners {A, B} and {B, D}. The greedy pass gives {A, C}, {B}, {D}; the local
+        // search moves B into the set of C and D into the set of A.
+        TestSafeToStopSetsContext ctx = ctx(nodes, grp(GRP, 2), aff(GRP, 4), copies(GRP, 3),
+            ownersFor(nodes, new int[][] {{0, 1}, {1, 3}}));
+
+        ctx.ownershipStable(false);
+
+        List<List<UUID>> res = new BackupsCountStrategy().split(ctx);
+
+        assertEquals(setsOf(nodes, new int[][] {{1, 2}, {0, 3}}), res);
+        assertEquals(SafeToStopSetsVerification.Outcome.OWNERSHIP, SafeToStopSetsSupport.verify(res, ctx).outcome());
     }
 
     /**

@@ -31,6 +31,8 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ctx;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grp;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.setsOf;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -57,6 +59,26 @@ public class SafeToStopSetsAbstractStrategySelfTest {
         /** {@inheritDoc} */
         @Override protected List<ClusterNode> orderNodes(SafeToStopSetsContext ctx) {
             return ctx.nodes();
+        }
+    }
+
+    /**
+     * A subclass that turns the local search off: the base class must then return the greedy pass unchanged.
+     */
+    private static class NoImproveStrategy extends AbstractSafeToStopSetsStrategy {
+        /** {@inheritDoc} */
+        @Override public String name() {
+            return "test-order-only-no-improve";
+        }
+
+        /** {@inheritDoc} */
+        @Override protected List<ClusterNode> orderNodes(SafeToStopSetsContext ctx) {
+            return ctx.nodes();
+        }
+
+        /** {@inheritDoc} */
+        @Override protected boolean improveEnabled() {
+            return false;
         }
     }
 
@@ -105,6 +127,38 @@ public class SafeToStopSetsAbstractStrategySelfTest {
 
         assertExactPartition(res, nodes);
         assertTrue("The abstract base reads the partition owners", ctx.ownersRead());
+    }
+
+    /**
+     * The base class applies the local search when the strategy keeps it enabled: the greedy pass leaves two
+     * nodes alone, and the local search moves each of them into another set.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSplitAppliesLocalSearch() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        // Two partitions with owners {A, B} and {B, D}. The greedy pass gives {A, C}, {B}, {D}; the local
+        // search moves B into the set of C and D into the set of A.
+        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 3}}), 2);
+
+        assertEquals(setsOf(nodes, new int[][] {{1, 2}, {0, 3}}), new OrderOnlyStrategy().split(ctx));
+    }
+
+    /**
+     * A strategy that turns the local search off gets the greedy pass unchanged: the snapshot of
+     * {@link #testSplitAppliesLocalSearch()} gives the two singletons that the local search merges.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testSplitSkipsLocalSearchWhenDisabled() throws Exception {
+        List<UUID> nodes = ids(4);
+
+        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 3}}), 2);
+
+        assertEquals(setsOf(nodes, new int[][] {{0, 2}, {1}, {3}}), new NoImproveStrategy().split(ctx));
     }
 
     /**
