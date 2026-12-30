@@ -31,6 +31,7 @@ import org.apache.ignite.util.GridCommandHandlerIndexForceRebuildTest;
 import org.apache.ignite.util.GridCommandHandlerIndexListTest;
 import org.apache.ignite.util.GridCommandHandlerIndexRebuildStatusTest;
 import org.apache.ignite.util.GridCommandHandlerPropertiesTest;
+import org.apache.ignite.util.GridCommandHandlerRebalanceStatusTest;
 import org.apache.ignite.util.GridCommandHandlerScheduleIndexRebuildTest;
 import org.apache.ignite.util.IdleVerifyDumpTest;
 import org.apache.ignite.util.IoTestCommandTest;
@@ -48,6 +49,7 @@ import org.junit.runners.Suite;
     GridCommandHandlerIndexForceRebuildTest.class,
     GridCommandHandlerIndexListTest.class,
     GridCommandHandlerIndexRebuildStatusTest.class,
+    GridCommandHandlerRebalanceStatusTest.class,
     GridCommandHandlerScheduleIndexRebuildTest.class,
 
     GridCommandHandlerPropertiesTest.class,

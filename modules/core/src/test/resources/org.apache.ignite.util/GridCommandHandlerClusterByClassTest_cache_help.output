@@ -115,6 +115,12 @@ Arguments: --cache help --yes
     Parameters:
       --node-id nodeId  - Specify node for job execution. If not specified explicitly, info will be gathered from all nodes.
 
+  Show whether rebalance is in progress and which partitions are moving between nodes:
+    control.(sh|bat) --cache rebalance_status [--node-id nodeId]
+
+    Parameters:
+      --node-id nodeId  - Specify node for job execution. If not specified explicitly, info will be gathered from all server nodes.
+
   Triggers rebuild of all indexes for specified caches or cache groups:
     control.(sh|bat) --cache indexes_force_rebuild --node-id nodeId|--node-ids nodeId1,...nodeIdN|--all-nodes --cache-names cacheName1,...cacheNameN|--group-names groupName1,...groupNameN
 
