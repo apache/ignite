@@ -41,6 +41,9 @@ public class FieldsMetadataImpl implements FieldsMetadata {
     private final List<String> aliases;
 
     /** */
+    private volatile List<GridQueryFieldMetadata> fieldsMeta;
+
+    /** */
     public FieldsMetadataImpl(RelDataType rowType, List<List<String>> origins, List<String> aliases) {
         this(rowType, rowType, origins, aliases);
     }
@@ -66,6 +69,11 @@ public class FieldsMetadataImpl implements FieldsMetadata {
 
     /** {@inheritDoc} */
     @Override public List<GridQueryFieldMetadata> queryFieldsMetadata(IgniteTypeFactory typeFactory) {
+        List<GridQueryFieldMetadata> meta = fieldsMeta;
+
+        if (meta != null)
+            return meta;
+
         List<RelDataTypeField> fields = sqlRowType.getFieldList();
 
         assert F.isEmpty(origins) || fields.size() == origins.size();
@@ -90,6 +98,6 @@ public class FieldsMetadataImpl implements FieldsMetadata {
             ));
         }
 
-        return b.build();
+        return fieldsMeta = b.build();
     }
 }
