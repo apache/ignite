@@ -453,6 +453,8 @@ public class SchemaManager {
                 }
             }
 
+            ctx.indexProcessor().removeCacheIndexes(cacheName, ctx.isStopping() || (destroy && !clearIdx));
+
             if (schema.decrementUsageCount()) {
                 schemas.remove(schemaName);
 
