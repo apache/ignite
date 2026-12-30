@@ -27,12 +27,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.SetMultimap;
@@ -71,17 +71,12 @@ public record CommandFormat(
     }
 
     /** @return JSON snapshot of executable commands. */
-    public static String snapshot(CommandsRegistry<?, ?> reg) {
+    public static String snapshot(CommandsRegistry<?, ?> reg) throws IOException {
         Map<String, CommandFormat> cmds = new LinkedHashMap<>();
 
         collectCommands(reg, "", cmds);
 
-        try {
-            return MAPPER.writeValueAsString(cmds);
-        }
-        catch (JsonProcessingException e) {
-            throw new RuntimeException(e);
-        }
+        return MAPPER.writeValueAsString(cmds);
     }
 
     /** @return Command formats by CLI path. */
@@ -97,8 +92,7 @@ public record CommandFormat(
         reg.commands().forEachRemaining(e -> {
             Command<?, ?> cmd = e.getValue();
             String name = CommandUtils.toFormattedName(e.getKey(), delim);
-            String cmdName = prefixed ? CommandUtils.NAME_PREFIX + name : name;
-            String path = parent.isEmpty() ? cmdName : parent + ' ' + cmdName;
+            String path = parent + (prefixed ? CommandUtils.NAME_PREFIX : "") + name;
 
             if (!e.getKey().equals(CommandUtils.fromFormattedCommandName(name, delim)))
                 throw new IllegalStateException("Cannot resolve command path " + path + " to registry key " + e.getKey());
@@ -111,7 +105,7 @@ public record CommandFormat(
             }
 
             if (cmd instanceof CommandsRegistry<?, ?> children)
-                collectCommands(children, path, cmds);
+                collectCommands(children, path + ' ', cmds);
         });
     }
 
@@ -131,7 +125,16 @@ public record CommandFormat(
             String name = addArgument(fld);
 
             names.add(name);
-            defaults.put(name, groupDefault(dflts, fld));
+
+            try {
+                // A parsed array never matches the default by identity.
+                Object val = fld.getType().isArray() ? null : dflts.getClass().getMethod(fld.getName()).invoke(dflts);
+
+                defaults.put(name, val instanceof Enum<?> e ? e.name() : Objects.toString(val, null));
+            }
+            catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Cannot read default for " + fld, e);
+            }
         }
 
         if (!grp.optional())
@@ -156,21 +159,6 @@ public record CommandFormat(
             throw new IllegalStateException("Duplicate argument [class=" + fld.getDeclaringClass().getName() + ", arg=" + name + ']');
 
         return name;
-    }
-
-    /** The parser compares arrays by identity, so a new array never matches the default. */
-    private static String groupDefault(IgniteDataTransferObject dflts, Field fld) {
-        if (fld.getType().isArray())
-            return null;
-
-        try {
-            Object val = dflts.getClass().getMethod(fld.getName()).invoke(dflts);
-
-            return val instanceof Enum<?> e ? e.name() : Objects.toString(val, null);
-        }
-        catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Cannot read default for " + fld, e);
-        }
     }
 
     /** @return Incompatible changes except allowed removals. */
@@ -226,9 +214,8 @@ public record CommandFormat(
 
     /** Each required group must include all alternatives from a previous requirement. */
     private void checkRequiredArguments(String cmd, CommandFormat cur, List<String> errs) {
-        Set<String> changedDefaults = new LinkedHashSet<>(cur.defaults.keySet());
-
-        changedDefaults.removeIf(name -> !groupDefaultChanged(name, cur));
+        Set<String> changedDefaults = new LinkedHashSet<>(
+            Sets.filter(cur.defaults.keySet(), name -> groupDefaultChanged(name, cur)));
 
         // Each mandatory standalone argument forms a singleton group.
         for (Set<String> grp : cur.required) {
@@ -273,12 +260,11 @@ public record CommandFormat(
                 errs.add("Arguments became mutually exclusive [cmd=" + cmd + ", args=" + new TreeSet<>(existing) + ']');
 
             // Omitted flags become false and count as set if their default differs.
-            Set<String> implicitFlags = new TreeSet<>(Sets.difference(grp, args.keySet()));
-
-            implicitFlags.removeIf(name -> !cur.isFlag(name) || "false".equals(cur.defaults.get(name)));
+            Set<String> implicitFlags = Sets.filter(Sets.difference(grp, args.keySet()),
+                name -> cur.isFlag(name) && !"false".equals(cur.defaults.get(name)));
 
             if (!implicitFlags.isEmpty() && existing.size() + implicitFlags.size() > 1)
-                errs.add("Omitted flags count as set in exclusive group [cmd=" + cmd + ", flags=" + implicitFlags + ']');
+                errs.add("Omitted flags count as set in exclusive group [cmd=" + cmd + ", flags=" + new TreeSet<>(implicitFlags) + ']');
         }
     }
 
@@ -296,33 +282,28 @@ public record CommandFormat(
             Set<String> positions = Sets.filter(old.args.keySet(), CommandFormat::isPositional);
 
             for (String option : Sets.difference(curCmds.get(cmd).options(), oldOptions)) {
-                String arg = old.matchingArgument(option, positions);
-
-                if (arg != null)
-                    errs.add("Review possible option collision [cmd=" + cmd + ", arg=" + arg + ", option=" + option + ']');
+                old.matchingArgument(option, positions).ifPresent(arg ->
+                    errs.add("Review possible option collision [cmd=" + cmd + ", arg=" + arg + ", option=" + option + ']'));
             }
 
             // Command lookup precedes argument parsing.
             for (String root : added.get("")) {
                 if (oldOptions.contains(root))
                     errs.add("Command shadows argument [cmd=" + cmd + ", arg=" + root + ']');
-                else if (old.matchingArgument(root, positions) != null)
+                else if (old.matchingArgument(root, positions).isPresent())
                     positionalCollisions.add(root);
             }
 
             for (String child : added.get(cmd)) {
-                if (oldOptions.contains(child)) {
+                if (oldOptions.contains(child))
                     errs.add("Subcommand shadows argument [cmd=" + cmd + ", arg=" + child + ']');
+                else {
+                    // Only unprefixed subcommands can consume a preceding option's value.
+                    Set<String> candidates = child.startsWith(CommandUtils.NAME_PREFIX) ? positions : old.args.keySet();
 
-                    continue;
+                    old.matchingArgument(child, candidates).ifPresent(arg ->
+                        errs.add("Review possible subcommand collision [cmd=" + cmd + ", arg=" + arg + ", subcommand=" + child + ']'));
                 }
-
-                // Only unprefixed subcommands can consume a preceding option's value.
-                Set<String> candidates = child.startsWith(CommandUtils.NAME_PREFIX) ? positions : old.args.keySet();
-                String arg = old.matchingArgument(child, candidates);
-
-                if (arg != null)
-                    errs.add("Review possible subcommand collision [cmd=" + cmd + ", arg=" + arg + ", subcommand=" + child + ']');
             }
         }
 
@@ -368,15 +349,12 @@ public record CommandFormat(
     }
 
     /** @return First string or enum argument that accepts this token. */
-    private String matchingArgument(String token, Set<String> keys) {
-        for (String key : keys) {
+    private Optional<String> matchingArgument(String token, Set<String> keys) {
+        return keys.stream().filter(key -> {
             ArgumentType type = args.get(key);
 
-            if (type.name().equals(String.class.getName()) || type.values().contains(token.toUpperCase(Locale.ROOT)))
-                return argumentName(key);
-        }
-
-        return null;
+            return type.name().equals(String.class.getName()) || type.values().contains(token.toUpperCase(Locale.ROOT));
+        }).map(this::argumentName).findFirst();
     }
 
     /** CLI type and accepted enum constants. */

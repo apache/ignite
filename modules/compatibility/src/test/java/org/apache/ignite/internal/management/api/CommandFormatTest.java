@@ -89,14 +89,12 @@ public class CommandFormatTest {
         String oldJson = snapshot(old.snapshotCommands);
         String curJson = snapshot(cur.snapshotCommands);
 
-        List<String> errs = List.of(
+        assertEquals(List.of(
             "Command removed [cmd=--list]",
             "Command removed [cmd=--list details]",
             "Command removed [cmd=--lists]",
             "Command became experimental [cmd=--status]"
-        );
-
-        assertEquals(errs, compare(oldJson, curJson, Set.of()));
+        ), compare(oldJson, curJson, Set.of()));
 
         // --lists is a separate command.
         assertEquals(List.of("Command removed [cmd=--lists]", "Command became experimental [cmd=--status]"),
