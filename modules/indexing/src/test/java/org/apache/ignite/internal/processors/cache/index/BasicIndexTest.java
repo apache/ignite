@@ -1156,7 +1156,7 @@ public class BasicIndexTest extends AbstractIndexingCommonTest {
 
     /** */
     @Test
-    @WithSystemProperty(key = IGNITE_THROTTLE_INLINE_SIZE_CALCULATION, value = "1")
+    @WithSystemProperty(key = IGNITE_THROTTLE_INLINE_SIZE_CALCULATION, value = "0")
     public void testInlineSizeChange() throws Exception {
         isPersistenceEnabled = true;
 
