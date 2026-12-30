@@ -17,21 +17,36 @@
 
 package org.apache.ignite.internal.client.thin;
 
+import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
 import org.apache.ignite.Ignite;
+import org.apache.ignite.IgniteException;
+import org.apache.ignite.binary.BinarySerializer;
+import org.apache.ignite.binary.BinaryTypeConfiguration;
 import org.apache.ignite.client.ClientClusterGroup;
 import org.apache.ignite.client.IgniteClient;
 import org.apache.ignite.cluster.ClusterNode;
+import org.apache.ignite.configuration.BinaryConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.ignite.internal.IgniteEx;
 import org.apache.ignite.internal.util.typedef.F;
 import org.apache.ignite.internal.util.typedef.G;
 import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi;
+import org.apache.ignite.spi.discovery.tcp.ipfinder.vm.TcpDiscoveryVmIpFinder;
+import org.apache.ignite.testframework.GridTestUtils;
 import org.junit.Test;
 
 /**
@@ -367,6 +382,94 @@ public class ClusterGroupTest extends AbstractThinClientTest {
             nodeId(3), UUID.randomUUID()).forServers().forYoungest()).nodeIds();
 
         assertEquals(Collections.singleton(nodeId(2)), new HashSet<>(nodeIds));
+    }
+
+    /**
+     * Tests that thin client can read server node details when the server's {@link BinaryConfiguration}
+     * references a {@link BinarySerializer} class that is not visible to the thin client's class loader.
+     *
+     * @throws Exception If failed.
+     */
+    @Test
+    public void testServerWithUnresolvableBinarySerializer() throws Exception {
+        String serClsName = "IsolatedTestBinarySerializer";
+
+        String src = "import org.apache.ignite.binary.BinaryObjectException;\n" +
+            "import org.apache.ignite.binary.BinaryReader;\n" +
+            "import org.apache.ignite.binary.BinarySerializer;\n" +
+            "import org.apache.ignite.binary.BinaryWriter;\n" +
+            "public class " + serClsName + " implements BinarySerializer {\n" +
+            "    @Override public void writeBinary(Object obj, BinaryWriter writer) throws BinaryObjectException {}\n" +
+            "    @Override public void readBinary(Object obj, BinaryReader reader) throws BinaryObjectException {}\n" +
+            "}\n";
+
+        Path tmpDir = Files.createTempDirectory("ignite-isolated-serializer");
+
+        try {
+            File srcFile = tmpDir.resolve(serClsName + ".java").toFile();
+
+            Files.write(srcFile.toPath(), src.getBytes(StandardCharsets.UTF_8));
+
+            JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+
+            assertNotNull("System Java compiler is required for this test", compiler);
+
+            String cp = String.join(File.pathSeparator,
+                new File(BinarySerializer.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                    .getAbsolutePath(),
+                new File(IgniteException.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                    .getAbsolutePath());
+
+            assertEquals(0, compiler.run(null, null, null, "-cp", cp, srcFile.getAbsolutePath()));
+            assertTrue(srcFile.delete());
+
+            GridTestUtils.assertThrows(log, () -> Class.forName(serClsName), ClassNotFoundException.class, null);
+
+            try (URLClassLoader srvLdr = new URLClassLoader(new URL[] {tmpDir.toUri().toURL()},
+                getClass().getClassLoader())) {
+                BinarySerializer ser = (BinarySerializer)srvLdr.loadClass(serClsName)
+                    .getDeclaredConstructor()
+                    .newInstance();
+
+                BinaryConfiguration binCfg = new BinaryConfiguration()
+                    .setSerializer(ser)
+                    .setTypeConfigurations(Collections.singleton(
+                        new BinaryTypeConfiguration("org.apache.ignite.test.CustomBinaryType")
+                            .setSerializer(ser)));
+
+                TcpDiscoveryVmIpFinder ipFinder = new TcpDiscoveryVmIpFinder(false);
+                ipFinder.setAddresses(Collections.singletonList("127.0.0.1:47600"));
+
+                TcpDiscoverySpi discoSpi = new TcpDiscoverySpi()
+                    .setLocalPort(47600)
+                    .setLocalPortRange(1)
+                    .setIpFinder(ipFinder);
+
+                IgniteConfiguration cfg = getConfiguration("isolated-binary-serializer-srv")
+                    .setClassLoader(srvLdr)
+                    .setBinaryConfiguration(binCfg)
+                    .setDiscoverySpi(discoSpi)
+                    .setUserAttributes(F.asMap(CUSTOM_ATTR_NAME, CUSTOM_ATTR_VAL));
+
+                try (IgniteEx srv = startGrid(cfg); IgniteClient cli = startClient(srv)) {
+                    Collection<ClusterNode> nodes = cli.cluster().forServers().nodes();
+
+                    assertEquals(1, nodes.size());
+
+                    ClusterNode clientNode = F.first(nodes);
+                    ClusterNode srvNode = srv.localNode();
+
+                    assertEquals(srvNode.id(), clientNode.id());
+                    assertEquals(new HashSet<>(srvNode.addresses()), new HashSet<>(clientNode.addresses()));
+                    assertEquals(new HashSet<>(srvNode.hostNames()), new HashSet<>(clientNode.hostNames()));
+                    assertEquals(CUSTOM_ATTR_VAL, clientNode.attribute(CUSTOM_ATTR_NAME));
+                    assertEquals(srvNode.attributes().keySet(), clientNode.attributes().keySet());
+                }
+            }
+        }
+        finally {
+            U.delete(tmpDir.toFile());
+        }
     }
 
     /**
