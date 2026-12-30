@@ -114,26 +114,26 @@ public class TpchBenchmark {
      */
     @Param({
         "1",
-//        "2", // TODO: https://issues.apache.org/jira/browse/IGNITE-24731
+        "2",
         "3",
         "4",
-//        "5", // TODO: https://issues.apache.org/jira/browse/IGNITE-24741
+        "5",
         "6",
         "7",
-//        "8", // TODO: https://issues.apache.org/jira/browse/IGNITE-24746
-//        "9", // TODO: https://issues.apache.org/jira/browse/IGNITE-24752
+        "8",
+        "9",
         "10",
         "11",
         "12",
         "13",
         "14",
         "15",
-//        "16", // TODO: https://issues.apache.org/jira/browse/IGNITE-24753
-//        "17", // TODO: https://issues.apache.org/jira/browse/IGNITE-24754
+        //"16", // too long with H2, 1.0 scale
+        "17",
         "18",
-//        "19", // TODO: https://issues.apache.org/jira/browse/IGNITE-24756
-//        "20", // TODO: https://issues.apache.org/jira/browse/IGNITE-24730
-//        "21", // TODO: https://issues.apache.org/jira/browse/IGNITE-24757
+        "19",
+        "20",
+        "21",
         "22"
     })
     private String queryId;
