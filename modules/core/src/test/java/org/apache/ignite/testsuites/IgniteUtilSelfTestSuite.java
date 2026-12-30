@@ -23,6 +23,7 @@ import org.apache.ignite.internal.management.safestopsets.PartitionOwnersHypergr
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsAbstractStrategySelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsBackupsCountStrategySelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsContextSelfTest;
+import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsContextTopologySelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsPrintResultSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsStrategyLoaderSelfTest;
 import org.apache.ignite.internal.management.safestopsets.SafeToStopSetsSupportSelfTest;
@@ -160,6 +161,7 @@ import org.junit.runners.Suite;
     SafeToStopSetsAbstractStrategySelfTest.class,
     SafeToStopSetsBackupsCountStrategySelfTest.class,
     SafeToStopSetsContextSelfTest.class,
+    SafeToStopSetsContextTopologySelfTest.class,
     SafeToStopSetsPrintResultSelfTest.class,
     SafeToStopSetsStrategyLoaderSelfTest.class,
     SafeToStopSetsSupportSelfTest.class,

@@ -33,6 +33,7 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.grpOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ids;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.setsOf;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -51,12 +52,11 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
 
     /**
      * The public factory over an explicit edge list builds the same hypergraph as the snapshot factory fed with
-     * the same edges as owner sets: same edges, same edge count, same size bounds, same violations on samples.
+     * the same edges as owner sets: same edges, same edge count, same sets of the greedy pass.
      * <p>
-     * The public factory normalizes the edge list: an edge that strictly contains another edge is dropped as
-     * dominated, the rest is sorted by size and then by bits, and an edge over a node outside the node list or an
-     * empty edge is rejected fail-fast. The deduplication and the order independence of the normalization are
-     * covered on the shared path by {@link SafeToStopSetsSupportSelfTest}.
+     * The public factory collapses the duplicates and keeps the edges in the order of their first occurrence; an
+     * edge over a node outside the node list or an empty edge is rejected fail-fast. The order independence of
+     * the answer is covered on the shared path by {@link SafeToStopSetsSupportSelfTest}.
      *
      * @throws Exception If failed.
      */
@@ -68,25 +68,16 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, sets));
 
         PartitionOwnersHypergraph fromCtx = PartitionOwnersHypergraph.of(ctx);
-        PartitionOwnersHypergraph fromEdges = PartitionOwnersHypergraph.of(ctx.nodes(), edgesOf(nodes, sets));
+        PartitionOwnersHypergraph fromEdges = PartitionOwnersHypergraph.of(ctx.nodes(), setsOf(nodes, sets));
 
         assertEquals(fromCtx.edges(), fromEdges.edges());
         assertEquals(fromCtx.edgeCount(), fromEdges.edgeCount());
-        assertEquals(fromCtx.minEdgeSize(), fromEdges.minEdgeSize());
-        assertEquals(fromCtx.maxEdgeSize(), fromEdges.maxEdgeSize());
         assertEquals(fromCtx.nodes().size(), fromEdges.nodes().size());
 
-        List<List<UUID>> samples = Arrays.asList(
-            nodes.subList(0, 2), nodes.subList(2, 4), nodes.subList(1, 4), nodes);
-
-        for (List<UUID> sample : samples) {
-            assertEquals("Violations must not depend on the factory",
-                fromCtx.violations(bits(fromCtx, sample)), fromEdges.violations(bits(fromEdges, sample)));
-        }
+        assertEquals("The sets must not depend on the factory",
+            SafeToStopSetsSupport.greedy(fromCtx, ctx.nodes(), 3), SafeToStopSetsSupport.greedy(fromEdges, ctx.nodes(), 3));
 
         assertEquals("The duplicate is collapsed", 4, fromEdges.edgeCount());
-        assertEquals(2, fromEdges.minEdgeSize());
-        assertEquals(3, fromEdges.maxEdgeSize());
 
         List<UUID> normNodes = ids(3);
         List<ClusterNode> clusterNodes = ctx(normNodes, Collections.emptyList()).nodes();
@@ -95,13 +86,15 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
         UUID b = normNodes.get(1);
         UUID c = normNodes.get(2);
 
-        // {A} dominates {A,B,C}; {B,C} is neither a duplicate nor dominated and stays.
+        // {A,B,C} contains both {B,C} and {A}: every edge stays, in the order of the input.
         PartitionOwnersHypergraph hg = PartitionOwnersHypergraph.of(clusterNodes, Arrays.asList(
-            Arrays.asList(a, b, c), Arrays.asList(b, c), singleton(a)));
+            Arrays.asList(a, b, c), Arrays.asList(b, c), singleton(a), Arrays.asList(c, b)));
 
-        assertEquals(2, hg.edgeCount());
-        assertEquals("Edges are sorted by size, then by bits", bits(hg, singleton(a)), hg.edges().get(0));
-        assertEquals(bits(hg, Arrays.asList(b, c)), hg.edges().get(1));
+        assertEquals(Arrays.asList(
+            bits(hg, Arrays.asList(a, b, c)), bits(hg, Arrays.asList(b, c)), bits(hg, singleton(a))), hg.edges());
+
+        assertTrue(hg.ownsAlone(hg.indexOf(a)));
+        assertFalse(hg.ownsAlone(hg.indexOf(b)));
 
         try {
             PartitionOwnersHypergraph.of(clusterNodes, Collections.singletonList(singleton(UUID.randomUUID())));
@@ -243,10 +236,7 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
 
         List<List<UUID>> res = new DomainEdgesStrategy(domains, 3).split(ctx);
 
-        assertEquals(Arrays.asList(
-            Arrays.asList(nodes.get(0), nodes.get(3)),
-            Arrays.asList(nodes.get(1), nodes.get(4)),
-            Arrays.asList(nodes.get(2), nodes.get(5))), res);
+        assertEquals(setsOf(nodes, new int[][] {{0, 3}, {1, 4}, {2, 5}}), res);
 
         SafeToStopSetsVerification ver = SafeToStopSetsSupport.verify(res, ctx);
 
@@ -363,9 +353,9 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
     }
 
     /**
-     * Strategy whose constraint is "one copy of every partition stays in every domain": the edges are the
-     * intersections {@code H(c, p) ∩ S_d}, derived from the partition owners inside the hook, as the coverage
-     * contract expects.
+     * Strategy whose constraint is "one copy of every partition stays in every domain": the edges are the parts
+     * of the owner sets that fall in one domain, derived from the partition owners inside the hook, as the
+     * coverage contract expects.
      */
     private static class DomainEdgesStrategy extends AbstractSafeToStopSetsStrategy {
         /** Node ID to domain index mapping, a partition of the snapshot nodes. */
@@ -423,26 +413,6 @@ public class PartitionOwnersHypergraphExtensionSelfTest {
     // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
-
-    /**
-     * @param nodes Node IDs, in snapshot order.
-     * @param sets Sets as indices into {@code nodes}; one entry per set.
-     * @return The sets as node ID lists.
-     */
-    private static List<List<UUID>> edgesOf(List<UUID> nodes, int[][] sets) {
-        List<List<UUID>> res = new ArrayList<>(sets.length);
-
-        for (int[] set : sets) {
-            List<UUID> edge = new ArrayList<>(set.length);
-
-            for (int idx : set)
-                edge.add(nodes.get(idx));
-
-            res.add(edge);
-        }
-
-        return res;
-    }
 
     /**
      * @param id Node ID.

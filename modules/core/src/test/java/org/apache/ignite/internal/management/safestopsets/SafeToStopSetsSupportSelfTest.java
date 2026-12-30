@@ -19,10 +19,13 @@ package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
 import org.apache.ignite.cluster.ClusterNode;
 import org.junit.Test;
@@ -30,7 +33,6 @@ import org.junit.Test;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ExcludingStrategy;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.GRP;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.aff;
-import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertExactPartition;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertOutcome;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.assertThrowsMsg;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.copies;
@@ -42,6 +44,7 @@ import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsT
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.options;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.ownersFor;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.repl;
+import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.setsOf;
 import static org.apache.ignite.internal.management.safestopsets.SafeToStopSetsTestUtils.split2;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -51,7 +54,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * Tests the common engine ({@link SafeToStopSetsSupport}, {@link PartitionOwnersHypergraph},
  * {@link SafeToStopSetsVerification}) without a cluster: the exclusions declared by a strategy, the hypergraph's
- * deduplication and dominated-edge removal, the greedy and improve passes, and the verification's levels, order
+ * deduplication, the greedy and improve passes, and the verification's levels, order
  * and failure semantics.
  */
 public class SafeToStopSetsSupportSelfTest {
@@ -60,45 +63,67 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * Identical owner sets collapse into a single edge, and an edge that strictly contains a smaller edge is
-     * dropped as dominated.
+     * Identical owner sets collapse into a single edge. An edge that strictly contains a smaller edge is kept:
+     * it states a weaker constraint and does not change the sets that a node cannot join.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testHypergraphDedupAndDominance() throws Exception {
+    public void testHypergraphDedup() throws Exception {
         List<UUID> nodes = ids(4);
 
-        // P1 = {A,B}, P2 = {A,B} (duplicate), P3 = {A,B,C} (dominated by {A,B}).
+        // P1 = {A,B}, P2 = {A,B} (duplicate), P3 = {A,B,C} (contains {A,B}).
         List<PartitionOwners> owners = ownersFor(nodes, new int[][] {{0, 1}, {0, 1}, {0, 1, 2}});
 
         TestSafeToStopSetsContext ctx = ctx(nodes, owners);
         PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
-        assertEquals("Duplicate and dominated edges must be removed", 1, hg.edgeCount());
-        assertEquals(2, hg.minEdgeSize());
-        assertEquals(2, hg.maxEdgeSize());
+        assertEquals("Duplicate edges must be removed", 2, hg.edgeCount());
+
+        int a = hg.indexOf(nodes.get(0));
+        int b = hg.indexOf(nodes.get(1));
+        int c = hg.indexOf(nodes.get(2));
+
+        int[] setOf = {-1, -1, -1, -1};
+
+        // A is in set 0, C is in set 1: B completes {A,B} in set 0 only, {A,B,C} is in no single set.
+        setOf[a] = 0;
+        setOf[c] = 1;
+
+        BitSet conflicting = hg.conflictingSets(b, setOf);
+
+        assertTrue(conflicting.get(0));
+        assertEquals(1, conflicting.cardinality());
+
+        // C alone completes no edge of B.
+        setOf[a] = -1;
+
+        assertTrue(hg.conflictingSets(b, setOf).isEmpty());
     }
 
     /**
-     * The same owner sets must give the same edge list regardless of the order they were read in: the edge
-     * list is sorted, so the result is independent of the iteration order.
+     * The same owner sets must give the same edges and the same sets regardless of the order they were read in.
      *
      * @throws Exception If failed.
      */
     @Test
     public void testHypergraphDeterminism() throws Exception {
         List<UUID> nodes = ids(4);
-        int[][] sets = {{0, 1}, {2, 3}, {1, 2}, {0, 3}};
 
-        List<PartitionOwners> forward = ownersFor(nodes, sets);
-        List<PartitionOwners> backward = ownersFor(nodes, reverse(sets));
+        List<PartitionOwners> forward = ownersFor(nodes, new int[][] {{0, 1}, {2, 3}, {1, 2}, {0, 3}});
+        List<PartitionOwners> backward = new ArrayList<>(forward);
+
+        Collections.reverse(backward);
 
         PartitionOwnersHypergraph h1 = SafeToStopSetsSupport.hypergraph(ctx(nodes, forward));
         PartitionOwnersHypergraph h2 = SafeToStopSetsSupport.hypergraph(ctx(nodes, backward));
 
-        assertEquals("Edge list must not depend on the owner read order", h1.edges(), h2.edges());
+        assertEquals("Edges must not depend on the owner read order",
+            new HashSet<>(h1.edges()), new HashSet<>(h2.edges()));
         assertEquals(h1.edgeCount(), h2.edgeCount());
+
+        assertEquals("Sets must not depend on the owner read order",
+            SafeToStopSetsSupport.greedy(h1, h1.nodes(), 2), SafeToStopSetsSupport.greedy(h2, h1.nodes(), 2));
     }
 
     // ---------------------------------------------------------------------
@@ -116,18 +141,8 @@ public class SafeToStopSetsSupportSelfTest {
     public void testGreedyAllPairsAllSingletons() throws Exception {
         List<UUID> nodes = ids(4);
 
-        int[][] sets = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, sets));
-        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
-
-        List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 2);
-
-        assertExactPartition(res, nodes);
-        assertEquals("Every group must be a singleton", 4, res.size());
-
-        for (List<UUID> grp : res)
-            assertEquals(1, grp.size());
+        assertEquals(setsOf(nodes, new int[][] {{0}, {1}, {2}, {3}}),
+            greedy(nodes, new int[][] {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}}, 2));
     }
 
     /**
@@ -141,32 +156,15 @@ public class SafeToStopSetsSupportSelfTest {
         List<UUID> nodes = ids(4);
 
         // Cross pairs only: {A,C}, {A,D}, {B,C}, {B,D}.
-        int[][] sets = {{0, 2}, {0, 3}, {1, 2}, {1, 3}};
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, sets));
-        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
-
-        List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 2);
-
-        assertExactPartition(res, nodes);
-        assertEquals(2, res.size());
-
-        for (List<UUID> grp : res)
-            assertEquals(2, grp.size());
-
-        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+        assertEquals(setsOf(nodes, new int[][] {{0, 1}, {2, 3}}),
+            greedy(nodes, new int[][] {{0, 2}, {0, 3}, {1, 2}, {1, 3}}, 2));
     }
 
     /**
      * A partition whose only remaining copy is on one node makes that node unsafe to stop together with anyone:
      * the node must be a singleton and the remaining nodes must still be packed together. The single-owner case
-     * must not depend on the node order either.
-     * <p>
-     * The regression this test guards: a node collects its requirements only from the edges that contain it, so the
-     * edge made of the single owner never appears in the requirements of any other node. Without an extra guard
-     * {@code conflicts} finds no conflict and every following node joins the group of that owner. The group then
-     * holds an edge, which the verification rejects with {@code SPLIT_REJECTED}: the engine produces an answer it
-     * has to fail.
+     * must not depend on the node order either. The edge of the single owner is not an edge of any other node, so
+     * without a guard of its own every following node would join the set of that owner.
      *
      * @throws Exception If failed.
      */
@@ -178,40 +176,28 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}}));
         PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
-        assertEquals(1, hg.edgeCount());
-        assertEquals("A single-owner partition is an edge of size 1", 1, hg.minEdgeSize());
+        assertTrue("A single-owner partition is an edge of size 1", hg.ownsAlone(hg.indexOf(nodes.get(0))));
+        assertFalse(hg.ownsAlone(hg.indexOf(nodes.get(1))));
 
+        List<List<UUID>> exp = setsOf(nodes, new int[][] {{0}, {1, 2, 3}});
         List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, ctx.nodes(), 3);
 
-        assertExactPartition(res, nodes);
-        assertEquals(2, res.size());
-        assertEquals("The node that holds the only copy must stay alone", 1, grpOf(res, nodes.get(0)).size());
-        assertEquals("The remaining nodes must still be packed together", 3, grpOf(res, nodes.get(1)).size());
-
-        // greedy must never return a group the verification rejects.
+        assertEquals("The owner of the only copy stays alone, the rest is packed together", exp, res);
         assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
-
-        // The local search must not merge the node into a group either: it already checks the full edge set.
-        List<List<UUID>> rep = SafeToStopSetsSupport.improve(res, hg, 3);
-
-        assertExactPartition(rep, nodes);
-        assertEquals("improve must keep the node alone", 1, grpOf(rep, nodes.get(0)).size());
+        assertEquals("improve must keep the node alone", exp, SafeToStopSetsSupport.improve(res, hg, 3));
 
         // {A} — the only copy is on A; {A,B} — two copies, so A also conflicts with B.
         TestSafeToStopSetsContext ctx2 = ctx(nodes, ownersFor(nodes, new int[][] {{0}, {0, 1}}));
         PartitionOwnersHypergraph hg2 = SafeToStopSetsSupport.hypergraph(ctx2);
 
-        List<ClusterNode> order = ctx2.nodes();
-        List<ClusterNode> reversedOrder = new ArrayList<>(order);
+        List<ClusterNode> reversedOrder = new ArrayList<>(ctx2.nodes());
 
         Collections.reverse(reversedOrder);
 
-        for (List<ClusterNode> ord : Arrays.asList(order, reversedOrder)) {
+        for (List<ClusterNode> ord : Arrays.asList(ctx2.nodes(), reversedOrder)) {
             List<List<UUID>> res2 = SafeToStopSetsSupport.greedy(hg2, ord, 3);
 
-            assertExactPartition(res2, nodes);
             assertEquals("A must stay alone in any order", 1, grpOf(res2, nodes.get(0)).size());
-
             assertOutcome(res2, ctx2, SafeToStopSetsVerification.Outcome.OWNERSHIP);
         }
     }
@@ -221,8 +207,8 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * The local search merges singletons into existing groups and never creates an unsafe group: after the
-     * pass the verification still relies on the ownership and the result is valid.
+     * The local search merges a singleton into a set it does not conflict with, keeps a singleton that conflicts
+     * with every other node, and never creates an unsafe set.
      *
      * @throws Exception If failed.
      */
@@ -230,59 +216,59 @@ public class SafeToStopSetsSupportSelfTest {
     public void testImproveMergesSingletons() throws Exception {
         List<UUID> nodes = ids(4);
 
-        // One edge {A,B}: A and B may not be stopped together.
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}}));
-        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        // One edge {A,B}: B cannot join {A,C} and joins D.
+        assertEquals(setsOf(nodes, new int[][] {{0, 2}, {1, 3}}),
+            improve(nodes, new int[][] {{0, 1}}, new int[][] {{0, 2}, {1}, {3}}));
 
-        // Deliberately suboptimal partition: {A,C} plus the singletons {B} and {D}.
-        List<List<UUID>> input = Arrays.asList(
-            Arrays.asList(nodes.get(0), nodes.get(2)),
-            Collections.singletonList(nodes.get(1)),
-            Collections.singletonList(nodes.get(3)));
+        List<UUID> three = ids(3);
 
-        List<List<UUID>> res = SafeToStopSetsSupport.improve(input, hg, 3);
-
-        assertExactPartition(res, nodes);
-        assertEquals("The singleton must be merged into an existing group", 2, res.size());
-
-        for (List<UUID> grp : res)
-            assertEquals(2, grp.size());
-
-        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+        // B conflicts with both A and C: A joins C, B stays alone.
+        assertEquals(setsOf(three, new int[][] {{1}, {0, 2}}),
+            improve(three, new int[][] {{0, 1}, {1, 2}}, new int[][] {{0}, {1}, {2}}));
     }
 
     /**
-     * A singleton that conflicts with every other node stays a singleton: the local search must not merge it and
-     * must not turn a safe partition into an unsafe one.
+     * On random owner sets the greedy pass and the local search always give a split that the verification
+     * accepts: the verification reads the partition owners themselves and does not use the hypergraph. The local
+     * search never gives more sets than it got.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testImproveKeepsUnmergeableSingleton() throws Exception {
-        List<UUID> nodes = ids(3);
+    public void testGreedyAndImproveOnRandomOwners() throws Exception {
+        Random rnd = new Random(1);
 
-        // B conflicts with both A and C.
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 2}}));
-        PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
+        for (int iter = 0; iter < 500; iter++) {
+            List<UUID> nodes = ids(3 + rnd.nextInt(10));
+            List<UUID> shuffled = new ArrayList<>(nodes);
+            List<PartitionOwners> owners = new ArrayList<>();
 
-        List<List<UUID>> input = Arrays.asList(
-            Collections.singletonList(nodes.get(0)),
-            Collections.singletonList(nodes.get(1)),
-            Collections.singletonList(nodes.get(2)));
+            for (int p = rnd.nextInt(20); p >= 0; p--) {
+                Collections.shuffle(shuffled, rnd);
 
-        List<List<UUID>> res = SafeToStopSetsSupport.improve(input, hg, 3);
+                owners.add(new PartitionOwners(GRP, p, new ArrayList<>(shuffled.subList(0, 1 + rnd.nextInt(3)))));
+            }
 
-        assertExactPartition(res, nodes);
+            TestSafeToStopSetsContext ctx = ctx(nodes, owners);
+            PartitionOwnersHypergraph hg = SafeToStopSetsSupport.hypergraph(ctx);
 
-        int singletons = 0;
+            List<ClusterNode> order = new ArrayList<>(ctx.nodes());
 
-        for (List<UUID> grp : res)
-            if (grp.size() == 1)
-                singletons++;
+            Collections.shuffle(order, rnd);
 
-        assertEquals("B cannot be merged without breaking the invariant", 1, singletons);
+            int maxSetSize = 1 + rnd.nextInt(4);
 
-        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+            List<List<UUID>> res = SafeToStopSetsSupport.greedy(hg, order, maxSetSize);
+            List<List<UUID>> improved = SafeToStopSetsSupport.improve(res, hg, maxSetSize);
+
+            assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+            assertOutcome(improved, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+
+            assertTrue("iter=" + iter, improved.size() <= res.size());
+
+            for (List<UUID> set : improved)
+                assertTrue("iter=" + iter, set.size() <= maxSetSize);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -301,9 +287,7 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
         ctx.ownersAvailable(false);
 
-        assertOutcome(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
-            SafeToStopSetsVerification.Outcome.NOT_READY);
+        assertOutcome(Collections.singletonList(nodes), ctx, SafeToStopSetsVerification.Outcome.NOT_READY);
     }
 
     /**
@@ -321,8 +305,7 @@ public class SafeToStopSetsSupportSelfTest {
         ctx.currentTopologyVersion("topVer=1, minorTopVer=1");
 
         SafeToStopSetsVerification ver = assertOutcome(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
-            SafeToStopSetsVerification.Outcome.UNSTABLE);
+            Collections.singletonList(nodes), ctx, SafeToStopSetsVerification.Outcome.UNSTABLE);
 
         assertEquals(
             Collections.singletonList(
@@ -336,58 +319,26 @@ public class SafeToStopSetsSupportSelfTest {
     // ---------------------------------------------------------------------
 
     /**
-     * A group list that does not cover every snapshot node breaks the split integrity and is rejected.
+     * A split that does not cover every snapshot node, holds a node twice or has an empty set breaks the split
+     * integrity and is rejected.
      *
      * @throws Exception If failed.
      */
     @Test
-    public void testVerifyIncompleteCoverage() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
-
-        assertOutcome(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1))), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
-    }
-
-    /**
-     * A node that belongs to two groups breaks the split integrity and is rejected.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerifyDuplicateNode() throws Exception {
+    public void testVerifySplitIntegrity() throws Exception {
         List<UUID> nodes = ids(3);
 
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
 
-        SafeToStopSetsVerification ver = assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(1)),
-                Arrays.asList(nodes.get(0), nodes.get(2))), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        SafeToStopSetsVerification.Outcome rejected = SafeToStopSetsVerification.Outcome.SPLIT_REJECTED;
+
+        assertOutcome(setsOf(nodes, new int[][] {{0, 1}}), ctx, rejected);
+        assertOutcome(setsOf(nodes, new int[][] {{0, 1, 2}, {}}), ctx, rejected);
 
         assertEquals(
             Collections.singletonList(
                 "Node [" + ctx.nodes().get(0).consistentId() + "] belongs to more than one set"),
-            ver.violations());
-    }
-
-    /**
-     * An empty group breaks the split integrity and is rejected.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerifyEmptyGroup() throws Exception {
-        List<UUID> nodes = ids(2);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList());
-
-        assertOutcome(
-            Arrays.asList(Arrays.asList(nodes.get(0), nodes.get(1)), Collections.emptyList()), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+            assertOutcome(setsOf(nodes, new int[][] {{0, 1}, {0, 2}}), ctx, rejected).violations());
     }
 
     // ---------------------------------------------------------------------
@@ -397,7 +348,7 @@ public class SafeToStopSetsSupportSelfTest {
     /**
      * A group that holds every owner of a partition is unsafe and is rejected. The reason names the set, the cache
      * group and the number of its partitions, and uses the singular forms when the set covers one group with one
-     * partition.
+     * partition. A split where no group holds every owner of a partition is accepted.
      *
      * @throws Exception If failed.
      */
@@ -419,29 +370,8 @@ public class SafeToStopSetsSupportSelfTest {
                     + "] fully contains all owners of partitions of the following cache group: " + GRP
                     + " (1 partition)"),
             ver.violations());
-    }
 
-    /**
-     * A set that stops both complete copies of a partition is rejected: the verification relies on the owners read
-     * from the cluster, and a copy that is being cleared is not one of them, so it cannot cover the stopped copies.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerifyRejectsStoppingBothCompleteCopies() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        List<List<UUID>> split = Arrays.asList(
-            Arrays.asList(nodes.get(0), nodes.get(3)),
-            Arrays.asList(nodes.get(1), nodes.get(2)));
-
-        // Partition 0 has complete copies on A and D.
-        TestSafeToStopSetsContext completeOnly = ctx(nodes, ownersFor(nodes, new int[][] {{0, 3}}));
-
-        assertEquals("The owners must be read for the ownership to be verified", 1,
-            completeOnly.partitionOwners().size());
-
-        assertOutcome(split, completeOnly, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+        assertOutcome(setsOf(nodes, new int[][] {{0, 2}, {1, 3}}), ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     /**
@@ -461,32 +391,7 @@ public class SafeToStopSetsSupportSelfTest {
 
         assertEquals("The owners must be read for the ownership to be verified", 1, ctx.partitionOwners().size());
 
-        assertOutcome(
-            Arrays.asList(
-                Collections.singletonList(nodes.get(0)),
-                Collections.singletonList(nodes.get(1))), ctx,
-            SafeToStopSetsVerification.Outcome.OWNERSHIP);
-    }
-
-    /**
-     * A group that does not fully contain any owner set is safe: the verification relies on the ownership and the
-     * result is valid.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testVerifySafeGroups() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}}));
-
-        assertFalse("The owners must be read for the ownership to be verified", ctx.partitionOwners().isEmpty());
-
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(2)),
-                Arrays.asList(nodes.get(1), nodes.get(3))), ctx,
-            SafeToStopSetsVerification.Outcome.OWNERSHIP);
+        assertOutcome(setsOf(nodes, new int[][] {{0}, {1}}), ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
     }
 
     /**
@@ -503,12 +408,10 @@ public class SafeToStopSetsSupportSelfTest {
         String[] names = {"Orders", "Payments", "Quotes", "Extra1", "Extra2", "Reports", "Trades"};
         int[] counts = {12, 8, 5, 1, 1, 1, 1};
 
-        Map<String, CacheGroupInfo> grps = new LinkedHashMap<>();
+        Map<String, CacheGroupInfo> grps = groups(names);
         List<PartitionOwners> owners = new ArrayList<>();
 
         for (int gi = 0; gi < names.length; gi++) {
-            grps.put(names[gi], grp(names[gi], 1));
-
             for (int p = 0; p < counts[gi]; p++)
                 owners.add(new PartitionOwners(names[gi], p, nodes));
         }
@@ -519,8 +422,7 @@ public class SafeToStopSetsSupportSelfTest {
         assertEquals("The owners must be read for the ownership to be verified", 29, ctx.partitionOwners().size());
 
         SafeToStopSetsVerification ver = assertOutcome(
-            Collections.singletonList(new ArrayList<>(nodes)), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+            Collections.singletonList(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
 
         assertEquals(
             Collections.singletonList(
@@ -546,17 +448,17 @@ public class SafeToStopSetsSupportSelfTest {
 
         TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0}, {1, 2}}));
 
-        assertFalse("The owners must not be read yet", ctx.ownersRead());
-        assertTrue("The list must be empty while the owners are not read, got: "
-            + SafeToStopSetsSupport.soleOwnerNodeIds(ctx),
+        assertTrue("The list must be empty while the owners are not read",
             SafeToStopSetsSupport.soleOwnerNodeIds(ctx).isEmpty());
         assertFalse("The method must not read the owners", ctx.ownersRead());
     }
 
     /**
      * A node that is the only owner of a partition is listed once, whatever the number of such partitions is,
-     * and the list follows the snapshot node order, not the order the owners were read in. The other nodes are
-     * not listed. The verification accepts the split with the only owner alone.
+     * and the list follows the snapshot node order, not the order the owners were read in: a snapshot with the
+     * same nodes in the reverse order lists them in the reverse order. The other nodes are not listed, and the
+     * list is empty when every partition has at least two owners. The verification accepts the split with the
+     * only owner alone.
      *
      * @throws Exception If failed.
      */
@@ -564,42 +466,16 @@ public class SafeToStopSetsSupportSelfTest {
     public void testSoleOwnerNodeIdsListsSingleOwners() throws Exception {
         List<UUID> nodes = ids(4);
 
-        // Partitions: {A,B}, {B,C}, {B}, {C}, {B} again. The only owners are B and C.
-        TestSafeToStopSetsContext ctx = ctx(nodes,
-            ownersFor(nodes, new int[][] {{0, 1}, {1, 2}, {1}, {2}, {1}}));
-
-        ctx.partitionOwners();
-
-        assertEquals(Arrays.asList(nodes.get(1), nodes.get(2)), SafeToStopSetsSupport.soleOwnerNodeIds(ctx));
-
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(nodes.get(0), nodes.get(3)),
-                Collections.singletonList(nodes.get(1)),
-                Collections.singletonList(nodes.get(2))), ctx,
-            SafeToStopSetsVerification.Outcome.OWNERSHIP);
-    }
-
-    /**
-     * The order of the list is the order of the snapshot nodes: a snapshot with the same nodes in the reverse
-     * order lists the same nodes in the reverse order.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testSoleOwnerNodeIdsFollowSnapshotOrder() throws Exception {
-        List<UUID> nodes = ids(4);
-
-        List<PartitionOwners> owners = Arrays.asList(
-            new PartitionOwners(GRP, 0, Collections.singletonList(nodes.get(1))),
-            new PartitionOwners(GRP, 1, Collections.singletonList(nodes.get(2))),
-            new PartitionOwners(GRP, 2, Arrays.asList(nodes.get(0), nodes.get(3))));
+        // Partitions: {A,B}, {B,C}, {C}, {B}, {B} again. The only owners are B and C.
+        List<PartitionOwners> owners = ownersFor(nodes, new int[][] {{0, 1}, {1, 2}, {2}, {1}, {1}});
 
         TestSafeToStopSetsContext ctx = ctx(nodes, owners);
 
         ctx.partitionOwners();
 
         assertEquals(Arrays.asList(nodes.get(1), nodes.get(2)), SafeToStopSetsSupport.soleOwnerNodeIds(ctx));
+
+        assertOutcome(setsOf(nodes, new int[][] {{0, 3}, {1}, {2}}), ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
 
         List<UUID> reversed = new ArrayList<>(nodes);
 
@@ -609,25 +485,13 @@ public class SafeToStopSetsSupportSelfTest {
 
         reversedCtx.partitionOwners();
 
-        assertEquals(Arrays.asList(nodes.get(2), nodes.get(1)),
-            SafeToStopSetsSupport.soleOwnerNodeIds(reversedCtx));
-    }
+        assertEquals(Arrays.asList(nodes.get(2), nodes.get(1)), SafeToStopSetsSupport.soleOwnerNodeIds(reversedCtx));
 
-    /**
-     * When every partition has at least two owners, no node is the only owner and the list is empty.
-     *
-     * @throws Exception If failed.
-     */
-    @Test
-    public void testSoleOwnerNodeIdsEmptyWhenEveryPartitionHasCopies() throws Exception {
-        List<UUID> nodes = ids(3);
+        TestSafeToStopSetsContext copiesCtx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 2}, {0, 2}}));
 
-        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, new int[][] {{0, 1}, {1, 2}, {0, 2}}));
+        copiesCtx.partitionOwners();
 
-        ctx.partitionOwners();
-
-        assertTrue("No node is the only owner, got: " + SafeToStopSetsSupport.soleOwnerNodeIds(ctx),
-            SafeToStopSetsSupport.soleOwnerNodeIds(ctx).isEmpty());
+        assertTrue("No node is the only owner", SafeToStopSetsSupport.soleOwnerNodeIds(copiesCtx).isEmpty());
     }
 
     // ---------------------------------------------------------------------
@@ -681,11 +545,7 @@ public class SafeToStopSetsSupportSelfTest {
             Collections.singletonMap(GRP, repl(GRP)), aff(GRP, 4), copies(GRP, 4), Collections.emptyList());
 
         // copies = |affinityNodes| = 4, maxSafeSetSize = 3; sets of 2 are within the bound.
-        assertOutcome(
-            Arrays.asList(
-                Arrays.asList(replNodes.get(0), replNodes.get(1)),
-                Arrays.asList(replNodes.get(2), replNodes.get(3)),
-                Arrays.asList(replNodes.get(4), replNodes.get(5))), replCtx,
+        assertOutcome(setsOf(replNodes, new int[][] {{0, 1}, {2, 3}, {4, 5}}), replCtx,
             SafeToStopSetsVerification.Outcome.AFFINITY_PLACEMENT);
     }
 
@@ -704,8 +564,7 @@ public class SafeToStopSetsSupportSelfTest {
         TestSafeToStopSetsContext ctx = ctx(nodes, Collections.emptyList(), 1);
 
         SafeToStopSetsVerification ver = assertOutcome(
-            Collections.singletonList(new ArrayList<>(nodes)), ctx,
-            SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
+            Collections.singletonList(nodes), ctx, SafeToStopSetsVerification.Outcome.SPLIT_REJECTED);
 
         assertEquals(
             Collections.singletonList(
@@ -1020,13 +879,35 @@ public class SafeToStopSetsSupportSelfTest {
     }
 
     /**
-     * @param sets Owner set indices, in reverse order.
+     * @param nodes Node IDs, in snapshot order.
+     * @param owners Owner sets as indices into {@code nodes}; one partition per entry.
+     * @param maxSetSize Maximum size of a set.
+     * @return Sets of the greedy pass over the snapshot order, accepted by the verification.
      */
-    private static int[][] reverse(int[][] sets) {
-        int[][] res = new int[sets.length][];
+    private static List<List<UUID>> greedy(List<UUID> nodes, int[][] owners, int maxSetSize) {
+        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, owners));
 
-        for (int i = 0; i < sets.length; i++)
-            res[i] = sets[sets.length - 1 - i];
+        List<List<UUID>> res =
+            SafeToStopSetsSupport.greedy(SafeToStopSetsSupport.hypergraph(ctx), ctx.nodes(), maxSetSize);
+
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
+
+        return res;
+    }
+
+    /**
+     * @param nodes Node IDs, in snapshot order.
+     * @param owners Owner sets as indices into {@code nodes}; one partition per entry.
+     * @param split Split to improve, as indices into {@code nodes}.
+     * @return Sets of the local search with at most three nodes in a set, accepted by the verification.
+     */
+    private static List<List<UUID>> improve(List<UUID> nodes, int[][] owners, int[][] split) {
+        TestSafeToStopSetsContext ctx = ctx(nodes, ownersFor(nodes, owners));
+
+        List<List<UUID>> res =
+            SafeToStopSetsSupport.improve(setsOf(nodes, split), SafeToStopSetsSupport.hypergraph(ctx), 3);
+
+        assertOutcome(res, ctx, SafeToStopSetsVerification.Outcome.OWNERSHIP);
 
         return res;
     }

@@ -63,9 +63,13 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
      * The safety constraint of the strategy. The default is the owner hypergraph of the snapshot: "no partition
      * loses its last copy".
      * <p>
-     * An override must be deterministic and must honour the coverage contract: every owner set {@code H(c, p)} is
-     * covered by a non-empty edge, so an edge is never weaker than an owner set. The domain constraint itself is
-     * not verified by the core.
+     * An override must be deterministic and must honour the coverage contract: for every partition, its owner set
+     * contains an edge. The default hypergraph takes the owner set itself as an edge, and an override that adds a
+     * constraint produces smaller edges. So a stop set candidate that holds all owners of a partition holds an
+     * edge of that partition too, and the engine rejects it.
+     * The core verifies the base safety constraint only, against the actual partition owners: no set of more than
+     * one node holds every owner of a partition. A constraint that an override adds is not verified by the core,
+     * it belongs to the strategy.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Hypergraph of the safety constraint of the strategy.
@@ -88,9 +92,9 @@ public abstract class AbstractSafeToStopSetsStrategy implements SafeToStopSetsSt
      * partition owners, not the limit of what is safe.
      * <p>
      * An override may narrow it and may widen it. Safety is decided by {@link #hypergraph}: a set is rejected
-     * when it covers a whole edge {@code H(c, p)}, and an answer built from the actual partition owners is
-     * verified against them. This value only tells the greedy pass how many nodes it may put together, so a strategy
-     * that knows a stronger structural property widens it to use that property.
+     * when it covers a whole edge, and an answer built from the actual partition owners is verified against them.
+     * This value only tells the greedy pass how many nodes it may put together, so a strategy that knows a
+     * stronger structural property widens it to use that property.
      *
      * @param ctx Snapshot of the cluster state.
      * @return Maximum size of a set, at least {@code 1}; {@link Integer#MAX_VALUE} means "no limit".

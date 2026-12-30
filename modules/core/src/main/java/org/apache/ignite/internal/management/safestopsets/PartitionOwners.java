@@ -26,7 +26,7 @@ import org.apache.ignite.internal.util.typedef.internal.S;
 /**
  * Immutable owners of a single partition copy set.
  * <p>
- * The set is the {@code H} of the safety invariant, already restricted to the nodes of the snapshot: the
+ * The set is the owner set of the safety invariant, already restricted to the nodes of the snapshot: the
  * owners that have left the topology or that were excluded from the snapshot are dropped.
  * <p>
  * An owner is a node with a copy in the {@code OWNING} state, that is, a copy that holds the whole partition

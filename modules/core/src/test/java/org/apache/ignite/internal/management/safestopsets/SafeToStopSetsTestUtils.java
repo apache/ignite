@@ -18,7 +18,6 @@
 package org.apache.ignite.internal.management.safestopsets;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -174,20 +173,34 @@ final class SafeToStopSetsTestUtils {
 
     /**
      * @param nodes Node IDs, in snapshot order.
+     * @param sets Sets as indices into {@code nodes}; one entry per set.
+     * @return The sets as node ID lists.
+     */
+    static List<List<UUID>> setsOf(List<UUID> nodes, int[][] sets) {
+        List<List<UUID>> res = new ArrayList<>(sets.length);
+
+        for (int[] set : sets) {
+            List<UUID> ids = new ArrayList<>(set.length);
+
+            for (int idx : set)
+                ids.add(nodes.get(idx));
+
+            res.add(ids);
+        }
+
+        return res;
+    }
+
+    /**
+     * @param nodes Node IDs, in snapshot order.
      * @param sets Owner sets as indices into {@code nodes}; one partition per entry.
      * @return Partition owners, all for the group {@value #GRP}.
      */
     static List<PartitionOwners> ownersFor(List<UUID> nodes, int[][] sets) {
         List<PartitionOwners> res = new ArrayList<>(sets.length);
 
-        for (int i = 0; i < sets.length; i++) {
-            List<UUID> owners = new ArrayList<>(sets[i].length);
-
-            for (int idx : sets[i])
-                owners.add(nodes.get(idx));
-
-            res.add(new PartitionOwners(GRP, i, owners));
-        }
+        for (List<UUID> owners : setsOf(nodes, sets))
+            res.add(new PartitionOwners(GRP, res.size(), owners));
 
         return res;
     }
@@ -330,9 +343,7 @@ final class SafeToStopSetsTestUtils {
      * @return The split into the pairs of {@code A,B} and {@code C,D}: the smallest two-group split of four nodes.
      */
     static List<List<UUID>> split2(List<UUID> nodes) {
-        return Arrays.asList(
-            Arrays.asList(nodes.get(0), nodes.get(1)),
-            Arrays.asList(nodes.get(2), nodes.get(3)));
+        return setsOf(nodes, new int[][] {{0, 1}, {2, 3}});
     }
 
     /**

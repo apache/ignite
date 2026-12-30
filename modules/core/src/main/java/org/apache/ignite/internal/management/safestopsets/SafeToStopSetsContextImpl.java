@@ -620,7 +620,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         // An excluded group leaves every view of the snapshot at once: first the groups without backups, then
         // the exclusions made by strategies. Each excluded group is shown in the output with the exclusion reason.
         Map<String, CacheGroupInfo> infos = new LinkedHashMap<>();
-        Map<String, String> affinityPlacementBlockers = new TreeMap<>();
+        Map<String, String> blockers = new TreeMap<>();
 
         for (CacheGroupContext grp : grps) {
             String grpName = grp.cacheOrGroupName();
@@ -640,14 +640,14 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             String blocker = affinityPlacementBlocker(ccfg.getAffinity());
 
             if (blocker != null)
-                affinityPlacementBlockers.put(grpName, blocker);
+                blockers.put(grpName, blocker);
         }
 
         Map<String, String> exclGrps = noBackup
             ? noBackupGroups(grps)
             : Collections.emptyMap();
 
-        grps = removeExcluded(grps, exclGrps, infos, affinityPlacementBlockers);
+        grps = removeExcluded(grps, exclGrps, infos, blockers);
 
         if (strategy != null) {
             Map<String, String> declared = SafeToStopSetsSupport.applyExclusions(strategy, strategyOptions, infos);
@@ -655,7 +655,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
             if (!declared.isEmpty()) {
                 exclGrps = merge(exclGrps, declared);
 
-                grps = removeExcluded(grps, exclGrps, infos, affinityPlacementBlockers);
+                grps = removeExcluded(grps, exclGrps, infos, blockers);
             }
         }
 
@@ -710,7 +710,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
                 // A single surviving copy blocks the configuration-only answer: a singleton set is not safe for
                 // such a group, and only the actual partition owners tell whether a node holds the only copy.
                 if (copies <= 1)
-                    affinityPlacementBlockers.putIfAbsent(grpName, SINGLE_COPY_REASON);
+                    blockers.putIfAbsent(grpName, SINGLE_COPY_REASON);
             }
             catch (IllegalStateException e) {
                 snap.reasons.add("Affinity is not initialized for the topology version [cacheGroup=" + grpName +
@@ -725,7 +725,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
         snap.affByGrpId = Collections.unmodifiableMap(affs);
         snap.affinityNodes = Collections.unmodifiableMap(affNodes);
         snap.minCopies = Collections.unmodifiableMap(minCopiesByGrp);
-        snap.affinityPlacementBlockers = Collections.unmodifiableMap(affinityPlacementBlockers);
+        snap.affinityPlacementBlockers = Collections.unmodifiableMap(blockers);
         snap.ownersAvailable = ownersAvailable;
 
         return snap;
