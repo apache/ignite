@@ -266,6 +266,10 @@ public class LogicalRelImplementor<Row> implements IgniteRelVisitor<Node<Row>> {
     @Override public Node<Row> visit(IgniteProject rel) {
         Function<Row, Row> prj = expressionFactory.project(rel.getProjects(), rel.getInput().getRowType());
 
+        // Merge Project over Values to one node.
+        if (rel.getInput() instanceof IgniteValues input)
+            return new ScanNode<>(ctx, rel.getRowType(), values(input), null, prj);
+
         ProjectNode<Row> node = new ProjectNode<>(ctx, rel.getRowType(), prj);
 
         Node<Row> input = visit(rel.getInput());
@@ -630,11 +634,14 @@ public class LogicalRelImplementor<Row> implements IgniteRelVisitor<Node<Row>> {
 
     /** {@inheritDoc} */
     @Override public Node<Row> visit(IgniteValues rel) {
+        return new ScanNode<>(ctx, rel.getRowType(), values(rel));
+    }
+
+    /** */
+    private Iterable<Row> values(IgniteValues rel) {
         List<RexLiteral> vals = Commons.flat(Commons.cast(rel.getTuples()));
 
-        RelDataType rowType = rel.getRowType();
-
-        return new ScanNode<>(ctx, rowType, expressionFactory.values(vals, rowType));
+        return expressionFactory.values(vals, rel.getRowType());
     }
 
     /** {@inheritDoc} */

@@ -23,6 +23,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
+import com.google.common.collect.ImmutableList;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.rel.RelCollation;
 import org.apache.calcite.rel.RelCollations;
@@ -55,6 +56,8 @@ import org.apache.ignite.internal.processors.query.calcite.prepare.BaseQueryCont
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexBound;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexCount;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexScan;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteProject;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteValues;
 import org.apache.ignite.internal.processors.query.calcite.schema.CacheIndexImpl;
 import org.apache.ignite.internal.processors.query.calcite.schema.IgniteSchema;
 import org.apache.ignite.internal.processors.query.calcite.trait.TraitUtils;
@@ -152,6 +155,25 @@ public class LogicalRelImplementorTest extends GridCommonAbstractWrapperTest {
         cluster = Commons.emptyCluster();
 
         rexBuilder = cluster.getRexBuilder();
+    }
+
+    /** Tests that Project over Values is implemented as a single scan with a projection. */
+    @Test
+    public void testProjectValuesMerge() {
+        RexLiteral zero = rexBuilder.makeZeroLiteral(tf.createSqlType(SqlTypeName.INTEGER));
+        IgniteValues values = new IgniteValues(cluster, tf.builder().add("ZERO", zero.getType()).build(),
+            ImmutableList.of(ImmutableList.of(zero)), cluster.traitSet());
+
+        RexNode param = rexBuilder.makeDynamicParam(tf.createSqlType(SqlTypeName.VARCHAR), 0);
+        IgniteProject project = new IgniteProject(cluster, cluster.traitSet(), values, List.of(param),
+            tf.builder().add("P", param.getType()).build());
+
+        Node<?> node = relImplementor.visit(project);
+
+        assertTrue(node instanceof ScanNode);
+        assertTrue(hasProject(node));
+        assertNull(node.sources());
+        assertEquals(project.getRowType(), node.rowType());
     }
 
     /**
