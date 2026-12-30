@@ -142,13 +142,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
     private final List<String> reasons;
 
     /** Materialized partition owners, {@code null} until read. */
-    private volatile List<PartitionOwners> owners;
+    private List<PartitionOwners> owners;
 
     /** Whether {@link #partitionOwners()} was materialized in this run. */
-    private volatile boolean ownersRead;
+    private boolean ownersRead;
 
     /** Whether a fatal inconsistency was found while reading the owners. */
-    private volatile boolean notReady;
+    private boolean notReady;
 
     /**
      * @param ignite Ignite instance to take the snapshot from.
@@ -277,23 +277,13 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
 
     /** {@inheritDoc} */
     @Override public List<PartitionOwners> partitionOwners() {
-        List<PartitionOwners> res = owners;
+        if (owners == null) {
+            owners = readPartitionOwners();
 
-        if (res != null)
-            return res;
-
-        synchronized (this) {
-            res = owners;
-
-            if (res == null) {
-                res = readPartitionOwners();
-
-                owners = res;
-                ownersRead = true;
-            }
+            ownersRead = true;
         }
 
-        return res;
+        return owners;
     }
 
     /** {@inheritDoc} */
@@ -384,9 +374,7 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      *      snapshot is usable.
      */
     public List<String> notReadyReasons() {
-        synchronized (this) {
-            return Collections.unmodifiableList(new ArrayList<>(reasons));
-        }
+        return Collections.unmodifiableList(new ArrayList<>(reasons));
     }
 
     /**
@@ -504,11 +492,9 @@ public class SafeToStopSetsContextImpl implements SafeToStopSetsContext {
      * @param reason Reason to add to the snapshot diagnostics.
      */
     private void markNotReady(String reason) {
-        synchronized (this) {
-            reasons.add(reason);
+        reasons.add(reason);
 
-            notReady = true;
-        }
+        notReady = true;
     }
 
     /**

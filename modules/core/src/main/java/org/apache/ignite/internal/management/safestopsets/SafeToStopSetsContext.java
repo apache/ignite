@@ -28,6 +28,8 @@ import org.apache.ignite.cluster.ClusterNode;
  * topology version, and the answer is valid only for that version: a concurrent node start, node stop or rebalance
  * makes it stale. The members are abstract on purpose: the answer is always known here, so a missing input fails
  * compilation instead of silently degrading the typical run to the expensive path.
+ * <p>
+ * The context is not thread-safe: {@link #partitionOwners()} reads and caches the owners on the first call.
  */
 public interface SafeToStopSetsContext {
     /**

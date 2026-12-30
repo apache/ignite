@@ -42,6 +42,9 @@ import org.jetbrains.annotations.NotNull;
  * <p>
  * An exception other than the declared one is reported as an internal error (exit code 4) and must be reserved
  * for genuine faults.
+ * <p>
+ * The core calls a strategy and reads the context in one thread. A strategy must not pass the context to other
+ * threads.
  *
  * @see SafeToStopSetsCommandArg#strategy()
  */
