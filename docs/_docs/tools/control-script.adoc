@@ -432,6 +432,192 @@ control.bat --baseline auto_adjust disable
 --
 
 
+== Safe-to-Stop Sets
+
+[WARNING]
+====
+[discrete]
+===  Experimental feature
+
+The command is experimental and may change in future releases.
+
+Command execution MUST be checked on the test environment using the data/configuration similar to the production before the execution on the real production environment.
+====
+
+The `--safe-to-stop-sets` command reports the safe-to-stop sets so that no data is lost: the nodes of one set can be
+stopped simultaneously, and the sets are processed one at a time. The command is advisory
+and read-only: it does not modify the state of the cluster. The command requires no permission when security is
+enabled: it only reads the cluster state, so any user that is allowed to connect to the cluster can run it.
+
+The command is experimental, so it requires the `--enable-experimental` option:
+
+[tabs]
+--
+tab:Unix[]
+[source,shell,subs="verbatim,quotes"]
+----
+control.sh --enable-experimental --safe-to-stop-sets
+----
+
+tab:Windows[]
+[source,shell,subs="verbatim,quotes"]
+----
+control.bat --enable-experimental --safe-to-stop-sets
+----
+--
+
+The output contains the topology version the answer is valid for, the safe-to-stop sets, and, if some node cannot be
+stopped without data loss, the list of such nodes:
+
+[source, shell]
+----
+Command [SAFE_TO_STOP_SETS] started
+Arguments: --enable-experimental --safe-to-stop-sets
+--------------------------------------------------------------------------------
+Topology version: 8
+Strategy: backups-count [class=BackupsCountStrategy]
+Verified: actual partition owners
+Safe-to-stop sets (stop the nodes of one set at a time):
+  [1] node1, node3
+  [2] node2, node4
+  [3] node5
+Nodes that cannot be stopped without data loss:
+  node6
+--------------------------------------------------------------------------------
+Command [SAFE_TO_STOP_SETS] finished with code: 0
+----
+
+A node is listed in the `Nodes that cannot be stopped without data loss` block when the node is the only owner of a
+partition: stopping the node loses the partition. The answer is verified against the partition owners, so the block
+appears only with the `Verified: actual partition owners` line. A one-node set of any other node stays in the list of
+the safe-to-stop sets.
+
+Parameters:
+
+[cols="1,3",opts="header"]
+|===
+| Parameter | Description
+| `--strategy`| Name of the strategy that computes the safe-to-stop sets. The default is `backups-count`.
+| `--strategy-options`| Comma-separated options of the strategy, each one a `name` or a `name=value` pair. The command verifies the syntax of the options and that the strategy supports the given names. The `backups-count` strategy supports no options.
+| `--no-backup`| Excludes the cache groups without backups from the computation and reports them with the corresponding reason in the `Excluded caches or cache groups:` block.
+|===
+
+The excluded caches and cache groups are listed, so the operator sees which data the answer does not cover:
+
+[source, text]
+----
+Excluded caches or cache groups:
+  audit - has no backups: every partition exists in a single copy
+----
+
+If every cache group is excluded, the command fails with `Nothing to compute` and does not print any sets.
+
+If `--no-backup` option is not specified, a cache group without backups stays in the computation. Nodes that hold the only
+copy of a partition are printed in the `Nodes that cannot be stopped without data loss` block and are not included in
+any safe-to-stop set.
+
+=== How the Answer Is Verified
+
+Once the safe-to-stop sets are computed, they are verified against the cluster state, and the result is printed in the
+`Verified:` line:
+
+[cols="1,3",opts="header"]
+|===
+| Value | Description
+| `actual partition owners`| The sets were verified against the actual partition owners: the owners of every partition, read from the cluster at the topology version printed above. A cache group can weaken this verification, and then the answer carries a warning, see below.
+| `partition affinity placement`| The sets were verified against the partition affinity placement: the placement of every partition, derived from the cache configuration and the cluster state at the topology version printed above.
+|===
+
+The line prints the basis of the answer and no other explanation.
+
+The command prints `partition affinity placement` when the affinity is `RendezvousAffinityFunction` without an affinity
+backup filter, the partition distribution is final, and every cache group keeps at least two copies of every partition.
+Copies on the nodes that are being stopped gracefully are not counted. The safe size bound is the smallest number of
+copies of a partition minus one across all cache groups.
+
+The verification uses the affinity assignment of the cache group and never reads the actual partition owners.
+
+An owner is a copy in the `OWNING` state: a copy that is still loading or is already being cleared holds a part of the data or none at all, so the command never counts it as a survivor.
+
+An answer verified against the partition affinity placement is safe by construction, so it carries no warning: the
+configuration of every cache group in scope proves the sets. A warning appears only when the partition distribution of a
+cache group does not describe the actual copies, which only an answer verified against the cluster can report:
+
+[source, text]
+----
+Verified: partition affinity placement
+----
+
+[source, text]
+----
+Verified: actual partition owners
+Partition distribution warnings:
+  accounts - rebalance: none - the cache group does not rebalance on start, so the partition distribution lists every primary and backup, although they hold no data
+  audit - loss-policy: ignore - the cache group does not track the loss of a partition, so the partition distribution still looks complete after a partition is lost
+----
+
+=== Rolling Restart
+
+To run a rolling restart:
+
+. Run the command and take the first set.
+. Stop the nodes of the set with the link:starting-nodes[graceful shutdown] procedure. The nodes being stopped
+gracefully are excluded from the next computation and are listed under `Nodes being stopped gracefully (excluded from the
+computation)`.
+. Start the nodes back.
+. Run the command again and repeat for the next set.
+
+A node that leaves the cluster without a change of the baseline topology keeps its place in the baseline, so the
+partitions it held keep fewer copies than the configuration asks for. The safe size bound falls with the number of
+copies: once a partition has a single surviving copy, the command reads the actual partition owners and lists the node
+that holds the copy under `Nodes that cannot be stopped without data loss`, until the node is back in the cluster or the
+baseline is changed.
+
+[NOTE]
+====
+The answer covers the server nodes that exist at the printed topology version: client nodes are not part of the sets,
+and the operations executed in the cluster at the moment of the execution are not taken into account. Use the command as
+a plan for the shutdown, not as a proof of consistency: the partition checksums are verified by the
+link:#consistency-check-and-repair-commands[consistency check commands].
+====
+
+=== Exit Codes
+
+The command refuses to answer with exit code `1` when the options leave nothing to compute, and with exit code `4` when
+the cluster state does not allow the computation or the answer violates the data safety rules. Every message of exit code
+`1` is printed after the `Check arguments.` prefix.
+
+[cols="1,1,3",opts="header"]
+|===
+| Exit code | Message | Meaning
+| `1`| `Nothing to compute`| Every cache group was excluded from the computation by the command line options.
+| `1`| `Unknown safe-to-stop-sets strategy [name=...]`| The name is not among the strategies. The available names are printed with the message.
+| `1`| `Option(s) [...] are not supported by strategy ...`| The strategy does not declare the options. The declared ones are printed with the message.
+| `4`| `not-ready:`| The snapshot cannot be built: the partition owners are not available, a partition has no owner or no copy that holds the whole data (the copies are still loading or are already being cleared), the cluster is not active, or a cache group is not started on the node that runs the command (its node filter excludes that node). The message carries the reasons, the affected cache groups, the lost partitions, and the state of every copy of such a partition.
+| `4`| `The split computed by strategy ... was rejected`| The computed sets violate the data safety rules, the configuration does not
+guarantee a safe answer, or the split does not cover the snapshot nodes exactly: the reasons are printed instead of the
+sets. The message names the strategy, prints `Reasons:` and puts every reason on its own line after two spaces and `- `.
+A reason is `Set #<i> is empty`, `Node [<consistent ID>] belongs to more than one set`, `Set #<i> contains a node outside
+the snapshot: node id [<node id>]`, `Node [<consistent ID>] is not in any set`, `Set #<i> [<consistent ID>, ...] of size
+<N> is not allowed without reading the owners: the limit of the affinity placement answer is <N> node per set`
+(or `nodes per set`), `Set #<i> [<consistent ID>, ...] fully contains all owners of partitions of the following cache
+group: <name> (<N> partition)` (or `cache groups: <name> (<N> partitions), <name> (<N>), ... and <K> more`: the largest
+count first, the partition count for the first group only, up to five names), `Cache group [<name>]: <reason>` (up to
+five groups) or `<reason> (<N> cache groups): <name>, ... and <K> more` when there are more groups, or `The partition
+distribution is not final: ...`. The message ends with `The error is in the logic of the strategy, not in the command
+options.`
+| `4`| `The answer of strategy ... is no longer valid`| The topology changed between the snapshot and the verification: the
+reasons are printed instead of the sets. The message names the strategy, prints `Reasons:` and puts every reason on its
+own line after two spaces and `- `. The reason is `The topology changed between the snapshot (topVer=<N>,
+minorTopVer=<M>) and the verification (topVer=<N>, minorTopVer=<M>), run the command again when the topology is
+stable`. The message does not end with the advice for a rejected split.
+| `4`| `The answer of strategy ... cannot be verified`| The partition owners are not available: the answer cannot be
+checked against the partition distribution. The message names the strategy, prints `Reasons:` and puts every reason on
+its own line after two spaces and `- `. The reason is `The partition owners are not available: the cluster topology or the
+affinity is not ready, or a partition has no copy that holds the whole data, no answer can be formed`. The message does
+not end with the advice for a rejected split.
+|===
+
 == Transaction Management
 
 The control script allows you to get the information about the transactions being executed in the cluster.
