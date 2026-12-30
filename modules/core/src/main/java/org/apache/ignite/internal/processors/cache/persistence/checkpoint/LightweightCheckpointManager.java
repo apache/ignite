@@ -232,7 +232,7 @@ public class LightweightCheckpointManager {
     /**
      *
      */
-    public Checkpointer getCheckpointer() {
+    public @Nullable Checkpointer getCheckpointer() {
         return checkpointer;
     }
 

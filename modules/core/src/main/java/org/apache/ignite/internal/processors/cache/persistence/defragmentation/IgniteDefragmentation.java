@@ -24,6 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.apache.ignite.IgniteCheckedException;
+import org.apache.ignite.internal.IgniteInternalFuture;
+import org.apache.ignite.internal.processors.cluster.ClusterActivationRejectedException;
 
 /**
  * Defragmentation operation service.
@@ -39,6 +41,17 @@ public interface IgniteDefragmentation {
     ScheduleResult schedule(List<String> cacheNames) throws IgniteCheckedException;
 
     /**
+     * Starts idle-mode defragmentation in the background.
+     *
+     * @param cacheNames Caches to defragment. An empty list selects all persistent user caches on this node.
+     * @return Future with the final defragmentation status.
+     * @throws IgniteCheckedException If idle-mode defragmentation cannot start.
+     */
+    IgniteInternalFuture<DefragmentationStatus> startDefragmentation(
+        List<String> cacheNames
+    ) throws IgniteCheckedException;
+
+    /**
      * Cancel scheduled or ongoing defragmentation.
      * @return Result of the cancellation.
      * @throws IgniteCheckedException If failed.
@@ -46,7 +59,7 @@ public interface IgniteDefragmentation {
     CancelResult cancel() throws IgniteCheckedException;
 
     /**
-     * Get the status of the ongoing defragmentation.
+     * Get the current status or the result of the last idle-mode defragmentation.
      * @return Defragmentation status.
      * @throws IgniteCheckedException If failed.
      */
@@ -71,6 +84,9 @@ public interface IgniteDefragmentation {
      * @return Timestamp of the beginning of the ongoing defragmentation or 0 if there is none.
      */
     long startTime();
+
+    /** @throws ClusterActivationRejectedException If local defragmentation prevents activation. */
+    void checkCanActivate() throws ClusterActivationRejectedException;
 
     /** Result of the scheduling. */
     public enum ScheduleResult {
@@ -135,6 +151,9 @@ public interface IgniteDefragmentation {
         private final long totalElapsedTime;
 
         /** */
+        private final boolean cancelled;
+
+        /** */
         public DefragmentationStatus(
                 Map<String, CompletedDefragmentationInfo> completedCaches,
                 Map<String, InProgressDefragmentationInfo> inProgressCaches,
@@ -143,7 +162,8 @@ public interface IgniteDefragmentation {
                 int totalPartitions,
                 int processedPartitions,
                 long startTs,
-                long totalElapsedTime
+                long totalElapsedTime,
+                boolean cancelled
         ) {
             this.completedCaches = completedCaches;
             this.inProgressCaches = inProgressCaches;
@@ -153,11 +173,19 @@ public interface IgniteDefragmentation {
             this.processedPartitions = processedPartitions;
             this.startTs = startTs;
             this.totalElapsedTime = totalElapsedTime;
+            this.cancelled = cancelled;
         }
 
         /** {@inheritDoc} */
         @Override public String toString() {
+            if (!cancelled && completedCaches.isEmpty() && inProgressCaches.isEmpty()
+                && awaitingCaches.isEmpty() && skippedCaches.isEmpty())
+                return "No matching cache groups found.";
+
             StringBuilder sb = new StringBuilder();
+
+            if (cancelled)
+                sb.append("Defragmentation was cancelled.\n");
 
             if (!completedCaches.isEmpty()) {
                 sb.append("Defragmentation is completed for cache groups:\n");
@@ -226,6 +254,11 @@ public interface IgniteDefragmentation {
         /** */
         public long getStartTs() {
             return startTs;
+        }
+
+        /** */
+        public boolean isCancelled() {
+            return cancelled;
         }
     }
 

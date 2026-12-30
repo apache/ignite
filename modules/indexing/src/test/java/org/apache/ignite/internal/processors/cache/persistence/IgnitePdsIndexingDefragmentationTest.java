@@ -159,7 +159,7 @@ public class IgnitePdsIndexingDefragmentationTest extends IgnitePdsDefragmentati
 
         assertFalse(completionMarkerFile.exists());
 
-        validateIndexes(node);
+        validateIndexes(node, DEFAULT_CACHE_NAME);
 
         for (int k = 0; k < ADDED_KEYS_COUNT; k++)
             cache.get(keyMapper.apply(k));
@@ -169,12 +169,13 @@ public class IgnitePdsIndexingDefragmentationTest extends IgnitePdsDefragmentati
      * Test that indexes are correct.
      *
      * @param node Node.
+     * @param cacheName Cache name.
      * @throws Exception If failed.
      */
-    private static void validateIndexes(IgniteEx node) throws Exception {
+    private static void validateIndexes(IgniteEx node, String cacheName) throws Exception {
         ValidateIndexesClosure clo = new ValidateIndexesClosure(
             () -> false,
-            Collections.singleton(DEFAULT_CACHE_NAME),
+            Collections.singleton(cacheName),
             0,
             0,
             false,
@@ -206,6 +207,55 @@ public class IgnitePdsIndexingDefragmentationTest extends IgnitePdsDefragmentati
     @Test
     public void testIndexingWithComplexKey() throws Exception {
         test(integer -> new IgniteCacheUpdateSqlQuerySelfTest.AllTypes((long)integer));
+    }
+
+    /** The SQL index must remain usable after idle-mode defragmentation without a rebuild. */
+    @Test
+    public void testIdleModeDefragmentation() throws Exception {
+        IndexProcessor.idxRebuildCls = CaptureRebuildGridQueryIndexing.class;
+
+        IgniteEx node = startGrid(0);
+
+        node.cluster().state(ClusterState.ACTIVE);
+
+        IgniteCache<?, ?> cache = node.cache(DEFAULT_CACHE_NAME);
+        String templateName = "tpl";
+        String cacheName = "test";
+
+        node.addCacheConfiguration(new CacheConfiguration<>(templateName)
+            .setAffinity(new RendezvousAffinityFunction(false, PARTS)));
+
+        cache.query(new SqlFieldsQuery("CREATE TABLE TEST (ID INT PRIMARY KEY, VAL_INT INT) WITH " +
+            "\"CACHE_NAME=" + cacheName + ", TEMPLATE=" + templateName + "\"")).getAll();
+        cache.query(new SqlFieldsQuery("CREATE INDEX TEST_VAL_INT ON TEST(VAL_INT)")).getAll();
+        cache.query(new SqlFieldsQuery("INSERT INTO TEST SELECT X, X FROM SYSTEM_RANGE(0, ?)")
+            .setArgs(ADDED_KEYS_COUNT - 1)).getAll();
+        cache.query(new SqlFieldsQuery("DELETE FROM TEST WHERE MOD(ID, 2) = 0")).getAll();
+
+        node.cluster().state(ClusterState.INACTIVE);
+
+        CaptureRebuildGridQueryIndexing idxRebuild =
+            (CaptureRebuildGridQueryIndexing)node.context().indexProcessor().idxRebuild();
+
+        idxRebuild.rebuiltIndexes = false;
+
+        assertTrue(node.context().defragmentation().startDefragmentation(Collections.singletonList(cacheName))
+            .get(getTestTimeout()).getCompletedCaches().containsKey(cacheName));
+
+        node.cluster().state(ClusterState.ACTIVE);
+
+        node.cache(cacheName).indexReadyFuture().get(getTestTimeout());
+
+        assertFalse(idxRebuild.didRebuildIndexes());
+
+        validateIndexes(node, cacheName);
+
+        cache = node.cache(DEFAULT_CACHE_NAME);
+
+        String qry = "SELECT ID FROM TEST WHERE VAL_INT < 6 ORDER BY VAL_INT";
+
+        assertTrue(explainQuery(cache, "EXPLAIN " + qry).contains("test_val_int"));
+        assertEquals(List.of(List.of(1), List.of(3), List.of(5)), cache.query(new SqlFieldsQuery(qry)).getAll());
     }
 
     /**
@@ -378,7 +428,9 @@ public class IgnitePdsIndexingDefragmentationTest extends IgnitePdsDefragmentati
             IndexRebuildCancelToken cancelTok
         ) {
             IgniteInternalFuture<?> fut = super.rebuild(cctx, force, cancelTok);
-            rebuiltIndexes = fut != null;
+
+            if (fut != null)
+                rebuiltIndexes = true;
 
             return fut;
         }

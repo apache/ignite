@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import java.util.logging.Formatter;
 import java.util.logging.LogRecord;
@@ -30,6 +31,7 @@ import java.util.regex.Pattern;
 import org.apache.ignite.Ignite;
 import org.apache.ignite.IgniteCache;
 import org.apache.ignite.cluster.ClusterState;
+import org.apache.ignite.configuration.CacheConfiguration;
 import org.apache.ignite.configuration.DataStorageConfiguration;
 import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.internal.IgniteEx;
@@ -37,6 +39,10 @@ import org.apache.ignite.internal.IgniteInternalFuture;
 import org.apache.ignite.internal.processors.cache.persistence.GridCacheDatabaseSharedManager;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.maintenance.DefragmentationParameters;
 import org.apache.ignite.internal.processors.cache.persistence.file.FileIOFactory;
+import org.apache.ignite.internal.processors.cache.persistence.file.FilePageStoreManager;
+import org.apache.ignite.internal.processors.cache.persistence.filename.CacheFileTree;
+import org.apache.ignite.internal.util.typedef.G;
+import org.apache.ignite.internal.util.typedef.internal.U;
 import org.apache.ignite.logger.java.JavaLogger;
 import org.apache.ignite.maintenance.MaintenanceTask;
 import org.apache.ignite.testframework.GridTestUtils;
@@ -45,11 +51,17 @@ import org.apache.ignite.testframework.LogListener;
 import org.junit.Test;
 
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
+import static org.apache.ignite.cluster.ClusterState.INACTIVE;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_INVALID_ARGUMENTS;
 import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_OK;
+import static org.apache.ignite.internal.commandline.CommandHandler.EXIT_CODE_UNEXPECTED_ERROR;
+import static org.apache.ignite.testframework.GridTestUtils.assertContains;
 
 /** */
 public class GridCommandHandlerDefragmentationTest extends GridCommandHandlerClusterPerMethodAbstractTest {
+    /** */
+    private static final int KEY_CNT = 1024;
+
     /** */
     private static CountDownLatch blockCdl;
 
@@ -222,7 +234,7 @@ public class GridCommandHandlerDefragmentationTest extends GridCommandHandlerClu
 
         IgniteCache<Object, Object> cache = ig.getOrCreateCache(DEFAULT_CACHE_NAME);
 
-        for (int i = 0; i < 1024; i++)
+        for (int i = 0; i < KEY_CNT; i++)
             cache.put(i, i);
 
         forceCheckpoint(ig);
@@ -334,7 +346,7 @@ public class GridCommandHandlerDefragmentationTest extends GridCommandHandlerClu
 
         ig.getOrCreateCache(DEFAULT_CACHE_NAME + "3");
 
-        for (int i = 0; i < 1024; i++)
+        for (int i = 0; i < KEY_CNT; i++)
             cache.put(i, i);
 
         forceCheckpoint(ig);
@@ -447,6 +459,175 @@ public class GridCommandHandlerDefragmentationTest extends GridCommandHandlerClu
 
         for (LogListener logLsnr : logLsnrs)
             assertTrue(logLsnr.check());
+    }
+
+    /** Defragment only the selected cache on both servers. */
+    @Test
+    public void testIdleModeDefragmentation() throws Exception {
+        startGrids(2);
+        prepareClusterForDefragmentation("cache1", "cache2");
+
+        String startCmdOutput = executeCommand(EXIT_CODE_OK, "--defragmentation", "start", "--caches", "cache1");
+        String reqAcceptedMsg = "Idle-mode defragmentation request accepted.";
+        checkServersResult(startCmdOutput, true, reqAcceptedMsg, 0, 1);
+
+        awaitDefragmentation();
+
+        String statusCmdOutput = executeCommand(EXIT_CODE_OK, "--defragmentation", "status");
+        String defragCompletedMsg = "Defragmentation is completed for cache groups";
+        checkServersResult(statusCmdOutput, true, defragCompletedMsg, 0, 1);
+
+        assertFalse(statusCmdOutput, statusCmdOutput.contains("cache2"));
+
+        executeCommand(EXIT_CODE_OK, "--defragmentation", "start", "--caches", "missing");
+
+        awaitDefragmentation();
+
+        statusCmdOutput = executeCommand(EXIT_CODE_OK, "--defragmentation", "status");
+        String grpsNotFoundMsg = "No matching cache groups found.";
+        checkServersResult(statusCmdOutput, true, grpsNotFoundMsg, 0, 1);
+
+        activateAndCheckData("cache1", "cache2");
+    }
+
+    /** Check progress, activation rejection and cancellation on both servers. */
+    @Test
+    public void testIdleModeDefragmentationCancel() throws Exception {
+        startGrids(2);
+        prepareClusterForDefragmentation(DEFAULT_CACHE_NAME);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch resume = new CountDownLatch(1);
+
+        for (int i = 0; i < 2; i++) {
+            FilePageStoreManager store = (FilePageStoreManager)grid(i).context().cache().context().pageStore();
+            FileIOFactory delegate = store.getPageStoreFileIoFactory();
+
+            // Pause each server before it starts copying partitions.
+            store.setPageStoreFileIOFactories((file, modes) -> {
+                if (CacheFileTree.isDefragmentIndex(file.getName())) {
+                    ready.countDown();
+                    U.awaitQuiet(resume);
+                }
+
+                return delegate.create(file, modes);
+            }, delegate);
+        }
+
+        IgniteInternalFuture<String> cancelFut;
+
+        try {
+            assertEquals(EXIT_CODE_OK, execute("--defragmentation", "start"));
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+
+            String statusCmdOutput = executeCommand(EXIT_CODE_OK, "--defragmentation", "status");
+
+            checkServersResult(statusCmdOutput, true, "Defragmentation is in progress for cache groups:\n    " +
+                DEFAULT_CACHE_NAME, 0, 1);
+
+            String activation = executeCommand(EXIT_CODE_UNEXPECTED_ERROR, "--set-state", "ACTIVE");
+
+            assertContains(log, activation, "Cannot activate during idle-mode defragmentation");
+            assertEquals(INACTIVE, grid(0).cluster().state());
+
+            cancelFut = GridTestUtils.runAsync(() -> executeCommand(EXIT_CODE_OK, "--defragmentation", "cancel"));
+
+            for (int i = 0; i < 2; i++) {
+                GridCacheDatabaseSharedManager db = (GridCacheDatabaseSharedManager)grid(i).context().cache()
+                    .context().database();
+
+                assertTrue(GridTestUtils.waitForCondition(db.defragmentationManager()::isCancellationRequested,
+                    10_000));
+            }
+        }
+        finally {
+            resume.countDown();
+        }
+
+        String cancelCmdOutput = cancelFut.get(getTestTimeout());
+        String cancelledMsg = "Defragmentation cancelled successfully.";
+        checkServersResult(cancelCmdOutput, true, cancelledMsg, 0, 1);
+
+        String statusCmdOutput = executeCommand(EXIT_CODE_OK, "--defragmentation", "status");
+        String statusCancelledMsg = "Defragmentation was cancelled.";
+        checkServersResult(statusCmdOutput, true, statusCancelledMsg, 0, 1);
+
+        activateAndCheckData(DEFAULT_CACHE_NAME);
+    }
+
+    /** Report both results when one server rejects the request. */
+    @Test
+    public void testIdleModeDefragmentationStartFailure() throws Exception {
+        startGrid(0);
+        startGrid(1, cfg -> {
+            cfg.setManagementThreadPoolSize(1);
+        });
+
+        prepareClusterForDefragmentation(DEFAULT_CACHE_NAME);
+
+        String start = executeCommand(EXIT_CODE_UNEXPECTED_ERROR, "--defragmentation", "start");
+
+        checkServersResult(start, true, "Idle-mode defragmentation request accepted.", 0);
+        checkServersResult(start, false, "Idle-mode defragmentation requires managementThreadPoolSize > 1.", 1);
+
+        awaitDefragmentation();
+
+        String status = executeCommand(EXIT_CODE_OK, "--defragmentation", "status");
+
+        checkServersResult(status, true, "Defragmentation is completed for cache groups:", 0);
+        checkServersResult(status, false, "There's no active defragmentation process on the node.", 1);
+
+        activateAndCheckData(DEFAULT_CACHE_NAME);
+    }
+
+    /** Create caches, put data and deactivate the cluster. */
+    private void prepareClusterForDefragmentation(String... cacheNames) {
+        grid(0).cluster().state(ACTIVE);
+
+        for (String name : cacheNames) {
+            IgniteCache<Integer, String> cache = grid(0).getOrCreateCache(new CacheConfiguration<Integer, String>(name)
+                .setBackups(1));
+
+            for (int i = 0; i < KEY_CNT; i++)
+                cache.put(i, name + i);
+        }
+
+        injectTestSystemOut();
+
+        assertEquals(EXIT_CODE_OK, execute("--set-state", "INACTIVE"));
+        assertEquals(INACTIVE, grid(0).cluster().state());
+    }
+
+    /** */
+    private void checkServersResult(String out, boolean success, String expMsg, int... idxs) {
+        for (int idx : idxs) {
+            assertContains(log, out, grid(idx).localNode().consistentId() +
+                ":\n    success=" + success + "\n    msg=" + expMsg);
+        }
+    }
+
+    /** */
+    private void awaitDefragmentation() throws Exception {
+        assertTrue(GridTestUtils.waitForCondition(() -> {
+            for (Ignite ignite : G.allGrids()) {
+                if (((IgniteEx)ignite).context().defragmentation().inProgress())
+                    return false;
+            }
+
+            return true;
+        }, getTestTimeout()));
+    }
+
+    /** */
+    private void activateAndCheckData(String... cacheNames) {
+        assertEquals(INACTIVE, grid(0).cluster().state());
+        assertEquals(EXIT_CODE_OK, execute("--set-state", "ACTIVE"));
+        assertEquals(ACTIVE, grid(0).cluster().state());
+
+        for (String name : cacheNames) {
+            for (int i = 0; i < KEY_CNT; i++)
+                assertEquals(name + i, grid(0).cache(name).get(i));
+        }
     }
 
     /** */

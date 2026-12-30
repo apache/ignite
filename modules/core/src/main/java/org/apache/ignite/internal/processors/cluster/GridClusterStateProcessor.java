@@ -1355,26 +1355,29 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
         // Revert caches start if activation request fail.
         if (req.activeChanged()) {
             if (req.activate()) {
-                try {
-                    if (!ctx.clientNode()) {
-                        // Stop metastorage writes before closing storage.
-                        if (ctx.distributedMetastorage() instanceof DistributedMetaStorageImpl dms)
-                            dms.onDeActivate(ctx);
+                // Skip rollback if activation did not start on this node.
+                if (!(errs.get(ctx.localNodeId()) instanceof ClusterActivationRejectedException)) {
+                    try {
+                        if (!ctx.clientNode()) {
+                            // Stop metastorage writes before closing storage.
+                            if (ctx.distributedMetastorage() instanceof DistributedMetaStorageImpl dms)
+                                dms.onDeActivate(ctx);
 
-                        ctx.encryption().onDeActivate(ctx);
+                            ctx.encryption().onDeActivate(ctx);
+                        }
+
+                        cacheProc.onKernalStopCaches(true);
+
+                        cacheProc.stopCaches(true);
+
+                        sharedCtx.affinity().clearGroupHoldersAndRegistry();
+
+                        if (!ctx.clientNode())
+                            sharedCtx.deactivate();
                     }
-
-                    cacheProc.onKernalStopCaches(true);
-
-                    cacheProc.stopCaches(true);
-
-                    sharedCtx.affinity().clearGroupHoldersAndRegistry();
-
-                    if (!ctx.clientNode())
-                        sharedCtx.deactivate();
-                }
-                catch (Exception e) {
-                    U.error(log, "Failed to revert activation request changes", e);
+                    catch (Exception e) {
+                        U.error(log, "Failed to revert activation request changes", e);
+                    }
                 }
             }
             else {
@@ -1385,7 +1388,10 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
         GridChangeGlobalStateFuture fut = changeStateFuture(req.initiatorNodeId(), req.requestId());
 
         if (fut != null) {
-            IgniteCheckedException e = new IgniteCheckedException("Failed to " + prettyStr(req.state()), null, false);
+            Throwable err = F.find(errs.values(), null, ClusterActivationRejectedException.class::isInstance);
+            String msg = err != null ? err.getMessage() : "Failed to " + prettyStr(req.state());
+
+            IgniteCheckedException e = new IgniteCheckedException(msg, null, false);
 
             for (Map.Entry<UUID, Throwable> entry : errs.entrySet())
                 e.addSuppressed(entry.getValue());

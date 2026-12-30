@@ -3214,8 +3214,10 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
                             // same event.
                             boolean changed = false;
 
-                            for (CacheGroupContext grp : cctx.cache().cacheGroups())
-                                changed |= grp.topology().afterExchange(exchFut);
+                            if (!exchFut.activationFailed()) {
+                                for (CacheGroupContext grp : cctx.cache().cacheGroups())
+                                    changed |= grp.topology().afterExchange(exchFut);
+                            }
 
                             if (!cctx.kernalContext().clientNode() && changed) {
                                 if (log.isDebugEnabled())
@@ -3343,7 +3345,8 @@ public class GridCachePartitionExchangeManager<K, V> extends GridCacheSharedMana
             if (exchFut == null)
                 return true;
 
-            return lastAffinityChangedTopologyVersion(exchFut.topologyVersion()).equals(exchFut.topologyVersion());
+            return !exchFut.activationFailed()
+                && lastAffinityChangedTopologyVersion(exchFut.topologyVersion()).equals(exchFut.topologyVersion());
         }
     }
 

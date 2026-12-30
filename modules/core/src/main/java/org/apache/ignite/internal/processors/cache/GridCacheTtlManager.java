@@ -99,6 +99,7 @@ public class GridCacheTtlManager extends GridCacheManagerAdapter {
 
         boolean cleanupDisabled =
             !cctx.config().isEagerTtl() ||
+            cctx.kernalContext().defragmentation().inProgress() ||
             CU.isUtilityCache(cctx.name()) ||
             cctx.dataStructuresCache() ||
             (cctx.kernalContext().clientNode() && cctx.config().getNearConfiguration() == null);

@@ -300,6 +300,9 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
     /** Exception that was thrown during init phase on local node. */
     private volatile Exception exchangeLocE;
 
+    /** Whether activation failed and the state processor handled the rollback. */
+    private volatile boolean activationFailed;
+
     /** Exchange exceptions from all participating nodes. */
     private final Map<UUID, Throwable> exchangeGlobalExceptions = new ConcurrentHashMap<>();
 
@@ -1265,6 +1268,8 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 }
 
                 try {
+                    kctx.defragmentation().checkCanActivate();
+
                     cctx.exchange().exchangerBlockingSectionBegin();
 
                     try {
@@ -2310,6 +2315,8 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
         if (isDone() || !done.compareAndSet(false, true))
             return false;
+
+        this.activationFailed = activationFailed;
 
         if (log.isInfoEnabled()) {
             log.info("Finish exchange future [startVer=" + initialVersion() +
@@ -3937,6 +3944,11 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
         finally {
             leaveBusy();
         }
+    }
+
+    /** @return Whether activation failed and the state processor handled the rollback. */
+    public boolean activationFailed() {
+        return activationFailed;
     }
 
     /** Finishes the state transition and reports its result to discovery. */

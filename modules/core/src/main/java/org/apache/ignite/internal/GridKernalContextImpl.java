@@ -58,7 +58,6 @@ import org.apache.ignite.internal.processors.cache.CacheConflictResolutionManage
 import org.apache.ignite.internal.processors.cache.GridCacheProcessor;
 import org.apache.ignite.internal.processors.cache.binary.CacheObjectBinaryProcessorImpl;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.IgniteDefragmentation;
-import org.apache.ignite.internal.processors.cache.persistence.defragmentation.IgniteDefragmentationImpl;
 import org.apache.ignite.internal.processors.cache.persistence.filename.PdsFoldersResolver;
 import org.apache.ignite.internal.processors.cacheobject.IgniteCacheObjectProcessor;
 import org.apache.ignite.internal.processors.closure.GridClosureProcessor;
@@ -187,10 +186,6 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     @GridToStringExclude
     private GridEncryptionManager encryptionMgr;
 
-    /** */
-    @GridToStringExclude
-    private IgniteDefragmentation defragMgr;
-
     /*
      * Processors.
      * ==========
@@ -243,6 +238,10 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
     /** */
     @GridToStringInclude
     private GridCacheProcessor cacheProc;
+
+    /** */
+    @GridToStringExclude
+    private IgniteDefragmentation defragProc;
 
     /** Cluster state process. */
     @GridToStringInclude
@@ -453,8 +452,6 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
 
         marshCtx = new MarshallerContextImpl(plugins);
 
-        defragMgr = new IgniteDefragmentationImpl(this);
-
         sslFactories = new SslFactoryRegistry(this);
 
         try {
@@ -539,6 +536,8 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
             sysViewMgr = (GridSystemViewManager)comp;
         else if (comp instanceof GridCacheProcessor)
             cacheProc = (GridCacheProcessor)comp;
+        else if (comp instanceof IgniteDefragmentation)
+            defragProc = (IgniteDefragmentation)comp;
         else if (comp instanceof GridClusterStateProcessor)
             stateProc = (GridClusterStateProcessor)comp;
         else if (comp instanceof DistributedMetaStorage)
@@ -827,7 +826,7 @@ public class GridKernalContextImpl implements GridKernalContext, Externalizable 
 
     /** {@inheritDoc} */
     @Override public IgniteDefragmentation defragmentation() {
-        return defragMgr;
+        return defragProc;
     }
 
     /** {@inheritDoc} */

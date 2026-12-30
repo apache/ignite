@@ -18,18 +18,28 @@
 package org.apache.ignite.internal.management.defragmentation;
 
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteException;
 import org.apache.ignite.compute.ComputeJobResult;
+import org.apache.ignite.internal.GridKernalContext;
 import org.apache.ignite.internal.management.defragmentation.DefragmentationCommand.DefragmentationCancelCommandArg;
 import org.apache.ignite.internal.management.defragmentation.DefragmentationCommand.DefragmentationStatusCommandArg;
 import org.apache.ignite.internal.processors.cache.persistence.defragmentation.IgniteDefragmentation;
 import org.apache.ignite.internal.processors.task.GridInternal;
 import org.apache.ignite.internal.util.typedef.F;
+import org.apache.ignite.internal.util.typedef.internal.CU;
 import org.apache.ignite.internal.visor.VisorJob;
 import org.apache.ignite.internal.visor.VisorMultiNodeTask;
+import org.apache.ignite.internal.visor.VisorTaskArgument;
 import org.jetbrains.annotations.Nullable;
+
+import static org.apache.ignite.internal.processors.cache.persistence.defragmentation.IgniteDefragmentationImpl.IDLE_MODE_DISABLED_MSG;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.IDLE_MODE_DEFRAGMENTATION_FEATURE;
+import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.nodeIds;
 
 /** */
 @GridInternal
@@ -37,6 +47,23 @@ public class DefragmentationTask extends VisorMultiNodeTask
     <DefragmentationStatusCommandArg, DefragmentationTaskResult, DefragmentationTaskResult> {
     /** Serial version uid. */
     private static final long serialVersionUID = 0L;
+
+    /** {@inheritDoc} */
+    @Override protected Collection<UUID> jobNodes(VisorTaskArgument<DefragmentationStatusCommandArg> arg) {
+        GridKernalContext ctx = ignite.context();
+
+        if (!CU.isPersistenceEnabled(ctx.config()))
+            throw new IgniteException("Persistence is disabled.");
+
+        if (taskArg instanceof DefragmentationScheduleCommandArg || ctx.maintenanceRegistry().isMaintenanceMode())
+            return super.jobNodes(arg);
+
+        if (taskArg instanceof DefragmentationStartCommandArg
+            && !ctx.rollingUpgrade().features().isActive(IDLE_MODE_DEFRAGMENTATION_FEATURE))
+            throw new IgniteException(IDLE_MODE_DISABLED_MSG);
+
+        return nodeIds(ignite.cluster().forServers().nodes());
+    }
 
     /** {@inheritDoc} */
     @Override protected VisorJob<DefragmentationStatusCommandArg, DefragmentationTaskResult> job(
@@ -47,23 +74,30 @@ public class DefragmentationTask extends VisorMultiNodeTask
 
     /** {@inheritDoc} */
     @Nullable @Override protected DefragmentationTaskResult reduce0(List<ComputeJobResult> results) {
-        if (taskArg instanceof DefragmentationScheduleCommandArg) {
+        boolean scheduleCmd = taskArg instanceof DefragmentationScheduleCommandArg;
+        boolean startCmd = taskArg instanceof DefragmentationStartCommandArg;
+
+        if (scheduleCmd || startCmd || results.size() > 1) {
             StringBuilder msg = new StringBuilder();
+            boolean success = true;
 
             for (ComputeJobResult res : results) {
                 msg.append(res.getNode().consistentId()).append(":\n");
 
-                if (res.getData() == null)
-                    msg.append("    err=").append(res.getException()).append('\n');
-                else {
-                    DefragmentationTaskResult data = res.getData();
+                DefragmentationTaskResult data = res.getData();
 
+                if (data == null) {
+                    success = false;
+                    msg.append("    err=").append(res.getException()).append('\n');
+                }
+                else {
+                    success &= data.isSuccess();
                     msg.append("    success=").append(data.isSuccess()).append('\n');
                     msg.append("    msg=").append(data.getMessage()).append('\n');
                 }
             }
 
-            return new DefragmentationTaskResult(true, msg.toString());
+            return new DefragmentationTaskResult(scheduleCmd || success, msg.toString());
         }
 
         assert results.size() == 1;
@@ -95,16 +129,36 @@ public class DefragmentationTask extends VisorMultiNodeTask
         @Override protected DefragmentationTaskResult run(
             @Nullable DefragmentationStatusCommandArg arg
         ) throws IgniteException {
+            if (!CU.isPersistenceEnabled(ignite.configuration()))
+                return new DefragmentationTaskResult(true, "Skipped: persistence is disabled.");
+
             if (arg instanceof DefragmentationScheduleCommandArg)
                 return runSchedule((DefragmentationScheduleCommandArg)arg);
 
             if (arg instanceof DefragmentationCancelCommandArg)
                 return runCancel();
 
+            if (arg instanceof DefragmentationStartCommandArg)
+                return runStart((DefragmentationStartCommandArg)arg);
+
             if (arg instanceof DefragmentationStatusCommandArg)
                 return runStatus();
 
             throw new IllegalArgumentException("Operation: " + arg);
+        }
+
+        /** Starts defragmentation in the background on this node. */
+        private DefragmentationTaskResult runStart(DefragmentationStartCommandArg arg) {
+            List<String> caches = F.isEmpty(arg.caches()) ? Collections.emptyList() : Arrays.asList(arg.caches());
+
+            try {
+                ignite.context().defragmentation().startDefragmentation(caches);
+
+                return new DefragmentationTaskResult(true, "Idle-mode defragmentation request accepted.");
+            }
+            catch (IgniteCheckedException e) {
+                return new DefragmentationTaskResult(false, e.getMessage());
+            }
         }
 
         /** */

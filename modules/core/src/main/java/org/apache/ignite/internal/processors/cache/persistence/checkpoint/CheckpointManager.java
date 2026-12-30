@@ -347,7 +347,7 @@ public class CheckpointManager {
     }
 
     /** Current checkpointer implementation. */
-    public Checkpointer getCheckpointer() {
+    public @Nullable Checkpointer getCheckpointer() {
         return checkpointer;
     }
 
