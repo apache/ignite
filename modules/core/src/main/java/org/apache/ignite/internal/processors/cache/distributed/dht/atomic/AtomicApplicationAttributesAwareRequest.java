@@ -54,10 +54,4 @@ public class AtomicApplicationAttributesAwareRequest extends GridCacheIdMessage 
     public Map<String, String> applicationAttributes() {
         return appAttrs;
     }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return false;
-    }
-
 }

@@ -42,7 +42,7 @@ public final class GridDeploymentInfoMessage extends AbstractMessage implements 
     /** */
     @Deprecated
     @GridToStringExclude
-    @Order(value = 1, deprecatedBy = "DEPLOYMENT_INFO_MODE_DEPRECATED_FEATURE")
+    @Order(value = 1, deprecatedBy = "P2P_FIELDS_DEPRECATION")
     DeploymentMode depMode;
 
     /** */

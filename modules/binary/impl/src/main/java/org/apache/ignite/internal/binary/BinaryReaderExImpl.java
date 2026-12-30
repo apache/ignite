@@ -3278,7 +3278,7 @@ public final class BinaryReaderExImpl extends BinaryReaderHandlesHolder implemen
 
         InvocationHandler ih = (InvocationHandler)doReadObject(in, ctx, ldr, handles);
 
-        return Proxy.newProxyInstance(ldr != null ? ldr : CommonUtils.gridClassLoader(), intfs, ih);
+        return Proxy.newProxyInstance(CommonUtils.orGridLoader(ldr), intfs, ih);
     }
 
     /**

@@ -21,12 +21,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
-import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.Order;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheEntryInfo;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.distributed.GridDistributedLockResponse;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.util.tostring.GridToStringInclude;
@@ -37,7 +33,7 @@ import org.apache.ignite.lang.IgniteUuid;
  * DHT cache lock response.
  */
 @SuppressWarnings("AssignmentOrReturnOfFieldWithMutableType")
-public class GridDhtLockResponse extends GridDistributedLockResponse implements DeployableMessage {
+public class GridDhtLockResponse extends GridDistributedLockResponse {
     /** Mini future ID. */
     @Order(0)
     IgniteUuid miniId;
@@ -122,15 +118,6 @@ public class GridDhtLockResponse extends GridDistributedLockResponse implements 
     /** @return Preload entries returned from backup. */
     public Collection<GridCacheEntryInfo> preloadEntries() {
         return preloadEntries;
-    }
-
-    /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        if (preloadEntries != null) {
-            GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
-            deployInfos(preloadEntries, cctx);
-        }
     }
 
     /** {@inheritDoc} */

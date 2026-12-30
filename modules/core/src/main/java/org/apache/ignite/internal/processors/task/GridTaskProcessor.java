@@ -571,11 +571,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
 
             try {
                 // Implicit deploy.
-                dep = ctx.deploy().deploy(taskCls, U.detectClassLoader(taskCls));
-
-                if (dep == null)
-                    throw new IgniteDeploymentCheckedException("Failed to auto-deploy task " +
-                        "(was task (re|un)deployed?): " + taskCls);
+                dep = ctx.deploy().deploy(taskCls, "task (was task (re|un)deployed?)");
 
                 taskName = taskName(dep, taskCls, opts);
             }
@@ -611,11 +607,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
                 }
 
                 // Explicit deploy.
-                dep = ctx.deploy().deploy(cls, ldr);
-
-                if (dep == null)
-                    throw new IgniteDeploymentCheckedException("Failed to auto-deploy task " +
-                        "(was task (re|un)deployed?): " + cls);
+                dep = ctx.deploy().deploy(cls, ldr, "task (was task (re|un)deployed?)");
 
                 taskName = taskName(dep, taskCls, opts);
             }
@@ -1132,7 +1124,7 @@ public class GridTaskProcessor extends GridProcessorAdapter {
             boolean loc = ctx.localNodeId().equals(nodeId) && !ctx.config().isMarshalLocalJobs();
 
             if (!loc)
-                msg.unmarshalAttributes(marsh, U.resolveClassLoader(task.getTask().getClass().getClassLoader(), ctx.config()));
+                msg.unmarshalAttributes(marsh, ctx.orConfigLoader(task.getTask().getClass().getClassLoader()));
 
             GridTaskSessionImpl ses = task.getSession();
 

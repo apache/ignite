@@ -227,8 +227,7 @@ public class GridDhtPartitionSupplier {
         GridDhtPartitionSupplyMessage supplyMsg = new GridDhtPartitionSupplyMessage(
             demandMsg.rebalanceId(),
             grp.groupId(),
-            demandMsg.topologyVersion(),
-            false
+            demandMsg.topologyVersion()
         );
 
         try {
@@ -317,8 +316,7 @@ public class GridDhtPartitionSupplier {
 
                         supplyMsg = new GridDhtPartitionSupplyMessage(demandMsg.rebalanceId(),
                             grp.groupId(),
-                            demandMsg.topologyVersion(),
-                            false);
+                            demandMsg.topologyVersion());
                     }
                 }
 
@@ -359,7 +357,7 @@ public class GridDhtPartitionSupplier {
                     0
                 );
 
-                supplyMsg.addEntry0(part, iter.historical(part), info, grp.shared(), grp.cacheObjectContext());
+                supplyMsg.addEntry0(part, iter.historical(part), info, grp.cacheObjectContext());
 
                 if (iter.isPartitionDone(part)) {
                     supplyMsg.addLast(part, loc.updateCounter());
@@ -473,7 +471,6 @@ public class GridDhtPartitionSupplier {
                         demandMsg.rebalanceId(),
                         grp.groupId(),
                         demandMsg.topologyVersion(),
-                        false,
                         t
                     );
                 }

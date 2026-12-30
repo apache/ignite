@@ -17,18 +17,15 @@
 
 package org.apache.ignite.internal;
 
-import org.apache.ignite.internal.processors.cache.CacheObject;
-import org.apache.ignite.internal.processors.cache.GridCacheMessage;
+public class TestDeployableChildMessage extends TestDeployableMessage {
+    @Deployable
+    @Marshalled("ownBytes")
+    Object own;
 
-public class TestNoCacheCtxMessage extends GridCacheMessage {
     @Order(0)
-    CacheObject val;
+    byte[] ownBytes;
 
     public short directType() {
-        return 0;
-    }
-
-    @Override public boolean addDeploymentInfo() {
-        return true;
+        return 1;
     }
 }

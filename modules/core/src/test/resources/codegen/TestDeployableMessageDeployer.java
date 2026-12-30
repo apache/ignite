@@ -19,7 +19,6 @@ package org.apache.ignite.internal;
 
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.internal.TestDeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheMessageDeployer;
 import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 
@@ -30,11 +29,27 @@ import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
  */
 public final class TestDeployableMessageDeployer implements GridCacheMessageDeployer<TestDeployableMessage> {
     /** */
-    @Override public void deploy(TestDeployableMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(msg.cacheId());
+    @Override public boolean deploy(TestDeployableMessage msg, GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
+        boolean res = false;
 
-        msg.deployCacheObject(msg.key, cctx);
+        if (msg.obj != null && msg.objBytes == null) {
+            msg.deployObject(msg.obj, ctx);
 
-        msg.deploy(ctx);
+            res = true;
+        }
+
+        if (msg.col != null && msg.colBytes == null) {
+            msg.deployCollection(msg.col, ctx);
+
+            res = true;
+        }
+
+        if (msg.args != null && msg.argsBytes == null) {
+            msg.deployArray(msg.args, ctx);
+
+            res = true;
+        }
+
+        return res;
     }
 }

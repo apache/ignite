@@ -1555,7 +1555,7 @@ public class IgniteKernal implements IgniteEx, Externalizable {
         add(ATTR_SHUTDOWN_POLICY, cfg.getShutdownPolicy().index());
 
         add(ATTR_DEPLOYMENT_MODE, cfg.getDeploymentMode());
-        add(ATTR_LANG_RUNTIME, U.language(U.resolveClassLoader(cfg)));
+        add(ATTR_LANG_RUNTIME, U.language(ctx.configClassLoader()));
 
         add(ATTR_JVM_PID, U.jvmPid());
 

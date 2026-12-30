@@ -51,7 +51,7 @@ public class GridNearUnlockRequest extends GridDistributedBaseMessage {
      * @param keyCnt Key count.
      */
     public GridNearUnlockRequest(int cacheId, int keyCnt) {
-        super(keyCnt, false);
+        super(keyCnt);
 
         this.cacheId = cacheId;
     }

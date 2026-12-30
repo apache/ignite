@@ -932,7 +932,7 @@ public class GridDiscoveryManager extends GridManagerAdapter<DiscoverySpi> {
                         if (ctx.security().isDefaultContext()) {
                             SecurityContext initiatorNodeSecCtx = nodeSecurityContext(
                                 marshaller,
-                                U.resolveClassLoader(ctx.config()),
+                                ctx.configClassLoader(),
                                 node
                             );
 
@@ -2174,7 +2174,7 @@ public class GridDiscoveryManager extends GridManagerAdapter<DiscoverySpi> {
             DataStorageConfiguration dsCfg = CU.extractDataStorage(
                 node,
                 ctx.marshallerContext().jdkMarshaller(),
-                U.resolveClassLoader(ctx.config())
+                ctx.configClassLoader()
             );
 
             if (dsCfg != null)

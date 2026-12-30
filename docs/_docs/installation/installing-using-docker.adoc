@@ -83,7 +83,8 @@ If you use link:persistence/native-persistence[Native Persistence], Ignite store
 - Use a persistent volume to store the data; or
 - Mount a local directory
 
-These two options are described in the following sections.
+The image runs as the `ignite` user (UID and GID `1001`).
+Before upgrading from an image that ran as root, stop the node and make sure the container user can write to the work directory and its contents.
 
 === Using Persistent Volume
 
@@ -92,10 +93,18 @@ To create a persistent volume, run the following command:
 
 [source, shell]
 ----
-sudo docker volume create persistence-volume
+docker volume create storage-volume
 ----
 
-We will mount this volume to a specific directory when running the Ignite docker image. This directory will have to be passed to Ignite. This can be done in two ways:
+For a new volume or a volume owned by root, set the owner before starting the node.
+Replace `storage-volume` with the name of the node's dedicated data volume.
+
+[source,shell]
+----
+docker run --rm --user 0:0 -v storage-volume:/storage apacheignite/ignite chown -R 1001:1001 /storage
+----
+
+Specify the work directory using either of the following options.
 
 - Using the `IGNITE_WORK_DIR` system property
 - In the node configuration file
@@ -120,12 +129,15 @@ When restarting the container with the same command, Ignite will load the data f
 [source, shell]
 ----
 mkdir work_dir
+sudo chown 1001:1001 work_dir
 
 docker run -d \
   -v ${PWD}/work_dir:/storage \
   -e IGNITE_WORK_DIR=/storage \
   apacheignite/ignite
 ----
+
+For an existing work directory owned by root, use `sudo chown -R 1001:1001 work_dir` before restarting the node.
 
 The `-v` option mounts a local directory under the `/storage` path in the container.
 The `-e IGNITE_WORK_DIR=/storage` option tells Ignite to use this folder as the work directory.

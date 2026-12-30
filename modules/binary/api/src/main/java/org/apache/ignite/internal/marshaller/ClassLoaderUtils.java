@@ -117,7 +117,7 @@ public class ClassLoaderUtils {
         if (cls != null)
             return cls;
 
-        ldr = ldr != null ? ldr : CommonUtils.gridClassLoader();
+        ldr = CommonUtils.orGridLoader(ldr);
 
         if (!useCache) {
             cls = Class.forName(clsName, true, ldr);

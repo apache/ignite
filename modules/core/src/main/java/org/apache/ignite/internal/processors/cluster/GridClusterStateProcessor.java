@@ -73,6 +73,7 @@ import org.apache.ignite.internal.processors.cache.persistence.metastorage.ReadW
 import org.apache.ignite.internal.processors.cluster.baseline.autoadjust.BaselineAutoAdjustStatus;
 import org.apache.ignite.internal.processors.cluster.baseline.autoadjust.BaselineTopologyUpdater;
 import org.apache.ignite.internal.processors.configuration.distributed.DistributePropertyListener;
+import org.apache.ignite.internal.processors.metastorage.persistence.DistributedMetaStorageImpl;
 import org.apache.ignite.internal.processors.security.SecurityUtils;
 import org.apache.ignite.internal.processors.subscription.GridInternalSubscriptionProcessor;
 import org.apache.ignite.internal.systemview.BaselineNodeAttributeViewWalker;
@@ -280,14 +281,14 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
         if (nodes.stream().anyMatch(serNode -> CU.isPersistenceEnabled(extractDataStorage(
             serNode,
             ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config()))
+            ctx.configClassLoader())
         )))
             return null;
 
         DataStorageConfiguration crdDsCfg = extractDataStorage(
             node,
             ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config())
+            ctx.configClassLoader()
         );
 
         if (!CU.isPersistenceEnabled(crdDsCfg))
@@ -1355,6 +1356,14 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
         if (req.activeChanged()) {
             if (req.activate()) {
                 try {
+                    if (!ctx.clientNode()) {
+                        // Stop metastorage writes before closing storage.
+                        if (ctx.distributedMetastorage() instanceof DistributedMetaStorageImpl dms)
+                            dms.onDeActivate(ctx);
+
+                        ctx.encryption().onDeActivate(ctx);
+                    }
+
                     cacheProc.onKernalStopCaches(true);
 
                     cacheProc.stopCaches(true);
@@ -1553,13 +1562,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
 
         DiscoveryDataClusterState oldState = globalState;
 
-        boolean isInMemoryCluster = CU.isInMemoryCluster(
-            ctx.discovery().allNodes(),
-            ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config())
-        );
-
-        boolean autoAdjustBaseline = isInMemoryCluster
+        boolean autoAdjustBaseline = CU.isInMemoryCluster(ctx)
             && oldState.state().active()
             && !oldState.transition()
             && cluster.isBaselineAutoAdjustEnabled()
@@ -1931,7 +1934,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
                         dataRegionCfg = CU.findRemoteDataRegionConfiguration(
                             n,
                             ctx.marshallerContext().jdkMarshaller(),
-                            U.resolveClassLoader(ctx.config()),
+                            ctx.configClassLoader(),
                             dataRegionName);
 
                         if (dataRegionCfg != null)
@@ -1960,7 +1963,7 @@ public class GridClusterStateProcessor extends GridProcessorAdapter implements I
                         dataRegionCfg = CU.findRemoteDataRegionConfiguration(
                             n,
                             ctx.marshallerContext().jdkMarshaller(),
-                            U.resolveClassLoader(ctx.config()),
+                            ctx.configClassLoader(),
                             dataRegionName);
 
                         if (dataRegionCfg != null)

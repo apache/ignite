@@ -73,7 +73,7 @@ public class GridCacheTxRecoveryRequest extends GridDistributedBaseMessage {
         IgniteUuid futId,
         IgniteUuid miniId
     ) {
-        super(tx.xidVersion(), 0, false);
+        super(tx.xidVersion(), 0);
 
         nearXidVer = tx.nearXidVersion();
         sys = tx.system();

@@ -4914,7 +4914,7 @@ class ServerImpl extends TcpDiscoveryImpl {
                     if (dataPacket.hasJoiningNodeData()) {
                         if (spiState == CONNECTED) {
                             // Node already connected to the cluster can apply joining nodes' disco data immediately
-                            spi.onExchange(dataPacket, U.resolveClassLoader(ctx.config()));
+                            spi.onExchange(dataPacket, ctx.configClassLoader());
 
                             spi.collectExchangeData(dataPacket);
                         }
@@ -5135,11 +5135,11 @@ class ServerImpl extends TcpDiscoveryImpl {
                 }
 
                 if (gridDiscoveryData != null)
-                    spi.onExchange(gridDiscoveryData, U.resolveClassLoader(ctx.config()));
+                    spi.onExchange(gridDiscoveryData, ctx.configClassLoader());
 
                 if (joiningNodesDiscoDataList != null) {
                     for (DiscoveryDataPacket dataPacket : joiningNodesDiscoDataList)
-                        spi.onExchange(dataPacket, U.resolveClassLoader(ctx.config()));
+                        spi.onExchange(dataPacket, ctx.configClassLoader());
                 }
 
                 nullifyDiscoData();

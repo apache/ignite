@@ -142,6 +142,7 @@ import static org.apache.ignite.internal.managers.communication.GridIoPolicy.SYS
 import static org.apache.ignite.internal.processors.cache.ExchangeDiscoveryEvents.serverJoinEvent;
 import static org.apache.ignite.internal.processors.cache.ExchangeDiscoveryEvents.serverLeftEvent;
 import static org.apache.ignite.internal.processors.cache.persistence.snapshot.IgniteSnapshotManager.isSnapshotOperation;
+import static org.apache.ignite.internal.processors.rollingupgrade.feature.CoreFeatureRegistry.ACTIVATION_ERROR_REPORTING_FEATURE;
 import static org.apache.ignite.internal.util.IgniteUtils.doInParallel;
 import static org.apache.ignite.internal.util.IgniteUtils.doInParallelUninterruptibly;
 import static org.apache.ignite.internal.util.lang.ClusterNodeFunc.node2id;
@@ -940,7 +941,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                     exchange = onAffinityChangeRequest();
                 }
 
-                if (forceAffReassignment)
+                if (forceAffReassignment && !localActivationFailed())
                     cctx.affinity().onCentralizedAffinityChange(this, crdNode);
 
                 initCoordinatorCaches(newCrd);
@@ -991,7 +992,8 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
             for (PartitionsExchangeAware comp : cctx.exchange().exchangeAwareComponents())
                 comp.onInitBeforeTopologyLock(this);
 
-            updateTopologies(crdNode);
+            if (!localActivationFailed())
+                updateTopologies(crdNode);
 
             timeBag.finishGlobalStage("Determine exchange type");
 
@@ -1552,6 +1554,12 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
         assert !cctx.kernalContext().clientNode();
 
+        if (localActivationFailed()) {
+            finishDistributedExchangeInit();
+
+            return;
+        }
+
         for (CacheGroupContext grp : cctx.cache().cacheGroups()) {
             cctx.exchange().exchangerBlockingSectionBegin();
 
@@ -1678,6 +1686,11 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
         if (events().hasServerLeft())
             finalizePartitionCounters();
 
+        finishDistributedExchangeInit();
+    }
+
+    /** Reports the local partition state or activation error to the coordinator. */
+    private void finishDistributedExchangeInit() throws IgniteCheckedException {
         cctx.exchange().exchangerBlockingSectionBegin();
 
         try {
@@ -2017,6 +2030,9 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
     private void sendLocalPartitions(ClusterNode node) throws IgniteCheckedException {
         assert node != null;
 
+        if (skipActivationErrorResponse(node))
+            return;
+
         GridDhtPartitionsSingleMessage msg;
 
         // Reset lost/repaired partitions before sending local partitions to coordinator.
@@ -2030,7 +2046,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 finalizePartitionCounters();
         }
 
-        if (cctx.kernalContext().clientNode() || (dynamicCacheStartExchange() && exchangeLocE != null)) {
+        if (cctx.kernalContext().clientNode() || localActivationFailed() || (dynamicCacheStartExchange() && exchangeLocE != null)) {
             msg = new GridDhtPartitionsSingleMessage(exchangeId(),
                 cctx.kernalContext().clientNode(),
                 cctx.versions().last());
@@ -2280,6 +2296,16 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
     /** {@inheritDoc} */
     @Override public boolean onDone(@Nullable AffinityTopologyVersion res, @Nullable Throwable err) {
+        return completeExchange(res, err, false);
+    }
+
+    /**
+     * @param res Result topology version.
+     * @param err Exchange error.
+     * @param activationFailed Whether activation failed and the state processor handled the rollback.
+     * @return Whether this call completed the future.
+     */
+    private boolean completeExchange(@Nullable AffinityTopologyVersion res, @Nullable Throwable err, boolean activationFailed) {
         assert res != null || err != null : "TopVer=" + res + ", err=" + err;
 
         if (isDone() || !done.compareAndSet(false, true))
@@ -2293,12 +2319,13 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 ", wasRebalanced=" + wasRebalanced() + ']');
         }
 
+        boolean runSuccessActions = err == null && !activationFailed;
         boolean cleanIdxRebuildFutures = true;
 
         try {
             waitUntilNewCachesAreRegistered();
 
-            if (err == null &&
+            if (runSuccessActions &&
                 !cctx.kernalContext().clientNode() &&
                 (serverNodeDiscoveryEvent() || affChangeMsg != null)) {
                 for (GridCacheContext cacheCtx : cctx.cacheContexts()) {
@@ -2309,7 +2336,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 }
             }
 
-            if (err == null) {
+            if (runSuccessActions) {
                 if (centralizedAff || forceAffReassignment) {
                     assert !exchCtx.mergeExchanges();
 
@@ -2366,8 +2393,9 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
             for (PartitionsExchangeAware comp : cctx.exchange().exchangeAwareComponents())
                 comp.onDoneBeforeTopologyUnlock(this, err);
 
-            // Create and destroy caches and cache proxies.
-            cctx.cache().onExchangeDone(this, err);
+            // Activation rollback has already stopped the caches and closed metastorage.
+            if (!activationFailed)
+                cctx.cache().onExchangeDone(this, err);
 
             Map<GroupPartitionIdPair, Long> locReserved;
 
@@ -2386,7 +2414,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
             cctx.database().releaseHistoryForExchange();
 
-            if (err == null) {
+            if (runSuccessActions) {
                 cctx.database().rebuildIndexesIfNeeded(this);
 
                 cleanIdxRebuildFutures = false;
@@ -2408,7 +2436,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
         final Throwable err0 = err;
 
-        if (err0 != null && cleanIdxRebuildFutures)
+        if ((err0 != null || activationFailed) && cleanIdxRebuildFutures)
             cctx.kernalContext().query().removeIndexRebuildFuturesOnExchange(this, null);
 
         // Should execute this listener first, before any external listeners.
@@ -2419,6 +2447,9 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
 
             // Complete any affReady futures and update last exchange done version.
             cctx.exchange().onExchangeDone(res, initialVersion(), err0);
+
+            if (activationFailed)
+                return;
 
             cctx.cache().completeProxyInitialize(resolveCacheRequests(exchActions), initialVersion(), res);
 
@@ -3594,7 +3625,8 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 assert partHistSuppliers.isEmpty() : partHistSuppliers;
             }
 
-            if (!exchCtx.mergeExchanges() && !crd.equals(events().discoveryCache().serverNodes().get(0))) {
+            if (!activationFailedOnCoordinator() && !exchCtx.mergeExchanges()
+                && !crd.equals(events().discoveryCache().serverNodes().get(0))) {
                 for (CacheGroupContext grp : cctx.cache().cacheGroups()) {
                     // It is possible affinity is not initialized.
                     // For example, dynamic cache start failed.
@@ -3647,6 +3679,12 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
             return;
 
         try {
+            if (activationFailedOnCoordinator()) {
+                finishFailedActivation(sndResNodes);
+
+                return;
+            }
+
             if (!F.isEmpty(exchangeGlobalExceptions) && dynamicCacheStartExchange()) {
                 sendExchangeFailureMessage();
 
@@ -3880,31 +3918,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
             }
 
             if (stateChangeExchange()) {
-                StateChangeRequest req = exchActions.stateChangeRequest();
-
-                assert req != null : exchActions;
-
-                boolean stateChangeErr = false;
-
-                if (!F.isEmpty(exchangeGlobalExceptions)) {
-                    stateChangeErr = true;
-
-                    cctx.kernalContext().state().onStateChangeError(exchangeGlobalExceptions, req);
-                }
-
-                if (!cctx.kernalContext().state().clusterState().localBaselineAutoAdjustment()) {
-                    ClusterState state = stateChangeErr ? ClusterState.INACTIVE : req.state();
-
-                    ChangeGlobalStateFinishMessage stateFinishMsg = new ChangeGlobalStateFinishMessage(
-                        req.requestId(),
-                        state,
-                        !stateChangeErr
-                    );
-
-                    cctx.discovery().sendCustomEvent(stateFinishMsg);
-                }
-
-                timeBag.finishGlobalStage("State finish message sending");
+                finishClusterStateChange();
 
                 if (!centralizedAff)
                     onDone(exchCtx.events().topologyVersion(), null);
@@ -3923,6 +3937,86 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
         finally {
             leaveBusy();
         }
+    }
+
+    /** Finishes the state transition and reports its result to discovery. */
+    private void finishClusterStateChange() throws IgniteCheckedException {
+        StateChangeRequest req = exchActions.stateChangeRequest();
+
+        assert req != null : exchActions;
+
+        boolean stateChangeErr = !exchangeGlobalExceptions.isEmpty();
+
+        if (stateChangeErr)
+            cctx.kernalContext().state().onStateChangeError(exchangeGlobalExceptions, req);
+
+        if (!cctx.kernalContext().state().clusterState().localBaselineAutoAdjustment()) {
+            ClusterState state = stateChangeErr ? INACTIVE : req.state();
+
+            cctx.discovery().sendCustomEvent(new ChangeGlobalStateFinishMessage(req.requestId(), state, !stateChangeErr));
+        }
+
+        timeBag.finishGlobalStage("State finish message sending");
+    }
+
+    /**
+     * Broadcasts the activation error without publishing partition maps or destroying existing caches.
+     *
+     * @param sndResNodes Additional nodes waiting for the result.
+     */
+    private void finishFailedActivation(@Nullable Collection<ClusterNode> sndResNodes) throws IgniteCheckedException {
+        AffinityTopologyVersion resTopVer = exchCtx.events().topologyVersion();
+
+        GridDhtPartitionsFullMessage msg =
+            new GridDhtPartitionsFullMessage(exchId, cctx.versions().last(), initialVersion(), null, null);
+
+        msg.resultTopologyVersion(resTopVer);
+        msg.setErrorsMap(exchangeGlobalExceptions);
+
+        synchronized (mux) {
+            finishState = new FinishState(crd.id(), resTopVer, msg);
+
+            state = ExchangeLocalState.DONE;
+        }
+
+        Set<ClusterNode> nodes = new LinkedHashSet<>(events().discoveryCache().serverNodes());
+
+        if (sndResNodes != null)
+            nodes.addAll(sndResNodes);
+
+        nodes.remove(cctx.localNode());
+
+        sendAllPartitions(msg, nodes, Collections.emptyMap(), Collections.emptyMap());
+
+        finishClusterStateChange();
+
+        completeExchange(resTopVer, null, true);
+    }
+
+    /** @return Whether this node failed to initialize its caches during activation. */
+    private boolean localActivationFailed() {
+        return activateCluster() && exchangeLocE != null;
+    }
+
+    /** @param node Node that expects the response. */
+    private boolean skipActivationErrorResponse(ClusterNode node) {
+        if (!localActivationFailed() || cctx.kernalContext().clientNode())
+            return false;
+
+        // An old coordinator can destroy caches if it gets this error during rolling upgrade.
+        // With no response, PME hangs. This is better than losing cache data.
+        if (cctx.kernalContext().rollingUpgrade().features().isActive(ACTIVATION_ERROR_REPORTING_FEATURE))
+            return false;
+
+        U.error(log, "Skipping activation error response during rolling upgrade. PME will hang [nodeId=" + node.id() +
+            ", exchId=" + exchId + ']', exchangeLocE);
+
+        return true;
+    }
+
+    /** @return Whether the coordinator has recorded a failure during cluster activation. */
+    private boolean activationFailedOnCoordinator() {
+        return activateCluster() && !exchangeGlobalExceptions.isEmpty();
     }
 
     /**
@@ -4341,6 +4435,9 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
         }
 
         if (msg.restoreState()) {
+            if (skipActivationErrorResponse(node))
+                return;
+
             try {
                 assert msg.restoreExchangeId() != null : msg;
 
@@ -4482,6 +4579,14 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                 assert node == null : node;
 
             AffinityTopologyVersion resTopVer = initialVersion();
+
+            if (activateCluster() && !F.isEmpty(msg.getErrorsMap())) {
+                cctx.kernalContext().state().onStateChangeError(msg.getErrorsMap(), exchActions.stateChangeRequest());
+
+                completeExchange(resTopVer, null, true);
+
+                return;
+            }
 
             if (exchCtx.mergeExchanges()) {
                 if (msg.resultTopologyVersion() != null && !initialVersion().equals(msg.resultTopologyVersion())) {
@@ -4640,6 +4745,9 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
      * @param msg Partitions single message.
      */
     private void updatePartitionSingleMap(GridDhtPartitionsSingleMessage msg) {
+        if (activationFailedOnCoordinator())
+            return;
+
         msg.partitions().forEach((grpId, partMap) -> partitionTopology(grpId).update(exchId, partMap, false));
     }
 
@@ -4692,7 +4800,7 @@ public class GridDhtPartitionsExchangeFuture extends GridDhtTopologyFutureAdapte
                             if (actions != null)
                                 actions.completeRequestFutures(cctx, msg.createFailureCompoundException());
 
-                            onDone(exchId.topologyVersion());
+                            completeExchange(exchId.topologyVersion(), null, activateCluster());
                         }
                         catch (Throwable e) {
                             onDone(e);

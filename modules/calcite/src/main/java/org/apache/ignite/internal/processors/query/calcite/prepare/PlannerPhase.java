@@ -30,7 +30,6 @@ import org.apache.calcite.rel.logical.LogicalSort;
 import org.apache.calcite.rel.rules.AggregateExpandDistinctAggregatesRule;
 import org.apache.calcite.rel.rules.AggregateMergeRule;
 import org.apache.calcite.rel.rules.CoreRules;
-import org.apache.calcite.rel.rules.ExpandDisjunctionForTableRule;
 import org.apache.calcite.rel.rules.FilterJoinRule.FilterIntoJoinRule;
 import org.apache.calcite.rel.rules.FilterJoinRule.JoinConditionPushRule;
 import org.apache.calcite.rel.rules.FilterMergeRule;
@@ -39,7 +38,6 @@ import org.apache.calcite.rel.rules.JoinPushExpressionsRule;
 import org.apache.calcite.rel.rules.JoinPushThroughJoinRule;
 import org.apache.calcite.rel.rules.ProjectFilterTransposeRule;
 import org.apache.calcite.rel.rules.ProjectMergeRule;
-import org.apache.calcite.rel.rules.ProjectRemoveRule;
 import org.apache.calcite.rel.rules.PruneEmptyRules;
 import org.apache.calcite.rel.rules.SetOpToFilterRule;
 import org.apache.calcite.rel.rules.SortRemoveRule;
@@ -124,6 +122,29 @@ public enum PlannerPhase {
         /** {@inheritDoc} */
         @Override public Program getProgram(PlanningContext ctx) {
             return hep(getRules(ctx));
+        }
+    },
+
+    /** */
+    HEP_EXPAND_DISJUNCTION("Heuristic phase to expand disjunctions") {
+        /** {@inheritDoc} */
+        @Override public RuleSet getRules(PlanningContext ctx) {
+            return ctx.rules(
+                RuleSets.ofList(
+                    CoreRules.EXPAND_FILTER_DISJUNCTION_GLOBAL,
+                    CoreRules.EXPAND_JOIN_DISJUNCTION_GLOBAL
+                )
+            );
+        }
+
+        /** {@inheritDoc} */
+        @Override public Program getProgram(PlanningContext ctx) {
+            // Simplify filters first: the expansion is skipped if the added conditions are too long.
+            HepProgram sub = new HepProgramBuilder()
+                .addRuleInstance(CoreRules.FILTER_REDUCE_EXPRESSIONS)
+                .build();
+
+            return hep(getRules(ctx), sub);
         }
     },
 
@@ -214,9 +235,6 @@ public enum PlannerPhase {
                     JoinPushExpressionsRule.Config.DEFAULT
                         .withOperandFor(LogicalJoin.class).toRule(),
 
-                    ExpandDisjunctionForTableRule.Config.FILTER.withDescription("ExpandFilterDisjunctionGlobal").toRule(),
-                    ExpandDisjunctionForTableRule.Config.JOIN.withDescription("ExpandJoinDisjunctionGlobal").toRule(),
-
                     JoinConditionPushRule.JoinConditionPushRuleConfig.DEFAULT
                         .withOperandSupplier(b -> b.operand(LogicalJoin.class)
                             .anyInputs()).toRule(),
@@ -234,12 +252,6 @@ public enum PlannerPhase {
 
                     ProjectMergeRule.Config.DEFAULT
                         .withOperandFor(LogicalProject.class).toRule(),
-
-                    ProjectRemoveRule.Config.DEFAULT
-                        .withOperandSupplier(b ->
-                            b.operand(LogicalProject.class)
-                                .predicate(ProjectRemoveRule::isTrivial)
-                                .anyInputs()).toRule(),
 
                     AggregateMergeRule.Config.DEFAULT
                         .withOperandSupplier(b0 ->

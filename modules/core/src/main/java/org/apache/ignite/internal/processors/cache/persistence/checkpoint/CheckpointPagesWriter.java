@@ -36,7 +36,6 @@ import org.apache.ignite.internal.processors.cache.persistence.pagemem.PageMemor
 import org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO;
 import org.apache.ignite.internal.util.GridConcurrentMultiPairQueue;
 import org.apache.ignite.internal.util.future.CountDownFuture;
-import org.apache.ignite.internal.util.lang.IgniteThrowableFunction;
 import org.jsr166.ConcurrentLinkedHashMap;
 
 import static org.apache.ignite.internal.processors.cache.persistence.tree.io.PageIO.getType;
@@ -74,9 +73,6 @@ public class CheckpointPagesWriter implements Runnable {
     /** Throttling policy according to the settings. */
     private final PageMemoryImpl.ThrottlingPolicy throttlingPolicy;
 
-    /** Resolver of page memory by group id. */
-    private final IgniteThrowableFunction<Integer, PageMemoryEx> pageMemoryGroupResolver;
-
     /** Current checkpoint. This field is updated only by checkpoint thread. */
     private final CheckpointProgressImpl curCpProgress;
 
@@ -98,7 +94,6 @@ public class CheckpointPagesWriter implements Runnable {
      * @param dsMetrics Data storage metrics.
      * @param buf Thread local byte buffer.
      * @param throttlingPolicy Throttling policy.
-     * @param pageMemoryGroupResolver Resolver of page memory by group id.
      * @param progress Checkpoint progress.
      * @param pageWriter File page store manager.
      * @param shutdownNow Shutdown supplier.
@@ -113,7 +108,6 @@ public class CheckpointPagesWriter implements Runnable {
         DataStorageMetricsImpl dsMetrics,
         ThreadLocal<ByteBuffer> buf,
         PageMemoryImpl.ThrottlingPolicy throttlingPolicy,
-        IgniteThrowableFunction<Integer, PageMemoryEx> pageMemoryGroupResolver,
         CheckpointProgressImpl progress,
         CheckpointPageWriter pageWriter,
         BooleanSupplier shutdownNow
@@ -127,7 +121,6 @@ public class CheckpointPagesWriter implements Runnable {
         this.persStoreMetrics = dsMetrics;
         this.threadBuf = buf;
         this.throttlingPolicy = throttlingPolicy;
-        this.pageMemoryGroupResolver = pageMemoryGroupResolver;
         this.curCpProgress = progress;
         this.pageWriter = pageWriter;
         this.shutdownNow = shutdownNow;

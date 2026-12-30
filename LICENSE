@@ -213,11 +213,9 @@ licenses.
 
 
 ==============================================================================
-For netlib-java:
+For jBCrypt (org.mindrot.BCrypt)
 ==============================================================================
-This product bundles netlib-java, which is available under a
-"3-clause BSD" license.  For details, see
-https://github.com/fommil/netlib-java/blob/master/LICENSE.txt.
+This product bundles jBCrypt. For details, see modules/core/licenses/jBCrypt-license.txt.
 
 ==============================================================================
 For JSR 166 classes in "org.jsr166" package
@@ -238,7 +236,7 @@ re-use it under the terms of the Project Gutenberg License included
 with this eBook or online at www.gutenberg.org
 
 ==============================================================================
-For CMake script FindODBC.cmake in C++ module.
+For FindODBC.cmake in the C++ module
 ==============================================================================
-This module contains modified FindODBC.cmake script from CMake distribution,
-which is available under a "3-clause BSD" license. For details, see https://cmake.org/licensing.
+This product bundles a modified version of CMake's FindODBC.cmake under the
+BSD 3-Clause License. For details, see modules/platforms/cpp/cmake/LICENSE-CMake.txt.

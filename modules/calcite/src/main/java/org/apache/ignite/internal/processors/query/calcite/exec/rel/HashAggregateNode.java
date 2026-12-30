@@ -127,7 +127,7 @@ public class HashAggregateNode<Row> extends AggregateNode<Row> {
         boolean groupingsChanged = false;
 
         for (Grouping grouping : groupings) {
-            int size = groupings.size();
+            int size = grouping.size();
 
             grouping.add(row);
 

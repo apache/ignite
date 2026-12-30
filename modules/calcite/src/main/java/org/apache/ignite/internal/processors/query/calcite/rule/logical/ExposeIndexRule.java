@@ -17,9 +17,11 @@
 
 package org.apache.ignite.internal.processors.query.calcite.rule.logical;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -125,10 +127,7 @@ public class ExposeIndexRule extends RelRule<ExposeIndexRule.Config> {
 
             Collection<String> hintIdxNames = hint.listOptions.isEmpty() ? tblIdxNames : hint.listOptions;
 
-            for (String hintIdxName : hintIdxNames) {
-                if (!tblIdxNames.contains(hintIdxName))
-                    continue;
-
+            for (String hintIdxName : matchedIndexes(tblIdxNames, hintIdxNames)) {
                 if (idxToSkip.contains(hintIdxName) || idxToUse.contains(hintIdxName)) {
                     HintUtils.skippedHint(scan, hint, "Index '" + hintIdxName
                         + "' of table '" + last(scan.getTable().getQualifiedName())
@@ -147,6 +146,23 @@ public class ExposeIndexRule extends RelRule<ExposeIndexRule.Config> {
         return new IgniteBiTuple<>(indexes.stream().filter(idx -> !idxToSkip.contains(idx.indexName())
             && (idxToUse.isEmpty() || idxToUse.contains(idx.indexName()))).collect(Collectors.toList()),
             !idxToUse.isEmpty());
+    }
+
+    /**
+     * @return Names of the table indexes that match the index names from the hint. The parser converts unquoted names
+     * to upper case, so an upper-case name without an exact match is compared ignoring case.
+     */
+    private static Collection<String> matchedIndexes(Set<String> tblIdxNames, Collection<String> hintIdxNames) {
+        List<String> res = new ArrayList<>();
+
+        for (String hintIdxName : hintIdxNames) {
+            if (tblIdxNames.contains(hintIdxName))
+                res.add(hintIdxName);
+            else if (hintIdxName.equals(hintIdxName.toUpperCase(Locale.ROOT)))
+                tblIdxNames.stream().filter(hintIdxName::equalsIgnoreCase).forEach(res::add);
+        }
+
+        return res;
     }
 
     /** */

@@ -17,13 +17,20 @@
 
 package org.apache.ignite.internal.processors.query.calcite.planner;
 
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.calcite.plan.RelOptListener;
 import org.apache.calcite.plan.RelOptUtil;
+import org.apache.calcite.plan.RuleEventLogger;
+import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.ignite.internal.processors.query.calcite.rel.AbstractIgniteJoin;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteRel;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteTableSpool;
 import org.apache.ignite.internal.processors.query.calcite.schema.IgniteSchema;
 import org.apache.ignite.internal.processors.query.calcite.trait.IgniteDistribution;
 import org.apache.ignite.internal.processors.query.calcite.trait.IgniteDistributions;
+import org.apache.ignite.internal.processors.query.calcite.trait.TraitUtils;
 import org.apache.ignite.internal.processors.query.calcite.type.IgniteTypeFactory;
 import org.apache.ignite.internal.processors.query.calcite.type.IgniteTypeSystem;
 import org.junit.jupiter.api.Test;
@@ -82,5 +89,30 @@ public class TableSpoolPlannerTest extends AbstractPlannerTest {
         assertNotNull("Invalid plan:\n" + RelOptUtil.toString(phys), tblSpool);
 
         checkSplitAndSerialization(phys, publicSchema);
+    }
+
+    /** Checks that rewindable joins are not created if no parent node requires them. */
+    @Test
+    public void testNoRedundantRewindableJoins() throws Exception {
+        IgniteSchema schema = createSchema(
+            createTable("T0", IgniteDistributions.affinity(0, "T0", "hash"), "ID", Integer.class, "VAL", Integer.class),
+            createTable("T1", IgniteDistributions.affinity(0, "T1", "hash"), "ID", Integer.class, "VAL", Integer.class)
+        );
+
+        List<RelNode> joins = new ArrayList<>();
+
+        RelOptListener lsnr = new RuleEventLogger() {
+            @Override public void relEquivalenceFound(RelEquivalenceEvent evt) {
+                if (evt.getRel() instanceof AbstractIgniteJoin)
+                    joins.add(evt.getRel());
+            }
+        };
+
+        physicalPlan("SELECT t0.val, t1.val FROM t0 JOIN t1 ON t0.id = t1.id", schema, lsnr);
+
+        assertFalse(joins.isEmpty());
+
+        for (RelNode join : joins)
+            assertFalse("Unexpected rewindable join: " + join, TraitUtils.rewindability(join).rewindable());
     }
 }

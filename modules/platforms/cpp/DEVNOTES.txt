@@ -92,19 +92,171 @@ WARNING!
    OPENSSL_HOME should be set before running ODBC or thin-client tests.
 
 
+Building ODBC driver on Linux:
+------------------------------
+ The driver is located in $IGNITE_HOME/modules/platforms/cpp/odbc and is built as a part of Ignite C++ CMake project.
+
+ Requirements:
+  * gcc or clang, CMake >= 3.6
+  * UnixODBC with development headers (also provides odbcinst tool)
+  * OpenSSL, 1.0 or later, with development headers (required by the network module the driver is linked against)
+  * JDK is not required to build the driver alone, see -DWITH_CORE=OFF below
+
+  For example, on Debian/Ubuntu:
+   sudo apt-get install build-essential cmake unixodbc unixodbc-dev libssl-dev
+  On RHEL-like systems the packages are named unixODBC-devel and openssl-devel.
+
+ To build only the driver (common, binary, network and odbc modules) execute the following commands one by one:
+  * cd $IGNITE_HOME/modules/platforms/cpp
+  * mkdir cmake-build-release
+  * cd ./cmake-build-release
+  * cmake .. -DCMAKE_BUILD_TYPE=Release -DWITH_CORE=OFF -DWITH_ODBC=ON [-DCMAKE_INSTALL_PREFIX=<install_dir>]
+  * cmake --build . -- -j$(nproc)
+  * sudo cmake --build . --target install
+
+  -DWITH_CORE=OFF disables the JNI-based core module. Without this option JAVA_HOME must be set, as the core module
+  is enabled by default.
+
+  The driver is built as odbc/libignite-odbc.so in the build directory, along with libignite-common, libignite-binary
+  and libignite-network libraries it depends on. The install step copies them to <install_dir>/lib (/usr/local/lib
+  by default). This step is optional. If you use the driver right from the build directory, check its dependencies
+  with "ldd libignite-odbc.so" and add directories with missing libraries to LD_LIBRARY_PATH.
+
+ To register the driver in UnixODBC:
+  * Make sure "Driver" parameter in odbc/install/ignite-odbc-install.ini points to the actual location of
+    libignite-odbc.so (/usr/local/lib/libignite-odbc.so by default).
+   * sudo odbcinst -i -d -f $IGNITE_HOME/modules/platforms/cpp/odbc/install/ignite-odbc-install.ini
+   * odbcinst -q -d
+     The output should contain [Apache Ignite].
+
+   As an alternative to the system-wide registration (which requires sudo), UnixODBC also reads
+   per-user configuration files ~/.odbcinst.ini and ~/.odbc.ini; user files take precedence over
+   the system ones. This is convenient for testing the driver right from the build directory.
+
+   Example ~/.odbcinst.ini:
+    [Apache Ignite ODBC]
+    Description = Apache Ignite ODBC driver
+    Driver = $IGNITE_HOME/modules/platforms/cpp/cmake-build-release/odbc/libignite-odbc.so
+
+   Example ~/.odbc.ini (DSN pointing to a local Ignite node listening on the default ODBC port):
+    [IGNITETEST]
+    Description = Ignite ODBC test DSN
+    Driver = Apache Ignite ODBC
+    Address = 127.0.0.1:10800
+
+   The DSN can then be used with any ODBC tool, e.g.:
+    isql -v IGNITETEST
+
+   Connection string example: DRIVER={Apache Ignite};ADDRESS=localhost:10800;SCHEMA=PUBLIC
+
+ To build and run ODBC tests:
+  * cmake .. -DCMAKE_BUILD_TYPE=Debug -DWITH_ODBC=ON -DWITH_TESTS=ON
+  * cmake --build . -- -j$(nproc)
+  * ctest -V -R IgniteOdbcTest
+
+  -DWITH_TESTS=ON forces building of the core module, as tests start Ignite nodes using JNI. So JAVA_HOME and
+  IGNITE_HOME must be set, Java part of Ignite must be built, and boost must be installed (see "Testing" above).
+  The driver must be registered in the driver manager before running tests.
+  ctest sets IGNITE_NATIVE_TEST_ODBC_CONFIG_PATH to odbc-test/config automatically. Set it manually if you run
+  the test binary directly.
+
+ Other useful CMake options: -DWARNINGS_AS_ERRORS=ON, -DWITH_SANITIZERS=ON (ASan and UBSan, gcc and clang only).
+
+
+Building ODBC driver on Windows:
+--------------------------------
+ The driver is built with Visual Studio as a part of Ignite C++ CMake project. The result is ignite.odbc.dll.
+ Unlike Linux, common, binary and network modules are linked into the driver statically, so the dll does not depend
+ on other Ignite C++ libraries. ODBC Driver Manager and ODBC headers are a part of Windows and Windows SDK, nothing
+ has to be installed for them.
+
+ Requirements:
+  * Visual Studio 2010 or later with C++ workload ("Desktop development with C++") and Windows SDK
+  * CMake >= 3.6, available in PATH
+  * OpenSSL, 1.0 or later, of the same bitness as the driver (headers are required by the network module).
+    OPENSSL_ROOT_DIR environment variable must be set to OpenSSL installation directory.
+  * JDK is not required to build the driver alone, see -DWITH_CORE=OFF below
+
+ Bitness of the driver must match bitness of the application that uses it, not bitness of the OS: 32-bit applications
+ need 32-bit driver even on 64-bit Windows. Build both if you need both, using separate build directories.
+
+ To build only the driver execute the following commands one by one (cmd or PowerShell):
+  * cd %IGNITE_HOME%\modules\platforms\cpp
+  * mkdir cmake-build-release-[32|64]
+  * cd cmake-build-release-[32|64]
+  * cmake .. -DCMAKE_GENERATOR_PLATFORM=[Win32|x64] -DWITH_CORE=OFF -DWITH_ODBC=ON [-DCMAKE_INSTALL_PREFIX=<install_dir>]
+  * cmake --build . --config Release
+  * cmake --build . --target install --config Release
+
+  -DWITH_CORE=OFF disables the JNI-based core module. Without this option JAVA_HOME must be set, as the core module
+  is enabled by default.
+
+  CMake picks the newest installed Visual Studio. Use -G to choose another one, e.g. -G "Visual Studio 17 2022".
+  Build configuration is chosen at build time with --config, -DCMAKE_BUILD_TYPE is ignored by Visual Studio generators.
+  Do not reuse a build directory configured for another platform or generator, create a new one instead.
+
+  The driver is built as Release\ignite.odbc.dll in the build directory (Debug\ignite.odbc.dll for Debug
+  configuration). The install step copies it to <install_dir>\bin and is optional. Instead of the command line
+  build you can open Ignite.C++.sln from the build directory in Visual Studio and build ignite-odbc project.
+
+ To register the driver in ODBC Driver Manager use scripts from odbc\install directory. They write to
+ HKEY_LOCAL_MACHINE, so run them from cmd started as administrator. Path to the driver must be absolute and must
+ point to the dll itself, not to its directory:
+  * on 64-bit Windows:
+    install_amd64.cmd <abs_path_to_64_bit_driver> [<abs_path_to_32_bit_driver>]
+    If 32-bit driver is not specified, the script prints a warning and returns non-zero exit code, though 64-bit
+    driver is registered.
+  * on 32-bit Windows:
+    install_x86.cmd <abs_path_to_32_bit_driver>
+
+  The driver is registered under the name "Apache Ignite". The registration stores the path to the dll, so do not
+  move or delete the dll afterwards. Rebuilding the dll in place does not require the registration to be repeated,
+  but applications that have loaded the driver must be closed, otherwise the linker can not overwrite the file.
+
+  To check the registration:
+   * reg query "HKLM\SOFTWARE\ODBC\ODBCINST.INI\ODBC Drivers" /v "Apache Ignite"
+     (HKLM\SOFTWARE\Wow6432Node\ODBC\ODBCINST.INI\ODBC Drivers for 32-bit driver on 64-bit Windows)
+   * or open "Drivers" tab of ODBC Data Source Administrator: %windir%\System32\odbcad32.exe for 64-bit drivers,
+     %windir%\SysWOW64\odbcad32.exe for 32-bit drivers on 64-bit Windows. DSN can be created there as well.
+
+  To unregister the driver delete "Apache Ignite" value from "ODBC Drivers" key and
+  HKLM\SOFTWARE\ODBC\ODBCINST.INI\Apache Ignite key (the same under Wow6432Node for 32-bit driver).
+
+  Connection string example: DRIVER={Apache Ignite};ADDRESS=localhost:10800;SCHEMA=PUBLIC
+
+ OpenSSL libraries are not linked to the driver, they are loaded at runtime and only when SSL is enabled for
+ a connection (SSL_MODE=require). The driver looks for them in the "bin" directory of OPENSSL_HOME and then in PATH.
+
+ To build and run ODBC tests:
+  * cmake .. -DCMAKE_GENERATOR_PLATFORM=[Win32|x64] -DWITH_ODBC=ON -DWITH_TESTS=ON
+  * cmake --build . --config Debug
+  * ctest -V -C Debug -R IgniteOdbcTest
+
+  -DWITH_TESTS=ON forces building of the core module, as tests start Ignite nodes using JNI. So JAVA_HOME and
+  IGNITE_HOME must be set, Java part of Ignite must be built, and BOOST_ROOT must point to boost with static
+  libraries of the same bitness and toolset (see "Testing" above). The driver of the same bitness as tests must be
+  registered in the driver manager before running tests.
+
+
 Building ODBC Installers on Windows:
 ------------------------------------
- * Install WiX Toolset if you do not have it yet.
+ Installer (msi) contains the driver and registers it in ODBC Driver Manager during installation, so scripts
+ from odbc\install are not needed on the target machine.
+
+ * Install WiX Toolset v3 if you do not have it yet (candle.exe and light.exe are used, they are absent in v4+).
  * Add WiX Toolset "bin" directory to your PATH environmental variable.
  * Navigate to the directory $IGNITE_HOME/platforms/cpp
  * mkdir cmake-build-release-[32|64]
  * cd ./cmake-build-release-[32|64]
  * Run CMake configuration:
-    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_GENERATOR_PLATFORM=[Win32|x64] -
+    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_GENERATOR_PLATFORM=[Win32|x64]
        -DCMAKE_INSTALL_PREFIX=<install_dir> -DWITH_CORE=OFF -DWITH_ODBC=ON -DWITH_ODBC_MSI=ON
  * cmake --build . --target install --config Release
 
-ODBC msi installers will be located in <install_dir>/bin
+ -DCMAKE_BUILD_TYPE=Release is required here even with Visual Studio generator: it is used as a name of the
+ directory where the installer is generated, and must match --config value.
+
+ODBC msi installers will be located in <install_dir>/bin (ignite-odbc-amd64.msi or ignite-odbc-x86.msi)
 
 
 Importing CMake projects to Visual Studio (tm) (since 2015):

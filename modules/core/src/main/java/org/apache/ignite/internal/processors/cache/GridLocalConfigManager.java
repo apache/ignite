@@ -207,7 +207,7 @@ public class GridLocalConfigManager {
                 }
             }
 
-            return marshaller.unmarshal(stream, U.resolveClassLoader(cfg));
+            return marshaller.unmarshal(stream, U.orGridLoader(cfg.getClassLoader()));
         }
         catch (IgniteCheckedException | IOException | ClassNotFoundException e) {
             throw new IgniteCheckedException("An error occurred during cache configuration loading from file [file=" +

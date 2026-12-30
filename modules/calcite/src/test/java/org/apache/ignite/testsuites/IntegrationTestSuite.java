@@ -75,6 +75,7 @@ import org.apache.ignite.internal.processors.query.calcite.integration.RunningQu
 import org.apache.ignite.internal.processors.query.calcite.integration.ScalarInIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.SelectByKeyFieldTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.SelectForUpdateIntegrationTest;
+import org.apache.ignite.internal.processors.query.calcite.integration.SelectForUpdateRollingUpgradeTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.ServerStatisticsIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.SetOpIntegrationTest;
 import org.apache.ignite.internal.processors.query.calcite.integration.SortAggregateIntegrationTest;
@@ -190,6 +191,7 @@ import org.junit.platform.suite.api.Suite;
     SystemColumnsScanTest.class,
     BulkOperationDeadlockIntegrationTest.class,
     SelectForUpdateIntegrationTest.class,
+    SelectForUpdateRollingUpgradeTest.class,
     LitmusCheckIntegrationTest.class,
     QueryCleanupRaceIntegrationTest.class,
     DecimalHashJoinIntegrationTest.class,

@@ -104,7 +104,7 @@ public class InlineIndexColumnTest extends AbstractIndexingCommonTest {
         inlineObjHash = false;
 
         IndexProcessor.serializer = new JavaObjectKeySerializer(
-            U.resolveClassLoader(getConfiguration()),
+            U.orGridLoader(getConfiguration().getClassLoader()),
             createStandaloneBinaryMarshaller()
         );
 

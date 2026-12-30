@@ -42,7 +42,7 @@ import org.jetbrains.annotations.Nullable;
  * Transaction prepare request for optimistic and eventually consistent
  * transactions.
  */
-public class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage implements IgniteTxStateAware {
+public abstract class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage implements IgniteTxStateAware {
     /** */
     private static final int NEED_RETURN_VALUE_FLAG_MASK = 0x01;
 
@@ -152,7 +152,7 @@ public class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage 
         boolean last,
         boolean onePhaseCommit
     ) {
-        super(tx.xidVersion(), 0, false);
+        super(tx.xidVersion(), 0);
 
         writeVer = tx.writeVersion();
         threadId = tx.threadId();
@@ -355,11 +355,6 @@ public class GridDistributedTxPrepareRequest extends GridDistributedBaseMessage 
     /** {@inheritDoc} */
     @Override public void txState(IgniteTxState txState) {
         this.txState = txState;
-    }
-
-    /** {@inheritDoc} */
-    @Override public boolean addDeploymentInfo() {
-        return addDepInfo || forceAddDepInfo;
     }
 
     /** {@inheritDoc} */

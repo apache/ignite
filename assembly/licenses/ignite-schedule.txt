@@ -1,0 +1,6 @@
+
+==============================================================================
+For cron4j (http://www.sauronsoftware.it/projects/cron4j/) it.sauronsoftware.cron4j:cron4j:jar:2.2.5
+==============================================================================
+This product bundles cron4j which is available under the following:
+GNU Lesser General Public License (LGPL) version 2.1. For details, see http://www.gnu.org/licenses/lgpl-2.1.html.

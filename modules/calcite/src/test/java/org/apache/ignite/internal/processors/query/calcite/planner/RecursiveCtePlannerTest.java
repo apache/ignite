@@ -31,6 +31,7 @@ import org.apache.ignite.internal.processors.cache.query.IgniteQueryErrorCode;
 import org.apache.ignite.internal.processors.query.IgniteSQLException;
 import org.apache.ignite.internal.processors.query.calcite.exec.exp.IgniteScalarFunction;
 import org.apache.ignite.internal.processors.query.calcite.prepare.IgnitePlanner;
+import org.apache.ignite.internal.processors.query.calcite.rel.IgniteCorrelatedNestedLoopJoin;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteIndexScan;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteRecursiveTableScan;
 import org.apache.ignite.internal.processors.query.calcite.rel.IgniteRepeatUnion;
@@ -84,6 +85,23 @@ public class RecursiveCtePlannerTest extends AbstractPlannerTest {
 
         assertPlan(sql.replace("WITH RECURSIVE", "WITH"), schema, isInstanceOf(IgniteRepeatUnion.class)
             .and(input(1, hasChildThat(isInstanceOf(IgniteRecursiveTableScan.class)))));
+    }
+
+    /** Both terms can depend on the enclosing row, even below a projection. */
+    @Test
+    public void testCorrelatedRecursiveCtePlan() throws Exception {
+        String sql = "SELECT (" +
+                "WITH RECURSIVE numbers(n) AS (" +
+                    "SELECT u.start_at " +
+                    "UNION ALL " +
+                    "SELECT n + 1 FROM numbers WHERE n < u.stop_at" +
+                ") SELECT MAX(n) FROM numbers" +
+            ") FROM (VALUES (1, 3), (2, 4)) AS u(start_at, stop_at)";
+
+        assertPlan(sql, new IgniteSchema(DEFAULT_SCHEMA), nodeOrAnyChild(isInstanceOf(IgniteCorrelatedNestedLoopJoin.class)
+            .and(input(1, hasChildThat(isInstanceOf(IgniteRepeatUnion.class)
+                .and(hasDistribution(IgniteDistributions.single()))
+                .and(rel -> rel.correlation().correlated() && rel.rewindability().rewindable()))))));
     }
 
     /** Sorting the recursive UNION must not introduce a sort in either recursive branch or above it. */

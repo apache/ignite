@@ -149,7 +149,7 @@ public class ValidationOnNodeJoinUtils {
 
             if (ctx.security().enabled()) {
                 try {
-                    secCtx = nodeSecurityContext(marsh, U.resolveClassLoader(ctx.config()), node);
+                    secCtx = nodeSecurityContext(marsh, ctx.configClassLoader(), node);
                 }
                 catch (SecurityException se) {
                     errorMsg.append(se.getMessage());
@@ -582,7 +582,7 @@ public class ValidationOnNodeJoinUtils {
         Object dsCfgBytes = rmt.attribute(IgniteNodeAttributes.ATTR_DATA_STORAGE_CONFIG);
 
         if (dsCfgBytes instanceof byte[])
-            dsCfg = ctx.marshallerContext().jdkMarshaller().unmarshal((byte[])dsCfgBytes, U.resolveClassLoader(ctx.config()));
+            dsCfg = ctx.marshallerContext().jdkMarshaller().unmarshal((byte[])dsCfgBytes, ctx.configClassLoader());
 
         if (dsCfg != null) {
             DataStorageConfiguration locDsCfg = ctx.config().getDataStorageConfiguration();
@@ -674,7 +674,7 @@ public class ValidationOnNodeJoinUtils {
         return GridCacheUtils.extractDataStorage(
             rmtNode,
             ctx.marshallerContext().jdkMarshaller(),
-            U.resolveClassLoader(ctx.config())
+            ctx.configClassLoader()
         );
     }
 

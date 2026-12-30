@@ -27,7 +27,7 @@ import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.IgniteLogger;
 import org.apache.ignite.internal.util.typedef.internal.S;
 import org.apache.ignite.internal.util.typedef.internal.U;
-import org.apache.ignite.marshaller.Marshaller;
+import org.apache.ignite.marshaller.jdk.JdkMarshaller;
 import org.apache.ignite.spi.IgniteSpiThread;
 import org.apache.ignite.spi.checkpoint.CheckpointListener;
 
@@ -48,7 +48,7 @@ class SharedFsTimeoutTask extends IgniteSpiThread {
     private IgniteLogger log;
 
     /** Messages marshaller. */
-    private Marshaller marshaller;
+    private JdkMarshaller marshaller;
 
     /** */
     private final Object mux = new Object();
@@ -63,7 +63,7 @@ class SharedFsTimeoutTask extends IgniteSpiThread {
      * @param marshaller Messages marshaller.
      * @param log Messages logger.
      */
-    SharedFsTimeoutTask(String igniteInstanceName, Marshaller marshaller, IgniteLogger log) {
+    SharedFsTimeoutTask(String igniteInstanceName, JdkMarshaller marshaller, IgniteLogger log) {
         super(igniteInstanceName, "grid-sharedfs-timeout-worker", log);
 
         assert marshaller != null;

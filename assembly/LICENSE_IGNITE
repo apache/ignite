@@ -206,10 +206,13 @@
 Apache Ignite Subcomponents:
 
 The Apache Ignite project contains subcomponents with separate copyright
-notices and license terms. Your use of the source code for the these
-subcomponents is subject to the terms and conditions of the following
-licenses.
+notices and license terms. Your use of these subcomponents is subject to
+the terms and conditions of the following licenses.
 
+Paths are relative to the binary archive root. In RPM and DEB packages,
+bin, libs and platforms are under /usr/share/apache-ignite. Examples are
+under /usr/share/doc/apache-ignite-<version> (RPM) or /usr/share/doc/apache-ignite
+(DEB), where some files have a .gz suffix.
 
 ==============================================================================
 For JSR 166 classes in "org.jsr166" package
@@ -219,80 +222,290 @@ For details, see CC0 1.0 Universal (1.0), Public Domain Dedication,
 http://creativecommons.org/publicdomain/zero/1.0/
 
 ==============================================================================
+For jBCrypt (org.mindrot.BCrypt)
+==============================================================================
+This product bundles jBCrypt. For details, see libs/licenses/jBCrypt-license.txt.
+
+==============================================================================
+For Alice's Adventures in Wonderland in the examples module
+==============================================================================
+The full Project Gutenberg License is included in
+examples/src/main/java/org/apache/ignite/examples/streaming/wordcount/alice-in-wonderland.txt.
+
+==============================================================================
+For FindODBC.cmake in the C++ module
+==============================================================================
+This product bundles a modified version of CMake's FindODBC.cmake under the
+BSD 3-Clause License. For details, see platforms/cpp/cmake/LICENSE-CMake.txt.
+
+==============================================================================
+For Core :: HTTP (https://jetty.org/jetty-core/jetty-http) org.eclipse.jetty:jetty-http:jar:12.1.15
+==============================================================================
+This product bundles Core :: HTTP under the Apache License, Version 2.0.
+
+==============================================================================
+For Core :: IO (https://jetty.org/jetty-core/jetty-io) org.eclipse.jetty:jetty-io:jar:12.1.15
+==============================================================================
+This product bundles Core :: IO under the Apache License, Version 2.0.
+
+==============================================================================
+For Core :: Security (https://jetty.org/jetty-core/jetty-security) org.eclipse.jetty:jetty-security:jar:12.1.15
+==============================================================================
+This product bundles Core :: Security under the Apache License, Version 2.0.
+
+==============================================================================
+For Core :: Server (https://jetty.org/jetty-core/jetty-server) org.eclipse.jetty:jetty-server:jar:12.1.15
+==============================================================================
+This product bundles Core :: Server under the Apache License, Version 2.0.
+
+==============================================================================
+For Core :: Sessions (https://jetty.org/jetty-core/jetty-session) org.eclipse.jetty:jetty-session:jar:12.1.15
+==============================================================================
+This product bundles Core :: Sessions under the Apache License, Version 2.0.
+
+==============================================================================
+For Core :: Utilities (https://jetty.org/jetty-core/jetty-util) org.eclipse.jetty:jetty-util:jar:12.1.15
+==============================================================================
+This product bundles Core :: Utilities under the Apache License, Version 2.0.
+
+==============================================================================
+For Core :: XML (https://jetty.org/jetty-core/jetty-xml) org.eclipse.jetty:jetty-xml:jar:12.1.15
+==============================================================================
+This product bundles Core :: XML under the Apache License, Version 2.0.
+
+==============================================================================
+For EE11 :: Servlet (https://jetty.org/jetty-ee11/jetty-ee11-servlet) org.eclipse.jetty.ee11:jetty-ee11-servlet:jar:12.1.15
+==============================================================================
+This product bundles EE11 :: Servlet under the Apache License, Version 2.0.
+
+==============================================================================
+For H2 Database Engine (http://www.h2database.com) com.h2database:h2:jar:1.4.197
+==============================================================================
+This product bundles H2 under the Mozilla Public License, Version 2.0.
+For details, see libs/ignite-indexing/licenses/H2-LICENSE.txt.
+Source code is available at https://github.com/h2database/h2database/tree/version-1.4.197.
+
+==============================================================================
+For JLine Builtins (https://github.com/jline/jline3/jline-builtins) org.jline:jline-builtins:jar:3.30.17
+==============================================================================
+This product bundles JLine Builtins which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine Console (https://github.com/jline/jline3/jline-console) org.jline:jline-console:jar:3.30.17
+==============================================================================
+This product bundles JLine Console which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine JANSI Terminal (https://github.com/jline/jline3/jline-terminal-jansi) org.jline:jline-terminal-jansi:jar:3.30.17
+==============================================================================
+This product bundles JLine JANSI Terminal which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine JNA Terminal (https://github.com/jline/jline3/jline-terminal-jna) org.jline:jline-terminal-jna:jar:3.30.17
+==============================================================================
+This product bundles JLine JNA Terminal which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine Native Library (https://github.com/jline/jline3/jline-native) org.jline:jline-native:jar:3.30.17
+==============================================================================
+This product bundles JLine Native Library which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine Reader (https://github.com/jline/jline3/jline-reader) org.jline:jline-reader:jar:3.30.17
+==============================================================================
+This product bundles JLine Reader which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine Style (https://github.com/jline/jline3/jline-style) org.jline:jline-style:jar:3.30.17
+==============================================================================
+This product bundles JLine Style which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
+For JLine Terminal (https://github.com/jline/jline3/jline-terminal) org.jline:jline-terminal:jar:3.30.17
+==============================================================================
+This product bundles JLine Terminal which is available under the following:
+BSD-3-Clause. For details, see bin/include/licenses/JLine-LICENSE.txt.
+
+==============================================================================
 For JSR107 API and SPI (https://github.com/jsr107/jsr107spec) javax.cache:cache-api:jar:1.0.0
 ==============================================================================
 This product bundles JSR107 API and SPI which is available under the following:
-JSR-000107 JCACHE 2.9 Public Review - Updated Specification License. https://raw.github.com/jsr107/jsr107spec/master/LICENSE.txt
+JSR-000107 JCACHE 2.9 Public Review - Updated Specification License. For details, see https://raw.github.com/jsr107/jsr107spec/master/LICENSE.txt.
 
 ==============================================================================
-For JSch (http://www.jcraft.com/jsch/) com.jcraft:jsch:jar:0.1.50
+For JTidy (https://github.com/jtidy/jtidy) com.github.jtidy:jtidy:jar:1.0.5
 ==============================================================================
-This product bundles JSch which is available under the following:
-Revised BSD. For details, see http://www.jcraft.com/jsch/LICENSE.txt.
+This product bundles JTidy under the Java HTML Tidy License.
+For details, see libs/optional/ignite-urideploy/licenses/JTidy-LICENSE.txt.
 
 ==============================================================================
-For JLine (http://nexus.sonatype.org/oss-repository-hosting.html/jline) jline:jline:jar:2.12.1
+For Jakarta Servlet (https://projects.eclipse.org/projects/ee4j.servlet) jakarta.servlet:jakarta.servlet-api:jar:6.1.0
 ==============================================================================
-This product bundles JLine which is available under the following:
-The BSD License. For details, see http://www.opensource.org/licenses/bsd-license.php.
+This product bundles Jakarta Servlet under the Eclipse Public License, Version 2.0,
+with portions under the Apache License, Version 2.0.
+For details, see META-INF/LICENSE.md and META-INF/NOTICE.md in
+libs/optional/ignite-rest-http/jakarta.servlet-api-6.1.0.jar.
+Source code is available at https://github.com/jakartaee/servlet/tree/6.1.0-RELEASE.
 
 ==============================================================================
-For Scala Library (http://www.scala-lang.org/) org.scala-lang:scala-library:jar:2.*
+For Java Native Access (https://github.com/java-native-access/jna) net.java.dev.jna:jna:jar:5.19.1
 ==============================================================================
-This product bundles Scala Library which is available under the following:
-BSD 3-Clause. For details, see http://www.scala-lang.org/license.html.
+This product bundles Java Native Access under the Apache License, Version 2.0.
+Its native dispatch library includes libffi under the MIT License.
+For details, see bin/include/licenses/jna-libffi-LICENSE.txt.
 
 ==============================================================================
-For H2 Database Engine (http://www.h2database.com) com.h2database:h2:jar:1.4.191
+For Javassist (https://www.javassist.org/) org.javassist:javassist:bundle:3.33.0-GA
 ==============================================================================
-This product bundles H2 Database Engine which is available under the following:
-MPL 2.0, and EPL 1.0. For details, see http://h2database.com/html/license.html.
+This product bundles Javassist under the Apache License, Version 2.0.
 
 ==============================================================================
-For JTidy (http://jtidy.sourceforge.net) net.sf.jtidy:jtidy:jar:r938
+For Reflections (http://github.com/ronmamo/reflections) org.reflections:reflections:jar:0.10.2
 ==============================================================================
-This product bundles JTidy which is available under the following:
-Java HTML Tidy License. For details, see http://jtidy.svn.sourceforge.net/viewvc/jtidy/trunk/jtidy/LICENSE.txt?revision=95.
+This product bundles Reflections under the Apache License, Version 2.0.
 
 ==============================================================================
-For tomcat-servlet-api (http://tomcat.apache.org/) org.apache.tomcat:tomcat-servlet-api:jar:9.0.10
-==============================================================================
-This product bundles tomcat-servlet-api which is available under the following:
-Apache License, Version 2.0 and Common Development And Distribution License (CDDL) Version 1.0. For details, see http://www.apache.org/licenses/LICENSE-2.0.txt and http://www.opensource.org/licenses/cddl1.txt.
-
-==============================================================================
-For AOP alliance (http://aopalliance.sourceforge.net) aopalliance:aopalliance:jar:1.0
-==============================================================================
-This product bundles AOP alliance which is available under the following:
-Public Domain.
-
-==============================================================================
-For AspectJ (http://www.aspectj.org) org.aspectj:*:jar:1.7.2
-==============================================================================
-This product bundles AspectJ which is available under the following:
-Eclipse Public License - v 1.0. For details, see http://www.eclipse.org/legal/epl-v10.html.
-
-==============================================================================
-For Java Transaction API (http://java.sun.com/products/jta) javax.transaction:jta:jar:1.1
-==============================================================================
-This product bundles Java Transaction API which is available under it's own license.
-See http://download.oracle.com/otndocs/jcp/jta-1.1-classes-oth-JSpec/jta-1.1-classes-oth-JSpec-license.html for details.
-
-==============================================================================
-For ASM All (http://asm.objectweb.org/asm-all/) org.ow2.asm:asm-all:jar:5.0.3
-==============================================================================
-This product bundles ASM All which is available under the following:
-BSD. For details, see http://asm.objectweb.org/license.html.
-
-==============================================================================
-For Jetty (http://www.eclipse.org/jetty) org.eclipse.jetty:*:jar:9.2.11.v20150529
-==============================================================================
-This product bundles Jetty which is available under the following:
-Apache Software License - Version 2.0. For details, see http://www.apache.org/licenses/LICENSE-2.0.
-Eclipse Public License - Version 1.0. For details, see http://www.eclipse.org/org/documents/epl-v10.php.
-
-==============================================================================
-For SLF4J API Module (http://www.slf4j.org) org.slf4j:slf4j-api:jar:1.6.4
+For SLF4J API Module (http://www.slf4j.org) org.slf4j:slf4j-api:jar:2.0.19
 ==============================================================================
 This product bundles SLF4J API Module which is available under the following:
-MIT License. For details, see http://www.opensource.org/licenses/mit-license.php.
+MIT. For details, see META-INF/LICENSE.txt in libs/ignite-calcite/slf4j-api-2.0.19.jar.
+
+==============================================================================
+For asm (https://asm.ow2.io/license.html) org.ow2.asm:asm:jar:9.10.1
+==============================================================================
+This product bundles asm which is available under the following:
+BSD-3-Clause. For details, see libs/optional/ignite-compress/licenses/asm-LICENSE.txt.
+
+==============================================================================
+For asm-analysis (https://asm.ow2.io/license.html) org.ow2.asm:asm-analysis:jar:9.10.1
+==============================================================================
+This product bundles asm-analysis which is available under the following:
+BSD-3-Clause. For details, see libs/optional/ignite-compress/licenses/asm-LICENSE.txt.
+
+==============================================================================
+For asm-commons (https://asm.ow2.io/license.html) org.ow2.asm:asm-commons:jar:9.10.1
+==============================================================================
+This product bundles asm-commons which is available under the following:
+BSD-3-Clause. For details, see libs/optional/ignite-compress/licenses/asm-LICENSE.txt.
+
+==============================================================================
+For asm-tree (https://asm.ow2.io/license.html) org.ow2.asm:asm-tree:jar:9.10.1
+==============================================================================
+This product bundles asm-tree which is available under the following:
+BSD-3-Clause. For details, see libs/optional/ignite-compress/licenses/asm-LICENSE.txt.
+
+==============================================================================
+For asm-util (https://asm.ow2.io/license.html) org.ow2.asm:asm-util:jar:9.10.1
+==============================================================================
+This product bundles asm-util which is available under the following:
+BSD-3-Clause. For details, see libs/optional/ignite-compress/licenses/asm-LICENSE.txt.
+
+==============================================================================
+For commons-compiler (http://janino-compiler.github.io/commons-compiler/) org.codehaus.janino:commons-compiler:jar:3.1.12
+==============================================================================
+This product bundles commons-compiler which is available under the following:
+BSD-3-Clause. For details, see libs/ignite-calcite/licenses/Janino-LICENSE.txt.
+
+==============================================================================
+For jakarta.transaction API (https://projects.eclipse.org/projects/ee4j.jta) jakarta.transaction:jakarta.transaction-api:jar:2.0.1
+==============================================================================
+This product bundles Jakarta Transactions under the Eclipse Public License, Version 2.0.
+For details, see META-INF/LICENSE.md and META-INF/NOTICE.md in
+libs/optional/ignite-jta/jakarta.transaction-api-2.0.1.jar.
+Source code is available at https://github.com/jakartaee/transactions/tree/2.0.1.
+
+==============================================================================
+For janino (http://janino-compiler.github.io/janino/) org.codehaus.janino:janino:jar:3.1.12
+==============================================================================
+This product bundles janino which is available under the following:
+BSD-3-Clause. For details, see libs/ignite-calcite/licenses/Janino-LICENSE.txt.
+
+==============================================================================
+For jnr-posix (http://github.com/jnr/jnr-posix) com.github.jnr:jnr-posix:jar:3.2.2
+==============================================================================
+This product bundles jnr-posix under the Eclipse Public License, Version 2.0.
+For details, see libs/optional/ignite-compress/licenses/jnr-posix-LICENSE.txt.
+Source code is available at https://github.com/jnr/jnr-posix/tree/3.2.2.
+
+==============================================================================
+For jnr-x86asm (http://github.com/jnr/jnr-x86asm) com.github.jnr:jnr-x86asm:jar:1.0.2
+==============================================================================
+This product bundles jnr-x86asm which is available under the following:
+MIT License. For details, see libs/optional/ignite-compress/licenses/jnr-x86asm-LICENSE.txt.
+
+==============================================================================
+For org.locationtech.jts:jts-core (https://www.locationtech.org/projects/technology.jts/jts-modules/jts-core) org.locationtech.jts:jts-core:bundle:1.20.0
+==============================================================================
+This product bundles JTS Core under the Eclipse Distribution License, Version 1.0.
+For details, see libs/ignite-calcite/licenses/JTS-LICENSE.txt.
+
+==============================================================================
+For sqlline (https://github.com/julianhyde/sqlline) sqlline:sqlline:jar:1.12.0
+==============================================================================
+This product bundles SQLLine under the Modified BSD License.
+For details, see bin/include/licenses/SQLLine-LICENSE.txt and
+bin/include/licenses/SQLLine-NOTICE.txt.
+
+==============================================================================
+For zstd-jni (https://github.com/luben/zstd-jni) com.github.luben:zstd-jni:jar:1.5.7-24
+==============================================================================
+This product bundles zstd-jni under the BSD 2-Clause License.
+For details, see libs/optional/ignite-compress/licenses/Zstd-jni-LICENSE.txt.
+For the bundled Zstandard library, see libs/optional/ignite-compress/licenses/Zstd-LICENSE.txt.
+
+==============================================================================
+For JFFI and libffi
+==============================================================================
+This product bundles JFFI under the Apache License, Version 2.0.
+The native JFFI library includes libffi under the MIT License.
+For details, see libs/optional/ignite-compress/licenses/jffi-libffi-LICENSE.txt.
+
+==============================================================================
+For LZ4 and xxHash
+==============================================================================
+The lz4-java JNI library includes LZ4 and xxHash under the BSD 2-Clause License.
+For details, see libs/optional/ignite-compress/licenses/lz4-LICENSE.txt and
+libs/optional/ignite-compress/licenses/xxhash-LICENSE.txt.
+
+==============================================================================
+For Snappy
+==============================================================================
+The snappy-java JNI library includes Snappy under the BSD 3-Clause License.
+For details, see libs/optional/ignite-compress/licenses/Snappy-LICENSE.txt.
+For Bitshuffle under the MIT License, see
+libs/optional/ignite-compress/licenses/Bitshuffle-LICENSE.txt.
+
+==============================================================================
+For components in Jackson Core
+==============================================================================
+For FastDoubleParser, its third-party components and Schubfach, see
+META-INF/FastDoubleParser-LICENSE, META-INF/FastDoubleParser-ThirdParty-LICENSE
+and META-INF/Schubfach-LICENSE in libs/ignite-calcite/jackson-core-2.22.3.jar.
+
+==============================================================================
+For ASM in Spring Core
+==============================================================================
+For the BSD license of the ASM code packaged in Spring Core, see
+META-INF/license.txt in libs/ignite-spring/spring-core-6.2.19.jar.
+
+==============================================================================
+For components in Apache Lucene
+==============================================================================
+For UnicodeUtil, LZ4, Snowball, KStem and other components used in Lucene,
+see META-INF/LICENSE.txt and META-INF/NOTICE.txt in
+libs/ignite-indexing/lucene-core-8.11.4.jar and
+libs/ignite-indexing/lucene-analyzers-common-8.11.4.jar.
+
+==============================================================================
+For components in Apache Commons Math
+==============================================================================
+For the terms covering MINPACK, ODEX, Sobol direction numbers and other
+components, see META-INF/LICENSE.txt and META-INF/NOTICE.txt in
+libs/ignite-calcite/commons-math3-3.6.1.jar.

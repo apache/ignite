@@ -20,6 +20,19 @@ For information on how to get started with Apache Ignite please visit:
 
     https://ignite.apache.org/docs/latest/
 
+Third-Party Software
+====================
+
+The following binary components are subject to additional license terms.
+See LICENSE in the binary distribution for details and source code locations.
+
+* H2 Database Engine (MPL 2.0) - https://www.h2database.com/
+* Jakarta Servlet (EPL 2.0 and Apache 2.0) - https://projects.eclipse.org/projects/ee4j.servlet
+* Jakarta Transactions (EPL 2.0) - https://projects.eclipse.org/projects/ee4j.jta
+* jnr-posix (EPL 2.0) - https://github.com/jnr/jnr-posix
+* Distributions with ignite-web also include Tomcat Servlet API
+  (Apache 2.0, CDDL 1.0 and EPL 2.0) - https://tomcat.apache.org/
+
 Crypto Notice
 =============
 

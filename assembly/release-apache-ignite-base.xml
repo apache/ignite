@@ -21,21 +21,6 @@
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
            xsi:schemaLocation="http://maven.apache.org/plugins/maven-assembly-plugin/component/1.1.2
            http://maven.apache.org/xsd/component-1.1.2.xsd">
-    <files>
-        <!-- Other files. -->
-        <file>
-            <source>assembly/LICENSE_IGNITE</source>
-            <destName>LICENSE</destName>
-            <outputDirectory>/</outputDirectory>
-        </file>
-
-        <file>
-            <source>assembly/NOTICE_IGNITE</source>
-            <destName>NOTICE</destName>
-            <outputDirectory>/</outputDirectory>
-        </file>
-    </files>
-
     <fileSets>
         <!-- Move platforms readme. -->
         <fileSet>

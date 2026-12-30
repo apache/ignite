@@ -2200,7 +2200,7 @@ class ClientImpl extends TcpDiscoveryImpl {
                             if (joining())
                                 delayDiscoData.add(dataPacket);
                             else
-                                spi.onExchange(dataPacket, U.resolveClassLoader(ctx.config()));
+                                spi.onExchange(dataPacket, ctx.configClassLoader());
                         }
                     }
                 }
@@ -2234,11 +2234,11 @@ class ClientImpl extends TcpDiscoveryImpl {
                     DiscoveryDataPacket dataContainer = msg.clientDiscoData();
 
                     if (dataContainer != null)
-                        spi.onExchange(dataContainer, U.resolveClassLoader(ctx.config()));
+                        spi.onExchange(dataContainer, ctx.configClassLoader());
 
                     if (!delayDiscoData.isEmpty()) {
                         for (DiscoveryDataPacket data : delayDiscoData)
-                            spi.onExchange(data, U.resolveClassLoader(ctx.config()));
+                            spi.onExchange(data, ctx.configClassLoader());
 
                         delayDiscoData.clear();
                     }

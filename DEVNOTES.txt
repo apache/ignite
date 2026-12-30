@@ -40,6 +40,9 @@ Apache Ignite Maven Build Instructions
 
 Apache Ignite with LGPL Maven Build Instructions
 ================================================
+This profile is for local use only. It bundles cron4j under the LGPL 2.1.
+Do not publish the resulting archive as an Apache Software Foundation release.
+
 1) Compile and install:
 
         ./mvnw clean install -Pall-java,licenses -DskipTests

@@ -229,7 +229,7 @@ public class ModifyNode<Row> extends AbstractNode<Row> implements SingleNode<Row
             return;
 
         List<ModifyTuple> tuples = this.tuples;
-        this.tuples = new ArrayList<>(MODIFY_BATCH_SIZE);
+        this.tuples = force ? Collections.emptyList() : new ArrayList<>(MODIFY_BATCH_SIZE);
 
         GridCacheContext<Object, Object> cctx = desc.cacheContext();
         IgniteInternalCache<Object, Object> cache = cctx.cache().keepBinary();
@@ -281,7 +281,10 @@ public class ModifyNode<Row> extends AbstractNode<Row> implements SingleNode<Row
     private void processInvokeResult(Map<Object, EntryProcessorResult<Long>> res) throws Exception {
         invokeFut = null;
 
-        long updated = res.values().stream().mapToLong(EntryProcessorResult::get).sum();
+        long updated = 0;
+
+        for (EntryProcessorResult<Long> result : res.values())
+            updated += result.get();
 
         if ((op == TableModify.Operation.INSERT || op == TableModify.Operation.MERGE) && updated != res.size()) {
             List<Object> conflictKeys = res.entrySet().stream()

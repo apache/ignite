@@ -134,7 +134,7 @@ public class IndexProcessor extends GridProcessorAdapter {
         else
             idxRebuild = new IndexesRebuildTask();
 
-        serializer = new JavaObjectKeySerializer(U.resolveClassLoader(ctx.config()), ctx.marshaller());
+        serializer = new JavaObjectKeySerializer(ctx.configClassLoader(), ctx.marshaller());
     }
 
     /**

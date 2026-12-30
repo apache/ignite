@@ -15,18 +15,18 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache;
+package org.apache.ignite.internal;
 
-import org.apache.ignite.internal.util.future.GridFinishedFuture;
+import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
 
-/**
- *
- */
-public class IgniteFinishedCacheFutureImpl<V> extends IgniteCacheFutureImpl<V> {
-    /**
-     * @param err Error.
-     */
-    public IgniteFinishedCacheFutureImpl(Throwable err) {
-        super(new GridFinishedFuture<V>(err), null);
+public class TestDeployableUnknownCompanionMessage extends GridCacheIdMessage {
+    @Deployable("noSuchField")
+    Object obj;
+
+    @Order(0)
+    byte[] objBytes;
+
+    public short directType() {
+        return 0;
     }
 }

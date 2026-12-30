@@ -23,15 +23,13 @@ import java.util.UUID;
 import javax.cache.processor.EntryProcessor;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cache.CacheWriteSynchronizationMode;
+import org.apache.ignite.internal.Deployable;
 import org.apache.ignite.internal.MarshallableMessage;
 import org.apache.ignite.internal.Marshalled;
 import org.apache.ignite.internal.Order;
 import org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion;
 import org.apache.ignite.internal.processors.cache.CacheObject;
-import org.apache.ignite.internal.processors.cache.DeployableMessage;
-import org.apache.ignite.internal.processors.cache.GridCacheContext;
 import org.apache.ignite.internal.processors.cache.GridCacheOperation;
-import org.apache.ignite.internal.processors.cache.GridCacheSharedContext;
 import org.apache.ignite.internal.processors.cache.KeyCacheObject;
 import org.apache.ignite.internal.processors.cache.version.GridCacheVersion;
 import org.apache.ignite.internal.util.typedef.F;
@@ -46,15 +44,17 @@ import static org.apache.ignite.internal.processors.cache.GridCacheOperation.TRA
  *
  */
 public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingleUpdateRequest
-    implements MarshallableMessage, DeployableMessage {
+    implements MarshallableMessage {
     /** Optional arguments for entry processor. */
-    private @Nullable Object[] invokeArgs;
+    @Deployable("invokeArgsBytes")
+    @Nullable Object[] invokeArgs;
 
     /** Entry processor arguments bytes. */
     @Order(0)
     @Nullable List<byte[]> invokeArgsBytes;
 
     /** Entry processors. */
+    @Deployable
     @Marshalled("entryProcBytes")
     @Nullable EntryProcessor<Object, Object, Object> entryProc;
 
@@ -179,21 +179,6 @@ public class GridNearAtomicSingleUpdateInvokeRequest extends GridNearAtomicSingl
     @Override public void unmarshal(Marshaller marsh, ClassLoader clsLdr) throws IgniteCheckedException {
         if (invokeArgsBytes != null && invokeArgs == null)
             invokeArgs = unmarshalInvokeArguments(invokeArgsBytes, marsh, clsLdr);
-    }
-
-    /** {@inheritDoc} */
-    @Override public void deploy(GridCacheSharedContext<?, ?> ctx) throws IgniteCheckedException {
-        GridCacheContext<?, ?> cctx = ctx.cacheContext(cacheId);
-
-        forceDeploymentInfo(ctx);
-
-        if (entryProc != null && entryProcBytes == null) {
-            if (addDepInfo)
-                deployObject(entryProc, cctx);
-        }
-
-        if (!F.isEmpty(invokeArgs) && invokeArgsBytes == null)
-            deployInvokeArguments(invokeArgs, cctx);
     }
 
     /** {@inheritDoc} */

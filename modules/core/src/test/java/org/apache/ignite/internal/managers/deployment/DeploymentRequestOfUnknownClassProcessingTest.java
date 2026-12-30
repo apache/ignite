@@ -89,7 +89,7 @@ public class DeploymentRequestOfUnknownClassProcessingTest extends GridCommonAbs
 
         Class task = ldr.loadClass("org.apache.ignite.tests.p2p.P2PTestTaskExternalPath1");
 
-        GridDeployment locDep = remNode.context().deploy().deploy(task, task.getClassLoader());
+        GridDeployment locDep = remNode.context().deploy().deploy(task, task.getClassLoader(), "task");
 
         final GridFutureAdapter<Void> testResultFut = new GridFutureAdapter<>();
 

@@ -786,7 +786,6 @@ public class DataStreamerImplSelfTest extends GridCommonAbstractTest {
                             req.cacheName(),
                             req.updaterMsg,
                             req.entries(),
-                            req.ignoreDeploymentOwnership(),
                             req.skipStore(),
                             req.keepBinary(),
                             req.deploymentInfo(),

@@ -15,16 +15,18 @@
  * limitations under the License.
  */
 
-package org.apache.ignite.internal.processors.cache.version;
+package org.apache.ignite.internal;
 
-/**
- * Interface implemented by classes that holds version related information.
- */
-public interface GridCacheVersionAware {
-    /**
-     * Gets version.
-     *
-     * @return Cache entry version.
-     */
-    public GridCacheVersion version();
+import org.apache.ignite.internal.processors.cache.GridCacheIdMessage;
+
+public class TestDeployableNoCompanionMessage extends GridCacheIdMessage {
+    @Deployable
+    Object obj;
+
+    @Order(0)
+    byte[] objBytes;
+
+    public short directType() {
+        return 0;
+    }
 }

@@ -80,13 +80,16 @@ import org.apache.ignite.internal.processors.task.GridTaskProcessor;
 import org.apache.ignite.internal.processors.timeout.GridTimeoutProcessor;
 import org.apache.ignite.internal.suggestions.GridPerformanceSuggestions;
 import org.apache.ignite.internal.thread.context.DistributedOperationContext;
+import org.apache.ignite.internal.util.CommonUtils;
 import org.apache.ignite.internal.util.IgniteExceptionRegistry;
+import org.apache.ignite.internal.util.IgniteUtils;
 import org.apache.ignite.internal.util.tostring.GridToStringExclude;
 import org.apache.ignite.internal.worker.WorkersRegistry;
 import org.apache.ignite.maintenance.MaintenanceRegistry;
 import org.apache.ignite.plugin.PluginNotFoundException;
 import org.apache.ignite.plugin.PluginProvider;
 import org.apache.ignite.plugin.extensions.communication.MessageFactory;
+import org.jetbrains.annotations.Nullable;
 
 /**
  *
@@ -675,4 +678,24 @@ public interface GridKernalContext extends Iterable<GridComponent> {
      * @return Marshaller instance.
      */
     public BinaryMarshaller marshaller();
+
+    /**
+     * @see IgniteConfiguration#setClassLoader(ClassLoader)
+     * @see IgniteUtils#orGridLoader(ClassLoader)
+     * @see IgniteUtils#gridClassLoader()
+     * @return {@link IgniteConfiguration#getClassLoader()} is it set, or {@link CommonUtils#gridClassLoader()} otherwise.
+     */
+    public ClassLoader configClassLoader();
+
+    /**
+     * @param ldr Class loader.
+     * @return Given class loader if it is not {@code null} and is not the one used to load Ignite itself,
+     *      {@link #configClassLoader()} otherwise.
+     */
+    public default ClassLoader orConfigLoader(@Nullable ClassLoader ldr) {
+        if (ldr != null && !CommonUtils.isGridClassLoader(ldr))
+            return ldr;
+
+        return configClassLoader();
+    }
 }
