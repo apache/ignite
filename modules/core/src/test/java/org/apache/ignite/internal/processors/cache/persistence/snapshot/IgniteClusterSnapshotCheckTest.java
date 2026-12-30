@@ -116,6 +116,7 @@ import org.junit.runners.Parameterized;
 import static org.apache.ignite.cluster.ClusterState.ACTIVE;
 import static org.apache.ignite.configuration.IgniteConfiguration.DFLT_SNAPSHOT_THREAD_POOL_SIZE;
 import static org.apache.ignite.internal.TestRecordingCommunicationSpi.spi;
+import static org.apache.ignite.internal.management.snapshot.SnapshotStatusTask.SnapshotOperation.CHECK;
 import static org.apache.ignite.internal.processors.affinity.AffinityTopologyVersion.NONE;
 import static org.apache.ignite.internal.processors.cache.GridCacheUtils.TTL_ETERNAL;
 import static org.apache.ignite.internal.processors.cache.persistence.partstate.GroupPartitionId.getTypeByPartId;
@@ -220,7 +221,8 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
                     resultsHldr.set((Collection<SnapshotOperationStatus>)ignite.compute()
                         .execute(SnapshotStatusTask.class, arg).result());
 
-                    return resultsHldr.get().size() == snapshotNames.size();
+                    return resultsHldr.get().size() == snapshotNames.size()
+                        && resultsHldr.get().stream().allMatch(s -> s.operation() == CHECK);
                 }
                 catch (Exception e) {
                     throw new IllegalStateException(e);
@@ -971,6 +973,8 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
                 break;
 
             stopGrid(i);
+
+            waitForTopology(srvCnt - i + 1);
         }
 
         for (int i = 1; i < srvCnt; ++i)
@@ -989,6 +993,8 @@ public class IgniteClusterSnapshotCheckTest extends AbstractSnapshotSelfTest {
                 break;
 
             stopGrid(i);
+
+            waitForTopology(srvCnt - i + 1);
         }
     }
 
