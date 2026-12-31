@@ -445,7 +445,7 @@ public class IgniteWalIteratorSwitchSegmentTest extends GridCommonAbstractTest {
             .setWalManager(walMgr)
             .setWalStateManager(new WalStateManager(kctx))
             .setDatabaseManager(new GridCacheDatabaseSharedManager(kctx))
-            .setIoManager(new GridCacheIoManager())
+            .setIoManager(new GridCacheIoManager(kctx.config()))
             .build(kctx, null);
 
         walMgr.start(ctx);

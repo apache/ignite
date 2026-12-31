@@ -101,7 +101,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     private final GridDeploymentCommunication comm;
 
     /** */
-    private final String[] p2pExclude;
+    private final String[] alwaysP2pClss;
 
     /** P2P timeout. */
     private final long p2pTimeout;
@@ -174,7 +174,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
         this.comm = comm;
         this.p2pTimeout = ctx.config().getNetworkTimeout();
         this.log = log;
-        this.p2pExclude = ctx.config().getPeerClassLoadingLocalClassPathExclude();
+        this.alwaysP2pClss = ctx.config().getPeerClassLoadingLocalClassPathExclude();
 
         nodeList = new LinkedList<>();
 
@@ -240,7 +240,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
         this.comm = comm;
         this.p2pTimeout = ctx.config().getNetworkTimeout();
         this.log = log;
-        this.p2pExclude = ctx.config().getPeerClassLoadingLocalClassPathExclude();
+        this.alwaysP2pClss = ctx.config().getPeerClassLoadingLocalClassPathExclude();
 
         nodeList = new LinkedList<>(meta.participants().keySet());
 
@@ -401,7 +401,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
 
         try {
             if (!"org.apache.ignite.compute.ComputeJob".equals(name)) {
-                if (U.isLocallyExcluded(p2pExclude, name))
+                if (U.isAlwaysP2p(alwaysP2pClss, name))
                     // P2P loaded class.
                     cls = p2pLoadClass(name, true);
             }
@@ -462,7 +462,7 @@ class GridDeploymentClassLoader extends ClassLoader implements GridDeploymentInf
     @Nullable @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
         assert !Thread.holdsLock(mux);
 
-        if (!U.isLocallyExcluded(p2pExclude, name)) {
+        if (!U.isAlwaysP2p(alwaysP2pClss, name)) {
             // This is done for URI deployment in which case the parent loader
             // does not have the requested resource, but it is still locally
             // available.

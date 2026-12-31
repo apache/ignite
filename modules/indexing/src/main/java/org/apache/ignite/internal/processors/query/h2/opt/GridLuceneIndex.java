@@ -390,7 +390,7 @@ public class GridLuceneIndex implements AutoCloseable {
 
                 ClassLoader ldr = null;
 
-                if (ctx != null && ctx.deploy().enabled())
+                if (ctx != null && ctx.config().isPeerClassLoadingEnabled())
                     ldr = ctx.cache().internalCache(cacheName).context().deploy().globalLoader();
 
                 K k = unmarshall(doc.getBinaryValue(KEY_FIELD_NAME).bytes, ldr);

@@ -45,7 +45,7 @@ public interface GridCacheMessageDeployer<M extends GridCacheMessage> {
     static boolean deploy(MessageFactory factory, @Nullable GridCacheMessage msg, GridCacheSharedContext<?, ?> ctx)
         throws IgniteCheckedException {
         // Deployment info is collected only when peer class loading may need it; skip the field scans otherwise.
-        if (msg == null || !ctx.deploymentEnabled())
+        if (msg == null || !ctx.gridConfig().isPeerClassLoadingEnabled())
             return false;
 
         GridCacheMessageDeployer deployer = ((IgniteMessageFactory)factory).deployer(msg.directType());

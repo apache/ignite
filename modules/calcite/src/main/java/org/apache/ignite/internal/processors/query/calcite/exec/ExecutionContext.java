@@ -487,7 +487,7 @@ public class ExecutionContext<Row> extends AbstractQueryContext implements DataC
     public Object udfInstance(String udfClsName) {
         return udfInstances.computeIfAbsent(udfClsName, ignore -> {
             try {
-                Class<?> funcCls = getClass().getClassLoader().loadClass(udfClsName);
+                Class<?> funcCls = U.gridClassLoader().loadClass(udfClsName);
 
                 Object target = funcCls.getConstructor().newInstance();
 

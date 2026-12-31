@@ -340,12 +340,6 @@ This product bundles JSR107 API and SPI which is available under the following:
 JSR-000107 JCACHE 2.9 Public Review - Updated Specification License. For details, see https://raw.github.com/jsr107/jsr107spec/master/LICENSE.txt.
 
 ==============================================================================
-For JTidy (https://github.com/jtidy/jtidy) com.github.jtidy:jtidy:jar:1.0.5
-==============================================================================
-This product bundles JTidy under the Java HTML Tidy License.
-For details, see libs/optional/ignite-urideploy/licenses/JTidy-LICENSE.txt.
-
-==============================================================================
 For Jakarta Servlet (https://projects.eclipse.org/projects/ee4j.servlet) jakarta.servlet:jakarta.servlet-api:jar:6.1.0
 ==============================================================================
 This product bundles Jakarta Servlet under the Eclipse Public License, Version 2.0,

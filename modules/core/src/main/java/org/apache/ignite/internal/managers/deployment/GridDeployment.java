@@ -283,7 +283,7 @@ public class GridDeployment extends GridMetadataAwareAdapter implements GridDepl
      * @return Node participant map.
      */
     @Nullable @Override public Map<UUID, IgniteUuid> participants() {
-        if (clsLdr instanceof GridDeploymentClassLoader)
+        if (GridDeploymentProcessor.isGlobalLoader(clsLdr))
             return ((GridDeploymentInfo)clsLdr).participants();
 
         return null;

@@ -27,6 +27,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.apache.ignite.IgniteCheckedException;
 import org.apache.ignite.cluster.ClusterNode;
 import org.apache.ignite.configuration.DeploymentMode;
+import org.apache.ignite.configuration.IgniteConfiguration;
 import org.apache.ignite.events.DiscoveryEvent;
 import org.apache.ignite.events.Event;
 import org.apache.ignite.internal.managers.deployment.GridDeployment;
@@ -67,18 +68,21 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     private final AtomicReference<GridDeployment> locDep = new AtomicReference<>();
 
     /** */
-    private boolean depEnabled;
+    private final boolean peerClassLoadingEnabled;
 
     /** Class loader id for local thread. */
     private final ThreadLocal<IgniteUuid> localLdrId = new ThreadLocal<>();
 
+    /** */
+    public GridCacheDeploymentManager(IgniteConfiguration cfg) {
+        peerClassLoadingEnabled = cfg.isPeerClassLoadingEnabled();
+    }
+
     /** {@inheritDoc} */
     @Override public void start0() throws IgniteCheckedException {
-        globalLdr = new CacheClassLoader(cctx.gridConfig().getClassLoader());
+        globalLdr = new CacheClassLoader(cctx.kernalContext().configClassLoader());
 
-        depEnabled = cctx.gridDeploy().enabled();
-
-        if (depEnabled) {
+        if (peerClassLoadingEnabled) {
             discoLsnr = new GridLocalEventListener() {
                 @Override public void onEvent(Event evt) {
                     assert evt.type() == EVT_NODE_FAILED || evt.type() == EVT_NODE_LEFT : "Unexpected event: " + evt;
@@ -125,7 +129,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
     /**
      * Gets distributed class loader. Note that
-     * {@link #p2pContext(UUID, IgniteUuid, String, DeploymentMode, Map)} must be
+     * {@link #p2pContext(UUID, IgniteUuid, String, Map)} must be
      * called from the same thread prior to using this class loader, or the
      * loading may happen for the wrong node or context.
      *
@@ -156,7 +160,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     ) throws IgnitePeerToPeerClassLoadingException {
         localLdrId.set(ldrId);
 
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         DeploymentMode mode = cctx.gridConfig().getDeploymentMode();
 
@@ -291,8 +295,8 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @param ldr Class loader.
      * @throws IgniteCheckedException If registration failed.
      */
-    public void registerClass(Class<?> cls, ClassLoader ldr) throws IgniteCheckedException {
-        assert cctx.deploymentEnabled();
+    public void registerClass(Class<?> cls, @Nullable ClassLoader ldr) throws IgniteCheckedException {
+        assert peerClassLoadingEnabled;
 
         if (cls == null || GridCacheInternal.class.isAssignableFrom(cls))
             return;
@@ -306,43 +310,44 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
 
         GridDeployment dep = locDep.get();
 
-        if (dep == null || (!ldr.equals(dep.classLoader()) && !U.hasParent(ldr, dep.classLoader()))) {
-            while (true) {
-                dep = locDep.get();
+        if (dep != null && U.hasParent(ldr, dep.classLoader()))
+            return;
 
-                // Don't register remote class loaders.
-                if (dep != null && !dep.local())
-                    return;
+        while (true) {
+            dep = locDep.get();
 
-                if (dep != null) {
-                    ClassLoader curLdr = dep.classLoader();
+            // Don't register remote class loaders.
+            if (dep != null && !dep.local())
+                return;
 
-                    if (curLdr.equals(ldr))
-                        break;
+            if (dep != null) {
+                ClassLoader curLdr = dep.classLoader();
 
-                    // If current deployment is either system loader or GG loader,
-                    // then we don't check it, as new loader is most likely wider.
-                    if (!U.isGridClassLoader(curLdr) && dep.deployedClass(cls.getName()).get1() != null)
-                        // Local deployment can load this class already, so no reason
-                        // to look for another class loader.
-                        break;
-                }
+                if (curLdr.equals(ldr))
+                    break;
 
-                GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
-
-                if (dep != null) {
-                    // Check new deployment.
-                    if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
-                        if (locDep.compareAndSet(dep, newDep))
-                            break; // While loop.
-                    }
-                    else
-                        throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
-                            "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
-                }
-                else if (locDep.compareAndSet(null, newDep))
-                    break; // While loop.
+                // If current deployment is either system loader or GG loader,
+                // then we don't check it, as new loader is most likely wider.
+                if (!U.isGridClassLoader(curLdr) && dep.deployedClass(cls.getName()).get1() != null)
+                    // Local deployment can load this class already, so no reason
+                    // to look for another class loader.
+                    break;
             }
+
+            GridDeployment newDep = cctx.gridDeploy().deploy(cls, ldr, "class for local deployment");
+
+            if (dep != null) {
+                // Check new deployment.
+                if (newDep.deployedClass(dep.sampleClassName()).get1() != null) {
+                    if (locDep.compareAndSet(dep, newDep))
+                        break; // While loop.
+                }
+                else
+                    throw new IgniteCheckedException("Encountered incompatible class loaders for cache " +
+                        "[class1=" + cls.getName() + ", class2=" + dep.sampleClassName() + ']');
+            }
+            else if (locDep.compareAndSet(null, newDep))
+                break; // While loop.
         }
     }
 
@@ -352,7 +357,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @param deployable Deployable object.
      */
     public void prepare(GridCacheDeployable deployable) throws IgnitePeerToPeerClassLoadingException {
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         // Only set deployment info if it was not set automatically.
         if (deployable.deployInfo() == null) {
@@ -407,7 +412,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
      * @return First global deployment.
      */
     @Nullable public GridDeploymentInfoMessage globalDeploymentInfo() {
-        assert depEnabled;
+        assert peerClassLoadingEnabled;
 
         // Do not return info if mode is CONTINUOUS.
         // In this case deployment info will be set by GridCacheMessage.deployObject().
@@ -490,25 +495,11 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
     }
 
     /**
-     * @return {@code True} if context class loader is global.
-     */
-    public boolean isGlobalLoader() {
-        return cctx.gridDeploy().isGlobalLoader(Thread.currentThread().getContextClassLoader());
-    }
-
-    /**
      * Cache class loader.
      */
     private class CacheClassLoader extends ClassLoader implements CacheClassLoaderMarker {
         /** */
-        private final String[] p2pExclude;
-
-        /**
-         * Sets context class loader as parent.
-         */
-        private CacheClassLoader() {
-            this(U.detectClassLoader(GridCacheDeploymentManager.class));
-        }
+        private final String[] alwaysP2pClss;
 
         /**
          * Sets context class loader.
@@ -517,9 +508,9 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
          * @param classLdr User's class loader.
          */
         private CacheClassLoader(ClassLoader classLdr) {
-            super(classLdr != null ? classLdr : U.detectClassLoader(GridCacheDeploymentManager.class));
+            super(classLdr);
 
-            p2pExclude = cctx.gridConfig().getPeerClassLoadingLocalClassPathExclude();
+            alwaysP2pClss = cctx.gridConfig().getPeerClassLoadingLocalClassPathExclude();
         }
 
         /** {@inheritDoc} */
@@ -531,7 +522,7 @@ public class GridCacheDeploymentManager<K, V> extends GridCacheSharedManagerAdap
         /** {@inheritDoc} */
         @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
             // Try local deployment first.
-            if (!U.isLocallyExcluded(p2pExclude, name)) {
+            if (!U.isAlwaysP2p(alwaysP2pClss, name)) {
                 GridDeployment d = cctx.gridDeploy().getLocalDeployment(name);
 
                 if (d != null) {

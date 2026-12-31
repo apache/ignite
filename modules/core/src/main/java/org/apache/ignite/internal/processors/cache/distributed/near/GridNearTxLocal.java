@@ -3788,7 +3788,7 @@ public class GridNearTxLocal extends GridDhtTxLocalAdapter implements GridTimeou
 
         mapExplicitLocks();
 
-        if (cctx.kernalContext().deploy().enabled() && deploymentLdrId != null)
+        if (cctx.kernalContext().config().isPeerClassLoadingEnabled() && deploymentLdrId != null)
             U.restoreDeploymentContext(cctx.kernalContext(), deploymentLdrId);
 
         fut.prepare();

@@ -190,7 +190,7 @@ class GridDeploymentCommunication {
 
             // In case the class loader is ours - skip the check
             // since it was already performed before (and was successful).
-            if (!(ldr instanceof GridDeploymentClassLoader)) {
+            if (!GridDeploymentProcessor.isGlobalLoader(ldr)) {
                 String clsName = clsNameFromResourceName(req.resourceName());
 
                 try {
