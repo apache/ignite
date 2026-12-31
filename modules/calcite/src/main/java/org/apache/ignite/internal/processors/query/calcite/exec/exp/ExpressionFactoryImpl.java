@@ -54,6 +54,7 @@ import org.apache.calcite.rel.core.AggregateCall;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexCorrelVariable;
 import org.apache.calcite.rex.RexDynamicParam;
 import org.apache.calcite.rex.RexFieldAccess;
@@ -622,6 +623,13 @@ public class ExpressionFactoryImpl<Row> implements ExpressionFactory<Row> {
             b.append(node.getType().getFullTypeString());
 
             new RexShuttle() {
+                @Override public RexNode visitCall(RexCall call) {
+                    // The text of a call has no type, but calls can differ only by it, for example (t2 - t1) SECOND and MINUTE.
+                    b.append(", callType=").append(call.getType().getFullTypeString());
+
+                    return super.visitCall(call);
+                }
+
                 @Override public RexNode visitFieldAccess(RexFieldAccess fieldAccess) {
                     b.append(", fldIdx=").append(fieldAccess.getField().getIndex());
                     b.append(", fldType=").append(fieldAccess.getField().getType().getFullTypeString());
