@@ -353,6 +353,16 @@ public class FunctionsTest extends AbstractBasicIntegrationTest {
             .check();
     }
 
+    /** Checks that expressions which differ only by the type of a nested call do not share the same compiled expression. */
+    @Test
+    public void testIntervalUnitsWithCache() {
+        String sql = "SELECT CAST((TIMESTAMP '2022-02-01 12:00:00' - TIMESTAMP '2022-02-01 10:00:00') %s AS VARCHAR)";
+
+        assertQuery(String.format(sql, "SECOND")).returns("+7200.000000").check();
+        assertQuery(String.format(sql, "MINUTE")).returns("+120").check();
+        assertQuery(String.format(sql, "HOUR")).returns("+2").check();
+    }
+
     /** */
     @Test
     public void testPercentRemainder() {
